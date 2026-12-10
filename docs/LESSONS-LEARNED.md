@@ -68,3 +68,9 @@ not exist. *Applied:* normalisation notes, `get_product`.
 
 **L-103 Visibility decides the page.** Search shows items visible in Search; category pages show items visible in
 Catalog. A product can be in one and not the other. *Applied:* `diagnose_product_visibility`.
+
+**L-104 An unregistered environment id fails quietly on some queries.** With an environment id the endpoint does not
+know, `productSearch` errors with "Merchant registry not found", but `products(skus:)` and `categories` return empty
+results without any error. Read empty results as "maybe the wrong environment" until a search has succeeded.
+*Applied:* the client maps the registry error to `LB_UPSTREAM_REJECTED` with a hint about `LB_ENVIRONMENT`; the probe
+warns.

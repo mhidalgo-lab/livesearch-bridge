@@ -2,7 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { liveSettings } from '../../live/env.ts';
 import { readonlyFetch } from '../../live/readonly-fetch.ts';
+import { endpointFor } from '../../packages/core/src/index.ts';
 import { findHits, loadTerms } from '../check-denylist.ts';
 import { route } from '../evals/router.ts';
 
@@ -71,5 +73,26 @@ describe('live read-only fetch', () => {
     await expect(f('https://catalog-service-sandbox.adobe.io/graphql', { method: 'GET' })).rejects.toThrow(
       /POST/,
     );
+  });
+});
+
+describe('live settings', () => {
+  const base = { LB_LIVE_ENVIRONMENT_ID: 'env', LB_LIVE_API_KEY: 'key' };
+
+  it('accepts case and whitespace variations, and defaults blanks', () => {
+    const s = liveSettings({ ...base, LB_LIVE_ENVIRONMENT: ' Sandbox\r', LB_LIVE_STORE_CODE: '' });
+    expect(s?.scope.environment).toBe('sandbox');
+    expect(s?.scope.storeCode).toBe('main_website_store');
+  });
+
+  it('refuses an unknown environment or API with a clear message', () => {
+    expect(() => liveSettings({ ...base, LB_LIVE_ENVIRONMENT: 'prod' })).toThrow(
+      /LB_LIVE_ENVIRONMENT must be one of production, sandbox/,
+    );
+    expect(() => liveSettings({ ...base, LB_LIVE_API: 'graphql' })).toThrow(/LB_LIVE_API must be one of/);
+  });
+
+  it('endpointFor never returns undefined', () => {
+    expect(() => endpointFor('search', 'staging' as never)).toThrow(/No Live Search endpoint/);
   });
 });

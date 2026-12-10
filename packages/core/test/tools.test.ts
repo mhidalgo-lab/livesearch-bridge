@@ -22,6 +22,19 @@ describe('search_products', () => {
     expect(wholesale.text).toContain('59 USD');
   });
 
+  it('sends the same customer group in the header and in context, so they never conflict', async () => {
+    const t = await connect();
+    await t.call('search_products', { phrase: 'stove', customer_group: '2' });
+    const search = t.fake.requests.find((r) => r.operationName === 'LbProductSearch');
+    const header = Object.entries(search?.headers ?? {}).find(
+      ([k]) => k.toLowerCase() === 'magento-customer-group',
+    )?.[1];
+    expect(header).toMatch(/^[0-9a-f]{40}$/);
+    expect((search?.variables['context'] as { customerGroup?: string } | undefined)?.customerGroup).toBe(
+      header,
+    );
+  });
+
   it('pages with a bound cursor', async () => {
     const t = await connect();
     const p1 = await t.call('search_products', { category_path: 'camping', limit: 2 });
@@ -101,6 +114,25 @@ describe('get_product and variants', () => {
     const r = await t.call('get_product', { sku: 'NOPE' });
     expect(r.structured?.['found']).toBe(false);
     expect(r.text).toMatch(/diagnose_product_visibility/);
+  });
+
+  it('reads by SKU, so it finds products that searches do not return', async () => {
+    const t = await connect();
+    const r = await t.call('get_product', { sku: 'LAMP-OLD' });
+    expect(r.structured?.['found']).toBe(true);
+    expect(r.text).toMatch(/Read directly by SKU/);
+    expect(t.fake.requests.map((x) => x.operationName)).toEqual(['LbProductsBySku']);
+  });
+
+  it('respects the customer group, and reports products without view data as not found', async () => {
+    const t = await connect();
+    expect((await t.call('get_product', { sku: 'STOVE-PRO' })).structured?.['found']).toBe(false);
+    const wholesale = await t.call('get_product', { sku: 'STOVE-PRO', customer_group: '2' });
+    expect(wholesale.structured?.['found']).toBe(true);
+    expect(wholesale.text).toContain('59 USD');
+    const mug = await t.call('get_product', { sku: 'MUG-STEEL' });
+    expect(mug.structured?.['found']).toBe(false);
+    expect(mug.text).toMatch(/view data may not be exported/);
   });
 
   it('lists variants with upstream cursor paging, and refines a selection', async () => {

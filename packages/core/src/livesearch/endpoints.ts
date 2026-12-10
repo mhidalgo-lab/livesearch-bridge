@@ -25,7 +25,14 @@ const ENDPOINTS: Readonly<Record<ApiKind, Readonly<Record<EnvironmentType, strin
 });
 
 export function endpointFor(api: ApiKind, environment: EnvironmentType): string {
-  return ENDPOINTS[api][environment];
+  const url = ENDPOINTS[api]?.[environment];
+  // Configuration validates both values; this guards callers that skip it, so nothing ever sends to "undefined".
+  if (url === undefined) {
+    throw new Error(
+      `No Live Search endpoint for API "${String(api)}" and environment "${String(environment)}".`,
+    );
+  }
+  return url;
 }
 
 /** Every allowed upstream URL (the live suite's read-only fetch checks against it). */

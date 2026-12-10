@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
+import { graphQLErrorToLbError, scopeHeaders } from '../src/graphql/client.ts';
 import { documents, ErrorCode, LbError, queryLiveSearch } from '../src/index.ts';
 import { FakeLiveSearch, testContext, testScope } from './harness/index.ts';
 
@@ -108,5 +109,19 @@ describe('queryLiveSearch', () => {
     expect((err as LbError).code).toBe(ErrorCode.UpstreamRejected);
     expect((err as LbError).message).not.toMatch(/nope/);
     expect((err as LbError).localDetails).toBe(false);
+  });
+
+  it('explains an unregistered environment id', () => {
+    const e = graphQLErrorToLbError([
+      { message: "Merchant Registry Message is not found - EnvironmentID: 'x'" },
+    ]);
+    expect(e.code).toBe('LB_UPSTREAM_REJECTED');
+    expect(e.hint).toMatch(/LB_ENVIRONMENT/);
+    expect(e.message).not.toMatch(/EnvironmentID/);
+  });
+
+  it('sends exactly one Content-Type header', async () => {
+    const h = new Headers(await scopeHeaders(testScope(), 'r'));
+    expect(h.get('content-type')).toBe('application/json');
   });
 });

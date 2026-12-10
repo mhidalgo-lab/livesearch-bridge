@@ -11,8 +11,12 @@ import { type ApiKind, endpointFor, scopeHeaders } from '../packages/core/src/in
 const INTROSPECTION = `query LbIntrospection {
   __schema {
     queryType { name }
+    mutationType { name }
+    subscriptionType { name }
+    directives { name locations args { name type { ...T } } }
     types {
       kind name
+      interfaces { ...T }
       fields(includeDeprecated: true) { name args { name type { ...T } } type { ...T } }
       inputFields { name type { ...T } }
       enumValues(includeDeprecated: true) { name }
@@ -33,7 +37,7 @@ for (const api of ['catalog-service', 'search'] as ApiKind[]) {
   const scope = { ...settings.scope, api };
   const res = await fetchRO(endpointFor(api, scope.environment), {
     method: 'POST',
-    headers: { ...(await scopeHeaders(scope, 'schema')), 'content-type': 'application/json' },
+    headers: await scopeHeaders(scope, 'schema'),
     body: JSON.stringify({ query: INTROSPECTION }),
     redirect: 'manual',
   });

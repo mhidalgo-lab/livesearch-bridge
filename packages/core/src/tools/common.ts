@@ -44,7 +44,9 @@ export const sortArg: z.ZodDefault<z.ZodArray<typeof sortSchema>> = z
   .array(sortSchema)
   .max(3)
   .default([])
-  .describe('Sort order. Default: relevance.');
+  .describe(
+    'Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path).',
+  );
 
 export const skuArg: z.ZodString = z
   .string()

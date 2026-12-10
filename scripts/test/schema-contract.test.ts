@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+// Every GraphQL document validated against the real schemas (introspection snapshots from `pnpm schema:snapshot`).
+// Skipped where a snapshot is absent: snapshots taken from a client sandbox stay local until reviewed.
+import { parse, validate } from 'graphql';
+import { describe, expect, it } from 'vitest';
+import { definedDocuments } from '../../packages/core/src/index.ts';
+import { loadSchema, type SchemaName } from '../schema-fixtures.ts';
+
+/** Which API each document is sent to (see the `scope.api` checks in the tools). */
+const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
+  LbProductSearch: ['catalog-service'],
+  LbProductSearchStorefront: ['search'],
+  LbProductsBySku: ['catalog-service'],
+  LbProductProbe: ['catalog-service', 'search'],
+  LbAttributeMetadata: ['catalog-service', 'search'],
+  LbRefineProduct: ['catalog-service'],
+  LbVariants: ['catalog-service'],
+};
+
+describe('GraphQL documents', () => {
+  it('every document says which APIs it is used with', () => {
+    expect(
+      definedDocuments()
+        .map((d) => d.name)
+        .sort(),
+    ).toEqual(Object.keys(USED_WITH).sort());
+  });
+
+  for (const api of ['catalog-service', 'search'] as const) {
+    const schema = loadSchema(api);
+    describe.skipIf(schema === undefined)(`against the ${api} schema`, () => {
+      for (const doc of definedDocuments().filter((d) => USED_WITH[d.name]?.includes(api))) {
+        it(`${doc.name} is valid`, () => {
+          if (schema === undefined) return;
+          const errors = validate(schema, parse(doc.query)).map((e) => e.message);
+          expect(errors).toEqual([]);
+        });
+      }
+    });
+  }
+});

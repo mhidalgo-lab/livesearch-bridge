@@ -8,8 +8,7 @@ const ALLOWED = new Set(allEndpoints());
 export function readonlyFetch(inner: FetchLike = fetch): FetchLike {
   return async (input, init) => {
     const url = String(input);
-    if (!ALLOWED.has(url))
-      throw new Error(`live: refused a request to a host outside the allowlist (${new URL(url).host})`);
+    if (!ALLOWED.has(url)) throw new Error(`live: refused a request to a URL outside the allowlist (${url})`);
     if ((init?.method ?? 'GET').toUpperCase() !== 'POST') throw new Error('live: only POST is allowed');
     const body = typeof init?.body === 'string' ? init.body : '';
     const { query } = JSON.parse(body) as { query?: string };

@@ -176,6 +176,16 @@ export function graphQLErrorToLbError(errors: readonly UpstreamMessage[]): LbErr
   const first = errors[0];
   if (!first) return new LbError(ErrorCode.UpstreamError, 'Live Search returned no data.');
   const details = { errors: errors.slice(0, 5) };
+  if (/merchant registry/i.test(first.message)) {
+    return new LbError(
+      ErrorCode.UpstreamRejected,
+      'Live Search does not know this environment id on the endpoint in use.',
+      {
+        hint: 'The environment id is not registered for this endpoint. Check LB_ENVIRONMENT (a production data space id only works with production, a sandbox id with sandbox), that LB_ENVIRONMENT_ID is the SaaS data space id, and that the store has synced to it. Run whoami.',
+        details,
+      },
+    );
+  }
   if (
     first.code === 'ValidationError' ||
     first.code === 'GRAPHQL_VALIDATION_FAILED' ||

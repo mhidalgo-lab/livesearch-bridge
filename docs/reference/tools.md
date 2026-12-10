@@ -33,7 +33,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
 | `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
-| `sort` | array |  | Sort order. Default: relevance. |
+| `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `include_facets` | boolean |  | Also return facets and bucket counts. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = not logged in) or its sha1 hash. Default: the scope's. |
@@ -67,7 +67,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_product
 
-**Get product.** Read the details of one product by SKU as the search service holds it for a scope: name, type, price for the customer group, URL, attributes, images and configurable options. Use diagnose_product_visibility when the product does not appear in a search, and get_product_variants for a configurable product's variants. Not paged.
+**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price for the customer group, URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -111,7 +111,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
 | `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
-| `sort` | array |  | Sort order. Default: relevance. |
+| `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `compare` | array | yes | Two or three scope / customer group combinations to compare. |
 | `limit` | integer |  | Rows per page (1-50). |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |

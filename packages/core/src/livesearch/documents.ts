@@ -229,35 +229,34 @@ query LbProductSearchStorefront($phrase: String!, $filter: [SearchClauseInput!],
   }
 }`);
 
-/** One product with its full view (attributes, images, options). Catalog Service only. */
-export const PRODUCT_DETAIL: GraphQLDocument<ProductSearchData, ProductSearchVariables> = defineDocument<
-  ProductSearchData,
-  ProductSearchVariables
+export interface ProductsBySkuData {
+  readonly products?: readonly (ProductViewData | null)[] | null;
+}
+
+export interface ProductsBySkuVariables extends Record<string, unknown> {
+  readonly skus: readonly string[];
+}
+
+/**
+ * Products read directly by SKU with their full view (attributes, images, options). Catalog Service only. Unlike a
+ * search, this finds products that searches do not return (not visible individually, not in Search or Catalog).
+ */
+export const PRODUCTS_BY_SKU: GraphQLDocument<ProductsBySkuData, ProductsBySkuVariables> = defineDocument<
+  ProductsBySkuData,
+  ProductsBySkuVariables
 >(`
-query LbProductDetail($phrase: String!, $filter: [SearchClauseInput!], $page_size: Int, $context: QueryContextInput) {
-  productSearch(phrase: $phrase, filter: $filter, page_size: $page_size, context: $context) {
-    total_count
-    items {
-      product {
-        __typename sku name canonical_url
-        price_range {
-          minimum_price { regular_price { value currency } final_price { value currency } }
-          maximum_price { regular_price { value currency } final_price { value currency } }
-        }
+query LbProductsBySku($skus: [String]) {
+  products(skus: $skus) {
+    __typename id sku name url urlKey shortDescription
+    attributes { name label value }
+    images { url label roles }
+    ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
+    ... on ComplexProductView {
+      priceRange {
+        minimum { final { amount { value currency } } regular { amount { value currency } } }
+        maximum { final { amount { value currency } } regular { amount { value currency } } }
       }
-      productView {
-        __typename id sku name url urlKey shortDescription
-        attributes { name label value }
-        images { url label roles }
-        ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
-        ... on ComplexProductView {
-          priceRange {
-            minimum { final { amount { value currency } } regular { amount { value currency } } }
-            maximum { final { amount { value currency } } regular { amount { value currency } } }
-          }
-          options { id title required values { id title } }
-        }
-      }
+      options { id title required values { id title } }
     }
   }
 }`);

@@ -13,7 +13,7 @@ use and run one minimal search.
 | Items listed "without productView data" | View data not indexed for this store view, or wrong store view code | Check the store view code; check the catalog sync |
 | A product shows for guests but not for a B2B buyer (or the reverse) | Customer-group permissions, shared catalogs or prices not exported for the group | `compare_search_scopes`, `get_product` with `customer_group` |
 | A product is in search but not on its category page | Visibility lacks *Catalog*, or the category path is wrong | `diagnose_product_visibility` with `category_path` |
-| Recent catalog changes are not visible | Export/sync still running, or a cached response | Wait and retry; check the sync status in the commerce admin |
+| Recent catalog changes are not visible | Export/sync still running, or a cached response (responses carry no cache headers, so a client cannot tell or bypass it) | Wait and retry; check the sync status in the commerce admin |
 | `LB_INPUT_INVALID … Did you mean …` | Filter on an attribute that is not filterable in search | `list_search_attributes`; mark the attribute filterable in search in the admin |
 | `LB_UPSTREAM_RATE_LIMITED` | Too many requests | Wait; lower `LB_CONCURRENCY` |
 | `LB_BUDGET_EXHAUSTED` | A call needed more requests than `LB_CALL_BUDGET` | Narrow the question, or raise the budget |

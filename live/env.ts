@@ -1,7 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // The live suite's own settings (LB_LIVE_*): a sandbox data space the person running the suite may read. They are
 // separate from the server's LB_* settings so a developer's server configuration never leaks into a live run.
-import { type ApiKind, type EnvironmentType, Secret, type StoreScope } from '../packages/core/src/index.ts';
+import { API_KINDS, ENVIRONMENT_TYPES, Secret, type StoreScope } from '../packages/core/src/index.ts';
+
+/** A trimmed setting, or undefined when unset or blank (CI passes unset variables as empty strings). */
+function setting(env: Readonly<Record<string, string | undefined>>, name: string): string | undefined {
+  const value = env[name]?.trim();
+  return value ? value : undefined;
+}
+
+function oneOf<T extends string>(
+  name: string,
+  value: string | undefined,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  if (value === undefined) return fallback;
+  const v = value.toLowerCase();
+  if (!(allowed as readonly string[]).includes(v)) {
+    throw new Error(`${name} must be one of ${allowed.join(', ')} (got "${value}").`);
+  }
+  return v as T;
+}
 
 export interface LiveSettings {
   readonly scope: StoreScope;
@@ -12,22 +32,27 @@ export interface LiveSettings {
 export function liveSettings(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): LiveSettings | undefined {
-  const environmentId = env['LB_LIVE_ENVIRONMENT_ID'];
-  const apiKey = env['LB_LIVE_API_KEY'];
+  const environmentId = setting(env, 'LB_LIVE_ENVIRONMENT_ID');
+  const apiKey = setting(env, 'LB_LIVE_API_KEY');
   if (!environmentId || !apiKey) return undefined;
   return {
     scope: {
       name: 'live',
       environmentId,
-      environment: (env['LB_LIVE_ENVIRONMENT'] || 'sandbox') as EnvironmentType,
-      api: (env['LB_LIVE_API'] || 'catalog-service') as ApiKind,
-      websiteCode: env['LB_LIVE_WEBSITE_CODE'] || 'base',
-      storeCode: env['LB_LIVE_STORE_CODE'] || 'main_website_store',
-      storeViewCode: env['LB_LIVE_STORE_VIEW_CODE'] || 'default',
-      customerGroup: env['LB_LIVE_CUSTOMER_GROUP'] || '0',
+      environment: oneOf(
+        'LB_LIVE_ENVIRONMENT',
+        setting(env, 'LB_LIVE_ENVIRONMENT'),
+        ENVIRONMENT_TYPES,
+        'sandbox',
+      ),
+      api: oneOf('LB_LIVE_API', setting(env, 'LB_LIVE_API'), API_KINDS, 'catalog-service'),
+      websiteCode: setting(env, 'LB_LIVE_WEBSITE_CODE') ?? 'base',
+      storeCode: setting(env, 'LB_LIVE_STORE_CODE') ?? 'main_website_store',
+      storeViewCode: setting(env, 'LB_LIVE_STORE_VIEW_CODE') ?? 'default',
+      customerGroup: setting(env, 'LB_LIVE_CUSTOMER_GROUP') ?? '0',
       apiKey: new Secret(apiKey),
       credentialId: 'scope:live',
     },
-    knownSku: env['LB_LIVE_SKU'],
+    knownSku: setting(env, 'LB_LIVE_SKU'),
   };
 }

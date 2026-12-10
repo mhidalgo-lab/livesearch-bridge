@@ -10,7 +10,7 @@ adr: ADR-0002
 
 ## Acceptance
 
-- [ ] Spike findings applied
+- [x] Spike findings applied
 - [ ] Owner setup done (npm trusted publishing, environments, variable)
 - [ ] LLM eval run and recorded
 - [ ] 0.1.0 on npm and in the MCP Registry

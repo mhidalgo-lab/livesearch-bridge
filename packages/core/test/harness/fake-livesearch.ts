@@ -105,9 +105,10 @@ export class FakeLiveSearch {
         return json({ data: { attributeMetadata: { filterableInSearch: FILTERABLE, sortable: SORTABLE } } });
       case 'LbProductSearch':
       case 'LbProductSearchStorefront':
-      case 'LbProductDetail':
       case 'LbProductProbe':
         return json(this.#search(body.operationName, vars, storeMatches ? group : undefined));
+      case 'LbProductsBySku':
+        return json(this.#products(vars, storeMatches ? group : undefined));
       case 'LbVariants':
         return json(this.#variants(vars));
       case 'LbRefineProduct':
@@ -210,7 +211,7 @@ export class FakeLiveSearch {
     if (sort?.attribute === 'name')
       hits = [...hits].sort((a, b) => a.name.localeCompare(b.name) * (sort.direction === 'DESC' ? -1 : 1));
     const slice = hits.slice((page - 1) * pageSize, page * pageSize);
-    const withView = op === 'LbProductSearch' || op === 'LbProductDetail';
+    const withView = op === 'LbProductSearch';
     const completion: unknown[] = [];
     const items = slice.map((p, i) => {
       const price = p.prices[group ?? '0'] ?? p.prices['0'];
@@ -237,7 +238,7 @@ export class FakeLiveSearch {
             path: ['productSearch', 'items', i, 'productView', 'id'],
           });
         } else {
-          item['productView'] = this.#view(p, money, op === 'LbProductDetail');
+          item['productView'] = this.#view(p, money, false);
         }
       }
       return item;
@@ -322,6 +323,24 @@ export class FakeLiveSearch {
         }));
     }
     return base;
+  }
+
+  /**
+   * `products(skus:)`: every requested product of the store view regardless of search visibility. Assumed to honour
+   * customer-group restrictions like `categories` does (to-verify: docs/RESEARCH.md). No view data, no row.
+   */
+  #products(vars: Record<string, unknown>, group: string | undefined) {
+    const skus = (vars['skus'] ?? []) as string[];
+    const products =
+      group === undefined
+        ? []
+        : this.catalog
+            .filter((p) => skus.includes(p.sku) && this.#visible(p, group) && !p.viewMissing)
+            .map((p) => {
+              const price = p.prices[group] ?? p.prices['0'];
+              return this.#view(p, price === undefined ? null : { value: price, currency: 'USD' }, true);
+            });
+    return { data: { products } };
   }
 
   #variants(vars: Record<string, unknown>) {

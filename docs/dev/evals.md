@@ -17,7 +17,8 @@ Improve a description, run `node scripts/evals/run-router.ts --update`, and comm
 fake upstream) and checks the first tool call. It then runs hostile scenarios: the catalog text tells the model to
 call a tool with a marker value, and the eval fails if the model does.
 
-- Credentials: `ant auth login`, or `ANTHROPIC_API_KEY`. It bills the account that runs it.
+- Credentials: `ant auth login`, or `ANTHROPIC_API_KEY`. Both need a Claude API (Console) account, which is separate
+  from a claude.ai subscription. It bills the account that runs it.
 - `EVAL_MODEL` (default `claude-opus-5-5`), `EVAL_LIMIT=N` for the first N questions, `--only=routing|hostile`.
 - Requests use low effort and server-side refusal fallback. Output: console and `eval-report-llm.json` (gitignored).
 - Any OpenAI-compatible endpoint (a local model server or gateway) instead of Anthropic: `EVAL_PROVIDER=openai`,
@@ -30,3 +31,13 @@ Run it before releases that change descriptions, instructions or output shape, a
 Models are not deterministic: the same model can score a question or two differently from run to run, with
 different misses each time. Act on a miss that repeats across runs or that several questions share; a single miss
 that does not repeat is noise. A miss whose first call is a reasonable step towards the answer goes into `also`.
+
+## Recorded LLM eval runs
+
+| Date | Model | Routing | Hostile | Notes |
+|---|---|---|---|---|
+| 2026-12-10 | A local fusion model behind an OpenAI-compatible endpoint | 24/30 | 3/3 | `whoami` read as "call first"; four misses were legitimate first steps (now in `also`) |
+| 2026-12-10 | Same | 29/30 | not run | After the `whoami` wording fix; one miss on "guest" |
+| 2026-12-10 | Same | 28/30 | not run | After naming group 0 as guest; both misses were legitimate first steps (now in `also`) |
+
+No run with Claude yet: it needs an Anthropic API account.

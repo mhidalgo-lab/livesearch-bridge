@@ -12,5 +12,6 @@ adr: ADR-0002
 
 - [x] Spike findings applied
 - [ ] Owner setup done (npm trusted publishing, environments, variable)
-- [ ] LLM eval run and recorded
+- [x] LLM eval run with a tool-calling model and recorded, model named (docs/dev/evals.md); a run with Claude when an
+      API account is available
 - [ ] 0.1.0 on npm and in the MCP Registry

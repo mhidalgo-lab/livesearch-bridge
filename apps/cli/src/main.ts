@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
+import { ConfigError, loadConfig } from './config.ts';
+import { doctor } from './doctor.ts';
+import { CLIENTS, type Client, snippet } from './snippets.ts';
+import { startStdio } from './stdio.ts';
+
+export interface Io {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
+}
+
+const USAGE = `livesearch-bridge ${VERSION} — unofficial MCP server for Adobe Live Search (not affiliated with Adobe)
+
+Usage:
+  livesearch-bridge [stdio]              Serve MCP over stdio (default)
+  livesearch-bridge doctor               Check the configuration and connection (read-only)
+  livesearch-bridge config snippet <client>
+                                         Print a client configuration (${CLIENTS.join(', ')})
+  livesearch-bridge version              Print the version
+  livesearch-bridge help                 This text
+
+Configuration comes from LB_* environment variables or an LB_CONFIG YAML file;
+see https://github.com/mhidalgo-lab/livesearch-bridge/blob/main/docs/guide/configuration.md`;
+
+/** Exit code, or 'serving' while the stdio server runs. */
+export async function main(argv: readonly string[], io: Io): Promise<number | 'serving'> {
+  const [command = 'stdio', ...rest] = argv;
+  try {
+    switch (command) {
+      case 'version':
+      case '--version':
+      case '-v':
+        io.out(VERSION);
+        return 0;
+      case 'help':
+      case '--help':
+      case '-h':
+        io.out(USAGE);
+        return 0;
+      case 'config': {
+        const [sub, client] = rest;
+        if (sub !== 'snippet' || !(CLIENTS as readonly string[]).includes(client ?? '')) {
+          io.err(`Usage: livesearch-bridge config snippet <${CLIENTS.join('|')}>`);
+          return 2;
+        }
+        io.out(snippet(client as Client));
+        return 0;
+      }
+      case 'doctor': {
+        const config = loadConfig(io.env);
+        if (config.kind === 'setup') {
+          io.err(
+            'Not configured: set LB_ENVIRONMENT_ID and LB_API_KEY (or LB_CONFIG). See docs/guide/configuration.md.',
+          );
+          return 1;
+        }
+        return await doctor(
+          config,
+          { fetch: outboundFetch, logger: createLogger({ level: 'error' }) },
+          io.out,
+        );
+      }
+      case 'stdio': {
+        const config = loadConfig(io.env);
+        startStdio(config);
+        return 'serving';
+      }
+      default:
+        io.err(`Unknown command "${command.slice(0, 40)}".\n\n${USAGE}`);
+        return 2;
+    }
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      io.err(`Configuration error: ${error.message}`);
+      return 1;
+    }
+    throw error;
+  }
+}

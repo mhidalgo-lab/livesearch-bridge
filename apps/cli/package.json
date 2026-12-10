@@ -1,0 +1,59 @@
+{
+  "name": "livesearch-bridge",
+  "version": "0.0.0",
+  "mcpName": "io.github.mhidalgo-lab/livesearch-bridge",
+  "description": "Unofficial MCP server for Adobe Live Search and Catalog Service: let AI agents search, inspect and diagnose your storefront catalog",
+  "license": "Apache-2.0",
+  "author": "Matias Hidalgo",
+  "homepage": "https://github.com/mhidalgo-lab/livesearch-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/mhidalgo-lab/livesearch-bridge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mhidalgo-lab/livesearch-bridge.git",
+    "directory": "apps/cli"
+  },
+  "type": "module",
+  "bin": {
+    "livesearch-bridge": "./dist/index.mjs"
+  },
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "live-search",
+    "catalog-service",
+    "adobe-commerce",
+    "ecommerce-search",
+    "ai-agents"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "livesearchBridge": {
+    "runtime": "node"
+  },
+  "devDependencies": {
+    "@livesearch-bridge/core": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "24.19.4",
+    "tsdown": "0.23.8"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  }
+}

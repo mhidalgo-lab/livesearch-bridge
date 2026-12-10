@@ -1,0 +1,76 @@
+# livesearch-bridge
+
+An MCP server that lets AI assistants search, inspect and diagnose an **Adobe Live Search** storefront catalog:
+what shoppers see for a phrase or category, which facets and filters exist, what a product looks like to a given
+store view and customer group, and **why a product does not show up**.
+
+> **Unofficial.** livesearch-bridge is an independent open-source project. It is not affiliated with, endorsed by or
+> supported by Adobe. Adobe, Adobe Commerce and Live Search are trademarks of Adobe Inc. See [NOTICE](NOTICE).
+
+- **Read-only.** v1 uses the storefront APIs only (Catalog Service and Live Search GraphQL) with the store's public
+  API key. It cannot change products, synonyms, rules or facets.
+- **Scope-aware.** Every answer is for one data space, website, store, store view and customer group, and says so.
+  Several scopes (for example guest and B2B) can be configured and compared side by side.
+- **Safe with untrusted text.** Product names and descriptions come back inside marked `<untrusted-data>` blocks;
+  the key is never echoed or logged; requests are budgeted and bounded.
+
+## Quick start (Claude Code, Cursor, VS Code, Claude Desktop)
+
+You need the store's **environment id** (the Live Search data space id) and its **storefront API key**: the same
+values the storefront sends as `Magento-Environment-Id` and `X-Api-Key`.
+
+```sh
+npx -y livesearch-bridge config snippet claude-code   # or: claude-desktop, cursor, vscode
+```
+
+prints a configuration block with placeholders. For Claude Code:
+
+```sh
+claude mcp add livesearch \
+  -e LB_ENVIRONMENT_ID=<your-environment-id> \
+  -e LB_API_KEY=<your-api-key> \
+  -e LB_STORE_VIEW_CODE=default \
+  -- npx -y livesearch-bridge
+```
+
+Then ask: *"Which store am I connected to?"*, *"What does a guest see for 'rain jacket'?"*, *"Why doesn't SKU
+ABC-123 show up in the tents category?"*
+
+Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=… LB_API_KEY=… npx -y livesearch-bridge doctor`.
+
+The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, two commands
+(`/ls-search`, `/ls-diagnose`) and skills; it asks for the settings once and keeps the key in the system keychain.
+
+More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
+stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting.md).
+
+## Tools
+
+| Tool | What it answers |
+|---|---|
+| `whoami` | Which data space, store view and customer group am I searching as? Does the key work? |
+| `search_products` | What does a shopper see for this phrase / category / filters, in ranked order, with prices? |
+| `get_facets` | Which filters and bucket counts does the sidebar show? |
+| `list_search_attributes` | Which attributes can be filtered and sorted on? |
+| `get_product` | What does the search service hold for this SKU (attributes, images, options, price for the group)? |
+| `get_product_variants` | Which variants does a configurable product have; what does a selection resolve to? |
+| `diagnose_product_visibility` | Why is this SKU missing for this phrase, category or customer group? Check by check. |
+| `compare_search_scopes` | How do results differ between customer groups or store views? |
+
+Full arguments: [docs/reference/tools.md](docs/reference/tools.md). Prompts: `investigate-missing-product`,
+`explain-search-results`. Resource: `livesearch://reference/filters`.
+
+## Status and roadmap
+
+Phase 1: the local stdio server. A self-hosted team server (Node/Docker), a Cloudflare Worker with OAuth, an opt-in
+admin group (Commerce Services credentials) and opt-in, human-approved writes for synonyms and rules are planned:
+see [docs/ROADMAP.md](docs/ROADMAP.md). Feed ingestion is out of scope.
+
+## Contributing and security
+
+[CONTRIBUTING.md](CONTRIBUTING.md) (DCO sign-off), [AGENTS.md](AGENTS.md) (rules for humans and coding agents),
+[SECURITY.md](SECURITY.md) (private vulnerability reporting), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+
+## License
+
+[Apache-2.0](LICENSE).

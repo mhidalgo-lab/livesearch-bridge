@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+// stdio mode: one MCP connection per process, one fresh context per tool call. stdout carries only MCP frames:
+// logs go to stderr through the redacting logger.
+import {
+  buildMcpServer,
+  CORE_TOOLS,
+  createBudget,
+  createLogger,
+  defineTool,
+  ErrorCode,
+  type FetchLike,
+  LbError,
+  LimiterPool,
+  type Logger,
+  newRequestId,
+  outboundFetch,
+  ScopeSet,
+  systemClock,
+  type ToolContext,
+  type ToolDefinition,
+  ToolRegistry,
+  TtlCache,
+  webCryptoRandom,
+} from '@livesearch-bridge/core';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { z } from 'zod';
+import { ConfigError, type LoadedConfig, type ServerConfig } from './config.ts';
+
+export const SETUP_HINT =
+  'Set LB_ENVIRONMENT_ID (the Live Search data space id) and LB_API_KEY (the storefront API key) in the env block of your MCP client, plus LB_STORE_CODE and LB_STORE_VIEW_CODE if your store does not use the defaults, then restart the server. See docs/guide/configuration.md.';
+
+/** The only tool of an unconfigured server: it says what to set. */
+export const setupTool: ToolDefinition = defineTool({
+  name: 'whoami',
+  title: 'Check connection and scope',
+  description:
+    'Show which Live Search data space and store this server searches as. This server is not configured yet: the result explains which settings to add. Not paged.',
+  kind: 'read',
+  group: 'core',
+  cost: 0,
+  inputSchema: z.object({}),
+  async handler() {
+    throw new LbError(ErrorCode.ConfigMissing, 'livesearch-bridge is not configured yet.', {
+      hint: SETUP_HINT,
+    });
+  },
+}) as unknown as ToolDefinition;
+
+/** The tools this configuration serves; an unknown name in LB_TOOLS fails startup and lists the valid ones. */
+export function selectTools(config: ServerConfig): ToolDefinition[] {
+  const registry = new ToolRegistry();
+  for (const tool of CORE_TOOLS) registry.register(tool);
+  const valid = registry.list().map((t) => t.name);
+  const unknown = (config.tools ?? []).filter((t) => !valid.includes(t));
+  if (unknown.length > 0) {
+    throw new ConfigError(
+      `Unknown tool${unknown.length === 1 ? '' : 's'} in LB_TOOLS: ${unknown.join(', ')}. Valid tools: ${valid.join(', ')}.`,
+    );
+  }
+  return registry.select({
+    groups: config.groups,
+    maxCost: config.limits.callBudget,
+    ...(config.tools === undefined ? {} : { allowed: config.tools }),
+  });
+}
+
+export interface Services {
+  readonly fetch: FetchLike;
+  readonly logger: Logger;
+}
+
+/** A context factory: shared services for the process, a fresh budget and request id per call. */
+export function contextFactory(config: ServerConfig, services: Services): () => ToolContext {
+  const scopes = new ScopeSet(config.scopes, config.defaultScope);
+  const shared = {
+    fetch: services.fetch,
+    limiters: new LimiterPool(config.concurrency),
+    metadataCache: new TtlCache<unknown>({ max: 200, ttlMs: 10 * 60_000, clock: systemClock }),
+  };
+  return () => ({
+    requestId: newRequestId(webCryptoRandom),
+    clock: systemClock,
+    random: webCryptoRandom,
+    logger: services.logger,
+    budget: createBudget(config.limits.callBudget),
+    limits: config.limits,
+    scopes,
+    services: shared,
+    grantedTools: [],
+    ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
+  });
+}
+
+export interface StdioHandle {
+  close(): Promise<void>;
+}
+
+export function startStdio(
+  config: LoadedConfig,
+  options: { fetch?: FetchLike; logger?: Logger } = {},
+): StdioHandle {
+  const logger = options.logger ?? createLogger({ level: config.logLevel });
+  if (config.kind === 'setup') {
+    logger.warn('not configured: serving the setup tool only', { hint: SETUP_HINT });
+    const ctx = contextFactory(
+      {
+        kind: 'ready',
+        source: 'env',
+        scopes: [
+          {
+            name: 'setup',
+            environmentId: 'not-configured',
+            environment: 'production',
+            api: 'catalog-service',
+            websiteCode: 'base',
+            storeCode: 'main_website_store',
+            storeViewCode: 'default',
+            customerGroup: '0',
+            credentialId: 'setup',
+          },
+        ],
+        defaultScope: 'setup',
+        tools: undefined,
+        groups: ['core'],
+        limits: {
+          defaultRows: 1,
+          maxRows: 1,
+          maxOutputRows: 1,
+          maxResponseBytes: 65_536,
+          requestTimeoutMs: 1_000,
+          callBudget: 0,
+        },
+        concurrency: 1,
+        logLevel: config.logLevel,
+        endpointOverride: undefined,
+      },
+      { fetch: async () => new Response(null, { status: 503 }), logger },
+    );
+    return serveStdio(() => buildMcpServer({ tools: [setupTool], contextFor: ctx }));
+  }
+  const tools = selectTools(config);
+  if (config.endpointOverride !== undefined) {
+    logger.warn('LB_TEST_ENDPOINT is set: every request goes to a local test endpoint, not to Adobe');
+  }
+  logger.info('serving', {
+    tools: tools.length,
+    source: config.source,
+    scopes: config.scopes.map((s) => s.name),
+  });
+  const contextFor = contextFactory(config, { fetch: options.fetch ?? outboundFetch, logger });
+  return serveStdio(() =>
+    buildMcpServer({
+      tools,
+      contextFor,
+      onToolCall: (e) => logger.info('tool call', { ...e }),
+    }),
+  );
+}

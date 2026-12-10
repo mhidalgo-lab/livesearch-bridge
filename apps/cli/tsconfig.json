@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "declaration": false,
+    "isolatedDeclarations": false,
+    "resolveJsonModule": true,
+    "customConditions": [],
+    "paths": {
+      "@livesearch-bridge/core": ["../../packages/core/src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// The plugin's `.mcp.json` and the root Agent Plugins `mcp.json`. Import-free on purpose: the release script
+// (`scripts/release.ts sync-version`) runs it under plain Node to rewrite the files when the version changes.
+//
+// The plugin prompts for the data space id and a sensitive API key (`userConfig` in its manifest) and the client
+// substitutes them: nothing secret is ever written in the file. The package version is pinned to the plugin's own.
+
+export const PLUGIN_PATH = 'plugins/livesearch-bridge';
+
+export function pluginMcpJson(version: string): string {
+  // Written out by hand in the shape the formatter keeps, so a formatted file equals the generated one.
+  return `{
+  "mcpServers": {
+    "livesearch": {
+      "command": "npx",
+      "args": ["-y", "livesearch-bridge@${version}"],
+      "env": {
+        "LB_ENVIRONMENT_ID": "\${user_config.environment_id}",
+        "LB_API_KEY": "\${user_config.api_key}",
+        "LB_ENVIRONMENT": "\${user_config.environment}",
+        "LB_WEBSITE_CODE": "\${user_config.website_code}",
+        "LB_STORE_CODE": "\${user_config.store_code}",
+        "LB_STORE_VIEW_CODE": "\${user_config.store_view_code}"
+      }
+    }
+  }
+}
+`;
+}
+
+export const AGENT_PLUGINS_SPEC_VERSION = '1.0.0';
+
+/**
+ * The root `mcp.json` (Agent Plugins 1.0.0). The spec forbids secrets in `env`, so the entry carries none: the client
+ * supplies LB_ENVIRONMENT_ID and LB_API_KEY (or LB_CONFIG) the way it manages credentials, and the server serves its
+ * setup tool until it has them. The settings are described under the manifest's `extensions` entry.
+ */
+export function agentPluginMcpJson(version: string): string {
+  return `{
+  "$schema": "https://agent-plugins.org/schemas/${AGENT_PLUGINS_SPEC_VERSION}/mcp.schema.json",
+  "mcpServers": {
+    "livesearch": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "livesearch-bridge@${version}"]
+    }
+  }
+}
+`;
+}

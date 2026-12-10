@@ -1,0 +1,18 @@
+# Architecture decision records
+
+See ADR-0001 for when an ADR is needed.
+
+| ADR | Title |
+|---|---|
+| [0001](0001-tasks-and-adrs.md) | Tasks and ADRs |
+| [0002](0002-naming-and-disclaimer.md) | Naming and disclaimer |
+| [0003](0003-license-and-dco.md) | License and DCO |
+| [0004](0004-runtime-agnostic-core.md) | Runtime-agnostic core, Hono for HTTP hosts |
+| [0005](0005-sdk-v2-stateless.md) | MCP SDK v2, stateless, both protocol eras |
+| [0006](0006-storefront-first-upstream.md) | Storefront first; credential tiers |
+| [0007](0007-typed-documents-no-raw-graphql.md) | Typed GraphQL documents; no raw GraphQL tool |
+| [0008](0008-output-contract.md) | Output contract and untrusted-data envelope |
+| [0009](0009-budgets-retries-limits.md) | Budgets, retries and limits |
+| [0010](0010-read-only-v1.md) | Read-only v1; writes as an opt-in later phase |
+| [0011](0011-multi-scope-config.md) | Multi-scope configuration |
+| [0012](0012-feed-ingestion-non-goal.md) | Feed ingestion is a non-goal |

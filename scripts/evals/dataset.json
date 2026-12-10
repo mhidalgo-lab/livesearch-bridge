@@ -1,0 +1,50 @@
+{
+  "//": "Router eval: which tool should answer each question first. Synthetic questions about a generic store; keep them free of real store names.",
+  "cases": [
+    { "q": "Is the Live Search connection working and which store view am I querying?", "tool": "whoami" },
+    { "q": "Which environment and customer group is this server configured for?", "tool": "whoami" },
+    { "q": "Check my API key works", "tool": "whoami" },
+    { "q": "What do shoppers see when they search for rain jacket?", "tool": "search_products" },
+    { "q": "Show the top 10 results for 'camping stove'", "tool": "search_products" },
+    { "q": "List products in the camping/tents category sorted by price", "tool": "search_products" },
+    { "q": "Search for red tents under 200 dollars", "tool": "search_products" },
+    { "q": "Find in-stock sleeping bags", "tool": "search_products" },
+    {
+      "q": "What are the first products a guest sees on the apparel category page?",
+      "tool": "search_products"
+    },
+    { "q": "Which filters does the sidebar show for the tents category?", "tool": "get_facets" },
+    { "q": "What facet buckets and counts come back for the phrase 'jacket'?", "tool": "get_facets" },
+    { "q": "How many products are there per color in camping?", "tool": "get_facets" },
+    { "q": "Show the price ranges shoppers can narrow by for stoves", "tool": "get_facets" },
+    { "q": "Can I filter search results by material?", "tool": "list_search_attributes" },
+    { "q": "Which attributes are sortable in Live Search?", "tool": "list_search_attributes" },
+    { "q": "What attribute codes are filterable in search?", "tool": "list_search_attributes" },
+    { "q": "Show me product TENT-2P with its attributes and images", "tool": "get_product" },
+    { "q": "What price does a wholesale buyer get for SKU STOVE-PRO?", "tool": "get_product" },
+    { "q": "Get the details of SKU JKT-RAIN", "tool": "get_product" },
+    { "q": "What is the description and URL of the steel mug?", "tool": "get_product" },
+    { "q": "Which sizes and colours does JKT-RAIN come in?", "tool": "get_product_variants" },
+    { "q": "List the child SKUs of the configurable rain jacket", "tool": "get_product_variants" },
+    { "q": "What variant do I get when I pick size M for JKT-RAIN?", "tool": "get_product_variants" },
+    { "q": "Why doesn't SKU BAG-20 show up on the category page?", "tool": "diagnose_product_visibility" },
+    { "q": "TENT-4P is missing when I search 'tent', why?", "tool": "diagnose_product_visibility" },
+    {
+      "q": "A customer says LAMP-OLD can't be found in search. Investigate.",
+      "tool": "diagnose_product_visibility"
+    },
+    { "q": "Is STOVE-PRO hidden for guests?", "tool": "diagnose_product_visibility" },
+    {
+      "q": "Why does a wholesale buyer see different results for 'stove' than a guest?",
+      "tool": "compare_search_scopes"
+    },
+    {
+      "q": "Compare the camping category between the default store view and the wholesale scope",
+      "tool": "compare_search_scopes"
+    },
+    {
+      "q": "Diff the search results for 'jacket' across customer groups 0 and 2",
+      "tool": "compare_search_scopes"
+    }
+  ]
+}

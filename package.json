@@ -1,0 +1,42 @@
+{
+  "name": "livesearch-bridge-monorepo",
+  "private": true,
+  "description": "Unofficial MCP server for Adobe Live Search and Catalog Service — monorepo root",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"./packages/*\" --filter \"./apps/*\" run build",
+    "typecheck": "tsc -p scripts && pnpm -r run typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:live": "vitest run --config vitest.live.config.ts",
+    "lint": "biome check . && node scripts/check-runtime-imports.ts && node scripts/check-spdx.ts && node scripts/check-denylist.ts && node scripts/check-workflows.ts && node scripts/release.ts sync-version --check",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "changeset": "changeset",
+    "version-packages": "changeset version && node scripts/release.ts sync-version",
+    "prepare": "lefthook install || true",
+    "check:package": "node scripts/check-package.ts",
+    "docs:tools": "node scripts/tool-reference.ts",
+    "eval:router": "node scripts/evals/run-router.ts",
+    "eval:llm": "node scripts/eval-llm.ts",
+    "smoke:stdio": "node scripts/smoke-stdio.ts",
+    "schema:snapshot": "node scripts/livesearch-schema.ts"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
+    "@biomejs/biome": "2.6.10",
+    "@changesets/cli": "3.1.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@types/node": "24.19.4",
+    "lefthook": "2.2.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}

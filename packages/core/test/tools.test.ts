@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it } from 'vitest';
+import { connect } from './helpers.ts';
+
+describe('search_products', () => {
+  it('returns ranked rows with prices, inside the envelope', async () => {
+    const t = await connect();
+    const r = await t.call('search_products', { phrase: 'tent' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^2 product\(s\) match in scope "default"/);
+    expect(r.text).toContain('<untrusted-data');
+    expect(r.text).toContain('TENT-2P');
+    expect(r.structured?.['items']).toHaveLength(2);
+  });
+
+  it('uses the customer group price and visibility', async () => {
+    const t = await connect();
+    const guest = await t.call('search_products', { phrase: 'stove' });
+    expect(guest.structured?.['totalCount']).toBe(0);
+    const wholesale = await t.call('search_products', { phrase: 'stove', customer_group: '2' });
+    expect(wholesale.structured?.['totalCount']).toBe(1);
+    expect(wholesale.text).toContain('59 USD');
+  });
+
+  it('pages with a bound cursor', async () => {
+    const t = await connect();
+    const p1 = await t.call('search_products', { category_path: 'camping', limit: 2 });
+    const cursor = p1.structured?.['nextCursor'] as string;
+    expect(cursor).toBeTypeOf('string');
+    const p2 = await t.call('search_products', { category_path: 'camping', limit: 2, cursor });
+    expect(p2.text).toContain('from position 3');
+    const wrong = await t.call('search_products', { category_path: 'apparel', limit: 2, cursor });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.text).toMatch(/^LB_CURSOR_INVALID/);
+  });
+
+  it('refuses an unknown filter attribute with a suggestion before searching', async () => {
+    const t = await connect();
+    const r = await t.call('search_products', { phrase: '', filters: [{ attribute: 'colour', eq: 'Red' }] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/LB_INPUT_INVALID/);
+    expect(r.text).toMatch(/Did you mean color/);
+    expect(t.fake.requests.map((x) => x.operationName)).toEqual(['LbAttributeMetadata']);
+  });
+
+  it('flags missing productView data', async () => {
+    const t = await connect();
+    const r = await t.call('search_products', { phrase: 'mug' });
+    expect(r.text).toMatch(/without productView/);
+    expect(r.text).toMatch(/warning/);
+  });
+
+  it('returns facets when asked', async () => {
+    const t = await connect();
+    const r = await t.call('search_products', {
+      phrase: '',
+      category_path: 'camping/tents',
+      include_facets: true,
+    });
+    expect(r.text).toContain('Color');
+    expect(r.structured?.['facets']).toBeDefined();
+  });
+
+  it('validates input without echoing it', async () => {
+    const t = await connect();
+    const r = await t.call('search_products', { limit: 5000 });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/^LB_INPUT_INVALID: Invalid argument "limit"/);
+  });
+});
+
+describe('get_facets, list_search_attributes', () => {
+  it('lists facets for a category', async () => {
+    const t = await connect();
+    const r = await t.call('get_facets', { category_path: 'camping' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/facet\(s\)/);
+  });
+
+  it('lists filterable and sortable attributes and caches them', async () => {
+    const t = await connect();
+    const r = await t.call('list_search_attributes', {});
+    expect(r.text).toContain('material');
+    expect(r.structured?.['items']).toHaveLength(5);
+    const narrowed = await t.call('list_search_attributes', { kind: 'sortable', contains: 'pri' });
+    expect(narrowed.structured?.['items']).toHaveLength(1);
+  });
+});
+
+describe('get_product and variants', () => {
+  it('reads attributes, options and images', async () => {
+    const t = await connect();
+    const r = await t.call('get_product', { sku: 'JKT-RAIN' });
+    expect(r.structured?.['found']).toBe(true);
+    expect(r.structured?.['options']).toHaveLength(2);
+    expect(r.text).toContain('opt-size-m');
+  });
+
+  it('says not found with next steps', async () => {
+    const t = await connect();
+    const r = await t.call('get_product', { sku: 'NOPE' });
+    expect(r.structured?.['found']).toBe(false);
+    expect(r.text).toMatch(/diagnose_product_visibility/);
+  });
+
+  it('lists variants with upstream cursor paging, and refines a selection', async () => {
+    const t = await connect();
+    const p1 = await t.call('get_product_variants', { sku: 'JKT-RAIN', limit: 1 });
+    expect(p1.structured?.['items']).toHaveLength(1);
+    const p2 = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
+      limit: 1,
+      cursor: p1.structured?.['nextCursor'],
+    });
+    expect(p2.text).toContain('JKT-RAIN-L');
+    const refined = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
+      option_ids: ['opt-size-m'],
+      refine: true,
+    });
+    expect(refined.text).toContain('JKT-RAIN-M');
+  });
+});
+
+describe('diagnose_product_visibility', () => {
+  it('explains a SKU hidden from guests but visible to a group', async () => {
+    const t = await connect();
+    const r = await t.call('diagnose_product_visibility', { sku: 'STOVE-PRO', customer_group: '1' });
+    expect(r.structured?.['verdict']).toMatch(/failed/);
+    expect(r.text).toMatch(/not visible to guests either/);
+  });
+
+  it('finds visibility, stock and rank problems', async () => {
+    const t = await connect();
+    const r = await t.call('diagnose_product_visibility', {
+      sku: 'TENT-4P',
+      phrase: 'tent',
+      category_path: 'camping/tents',
+    });
+    const checks = r.structured?.['items'] as Array<{ check: string; status: string }>;
+    const status = Object.fromEntries(checks.map((c) => [c.check, c.status]));
+    expect(status).toMatchObject({
+      'indexed in this scope': 'pass',
+      'visible in search': 'pass',
+      'in stock': 'fail',
+      'in category': 'pass',
+      'matches phrase': 'pass',
+      'rank for phrase': 'pass',
+    });
+    const bag = await t.call('diagnose_product_visibility', { sku: 'BAG-20' });
+    expect(bag.text).toMatch(/visibility does not include Catalog/);
+    // The declared cost holds in the worst case.
+    expect(Math.max(...t.contexts.map((c) => c.budget.used))).toBeLessThanOrEqual(8);
+  });
+});
+
+describe('compare_search_scopes', () => {
+  it('compares guest and wholesale results', async () => {
+    const t = await connect();
+    const r = await t.call('compare_search_scopes', {
+      phrase: '',
+      category_path: 'camping/cooking',
+      compare: [{}, { scope: 'wholesale' }],
+    });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('STOVE-PRO');
+    expect(r.text).toMatch(/wholesale\/g2 has 2 total, 1 only there/);
+  });
+
+  it('refuses comparing a scope with itself', async () => {
+    const t = await connect();
+    const r = await t.call('compare_search_scopes', { compare: [{}, {}] });
+    expect(r.text).toMatch(/^LB_INPUT_INVALID/);
+  });
+});
+
+describe('whoami', () => {
+  it('shows the scope, never the key, and checks the connection', async () => {
+    const t = await connect();
+    const r = await t.call('whoami', {});
+    expect(r.text).toMatch(/connection check ok/);
+    expect(r.text).not.toContain('lb-test-public-api-key-0001');
+    expect(r.text).toContain('…0001');
+    expect(r.text).toContain('b6589fc6ab0dc82cf12099d1c2d40ab994e8410c');
+  });
+});

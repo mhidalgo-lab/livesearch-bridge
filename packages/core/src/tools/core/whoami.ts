@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+import { z } from 'zod';
+import { isLbError } from '../../errors.ts';
+import { endpointFor } from '../../livesearch/endpoints.ts';
+import { customerGroupHash, describeScope } from '../../livesearch/scope.ts';
+import { shapeResult } from '../../output/result.ts';
+import { defineTool, type ToolDefinition } from '../../tool.ts';
+import { VERSION } from '../../version.ts';
+import { scopeArg } from '../common.ts';
+import { probe } from '../probe.ts';
+
+const input = z.object({
+  scope: scopeArg,
+  probe: z.boolean().default(true).describe('Send one minimal search to check the scope works.'),
+});
+
+export const whoami: ToolDefinition = defineTool({
+  name: 'whoami',
+  title: 'Check connection and scope',
+  description:
+    'Show which Live Search data space, endpoint, website, store, store view and customer group this server searches as, the configured scopes and tools, and check the connection with one minimal search. Run it first to check the API key and configuration, when results look wrong, or when a call fails with an authentication error. Not paged.',
+  kind: 'read',
+  group: 'core',
+  cost: 1,
+  inputSchema: input,
+  async handler(args, ctx) {
+    const scope = ctx.scopes.get(args.scope);
+    const config = {
+      ...describeScope(scope),
+      customerGroupHash: await customerGroupHash(scope.customerGroup),
+      endpoint: ctx.endpointOverride ?? endpointFor(scope.api, scope.environment),
+    };
+    const notes: string[] = [];
+    let check: Record<string, unknown> = { status: 'skipped' };
+    if (args.probe) {
+      try {
+        const p = await probe(ctx, scope, '', []);
+        check = { status: 'ok', ...(p.total === undefined ? {} : { productsVisible: p.total }) };
+        if (p.total === 0) {
+          notes.push(
+            'The connection works but this scope sees no products. Check the store and store view codes (the store code is the store group code, not the view code), and that catalog data has been synced to this data space.',
+          );
+        }
+      } catch (error) {
+        check = { status: 'failed', code: isLbError(error) ? error.code : 'LB_INTERNAL' };
+        if (isLbError(error) && error.hint) notes.push(error.hint);
+      }
+    }
+    const scopes = ctx.scopes.names().map((name) => {
+      const s = ctx.scopes.get(name);
+      return {
+        name,
+        environment: s.environment,
+        api: s.api,
+        storeViewCode: s.storeViewCode,
+        customerGroup: s.customerGroup,
+        default: name === ctx.scopes.defaultName,
+      };
+    });
+    const rows = Object.entries(config).map(([setting, value]) => ({ setting, value }));
+    return shapeResult(ctx, {
+      summary: `livesearch-bridge ${VERSION}: scope "${scope.name}" (${scope.environment}, ${scope.api}); connection check ${String(check['status'])}.`,
+      notes: [...notes, 'Unofficial project, not affiliated with or endorsed by Adobe.'],
+      // Configuration is ours, not upstream text; the table goes through the same shaper all the same.
+      blocks: [
+        { source: 'configuration', rows, columns: ['setting', 'value'] },
+        {
+          source: 'scopes',
+          rows: scopes,
+          columns: ['name', 'environment', 'api', 'storeViewCode', 'customerGroup', 'default'],
+        },
+      ],
+      structured: {
+        version: VERSION,
+        scope: config,
+        scopes,
+        check,
+        tools: ctx.grantedTools,
+        callBudget: ctx.budget.limit,
+      },
+    });
+  },
+});

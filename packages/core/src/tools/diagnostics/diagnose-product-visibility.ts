@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+// "Why doesn't SKU X show up?" One bounded sequence of cheap probes, each a yes/no question asked of the search
+// service in the caller's scope. A check that could not be asked is "unknown", never a guess.
+import { z } from 'zod';
+import type { ToolContext } from '../../context.ts';
+import { ErrorCode, isLbError } from '../../errors.ts';
+import type { SearchClauseInput } from '../../livesearch/documents.ts';
+import { VISIBILITY } from '../../livesearch/filters.ts';
+import {
+  describeScope,
+  NOT_LOGGED_IN_GROUP,
+  type StoreScope,
+  withCustomerGroup,
+} from '../../livesearch/scope.ts';
+import { shapeResult } from '../../output/result.ts';
+import { defineTool, type ToolDefinition } from '../../tool.ts';
+import { categoryPathArg, customerGroupArg, resolveScope, scopeArg, skuArg } from '../common.ts';
+import { type ProbeResult, probe } from '../probe.ts';
+
+type Status = 'pass' | 'fail' | 'unknown' | 'skipped';
+
+interface Check {
+  readonly check: string;
+  readonly status: Status;
+  readonly detail: string;
+}
+
+/** Ranks looked at when finding the SKU's position for a phrase. */
+const RANK_WINDOW = 100;
+
+const input = z.object({
+  sku: skuArg,
+  phrase: z.string().max(256).optional().describe('The search phrase the product should appear for.'),
+  category_path: categoryPathArg,
+  scope: scopeArg,
+  customer_group: customerGroupArg,
+});
+
+export const diagnoseProductVisibility: ToolDefinition = defineTool({
+  name: 'diagnose_product_visibility',
+  title: 'Diagnose product visibility',
+  description:
+    'Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 8 Live Search requests.',
+  kind: 'read',
+  group: 'diagnostics',
+  cost: 8,
+  inputSchema: input,
+  async handler(args, ctx) {
+    const scope = resolveScope(ctx, args);
+    const checks: Check[] = [];
+    const sku: SearchClauseInput = { attribute: 'sku', eq: args.sku };
+
+    const ask = async (fn: () => Promise<ProbeResult>): Promise<ProbeResult | { error: string }> => {
+      try {
+        return await fn();
+      } catch (error) {
+        if (isLbError(error) && error.code === ErrorCode.BudgetExhausted) throw error;
+        return { error: isLbError(error) ? error.code : ErrorCode.Internal };
+      }
+    };
+    const unknown = (check: string, r: { error: string }) =>
+      checks.push({ check, status: 'unknown', detail: `could not be checked (${r.error})` });
+
+    // 1. Indexed for this scope and group?
+    const exists = await ask(() => probe(ctx, scope, '', [sku]));
+    if ('error' in exists) {
+      unknown('indexed in this scope', exists);
+      return finish(ctx, scope, args.sku, checks);
+    }
+    const found = (exists.total ?? exists.skus.length) > 0;
+    checks.push({
+      check: 'indexed in this scope',
+      status: found ? 'pass' : 'fail',
+      detail: found
+        ? 'the SKU is in the search index for this scope and customer group'
+        : 'no product with this exact SKU for this scope and customer group',
+    });
+    if (!found) {
+      if (scope.customerGroup !== NOT_LOGGED_IN_GROUP) {
+        const guest = withCustomerGroup(scope, NOT_LOGGED_IN_GROUP);
+        const asGuest = await ask(() => probe(ctx, guest, '', [sku]));
+        if ('error' in asGuest) unknown('indexed for guests (group 0)', asGuest);
+        else {
+          const guestFound = (asGuest.total ?? asGuest.skus.length) > 0;
+          checks.push({
+            check: 'indexed for guests (group 0)',
+            status: guestFound ? 'pass' : 'fail',
+            detail: guestFound
+              ? 'visible to guests but not to this customer group: look at per-group product permissions, shared catalogs or category permissions'
+              : 'not visible to guests either',
+          });
+        }
+      }
+      return finish(ctx, scope, args.sku, checks, [
+        'Likely causes when a SKU is not indexed: the SKU is misspelled (matching is exact); the product is disabled, or not assigned to this website; catalog data has not been synced yet (check the commerce data export and its cron jobs); the store or store view code of this scope is wrong; or the product is hidden for this customer group.',
+      ]);
+    }
+
+    // 2. Price for the group.
+    checks.push({
+      check: 'price for this customer group',
+      status: exists.firstPrice === undefined ? 'unknown' : 'pass',
+      detail:
+        exists.firstPrice === undefined ? 'no final price came back' : `final price ${exists.firstPrice}`,
+    });
+
+    // 3. Visibility.
+    const searchVis = await ask(() =>
+      probe(ctx, scope, '', [sku, { attribute: 'visibility', in: VISIBILITY.search }]),
+    );
+    if ('error' in searchVis) unknown('visible in search', searchVis);
+    else {
+      const ok = (searchVis.total ?? searchVis.skus.length) > 0;
+      checks.push({
+        check: 'visible in search',
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? 'visibility includes Search'
+          : 'visibility does not include Search: the product cannot appear for a phrase',
+      });
+    }
+    const catalogVis = await ask(() =>
+      probe(ctx, scope, '', [sku, { attribute: 'visibility', in: VISIBILITY.catalog }]),
+    );
+    if ('error' in catalogVis) unknown('visible in catalog', catalogVis);
+    else {
+      const ok = (catalogVis.total ?? catalogVis.skus.length) > 0;
+      checks.push({
+        check: 'visible in catalog',
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? 'visibility includes Catalog'
+          : 'visibility does not include Catalog: the product cannot appear on category pages',
+      });
+    }
+
+    // 4. Stock.
+    const stock = await ask(() => probe(ctx, scope, '', [sku, { attribute: 'inStock', eq: 'true' }]));
+    if ('error' in stock) unknown('in stock', stock);
+    else {
+      const ok = (stock.total ?? stock.skus.length) > 0;
+      checks.push({
+        check: 'in stock',
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? 'in stock'
+          : 'out of stock: storefronts that hide out-of-stock products will not show it',
+      });
+    }
+
+    // 5. Category.
+    if (args.category_path === undefined) {
+      checks.push({ check: 'in category', status: 'skipped', detail: 'no category_path given' });
+    } else {
+      const path = args.category_path;
+      const inCat = await ask(() => probe(ctx, scope, '', [sku, { attribute: 'categoryPath', eq: path }]));
+      if ('error' in inCat) unknown('in category', inCat);
+      else {
+        const ok = (inCat.total ?? inCat.skus.length) > 0;
+        checks.push({
+          check: 'in category',
+          status: ok ? 'pass' : 'fail',
+          detail: ok
+            ? 'assigned to the category path'
+            : 'not found under this category path (paths are URL paths such as men/tops, not ids)',
+        });
+      }
+    }
+
+    // 6. Phrase match and rank.
+    if (args.phrase === undefined) {
+      checks.push({ check: 'matches phrase', status: 'skipped', detail: 'no phrase given' });
+    } else {
+      const phrase = args.phrase;
+      const match = await ask(() => probe(ctx, scope, phrase, [sku]));
+      if ('error' in match) unknown('matches phrase', match);
+      else {
+        const ok = (match.total ?? match.skus.length) > 0;
+        checks.push({
+          check: 'matches phrase',
+          status: ok ? 'pass' : 'fail',
+          detail: ok
+            ? 'the phrase matches the product'
+            : 'the phrase does not match: the words are not in searchable attributes, or a synonym or rule is missing',
+        });
+        if (ok) {
+          const ranked = await ask(() => probe(ctx, scope, phrase, [], RANK_WINDOW));
+          if ('error' in ranked) unknown('rank for phrase', ranked);
+          else {
+            const at = ranked.skus.indexOf(args.sku);
+            checks.push({
+              check: 'rank for phrase',
+              status: at >= 0 ? 'pass' : 'fail',
+              detail:
+                at >= 0
+                  ? `position ${at + 1} of ${ranked.total ?? '?'}`
+                  : `matches but is not in the first ${RANK_WINDOW} of ${ranked.total ?? '?'} results: relevance or a merchandising rule pushes it down`,
+            });
+          }
+        }
+      }
+    }
+    return finish(ctx, scope, args.sku, checks);
+  },
+});
+
+function finish(ctx: ToolContext, scope: StoreScope, sku: string, checks: Check[], extra: string[] = []) {
+  const failed = checks.filter((c) => c.status === 'fail');
+  const unknown = checks.filter((c) => c.status === 'unknown');
+  const verdict =
+    failed.length === 0 && unknown.length === 0
+      ? 'no blocking problem found'
+      : failed.length > 0
+        ? `${failed.length} check(s) failed: ${failed.map((c) => c.check).join(', ')}`
+        : `${unknown.length} check(s) could not be run`;
+  const notes = [
+    ...extra,
+    'Checks reflect the search index now. Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
+  ];
+  return shapeResult(ctx, {
+    summary: `Diagnosis in scope "${scope.name}", customer group ${scope.customerGroup}: ${verdict}.`,
+    notes,
+    // The SKU is caller input echoed back: it goes in the data block, not the summary.
+    blocks: [
+      { source: 'checks', rows: checks.map((c) => ({ ...c, sku })), columns: ['check', 'status', 'detail'] },
+    ],
+    structured: { scope: describeScope(scope), sku, verdict, items: checks },
+  });
+}

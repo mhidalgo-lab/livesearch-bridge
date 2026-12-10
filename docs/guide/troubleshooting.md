@@ -1,0 +1,23 @@
+# Troubleshooting
+
+Start with `whoami` (in the assistant) or `npx -y livesearch-bridge doctor` (in a terminal): both show the scope in
+use and run one minimal search.
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Only `whoami` is offered, and it says `LB_CONFIG_MISSING` | `LB_ENVIRONMENT_ID` is not set in the client's server config | Add it (and `LB_API_KEY`), restart the client |
+| `Unknown setting LB_…` at start | A misspelled variable | Use a name from [configuration](configuration.md) |
+| `LB_UPSTREAM_AUTH` | Key and environment id from different projects, or a revoked key | Check both values in the Commerce Services Connector |
+| `LB_UPSTREAM_FORBIDDEN` | Production key used with `LB_ENVIRONMENT=sandbox` or the reverse | Match `LB_ENVIRONMENT` to the key |
+| Searches return 0 products but the store has some | Wrong store codes: `LB_STORE_CODE` must be the **store group** code; `LB_STORE_VIEW_CODE` the view code | Check the codes in *Stores › All Stores* |
+| Items listed "without productView data" | View data not indexed for this store view, or wrong store view code | Check the store view code; check the catalog sync |
+| A product shows for guests but not for a B2B buyer (or the reverse) | Customer-group permissions, shared catalogs or prices not exported for the group | `compare_search_scopes`, `get_product` with `customer_group` |
+| A product is in search but not on its category page | Visibility lacks *Catalog*, or the category path is wrong | `diagnose_product_visibility` with `category_path` |
+| Recent catalog changes are not visible | Export/sync still running, or a cached response | Wait and retry; check the sync status in the commerce admin |
+| `LB_INPUT_INVALID … Did you mean …` | Filter on an attribute that is not filterable in search | `list_search_attributes`; mark the attribute filterable in search in the admin |
+| `LB_UPSTREAM_RATE_LIMITED` | Too many requests | Wait; lower `LB_CONCURRENCY` |
+| `LB_BUDGET_EXHAUSTED` | A call needed more requests than `LB_CALL_BUDGET` | Narrow the question, or raise the budget |
+
+Logs go to stderr (`LB_LOG_LEVEL=debug` for more). They never contain the key. When you report an issue, include the
+`whoami` output, which shows the codes but only the last 4 characters of the key, and remove anything you do not
+want to share.

@@ -1,0 +1,61 @@
+# AGENTS.md
+
+Rules for anyone changing this repository, human or coding agent. They hold unless an ADR in `docs/adr/` changes them.
+
+## Map
+
+| Path | What |
+|---|---|
+| `packages/core` | Everything domain and MCP: Live Search client, documents, tools, output contract. **Web runtime only.** |
+| `apps/cli` | `livesearch-bridge`, the one published package: config, stdio, `doctor`, snippets. Bundles core. |
+| `plugins/livesearch-bridge` | Claude Code plugin: `.mcp.json` (generated), commands, skills. |
+| `live/`, `spikes/` | Read-only checks against a real sandbox (`LB_LIVE_*`), run by people with access. |
+| `scripts/` | Repository checks, release, evals, smoke test. |
+| `docs/` | Roadmap, architecture, ADRs, research, threat model, guides, task files. |
+
+## Commands
+
+```sh
+pnpm install
+pnpm lint          # biome + runtime imports + SPDX + denylist + workflows + version sync
+pnpm typecheck
+pnpm test          # unit + in-memory MCP + stdio e2e, against the fake Live Search
+pnpm build && pnpm smoke:stdio && pnpm check:package
+pnpm eval:router   # free, deterministic; pnpm eval:llm is paid and manual
+pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
+```
+
+## Hard rules
+
+1. **Core is web-only** (ADR-0004). No `node:*`, `process`, `Buffer` or `require` in `packages/core/src`;
+   `scripts/check-runtime-imports.ts` enforces it. Node-only code lives in `apps/`.
+2. **GraphQL values are always variables** (ADR-0007). Documents are named queries made with `defineDocument`; no
+   string literals, no mutations, no subscriptions, no raw-GraphQL tool.
+3. **No module-level request state.** Everything a call needs arrives in its frozen `ToolContext`. Caches shared
+   across calls live in `SharedServices` and are keyed by scope.
+4. **No secrets as tool arguments.** Credentials come from configuration only; the registry refuses secret-like
+   argument names. Never log or echo a key: wrap it in `Secret` and use `hint()`.
+5. **stdout is the protocol.** Logs go to stderr through the logger.
+6. **Every upstream string goes inside the envelope** (ADR-0008). Use `shapeResult`; never put catalog text in a
+   summary, note or error message outside an `<untrusted-data>` block. The hostile tests check every tool.
+7. **Outbound requests only through `outbound.ts`** and only to the fixed hosts in `livesearch/endpoints.ts` (or a
+   loopback test endpoint). No redirects followed; responses capped before parsing.
+8. **Declared cost is a ceiling** (ADR-0009). A tool's `cost` is the most upstream requests one call can make;
+   tests assert it. Descriptions of tools costing 5 or more say so.
+9. **Read-only in v1** (ADR-0010). The `admin` and `writes` groups are reserved; the registry refuses them.
+10. **No third-party references.** This is an open-source project: no names, identifiers, codes, attribute names,
+    data or documents of any client, company or other private project, in code, comments, fixtures, docs or commit
+    messages. Fixtures use the synthetic outdoor store in `packages/core/test/harness`. Platform facts go in
+    `docs/RESEARCH.md` in our own words with public sources. `scripts/check-denylist.ts` checks against a private,
+    gitignored term list (`.denylist.local`).
+
+## Conventions
+
+- Tools: `docs/dev/tool-conventions.md` (naming, vocabulary, descriptions, output, errors, cost).
+- Tests: `docs/dev/testing.md`. Every tool needs behaviour tests against `FakeLiveSearch`, an entry in the hostile
+  test, and a router eval case.
+- Decisions: a change to a hard rule or a public contract (tool names, arguments, output shape, env names) needs an
+  ADR (`docs/adr/0001-tasks-and-adrs.md`). Work is tracked in `docs/tasks/`.
+- Commits: Conventional Commits, signed off (`git commit -s`, DCO). Add a changeset (`pnpm changeset`) for any
+  change a user of the npm package would notice.
+- Every source file starts with `// SPDX-License-Identifier: Apache-2.0`.

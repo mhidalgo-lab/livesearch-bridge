@@ -1,0 +1,64 @@
+{
+  "name": "livesearch-bridge",
+  "displayName": "Live Search Bridge",
+  "version": "0.0.0",
+  "description": "Search, inspect and diagnose your Adobe Live Search catalog from Claude Code through the livesearch-bridge MCP server (unofficial, read-only).",
+  "author": {
+    "name": "Matias Hidalgo",
+    "url": "https://github.com/mhidalgo-lab"
+  },
+  "homepage": "https://github.com/mhidalgo-lab/livesearch-bridge#readme",
+  "repository": "https://github.com/mhidalgo-lab/livesearch-bridge",
+  "license": "Apache-2.0",
+  "keywords": [
+    "live-search",
+    "catalog-service",
+    "adobe-commerce",
+    "mcp",
+    "search",
+    "merchandising"
+  ],
+  "userConfig": {
+    "environment_id": {
+      "type": "string",
+      "title": "Environment id (data space)",
+      "description": "The Live Search data space id of the store, as shown in the Commerce Services configuration",
+      "required": true
+    },
+    "api_key": {
+      "type": "string",
+      "title": "Storefront API key",
+      "description": "The public API key the storefront sends as X-Api-Key. It is only used to search",
+      "required": true,
+      "sensitive": true
+    },
+    "environment": {
+      "type": "string",
+      "title": "Environment type",
+      "description": "production or sandbox: it must match the key",
+      "required": false,
+      "default": "production"
+    },
+    "website_code": {
+      "type": "string",
+      "title": "Website code",
+      "description": "Default: base",
+      "required": false,
+      "default": "base"
+    },
+    "store_code": {
+      "type": "string",
+      "title": "Store (group) code",
+      "description": "The store group code, not the store view code. Default: main_website_store",
+      "required": false,
+      "default": "main_website_store"
+    },
+    "store_view_code": {
+      "type": "string",
+      "title": "Store view code",
+      "description": "Default: default",
+      "required": false,
+      "default": "default"
+    }
+  }
+}

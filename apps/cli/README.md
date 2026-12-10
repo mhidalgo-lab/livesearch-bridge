@@ -1,0 +1,20 @@
+# livesearch-bridge
+
+An MCP server that lets AI assistants search, inspect and diagnose an Adobe Live Search storefront catalog:
+search results and facets as shoppers see them, products per store view and customer group, and why a product does
+not show up. Read-only.
+
+> **Unofficial.** Not affiliated with, endorsed by or supported by Adobe. Adobe and Live Search are trademarks of
+> Adobe Inc.
+
+```sh
+claude mcp add livesearch \
+  -e LB_ENVIRONMENT_ID=<your-environment-id> \
+  -e LB_API_KEY=<your-api-key> \
+  -- npx -y livesearch-bridge
+```
+
+`npx -y livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a configuration block;
+`npx -y livesearch-bridge doctor` checks the settings.
+
+Documentation, tools and configuration: https://github.com/mhidalgo-lab/livesearch-bridge

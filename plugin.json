@@ -1,0 +1,56 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "livesearch-bridge",
+  "version": "0.0.0",
+  "description": "Search, inspect and diagnose your Adobe Live Search catalog through the livesearch-bridge MCP server (unofficial, read-only).",
+  "author": {
+    "name": "Matias Hidalgo",
+    "url": "https://github.com/mhidalgo-lab"
+  },
+  "homepage": "https://github.com/mhidalgo-lab/livesearch-bridge#readme",
+  "repository": "https://github.com/mhidalgo-lab/livesearch-bridge",
+  "license": "Apache-2.0",
+  "keywords": [
+    "live-search",
+    "catalog-service",
+    "adobe-commerce",
+    "mcp",
+    "search",
+    "merchandising"
+  ],
+  "extensions": {
+    "io.github.mhidalgo-lab.livesearch-bridge": {
+      "userConfig": {
+        "environment_id": {
+          "type": "string",
+          "title": "Environment id (data space)",
+          "description": "The Live Search data space id of the store",
+          "required": true,
+          "env": "LB_ENVIRONMENT_ID"
+        },
+        "api_key": {
+          "type": "string",
+          "title": "Storefront API key",
+          "description": "The public API key the storefront sends as X-Api-Key",
+          "required": true,
+          "sensitive": true,
+          "env": "LB_API_KEY"
+        },
+        "store_code": {
+          "type": "string",
+          "title": "Store (group) code",
+          "description": "The store group code, not the store view code. Default: main_website_store",
+          "required": false,
+          "env": "LB_STORE_CODE"
+        },
+        "store_view_code": {
+          "type": "string",
+          "title": "Store view code",
+          "description": "Default: default",
+          "required": false,
+          "env": "LB_STORE_VIEW_CODE"
+        }
+      }
+    }
+  }
+}

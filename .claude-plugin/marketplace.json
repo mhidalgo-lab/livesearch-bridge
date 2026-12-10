@@ -1,0 +1,13 @@
+{
+  "name": "livesearch-bridge",
+  "owner": { "name": "Matias Hidalgo", "url": "https://github.com/mhidalgo-lab" },
+  "description": "livesearch-bridge, an unofficial MCP server for Adobe Live Search, as a Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "livesearch-bridge",
+      "source": "./plugins/livesearch-bridge",
+      "description": "Search, inspect and diagnose your Adobe Live Search catalog, read-only.",
+      "category": "development"
+    }
+  ]
+}

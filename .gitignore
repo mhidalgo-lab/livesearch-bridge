@@ -1,0 +1,20 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+livesearch-bridge.yaml
+!examples/**/livesearch-bridge.yaml
+.DS_Store
+# Local denylist of private terms that must never be committed (scripts/check-denylist.ts).
+.denylist.local
+spikes/**/results/
+spikes/**/pnpm-lock.yaml
+live/results/
+.idea/
+.vscode/
+eval-report*.md
+eval-report*.json
+*.tgz

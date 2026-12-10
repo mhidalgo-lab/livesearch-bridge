@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ToolContext } from '../context.ts';
+import { queryLiveSearch } from '../graphql/client.ts';
+import { PRODUCT_PROBE, type SearchClauseInput } from '../livesearch/documents.ts';
+import { customerGroupHash, type StoreScope } from '../livesearch/scope.ts';
+
+export interface ProbeResult {
+  readonly total: number | undefined;
+  readonly skus: readonly string[];
+  readonly firstPrice: string | undefined;
+}
+
+/** The cheapest search: counts and SKUs only (one request). */
+export async function probe(
+  ctx: ToolContext,
+  scope: StoreScope,
+  phrase: string,
+  filter: readonly SearchClauseInput[],
+  pageSize = 1,
+): Promise<ProbeResult> {
+  const { data } = await queryLiveSearch(ctx, scope, PRODUCT_PROBE, {
+    phrase,
+    filter,
+    page_size: pageSize,
+    context: { customerGroup: await customerGroupHash(scope.customerGroup) },
+  });
+  const items = data.productSearch?.items ?? [];
+  const price = items[0]?.product?.price_range?.minimum_price?.final_price;
+  return {
+    total: typeof data.productSearch?.total_count === 'number' ? data.productSearch.total_count : undefined,
+    skus: items.map((i) => i?.product?.sku).filter((s): s is string => typeof s === 'string'),
+    firstPrice:
+      typeof price?.value === 'number'
+        ? `${price.value}${price.currency ? ` ${price.currency}` : ''}`
+        : undefined,
+  };
+}

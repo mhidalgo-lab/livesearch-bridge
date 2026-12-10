@@ -1,0 +1,62 @@
+# Architecture
+
+## Deployment modes
+
+| Mode | Host | Credentials | Phase |
+|---|---|---|---|
+| A. stdio, environment | `npx livesearch-bridge` started by the MCP client | `LB_*` variables of the client config | 1 |
+| B. stdio, YAML | same, with `LB_CONFIG=path.yaml` | YAML with named scopes; keys as `${ENV}` references | 1 |
+| C. serve | `livesearch-bridge serve` (Node, Docker) for a team | encrypted in SQLite; users sign in with device tokens | 2 |
+| D. Worker | Cloudflare Worker | encrypted in D1; OAuth 2.1 | 3 |
+| E. pass-through | C or D without stored credentials | each request brings its own storefront key | 2–3 |
+
+## Request flow (one tool call)
+
+```
+MCP client ─ tools/call ─▶ McpServer (SDK v2)          packages/core/src/server.ts
+                              │ parseInput (zod) → LB_INPUT_INVALID with a hint, never echoing the value
+                              ▼
+                          contextFor(request) ──▶ frozen ToolContext   (host: apps/cli/src/stdio.ts)
+                              │  requestId, clock, random, logger, budget, limits, scopes, services
+                              ▼
+                          tool handler                packages/core/src/tools/**
+                              │ resolve scope (+ customer group) → typed variables
+                              ▼
+                          queryLiveSearch             packages/core/src/graphql/client.ts
+                              │ budget.take() · limiter per credential · timeout · retries (429/5xx)
+                              │ outboundFetch → fixed endpoint, redirect: manual, byte cap
+                              │ errors[] → LbError / warnings; valueCompletion → warnings
+                              ▼
+                          normalize → shapeResult     packages/core/src/livesearch/normalize.ts, output/**
+                              │ summary + notes (ours) · <untrusted-data> blocks (theirs) · structuredContent
+                              ▼
+                          CallToolResult  (errors: isError + "LB_CODE: message" + _meta)
+```
+
+## Core modules
+
+| Module | Responsibility |
+|---|---|
+| `tool.ts`, `registry.ts` | `defineTool`, groups, cost, annotations; registry lints (names, title, secret-like arguments, reserved groups) and selection |
+| `server.ts` | `buildMcpServer`: tools (schemas cached, validation done by us), prompts, resources, instructions |
+| `context.ts` | `ToolContext`, limits, budget, shared services |
+| `errors.ts` | `LbError`, `LB_*` codes, fault classes, tool and protocol error mapping |
+| `outbound.ts` | The only `fetch`: no redirects |
+| `graphql/` | `defineDocument`, client with retries and caps, per-credential limiter |
+| `livesearch/` | endpoints, scope and headers (customer-group hashing), documents, filters (attribute metadata, suggestions), normalisation |
+| `output/` | text cleanup, envelope, table/csv/json formats with caps, `shapeResult` |
+| `paging.ts` | opaque cursors bound to tool, scope and query |
+| `tools/` | the tools, by group, and the shared argument vocabulary |
+
+## Scopes
+
+A scope is one view of the catalog: data space (`environmentId`), environment type, API kind, website, store
+(group), store view and customer group, plus a key. The CLI builds one (`default`) from `LB_*` variables, or several
+from YAML. Tools take an optional `scope` (configured name) and `customer_group` (overrides the scope's group for one
+call). `compare_search_scopes` runs one query in two or three of them.
+
+## What later phases add without touching core
+
+`serve` and the Worker provide another `contextFor` (per-user scopes from storage, per-tenant budgets), an HTTP
+transport, auth and storage packages. Admin tools arrive as a new group with their own credential tier (ADR-0006);
+writes as a new tool kind behind an approval pipeline (ADR-0010).

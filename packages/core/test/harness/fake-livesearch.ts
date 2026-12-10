@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: Apache-2.0
+// An in-memory stand-in for the Live Search and Catalog Service GraphQL endpoints. It answers the documents this
+// server sends (by operation name) over the synthetic catalog, with the behaviours the tools rely on: scope headers,
+// customer-group hashing, visibility, stock, category paths, facets, paging, and productView gaps reported through
+// `extensions.valueCompletion`. It is not a GraphQL implementation: it checks the operation name and variables only.
+import {
+  CATALOG,
+  FAKE_API_KEY,
+  FAKE_ENVIRONMENT_ID,
+  FAKE_STORE,
+  type FakeProduct,
+  FILTERABLE,
+  SORTABLE,
+} from './catalog.ts';
+
+interface Clause {
+  attribute: string;
+  eq?: string;
+  in?: string[];
+  range?: { from?: number; to?: number };
+}
+
+export interface RecordedRequest {
+  readonly url: string;
+  readonly operationName: string;
+  readonly variables: Record<string, unknown>;
+  readonly headers: Record<string, string>;
+}
+
+export interface FakeOptions {
+  readonly catalog?: readonly FakeProduct[];
+  /** Respond with this HTTP status to every request (for error tests). */
+  readonly status?: number;
+  /** Respond with this many 503s before answering normally. */
+  readonly failFirst?: number;
+  readonly retryAfter?: string;
+  /** Text injected into every product name and description (hostile-upstream tests). */
+  readonly poison?: string;
+}
+
+async function sha1(text: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const GROUP_IDS = ['0', '1', '2', '3'];
+
+export class FakeLiveSearch {
+  readonly requests: RecordedRequest[] = [];
+  readonly #opts: FakeOptions;
+  #failures = 0;
+
+  constructor(options: FakeOptions = {}) {
+    this.#opts = options;
+  }
+
+  get catalog(): readonly FakeProduct[] {
+    const base = this.#opts.catalog ?? CATALOG;
+    const poison = this.#opts.poison;
+    if (poison === undefined) return base;
+    return base.map((p) => ({
+      ...p,
+      name: `${p.name} ${poison}`,
+      description: `${p.description} ${poison}`,
+    }));
+  }
+
+  /** A `fetch` implementation. */
+  readonly fetch = async (url: string, init: RequestInit): Promise<Response> => {
+    const headers: Record<string, string> = {};
+    new Headers(init.headers).forEach((v, k) => {
+      headers[k] = v;
+    });
+    const body = JSON.parse(String(init.body ?? '{}')) as {
+      operationName?: string;
+      variables?: Record<string, unknown>;
+    };
+    this.requests.push({
+      url,
+      operationName: body.operationName ?? '',
+      variables: body.variables ?? {},
+      headers,
+    });
+    if (this.#opts.status !== undefined)
+      return json({ errors: [{ message: 'forced status' }] }, this.#opts.status);
+    if ((this.#opts.failFirst ?? 0) > this.#failures) {
+      this.#failures++;
+      return new Response('unavailable', {
+        status: 503,
+        headers: this.#opts.retryAfter ? { 'retry-after': this.#opts.retryAfter } : {},
+      });
+    }
+    if (headers['magento-environment-id'] !== FAKE_ENVIRONMENT_ID)
+      return json({ message: 'Unauthorized' }, 401);
+    if (headers['x-api-key'] !== undefined && headers['x-api-key'] !== FAKE_API_KEY)
+      return json({ message: 'Forbidden' }, 403);
+    const storeMatches =
+      headers['magento-website-code'] === FAKE_STORE.websiteCode &&
+      headers['magento-store-code'] === FAKE_STORE.storeCode &&
+      headers['magento-store-view-code'] === FAKE_STORE.storeViewCode;
+    const group = await this.#group(headers['magento-customer-group'] ?? '');
+    const vars = body.variables ?? {};
+    switch (body.operationName) {
+      case 'LbAttributeMetadata':
+        return json({ data: { attributeMetadata: { filterableInSearch: FILTERABLE, sortable: SORTABLE } } });
+      case 'LbProductSearch':
+      case 'LbProductSearchStorefront':
+      case 'LbProductDetail':
+      case 'LbProductProbe':
+        return json(this.#search(body.operationName, vars, storeMatches ? group : undefined));
+      case 'LbVariants':
+        return json(this.#variants(vars));
+      case 'LbRefineProduct':
+        return json(this.#refine(vars));
+      default:
+        return json(
+          {
+            errors: [
+              {
+                message: `Unknown operation ${body.operationName}`,
+                extensions: { classification: 'ValidationError' },
+              },
+            ],
+          },
+          400,
+        );
+    }
+  };
+
+  async #group(hash: string): Promise<string | undefined> {
+    for (const id of GROUP_IDS) if ((await sha1(id)) === hash) return id;
+    return undefined;
+  }
+
+  #visible(p: FakeProduct, group: string): boolean {
+    return p.groups === undefined || p.groups.includes(group);
+  }
+
+  #matches(p: FakeProduct, c: Clause): boolean {
+    const value = (attr: string): string | string[] | number | undefined => {
+      switch (attr) {
+        case 'sku':
+          return p.sku;
+        case 'visibility':
+          return p.visibility;
+        case 'inStock':
+          return String(p.inStock);
+        case 'categoryPath':
+          return [...p.categories];
+        case 'price':
+          return p.prices['0'];
+        default:
+          return p.attributes[attr];
+      }
+    };
+    const v = value(c.attribute);
+    const has = (x: string) => (Array.isArray(v) ? v.includes(x) : String(v) === x);
+    if (c.eq !== undefined) return has(c.eq);
+    if (c.in !== undefined) return c.in.some(has);
+    if (c.range !== undefined) {
+      const n = typeof v === 'number' ? v : Number(v);
+      return (
+        (c.range.from === undefined || n >= c.range.from) && (c.range.to === undefined || n <= c.range.to)
+      );
+    }
+    return true;
+  }
+
+  #search(op: string, vars: Record<string, unknown>, group: string | undefined) {
+    const phrase = String(vars['phrase'] ?? '')
+      .toLowerCase()
+      .trim();
+    const filters = (vars['filter'] ?? []) as Clause[];
+    const unknownAttr = filters.find(
+      (f) =>
+        !['sku', 'visibility', 'inStock', 'categoryPath', 'categoryIds', 'price'].includes(f.attribute) &&
+        !FILTERABLE.some((a) => a.attribute === f.attribute),
+    );
+    if (unknownAttr) {
+      return {
+        errors: [
+          {
+            message: `Attribute ${unknownAttr.attribute} is not filterable`,
+            extensions: { classification: 'ValidationError' },
+          },
+        ],
+      };
+    }
+    const pageSize = Number(vars['page_size'] ?? 20);
+    const page = Number(vars['current_page'] ?? 1);
+    let hits = group === undefined ? [] : this.catalog.filter((p) => this.#visible(p, group));
+    hits = hits.filter((p) => filters.every((f) => this.#matches(p, f)));
+    if (phrase !== '') {
+      const words = phrase.split(/\s+/);
+      hits = hits.filter(
+        (p) =>
+          p.visibility.includes('Search') &&
+          words.every((w) =>
+            `${p.name} ${p.description} ${Object.values(p.attributes).join(' ')}`.toLowerCase().includes(w),
+          ),
+      );
+    } else if (!filters.some((f) => f.attribute === 'sku')) {
+      hits = hits.filter((p) => p.visibility !== 'Not Visible Individually');
+    }
+    const sort = ((vars['sort'] ?? []) as { attribute: string; direction: string }[])[0];
+    if (sort?.attribute === 'price')
+      hits = [...hits].sort(
+        (a, b) => ((a.prices['0'] ?? 0) - (b.prices['0'] ?? 0)) * (sort.direction === 'DESC' ? -1 : 1),
+      );
+    if (sort?.attribute === 'name')
+      hits = [...hits].sort((a, b) => a.name.localeCompare(b.name) * (sort.direction === 'DESC' ? -1 : 1));
+    const slice = hits.slice((page - 1) * pageSize, page * pageSize);
+    const withView = op === 'LbProductSearch' || op === 'LbProductDetail';
+    const completion: unknown[] = [];
+    const items = slice.map((p, i) => {
+      const price = p.prices[group ?? '0'] ?? p.prices['0'];
+      const money = price === undefined ? null : { value: price, currency: 'USD' };
+      const item: Record<string, unknown> = {
+        product: {
+          __typename: p.type === 'simple' ? 'SimpleProduct' : 'ConfigurableProduct',
+          sku: p.sku,
+          name: p.name,
+          canonical_url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+          price_range: {
+            minimum_price: { final_price: money, regular_price: money },
+            maximum_price: { final_price: money, regular_price: money },
+          },
+        },
+      };
+      if (op !== 'LbProductProbe')
+        item['highlights'] = phrase ? [{ attribute: 'name', value: p.name, matched_words: [phrase] }] : [];
+      if (withView) {
+        if (p.viewMissing) {
+          item['productView'] = null;
+          completion.push({
+            message: 'Cannot return null for non-nullable field SimpleProductView.id',
+            path: ['productSearch', 'items', i, 'productView', 'id'],
+          });
+        } else {
+          item['productView'] = this.#view(p, money, op === 'LbProductDetail');
+        }
+      }
+      return item;
+    });
+    const facets =
+      op === 'LbProductSearch' || op === 'LbProductSearchStorefront'
+        ? [
+            {
+              title: 'Color',
+              attribute: 'color',
+              buckets: [...new Set(hits.map((p) => p.attributes['color']))].map((c) => ({
+                __typename: 'ScalarBucket',
+                title: c,
+                id: c,
+                count: hits.filter((p) => p.attributes['color'] === c).length,
+              })),
+            },
+            {
+              title: 'Price',
+              attribute: 'price',
+              buckets: [
+                {
+                  __typename: 'RangeBucket',
+                  title: '0-100',
+                  from: 0,
+                  to: 100,
+                  count: hits.filter((p) => (p.prices['0'] ?? 0) < 100).length,
+                },
+              ],
+            },
+          ]
+        : undefined;
+    return {
+      data: {
+        productSearch: {
+          total_count: hits.length,
+          page_info: {
+            current_page: page,
+            page_size: pageSize,
+            total_pages: Math.max(1, Math.ceil(hits.length / pageSize)),
+          },
+          items,
+          ...(facets ? { facets } : {}),
+        },
+      },
+      ...(completion.length ? { extensions: { valueCompletion: completion } } : {}),
+    };
+  }
+
+  #view(p: FakeProduct, money: { value: number; currency: string } | null, detail: boolean) {
+    const amount = { amount: money };
+    const base: Record<string, unknown> = {
+      __typename: p.type === 'simple' ? 'SimpleProductView' : 'ComplexProductView',
+      id: `id-${p.sku}`,
+      sku: p.sku,
+      name: p.name,
+      url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+      urlKey: p.sku.toLowerCase(),
+    };
+    if (p.type === 'simple') base['price'] = { final: amount, regular: amount };
+    else
+      base['priceRange'] = {
+        minimum: { final: amount, regular: amount },
+        maximum: { final: amount, regular: amount },
+      };
+    if (detail) {
+      base['shortDescription'] = p.description;
+      base['attributes'] = Object.entries(p.attributes).map(([name, value]) => ({
+        name,
+        label: name[0]?.toUpperCase() + name.slice(1),
+        value,
+      }));
+      base['images'] = [
+        { url: `https://media.example.test/${p.sku}.jpg`, label: p.name, roles: ['image', 'thumbnail'] },
+      ];
+      if (p.options)
+        base['options'] = p.options.map((o) => ({
+          id: o.id,
+          title: o.title,
+          required: true,
+          values: o.values.map((v) => ({ id: v.id, title: v.title })),
+        }));
+    }
+    return base;
+  }
+
+  #variants(vars: Record<string, unknown>) {
+    const p = this.catalog.find((x) => x.sku === vars['sku']);
+    const optionIds = (vars['optionIds'] ?? []) as string[];
+    const all = (p?.options ?? []).flatMap((o) => o.values);
+    const chosen = optionIds.length ? all.filter((v) => optionIds.includes(v.id)) : all;
+    const size = Number(vars['pageSize'] ?? 25);
+    const start = vars['cursor'] === undefined ? 0 : Number(vars['cursor']);
+    const page = chosen.slice(start, start + size);
+    return {
+      data: {
+        variants: {
+          variants: page.map((v) => ({
+            selections: [v.id],
+            product: {
+              __typename: 'SimpleProductView',
+              sku: v.sku,
+              name: `${p?.name} ${v.title}`,
+              attributes: [],
+              price: { final: { amount: { value: p?.prices['0'], currency: 'USD' } } },
+            },
+          })),
+          cursor: start + size < chosen.length ? String(start + size) : null,
+        },
+      },
+    };
+  }
+
+  #refine(vars: Record<string, unknown>) {
+    const p = this.catalog.find((x) => x.sku === vars['sku']);
+    const ids = (vars['optionIds'] ?? []) as string[];
+    const v = (p?.options ?? []).flatMap((o) => o.values).find((x) => ids.includes(x.id));
+    if (!p || !v) return { data: { refineProduct: null } };
+    return {
+      data: {
+        refineProduct: {
+          __typename: 'SimpleProductView',
+          id: `id-${v.sku}`,
+          sku: v.sku,
+          name: `${p.name} ${v.title}`,
+          attributes: [],
+          price: { final: { amount: { value: p.prices['0'], currency: 'USD' } } },
+        },
+      },
+    };
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}

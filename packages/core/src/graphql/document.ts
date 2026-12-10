@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+
+declare const resultType: unique symbol;
+
+/**
+ * A static GraphQL document with hand-written result and variable types (ADR-0007).
+ *
+ * Documents are module-level constants. Every value travels as a GraphQL variable (THREAT_MODEL T2), so a document
+ * never depends on input. `defineDocument` enforces what it can at definition time: one named query, no string
+ * literals, no comments, no subscriptions, and no mutations (v1 is read-only, ADR-0010).
+ */
+export interface GraphQLDocument<TData, TVars extends Record<string, unknown>> {
+  /** Operation name, used in logs (never the variables). */
+  readonly name: string;
+  readonly query: string;
+  /** Type-level only. */
+  readonly [resultType]?: { data: TData; variables: TVars };
+}
+
+export type DocumentData<D> = D extends GraphQLDocument<infer T, Record<string, unknown>> ? T : never;
+export type DocumentVariables<D> = D extends GraphQLDocument<unknown, infer V> ? V : never;
+
+const OPERATION_RE = /^\s*(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)/;
+
+/** True when the document's first selection set closes at the end of the text (no second operation or fragment). */
+function singleOperation(query: string): boolean {
+  let depth = 0;
+  let opened = false;
+  for (let i = 0; i < query.length; i++) {
+    const ch = query[i];
+    if (ch === '#') return false; // comments could hide braces; static documents need none
+    if (ch === '{') {
+      depth++;
+      opened = true;
+    } else if (ch === '}') {
+      depth--;
+      if (depth < 0) return false;
+      if (depth === 0) return query.slice(i + 1).trim() === '';
+    }
+  }
+  return opened && depth === 0;
+}
+
+export class DocumentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DocumentError';
+  }
+}
+
+/** Every document defined in this process, for the schema contract test. Definitions only, never request data. */
+const DEFINED: GraphQLDocument<unknown, Record<string, unknown>>[] = [];
+
+export function definedDocuments(): readonly GraphQLDocument<unknown, Record<string, unknown>>[] {
+  return DEFINED;
+}
+
+export function defineDocument<TData, TVars extends Record<string, unknown> = Record<string, never>>(
+  query: string,
+): GraphQLDocument<TData, TVars> {
+  const op = OPERATION_RE.exec(query);
+  if (!op?.[2]) throw new DocumentError('GraphQL documents must start with a named query.');
+  if (op[1] !== 'query') {
+    throw new DocumentError(`Document ${op[2]} is a ${op[1]}; this server only reads (ADR-0010).`);
+  }
+  // String literals are how input sneaks into a document. Values must be variables instead (T2).
+  if (query.includes('"')) {
+    throw new DocumentError(`Document ${op[2]} contains a string literal; pass values as GraphQL variables.`);
+  }
+  if (!singleOperation(query)) {
+    throw new DocumentError(`Document ${op[2]} must hold exactly one operation and nothing after it.`);
+  }
+  if (DEFINED.some((d) => d.name === op[2])) throw new DocumentError(`Duplicate document name ${op[2]}.`);
+  const doc = Object.freeze({ name: op[2], query: query.trim() });
+  DEFINED.push(doc);
+  return doc;
+}

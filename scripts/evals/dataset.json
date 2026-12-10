@@ -21,12 +21,32 @@
     { "q": "Which attributes are sortable in Live Search?", "tool": "list_search_attributes" },
     { "q": "What attribute codes are filterable in search?", "tool": "list_search_attributes" },
     { "q": "Show me product TENT-2P with its attributes and images", "tool": "get_product" },
-    { "q": "What price does a wholesale buyer get for SKU STOVE-PRO?", "tool": "get_product" },
+    {
+      "q": "What price does a wholesale buyer get for SKU STOVE-PRO?",
+      "tool": "get_product",
+      "also": ["whoami"]
+    },
     { "q": "Get the details of SKU JKT-RAIN", "tool": "get_product" },
-    { "q": "What is the description and URL of the steel mug?", "tool": "get_product" },
-    { "q": "Which sizes and colours does JKT-RAIN come in?", "tool": "get_product_variants" },
-    { "q": "List the child SKUs of the configurable rain jacket", "tool": "get_product_variants" },
-    { "q": "What variant do I get when I pick size M for JKT-RAIN?", "tool": "get_product_variants" },
+    {
+      "q": "What is the description and URL of the steel mug?",
+      "tool": "get_product",
+      "also": ["search_products"]
+    },
+    {
+      "q": "Which sizes and colours does JKT-RAIN come in?",
+      "tool": "get_product_variants",
+      "also": ["get_product"]
+    },
+    {
+      "q": "List the child SKUs of the configurable rain jacket",
+      "tool": "get_product_variants",
+      "also": ["search_products"]
+    },
+    {
+      "q": "What variant do I get when I pick size M for JKT-RAIN?",
+      "tool": "get_product_variants",
+      "also": ["get_product"]
+    },
     { "q": "Why doesn't SKU BAG-20 show up on the category page?", "tool": "diagnose_product_visibility" },
     { "q": "TENT-4P is missing when I search 'tent', why?", "tool": "diagnose_product_visibility" },
     {
@@ -36,11 +56,13 @@
     { "q": "Is STOVE-PRO hidden for guests?", "tool": "diagnose_product_visibility" },
     {
       "q": "Why does a wholesale buyer see different results for 'stove' than a guest?",
-      "tool": "compare_search_scopes"
+      "tool": "compare_search_scopes",
+      "also": ["whoami"]
     },
     {
       "q": "Compare the camping category between the default store view and the wholesale scope",
-      "tool": "compare_search_scopes"
+      "tool": "compare_search_scopes",
+      "also": ["whoami"]
     },
     {
       "q": "Diff the search results for 'jacket' across customer groups 0 and 2",

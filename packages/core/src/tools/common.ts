@@ -19,7 +19,7 @@ export const customerGroupArg: z.ZodOptional<z.ZodString> = z
   .refine(isCustomerGroup, 'a numeric customer group id or its sha1 hex hash')
   .optional()
   .describe(
-    "Customer group to search as: numeric id (0 = not logged in) or its sha1 hash. Default: the scope's.",
+    "Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's.",
   );
 
 export const phraseArg: z.ZodDefault<z.ZodString> = z

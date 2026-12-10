@@ -18,7 +18,7 @@ export const whoami: ToolDefinition = defineTool({
   name: 'whoami',
   title: 'Check connection and scope',
   description:
-    'Show which Live Search data space, endpoint, website, store, store view and customer group this server searches as, the configured scopes and tools, and check the connection with one minimal search. Run it first to check the API key and configuration, when results look wrong, or when a call fails with an authentication error. Not paged.',
+    'Show which Live Search data space, endpoint, website, store, store view and customer group this server searches as, the configured scopes and tools, and check the connection with one minimal search. Use it to check the API key and configuration, to look up a scope or customer group by name, when results look wrong, or when a call fails with an authentication error. Other tools do not need it first. Not paged.',
   kind: 'read',
   group: 'core',
   cost: 1,

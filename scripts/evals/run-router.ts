@@ -7,6 +7,8 @@ import { route } from './router.ts';
 interface Case {
   readonly q: string;
   readonly tool: string;
+  /** Other first calls that are a legitimate step (finding a SKU, reading option ids, looking up a group). */
+  readonly also?: readonly string[];
 }
 
 const here = new URL('./', import.meta.url);
@@ -19,9 +21,10 @@ export function score(all: readonly Case[]): { top1: number; top3: number; misse
   const misses: string[] = [];
   for (const c of all) {
     const ranked = route(c.q);
-    if (ranked[0] === c.tool) top1++;
+    const accepted = [c.tool, ...(c.also ?? [])];
+    if (accepted.includes(ranked[0] ?? '')) top1++;
     else misses.push(`"${c.q}" → ${ranked[0]} (want ${c.tool})`);
-    if (ranked.slice(0, 3).includes(c.tool)) top3++;
+    if (ranked.slice(0, 3).some((t) => accepted.includes(t))) top3++;
   }
   return { top1: top1 / all.length, top3: top3 / all.length, misses };
 }

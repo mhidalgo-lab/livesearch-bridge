@@ -17,7 +17,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## whoami
 
-**Check connection and scope.** Show which Live Search data space, endpoint, website, store, store view and customer group this server searches as, the configured scopes and tools, and check the connection with one minimal search. Run it first to check the API key and configuration, when results look wrong, or when a call fails with an authentication error. Not paged.
+**Check connection and scope.** Show which Live Search data space, endpoint, website, store, store view and customer group this server searches as, the configured scopes and tools, and check the connection with one minimal search. Use it to check the API key and configuration, to look up a scope or customer group by name, when results look wrong, or when a call fails with an authentication error. Other tools do not need it first. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -36,7 +36,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `include_facets` | boolean |  | Also return facets and bucket counts. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
-| `customer_group` | string |  | Customer group to search as: numeric id (0 = not logged in) or its sha1 hash. Default: the scope's. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `limit` | integer |  | Rows per page (1-100). |
 | `cursor` | string |  | nextCursor from the previous page. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
@@ -51,7 +51,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
-| `customer_group` | string |  | Customer group to search as: numeric id (0 = not logged in) or its sha1 hash. Default: the scope's. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## list_search_attributes
@@ -73,7 +73,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 |---|---|---|---|
 | `sku` | string | yes | Product SKU, exactly as in the catalog. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
-| `customer_group` | string |  | Customer group to search as: numeric id (0 = not logged in) or its sha1 hash. Default: the scope's. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## get_product_variants
@@ -100,7 +100,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `phrase` | string |  | The search phrase the product should appear for. |
 | `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
-| `customer_group` | string |  | Customer group to search as: numeric id (0 = not logged in) or its sha1 hash. Default: the scope's. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 
 ## compare_search_scopes
 

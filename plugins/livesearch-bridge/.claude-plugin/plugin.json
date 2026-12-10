@@ -1,7 +1,7 @@
 {
   "name": "livesearch-bridge",
   "displayName": "Live Search Bridge",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Search, inspect and diagnose your Adobe Live Search catalog from Claude Code through the livesearch-bridge MCP server (unofficial, read-only).",
   "author": {
     "name": "Matias Hidalgo",

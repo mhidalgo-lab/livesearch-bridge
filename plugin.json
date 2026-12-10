@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "livesearch-bridge",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Search, inspect and diagnose your Adobe Live Search catalog through the livesearch-bridge MCP server (unofficial, read-only).",
   "author": {
     "name": "Matias Hidalgo",

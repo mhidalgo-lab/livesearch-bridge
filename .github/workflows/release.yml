@@ -39,6 +39,8 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/release.ts plan | tee -a "$GITHUB_OUTPUT"
 
   version:
@@ -169,6 +171,18 @@ jobs:
           echo "${SUMS_SHA256}  SHA256SUMS" | sha256sum -c --strict -
           sha256sum -c --strict SHA256SUMS
           test -f "livesearch-bridge-${VERSION}.tgz"
+      - name: Release what npm already has
+        # A rerun after approving the staged version on npm rebuilds the tarball: attach npm's bytes instead.
+        working-directory: release
+        run: |
+          npm view "livesearch-bridge@${VERSION}" version >/dev/null 2>&1 || exit 0
+          rm -f "livesearch-bridge-${VERSION}.tgz"
+          npm pack "livesearch-bridge@${VERSION}" --silent >/dev/null
+          test -f "livesearch-bridge-${VERSION}.tgz"
+          want="$(npm view "livesearch-bridge@${VERSION}" dist.integrity)"
+          got="sha512-$(openssl dgst -sha512 -binary "livesearch-bridge-${VERSION}.tgz" | openssl base64 -A)"
+          [ "$want" = "$got" ] || { echo "::error::npm tarball integrity mismatch"; exit 1; }
+          sha256sum -- * | grep -v ' SHA256SUMS$' > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS
       - id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -223,8 +237,20 @@ jobs:
         run: |
           if npm view "livesearch-bridge@${VERSION}" version >/dev/null 2>&1; then echo "live=true" >> "$GITHUB_OUTPUT"
           else echo "::notice::not on npm yet (staged); rerun after approval"; echo "live=false" >> "$GITHUB_OUTPUT"; fi
-      - name: Publish server.json
+      - name: Already listed?
+        id: listed
         if: steps.live.outputs.live == 'true'
+        env:
+          NAME: io.github.mhidalgo-lab/livesearch-bridge
+        run: |
+          listed=$(curl -fsS "${REGISTRY_URL}/v0/servers?search=${NAME}" | NAME="$NAME" VERSION="$VERSION" node -e '
+            let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => {
+              const servers = JSON.parse(s).servers ?? [];
+              console.log(servers.some((x) => x.server?.name === process.env.NAME && x.server?.version === process.env.VERSION));
+            });') || listed=false
+          echo "listed=${listed}" >> "$GITHUB_OUTPUT"
+      - name: Publish server.json
+        if: steps.live.outputs.live == 'true' && steps.listed.outputs.listed != 'true'
         run: |
           bin="$RUNNER_TEMP/mcp-publisher-bin"; mkdir -p "$bin"; cd "$bin"
           file=mcp-publisher_linux_amd64.tar.gz

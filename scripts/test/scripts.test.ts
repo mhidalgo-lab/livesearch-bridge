@@ -7,6 +7,7 @@ import { readonlyFetch } from '../../live/readonly-fetch.ts';
 import { endpointFor } from '../../packages/core/src/index.ts';
 import { findHits, loadTerms } from '../check-denylist.ts';
 import { route } from '../evals/router.ts';
+import { decide, type ReleaseState } from '../release-plan.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const node = (script: string, ...args: string[]) =>
@@ -94,5 +95,35 @@ describe('live settings', () => {
 
   it('endpointFor never returns undefined', () => {
     expect(() => endpointFor('search', 'staging' as never)).toThrow(/No Live Search endpoint/);
+  });
+});
+
+describe('release plan', () => {
+  const done: ReleaseState = {
+    pendingChangesets: 0,
+    version: '0.1.0',
+    onNpm: true,
+    githubRelease: true,
+    inRegistry: true,
+  };
+
+  it('versions first while changesets are pending', () => {
+    expect(decide({ ...done, pendingChangesets: 1 })).toBe('version');
+  });
+
+  it('never publishes 0.0.0', () => {
+    expect(decide({ ...done, version: '0.0.0', onNpm: false })).toBe('none');
+  });
+
+  it('publishes until npm, the GitHub Release and the registry all have the version', () => {
+    expect(decide(done)).toBe('none');
+    expect(decide({ ...done, onNpm: false })).toBe('publish');
+    // After approving the staged version on npm, a rerun still finishes the release.
+    expect(decide({ ...done, githubRelease: false, inRegistry: false })).toBe('publish');
+    expect(decide({ ...done, inRegistry: false })).toBe('publish');
+  });
+
+  it('treats a check that could not run as not done', () => {
+    expect(decide({ ...done, githubRelease: undefined })).toBe('publish');
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "livesearch-bridge",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "mcpName": "io.github.mhidalgo-lab/livesearch-bridge",
   "description": "Unofficial MCP server for Adobe Live Search and Catalog Service: let AI agents search, inspect and diagnose your storefront catalog",
   "license": "Apache-2.0",

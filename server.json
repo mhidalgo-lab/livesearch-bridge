@@ -3,7 +3,7 @@
   "name": "io.github.mhidalgo-lab/livesearch-bridge",
   "title": "livesearch-bridge",
   "description": "Unofficial MCP server for Adobe Live Search: search, inspect and diagnose a storefront catalog.",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "websiteUrl": "https://github.com/mhidalgo-lab/livesearch-bridge#readme",
   "repository": {
     "url": "https://github.com/mhidalgo-lab/livesearch-bridge",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "livesearch-bridge",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

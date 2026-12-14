@@ -1,7 +1,7 @@
 ---
 id: P3-02
 title: SQLite adapter for Node
-status: todo
+status: done
 depends: [P3-01]
 adr: ADR-0004
 ---
@@ -12,7 +12,7 @@ adr: ADR-0004
 
 ## Acceptance
 
-- [ ] Passes the shared storage contract suite
-- [ ] WAL mode, busy timeout, file permissions 0600
-- [ ] Windows temp-dir cleanup handled in tests
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Passes the shared storage contract suite
+- [x] WAL mode, busy timeout, file permissions 0600
+- [x] Windows temp-dir cleanup handled in tests
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

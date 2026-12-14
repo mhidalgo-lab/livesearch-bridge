@@ -1,0 +1,757 @@
+// SPDX-License-Identifier: Apache-2.0
+// The `Storage` implementation over any `SqlDriver` (Node SQLite now, D1 in phase 4). Rules (ADR-0015):
+// - every configuration change and its audit row go in ONE batch, the audit insert first; the audit insert of an
+//   update or delete is conditional on the target existing, so a missing id writes nothing and reports not-found;
+// - reads that must be consistent are one query (`loadAccess`, `findTokenByPrefix`);
+// - row columns are snake_case in SQL and camelCase in the row types, mapped only in this file's `*From` functions.
+import { currentVersion, migrate } from './migrations.ts';
+import type {
+  AccessRows,
+  Audited,
+  AuditQuery,
+  AuditRow,
+  CredentialRow,
+  CredentialStatus,
+  DailyUsage,
+  DeviceTokenRow,
+  GrantRow,
+  NewAuditRow,
+  RunResult,
+  ScopeRow,
+  SqlDriver,
+  SqlStatement,
+  SqlValue,
+  Storage,
+  UserRow,
+  WorkspaceRow,
+} from './types.ts';
+import { StorageConflictError, StorageNotFoundError } from './types.ts';
+
+type Row = Record<string, SqlValue>;
+
+const USER = ['id', 'email', 'name', 'role', 'disabled_at', 'created_at'] as const;
+const CREDENTIAL = [
+  'id',
+  'name',
+  'kind',
+  'sealed',
+  'hint',
+  'status',
+  'status_code',
+  'checked_at',
+  'created_at',
+  'updated_at',
+] as const;
+const SCOPE = ['id', 'name', 'config', 'credential_id', 'created_at', 'updated_at'] as const;
+const WORKSPACE = [
+  'id',
+  'name',
+  'mode',
+  'groups',
+  'tools',
+  'call_budget',
+  'daily_quota',
+  'default_scope',
+  'disabled_at',
+  'created_at',
+  'updated_at',
+] as const;
+const GRANT = [
+  'id',
+  'workspace_id',
+  'user_id',
+  'scopes',
+  'groups',
+  'tools',
+  'call_budget',
+  'created_at',
+] as const;
+const TOKEN = [
+  'id',
+  'user_id',
+  'name',
+  'prefix',
+  'hash',
+  'created_at',
+  'expires_at',
+  'last_used_at',
+  'revoked_at',
+] as const;
+const AUDIT = [
+  'id',
+  'at',
+  'request_id',
+  'user_id',
+  'token_id',
+  'workspace_id',
+  'scopes',
+  'action',
+  'name',
+  'target',
+  'arg_names',
+  'upstream_requests',
+  'duration_ms',
+  'outcome',
+  'key_fingerprint',
+] as const;
+const AUDIT_INSERT = AUDIT.slice(1);
+
+// ---- SQL fragments -------------------------------------------------------------------------------------------
+
+const list = (cols: readonly string[], alias: string, prefix = ''): string =>
+  cols.map((c) => `${alias}.${c} AS ${prefix}${c}`).join(', ');
+const jsonObject = (cols: readonly string[], alias: string): string =>
+  `json_object(${cols.map((c) => `'${c}', ${alias}.${c}`).join(', ')})`;
+const marks = (n: number): string => Array.from({ length: n }, () => '?').join(', ');
+
+// ---- value conversion ----------------------------------------------------------------------------------------
+
+const num = (v: SqlValue | undefined): number => Number(v);
+const numOrNull = (v: SqlValue | undefined): number | null =>
+  v === null || v === undefined ? null : Number(v);
+const str = (v: SqlValue | undefined): string => String(v);
+const strOrNull = (v: SqlValue | undefined): string | null =>
+  v === null || v === undefined ? null : String(v);
+const strList = (v: SqlValue | undefined): string[] => JSON.parse(String(v)) as string[];
+const strListOrNull = (v: SqlValue | undefined): string[] | null =>
+  v === null || v === undefined ? null : strList(v);
+const json = (v: readonly string[]): string => JSON.stringify(v);
+const jsonOrNull = (v: readonly string[] | null): string | null => (v === null ? null : JSON.stringify(v));
+
+// ---- row mapping (the one place snake_case meets camelCase) ---------------------------------------------------
+
+const userFrom = (r: Row, p = ''): UserRow => ({
+  id: str(r[`${p}id`]),
+  email: strOrNull(r[`${p}email`]),
+  name: str(r[`${p}name`]),
+  role: str(r[`${p}role`]) as UserRow['role'],
+  disabledAt: numOrNull(r[`${p}disabled_at`]),
+  createdAt: num(r[`${p}created_at`]),
+});
+
+const credentialFrom = (r: Row): CredentialRow => ({
+  id: str(r['id']),
+  name: str(r['name']),
+  kind: str(r['kind']) as CredentialRow['kind'],
+  sealed: str(r['sealed']),
+  hint: str(r['hint']),
+  status: str(r['status']) as CredentialStatus,
+  statusCode: strOrNull(r['status_code']),
+  checkedAt: numOrNull(r['checked_at']),
+  createdAt: num(r['created_at']),
+  updatedAt: num(r['updated_at']),
+});
+
+const scopeFrom = (r: Row): ScopeRow => ({
+  id: str(r['id']),
+  name: str(r['name']),
+  config: str(r['config']),
+  credentialId: strOrNull(r['credential_id']),
+  createdAt: num(r['created_at']),
+  updatedAt: num(r['updated_at']),
+});
+
+const workspaceFrom = (r: Row): WorkspaceRow => ({
+  id: str(r['id']),
+  name: str(r['name']),
+  mode: str(r['mode']) as WorkspaceRow['mode'],
+  groups: strList(r['groups']),
+  tools: strListOrNull(r['tools']),
+  callBudget: num(r['call_budget']),
+  dailyQuota: numOrNull(r['daily_quota']),
+  defaultScope: strOrNull(r['default_scope']),
+  disabledAt: numOrNull(r['disabled_at']),
+  createdAt: num(r['created_at']),
+  updatedAt: num(r['updated_at']),
+});
+
+const grantFrom = (r: Row): GrantRow => ({
+  id: str(r['id']),
+  workspaceId: str(r['workspace_id']),
+  userId: str(r['user_id']),
+  scopes: strListOrNull(r['scopes']),
+  groups: strListOrNull(r['groups']),
+  tools: strListOrNull(r['tools']),
+  callBudget: numOrNull(r['call_budget']),
+  createdAt: num(r['created_at']),
+});
+
+const tokenFrom = (r: Row, p = ''): DeviceTokenRow => ({
+  id: str(r[`${p}id`]),
+  userId: str(r[`${p}user_id`]),
+  name: str(r[`${p}name`]),
+  prefix: str(r[`${p}prefix`]),
+  hash: str(r[`${p}hash`]),
+  createdAt: num(r[`${p}created_at`]),
+  expiresAt: num(r[`${p}expires_at`]),
+  lastUsedAt: numOrNull(r[`${p}last_used_at`]),
+  revokedAt: numOrNull(r[`${p}revoked_at`]),
+});
+
+const auditFrom = (r: Row): AuditRow => ({
+  id: num(r['id']),
+  at: num(r['at']),
+  requestId: str(r['request_id']),
+  userId: strOrNull(r['user_id']),
+  tokenId: strOrNull(r['token_id']),
+  workspaceId: strOrNull(r['workspace_id']),
+  scopes: strList(r['scopes']),
+  action: str(r['action']) as AuditRow['action'],
+  name: str(r['name']),
+  target: strOrNull(r['target']),
+  argNames: strList(r['arg_names']),
+  upstreamRequests: num(r['upstream_requests']),
+  durationMs: num(r['duration_ms']),
+  outcome: str(r['outcome']),
+  keyFingerprint: strOrNull(r['key_fingerprint']),
+});
+
+const auditParams = (a: NewAuditRow): SqlValue[] => [
+  a.at,
+  a.requestId,
+  a.userId,
+  a.tokenId,
+  a.workspaceId,
+  json(a.scopes),
+  a.action,
+  a.name,
+  a.target,
+  json(a.argNames),
+  a.upstreamRequests,
+  a.durationMs,
+  a.outcome,
+  a.keyFingerprint,
+];
+
+// ---- statements ----------------------------------------------------------------------------------------------
+
+/** The audit insert. With `existsIn`, it only writes when that row exists (updates and deletes of a missing id). */
+function auditStatement(a: Audited, existsIn?: { table: string; id: string }): SqlStatement {
+  const columns = AUDIT_INSERT.join(', ');
+  if (!existsIn) {
+    return {
+      sql: `INSERT INTO audit (${columns}) VALUES (${marks(AUDIT_INSERT.length)})`,
+      params: auditParams(a.audit),
+    };
+  }
+  return {
+    sql: `INSERT INTO audit (${columns}) SELECT ${marks(AUDIT_INSERT.length)} WHERE EXISTS (SELECT 1 FROM ${existsIn.table} WHERE id = ?)`,
+    params: [...auditParams(a.audit), existsIn.id],
+  };
+}
+
+function updateStatement(
+  table: string,
+  id: string,
+  sets: Array<[string, SqlValue]>,
+  where = 'id = ?',
+  whereParams: SqlValue[] = [id],
+): SqlStatement {
+  const assignments = sets.length === 0 ? ['id = id'] : sets.map(([c]) => `${c} = ?`);
+  return {
+    sql: `UPDATE ${table} SET ${assignments.join(', ')} WHERE ${where}`,
+    params: [...sets.map(([, v]) => v), ...whereParams],
+  };
+}
+
+function convertError(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('UNIQUE constraint failed')) {
+    throw new StorageConflictError(message, { cause: error });
+  }
+  if (message.includes('FOREIGN KEY constraint failed')) {
+    throw new StorageConflictError(`reference constraint failed: ${message}`, { cause: error });
+  }
+  throw error;
+}
+
+export function createSqlStorage(driver: SqlDriver): Storage {
+  async function all(statement: SqlStatement): Promise<Row[]> {
+    try {
+      return await driver.all<Row>(statement);
+    } catch (error) {
+      return convertError(error);
+    }
+  }
+  async function run(statement: SqlStatement): Promise<RunResult> {
+    try {
+      return await driver.run(statement);
+    } catch (error) {
+      return convertError(error);
+    }
+  }
+  async function batch(statements: readonly SqlStatement[]): Promise<RunResult[]> {
+    try {
+      return await driver.batch(statements);
+    } catch (error) {
+      return convertError(error);
+    }
+  }
+  async function one(statement: SqlStatement): Promise<Row | undefined> {
+    return (await all(statement))[0];
+  }
+
+  /** Audit first (conditional on the target), then the change. Not found when the audit insert wrote nothing. */
+  async function changeExisting(
+    table: string,
+    id: string,
+    a: Audited,
+    changes: readonly SqlStatement[],
+  ): Promise<RunResult[]> {
+    const results = await batch([auditStatement(a, { table, id }), ...changes]);
+    if ((results[0]?.changes ?? 0) === 0) throw new StorageNotFoundError(`${table} ${id} not found`);
+    return results;
+  }
+
+  /** Audit first, then the inserts. A unique or reference violation rolls the whole batch back. */
+  async function create(a: Audited, inserts: readonly SqlStatement[]): Promise<void> {
+    await batch([auditStatement(a), ...inserts]);
+  }
+
+  const insert = (table: string, cols: readonly string[], params: SqlValue[]): SqlStatement => ({
+    sql: `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${marks(cols.length)})`,
+    params,
+  });
+
+  const uniqueIds = (ids: readonly string[]): string[] => [...new Set(ids)];
+
+  const storage: Storage = {
+    async migrate() {
+      return migrate(driver);
+    },
+    async schemaVersion() {
+      return currentVersion(driver);
+    },
+    async ping() {
+      await all({ sql: 'SELECT 1 AS ok' });
+    },
+    async close() {
+      await driver.close();
+    },
+
+    async getSetting(key) {
+      const r = await one({ sql: 'SELECT value FROM settings WHERE key = ?', params: [key] });
+      return r === undefined ? undefined : str(r['value']);
+    },
+    async setSetting(key, value) {
+      await run({
+        sql: 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        params: [key, value],
+      });
+    },
+
+    // ---- users
+    async createUser(u, a) {
+      await create(a, [insert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt])]);
+    },
+    async updateUser(id, patch, a) {
+      const sets: Array<[string, SqlValue]> = [];
+      if (patch.name !== undefined) sets.push(['name', patch.name]);
+      if (patch.email !== undefined) sets.push(['email', patch.email]);
+      if (patch.role !== undefined) sets.push(['role', patch.role]);
+      if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
+      await changeExisting('users', id, a, [updateStatement('users', id, sets)]);
+    },
+    async deleteUser(id, a) {
+      await changeExisting('users', id, a, [{ sql: 'DELETE FROM users WHERE id = ?', params: [id] }]);
+    },
+    async getUser(id) {
+      const r = await one({ sql: `SELECT ${USER.join(', ')} FROM users WHERE id = ?`, params: [id] });
+      return r && userFrom(r);
+    },
+    async listUsers() {
+      const rows = await all({ sql: `SELECT ${USER.join(', ')} FROM users ORDER BY created_at, id` });
+      return rows.map((r) => userFrom(r));
+    },
+    async countOwners() {
+      const r = await one({
+        sql: "SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND disabled_at IS NULL",
+      });
+      return num(r?.['n']);
+    },
+
+    // ---- credentials
+    async createCredential(c, a) {
+      await create(a, [
+        insert('credentials', CREDENTIAL, [
+          c.id,
+          c.name,
+          c.kind,
+          c.sealed,
+          c.hint,
+          c.status,
+          c.statusCode,
+          c.checkedAt,
+          c.createdAt,
+          c.updatedAt,
+        ]),
+      ]);
+    },
+    async updateCredentialSecret(id, sealed, hint, now, a) {
+      await changeExisting('credentials', id, a, [
+        updateStatement('credentials', id, [
+          ['sealed', sealed],
+          ['hint', hint],
+          ['status', 'unknown'],
+          ['status_code', null],
+          ['checked_at', null],
+          ['updated_at', now],
+        ]),
+      ]);
+    },
+    async setCredentialStatus(id, status, code, at) {
+      const r = await run(
+        updateStatement('credentials', id, [
+          ['status', status],
+          ['status_code', code],
+          ['checked_at', at],
+        ]),
+      );
+      if (r.changes === 0) throw new StorageNotFoundError(`credentials ${id} not found`);
+    },
+    async deleteCredential(id, a) {
+      await changeExisting('credentials', id, a, [
+        { sql: 'DELETE FROM credentials WHERE id = ?', params: [id] },
+      ]);
+    },
+    async getCredential(id) {
+      const r = await one({
+        sql: `SELECT ${CREDENTIAL.join(', ')} FROM credentials WHERE id = ?`,
+        params: [id],
+      });
+      return r && credentialFrom(r);
+    },
+    async getCredentialByName(name) {
+      const r = await one({
+        sql: `SELECT ${CREDENTIAL.join(', ')} FROM credentials WHERE name = ?`,
+        params: [name],
+      });
+      return r && credentialFrom(r);
+    },
+    async listCredentials() {
+      const rows = await all({ sql: `SELECT ${CREDENTIAL.join(', ')} FROM credentials ORDER BY name` });
+      return rows.map(credentialFrom);
+    },
+    async listSealedPage(afterId, limit) {
+      const rows = await all({
+        sql: 'SELECT id, sealed FROM credentials WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?',
+        params: [afterId, afterId, Math.max(1, Math.floor(limit))],
+      });
+      return rows.map((r) => ({ id: str(r['id']), sealed: str(r['sealed']) }));
+    },
+    async resealCredentials(rows) {
+      if (rows.length === 0) return 0;
+      const results = await batch(
+        rows.map((r) => ({
+          sql: 'UPDATE credentials SET sealed = ? WHERE id = ? AND sealed = ?',
+          params: [r.sealed, r.id, r.previous],
+        })),
+      );
+      return results.reduce((n, r) => n + r.changes, 0);
+    },
+
+    // ---- scopes
+    async createScope(s, a) {
+      await create(a, [
+        insert('scopes', SCOPE, [s.id, s.name, s.config, s.credentialId, s.createdAt, s.updatedAt]),
+      ]);
+    },
+    async updateScope(id, patch, now, a) {
+      const sets: Array<[string, SqlValue]> = [];
+      if (patch.config !== undefined) sets.push(['config', patch.config]);
+      if (patch.credentialId !== undefined) sets.push(['credential_id', patch.credentialId]);
+      sets.push(['updated_at', now]);
+      await changeExisting('scopes', id, a, [updateStatement('scopes', id, sets)]);
+    },
+    async deleteScope(id, a) {
+      await changeExisting('scopes', id, a, [{ sql: 'DELETE FROM scopes WHERE id = ?', params: [id] }]);
+    },
+    async getScope(id) {
+      const r = await one({ sql: `SELECT ${SCOPE.join(', ')} FROM scopes WHERE id = ?`, params: [id] });
+      return r && scopeFrom(r);
+    },
+    async getScopeByName(name) {
+      const r = await one({ sql: `SELECT ${SCOPE.join(', ')} FROM scopes WHERE name = ?`, params: [name] });
+      return r && scopeFrom(r);
+    },
+    async listScopes() {
+      const rows = await all({ sql: `SELECT ${SCOPE.join(', ')} FROM scopes ORDER BY name` });
+      return rows.map(scopeFrom);
+    },
+
+    // ---- workspaces
+    async createWorkspace(w, scopeIds, a) {
+      await create(a, [
+        insert('workspaces', WORKSPACE, [
+          w.id,
+          w.name,
+          w.mode,
+          json(w.groups),
+          jsonOrNull(w.tools),
+          w.callBudget,
+          w.dailyQuota,
+          w.defaultScope,
+          w.disabledAt,
+          w.createdAt,
+          w.updatedAt,
+        ]),
+        ...uniqueIds(scopeIds).map((s) =>
+          insert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, s]),
+        ),
+      ]);
+    },
+    async updateWorkspace(id, patch, now, a) {
+      const sets: Array<[string, SqlValue]> = [];
+      if (patch.mode !== undefined) sets.push(['mode', patch.mode]);
+      if (patch.groups !== undefined) sets.push(['groups', json(patch.groups)]);
+      if (patch.tools !== undefined) sets.push(['tools', jsonOrNull(patch.tools)]);
+      if (patch.callBudget !== undefined) sets.push(['call_budget', patch.callBudget]);
+      if (patch.dailyQuota !== undefined) sets.push(['daily_quota', patch.dailyQuota]);
+      if (patch.defaultScope !== undefined) sets.push(['default_scope', patch.defaultScope]);
+      if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
+      sets.push(['updated_at', now]);
+      await changeExisting('workspaces', id, a, [updateStatement('workspaces', id, sets)]);
+    },
+    async setWorkspaceScopes(id, scopeIds, now, a) {
+      await changeExisting('workspaces', id, a, [
+        updateStatement('workspaces', id, [['updated_at', now]]),
+        { sql: 'DELETE FROM workspace_scopes WHERE workspace_id = ?', params: [id] },
+        ...uniqueIds(scopeIds).map(
+          (s): SqlStatement => ({
+            sql: 'INSERT INTO workspace_scopes (workspace_id, scope_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM workspaces WHERE id = ?)',
+            params: [id, s, id],
+          }),
+        ),
+      ]);
+    },
+    async deleteWorkspace(id, a) {
+      await changeExisting('workspaces', id, a, [
+        { sql: 'DELETE FROM workspaces WHERE id = ?', params: [id] },
+      ]);
+    },
+    async getWorkspace(id) {
+      const r = await one({
+        sql: `SELECT ${WORKSPACE.join(', ')} FROM workspaces WHERE id = ?`,
+        params: [id],
+      });
+      return r && workspaceFrom(r);
+    },
+    async getWorkspaceByName(name) {
+      const r = await one({
+        sql: `SELECT ${WORKSPACE.join(', ')} FROM workspaces WHERE name = ?`,
+        params: [name],
+      });
+      return r && workspaceFrom(r);
+    },
+    async listWorkspaces() {
+      const rows = await all({ sql: `SELECT ${WORKSPACE.join(', ')} FROM workspaces ORDER BY name` });
+      return rows.map(workspaceFrom);
+    },
+    async workspaceScopeIds(id) {
+      const rows = await all({
+        sql: 'SELECT ws.scope_id AS scope_id FROM workspace_scopes ws JOIN scopes s ON s.id = ws.scope_id WHERE ws.workspace_id = ? ORDER BY s.name',
+        params: [id],
+      });
+      return rows.map((r) => str(r['scope_id']));
+    },
+
+    // ---- grants
+    async createGrant(g, a) {
+      await create(a, [
+        insert('grants', GRANT, [
+          g.id,
+          g.workspaceId,
+          g.userId,
+          jsonOrNull(g.scopes),
+          jsonOrNull(g.groups),
+          jsonOrNull(g.tools),
+          g.callBudget,
+          g.createdAt,
+        ]),
+      ]);
+    },
+    async updateGrant(id, patch, a) {
+      const sets: Array<[string, SqlValue]> = [];
+      if (patch.scopes !== undefined) sets.push(['scopes', jsonOrNull(patch.scopes)]);
+      if (patch.groups !== undefined) sets.push(['groups', jsonOrNull(patch.groups)]);
+      if (patch.tools !== undefined) sets.push(['tools', jsonOrNull(patch.tools)]);
+      if (patch.callBudget !== undefined) sets.push(['call_budget', patch.callBudget]);
+      await changeExisting('grants', id, a, [updateStatement('grants', id, sets)]);
+    },
+    async deleteGrant(id, a) {
+      await changeExisting('grants', id, a, [{ sql: 'DELETE FROM grants WHERE id = ?', params: [id] }]);
+    },
+    async getGrant(id) {
+      const r = await one({ sql: `SELECT ${GRANT.join(', ')} FROM grants WHERE id = ?`, params: [id] });
+      return r && grantFrom(r);
+    },
+    async listGrants(filter) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      if (filter?.workspaceId !== undefined) {
+        where.push('workspace_id = ?');
+        params.push(filter.workspaceId);
+      }
+      if (filter?.userId !== undefined) {
+        where.push('user_id = ?');
+        params.push(filter.userId);
+      }
+      const rows = await all({
+        sql: `SELECT ${GRANT.join(', ')} FROM grants${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at, id`,
+        params,
+      });
+      return rows.map(grantFrom);
+    },
+
+    async loadAccess(userId, workspaceName): Promise<AccessRows | undefined> {
+      // One query: the three rows by join, the scopes and their credentials as JSON arrays (parsed here).
+      const r = await one({
+        sql: `SELECT
+            ${jsonObject(USER, 'u')} AS user_json,
+            ${jsonObject(WORKSPACE, 'w')} AS workspace_json,
+            ${jsonObject(GRANT, 'g')} AS grant_json,
+            (SELECT json_group_array(${jsonObject(SCOPE, 's')})
+               FROM (SELECT s.* FROM workspace_scopes ws JOIN scopes s ON s.id = ws.scope_id
+                      WHERE ws.workspace_id = w.id ORDER BY s.name) s) AS scopes_json,
+            (SELECT json_group_array(${jsonObject(CREDENTIAL, 'c')})
+               FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
+                       JOIN scopes s ON s.id = ws.scope_id
+                       JOIN credentials c ON c.id = s.credential_id
+                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json
+          FROM users u
+          JOIN workspaces w ON w.name = ?
+          JOIN grants g ON g.user_id = u.id AND g.workspace_id = w.id
+          WHERE u.id = ?`,
+        params: [workspaceName, userId],
+      });
+      if (!r) return undefined;
+      const parse = (k: string): Row => JSON.parse(str(r[k])) as Row;
+      const parseList = (k: string): Row[] => JSON.parse(str(r[k])) as Row[];
+      return {
+        user: userFrom(parse('user_json')),
+        workspace: workspaceFrom(parse('workspace_json')),
+        grant: grantFrom(parse('grant_json')),
+        scopes: parseList('scopes_json').map(scopeFrom),
+        credentials: parseList('credentials_json').map(credentialFrom),
+      };
+    },
+
+    // ---- device tokens
+    async createToken(t, a) {
+      await create(a, [
+        insert('device_tokens', TOKEN, [
+          t.id,
+          t.userId,
+          t.name,
+          t.prefix,
+          t.hash,
+          t.createdAt,
+          t.expiresAt,
+          t.lastUsedAt,
+          t.revokedAt,
+        ]),
+      ]);
+    },
+    async findTokenByPrefix(prefix) {
+      const r = await one({
+        sql: `SELECT ${list(TOKEN, 't', 't_')}, ${list(USER, 'u', 'u_')}
+                FROM device_tokens t JOIN users u ON u.id = t.user_id WHERE t.prefix = ?`,
+        params: [prefix],
+      });
+      return r && { token: tokenFrom(r, 't_'), user: userFrom(r, 'u_') };
+    },
+    async touchToken(id, now, minIntervalMs) {
+      await run({
+        sql: 'UPDATE device_tokens SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)',
+        params: [now, id, now - minIntervalMs],
+      });
+    },
+    async revokeToken(id, now, a) {
+      await changeExisting('device_tokens', id, a, [
+        {
+          sql: 'UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
+          params: [now, id],
+        },
+      ]);
+    },
+    async revokeAllTokens(userId, now, a) {
+      const results = await batch([
+        auditStatement(a),
+        {
+          sql: 'UPDATE device_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
+          params: [now, userId],
+        },
+      ]);
+      return results[1]?.changes ?? 0;
+    },
+    async listTokens(userId) {
+      const rows = await all({
+        sql: `SELECT ${TOKEN.join(', ')} FROM device_tokens${userId === undefined ? '' : ' WHERE user_id = ?'} ORDER BY created_at, id`,
+        params: userId === undefined ? [] : [userId],
+      });
+      return rows.map((r) => tokenFrom(r));
+    },
+    async countLiveTokens(userId, now) {
+      const r = await one({
+        sql: 'SELECT COUNT(*) AS n FROM device_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?',
+        params: [userId, now],
+      });
+      return num(r?.['n']);
+    },
+
+    // ---- audit
+    async appendAudit(row) {
+      await run(auditStatement({ audit: row }));
+    },
+    async queryAudit(q: AuditQuery) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      const add = (clause: string, value: SqlValue | undefined): void => {
+        if (value === undefined) return;
+        where.push(clause);
+        params.push(value);
+      };
+      add('user_id = ?', q.userId);
+      add('workspace_id = ?', q.workspaceId);
+      add('action = ?', q.action);
+      add('at >= ?', q.since);
+      add('at < ?', q.until);
+      add('id < ?', q.beforeId);
+      const limit = Math.min(1000, Math.max(1, Math.floor(q.limit ?? 100)));
+      const rows = await all({
+        sql: `SELECT ${AUDIT.join(', ')} FROM audit${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+        params: [...params, limit],
+      });
+      return rows.map(auditFrom);
+    },
+    async purgeAudit(before) {
+      return (await run({ sql: 'DELETE FROM audit WHERE at < ?', params: [before] })).changes;
+    },
+
+    // ---- usage
+    async addUsage(workspaceId, day, calls, upstreamRequests): Promise<DailyUsage> {
+      const r = await one({
+        sql: `INSERT INTO usage (workspace_id, day, calls, upstream_requests) VALUES (?, ?, ?, ?)
+              ON CONFLICT (workspace_id, day) DO UPDATE SET
+                calls = calls + excluded.calls,
+                upstream_requests = upstream_requests + excluded.upstream_requests
+              RETURNING calls, upstream_requests`,
+        params: [workspaceId, day, calls, upstreamRequests],
+      });
+      return { workspaceId, day, calls: num(r?.['calls']), upstreamRequests: num(r?.['upstream_requests']) };
+    },
+    async getUsage(workspaceId, day): Promise<DailyUsage> {
+      const r = await one({
+        sql: 'SELECT calls, upstream_requests FROM usage WHERE workspace_id = ? AND day = ?',
+        params: [workspaceId, day],
+      });
+      return {
+        workspaceId,
+        day,
+        calls: num(r?.['calls'] ?? 0),
+        upstreamRequests: num(r?.['upstream_requests'] ?? 0),
+      };
+    },
+  };
+  return storage;
+}

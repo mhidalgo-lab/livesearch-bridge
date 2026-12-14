@@ -1,2 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
+export * from './migrations.ts';
+export * from './sql-storage.ts';
 export * from './types.ts';

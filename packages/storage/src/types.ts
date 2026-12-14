@@ -221,6 +221,7 @@ export interface Storage {
   deleteUser(id: string, a: Audited): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
   listUsers(): Promise<UserRow[]>;
+  /** Enabled (not disabled) owners, for the last-owner guard. */
   countOwners(): Promise<number>;
 
   // credentials

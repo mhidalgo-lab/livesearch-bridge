@@ -279,6 +279,19 @@ importers:
         specifier: 0.23.8
         version: 0.23.8(typescript@7.0.2)
 
+  packages/storage-sqlite:
+    dependencies:
+      '@livesearch-bridge/storage':
+        specifier: workspace:*
+        version: link:../storage
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(typescript@7.0.2)
+
 packages:
 
   '@anthropic-ai/sdk@1.17.0':

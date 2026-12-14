@@ -9,6 +9,9 @@ store view and customer group, and **why a product does not show up**.
 
 - **Read-only.** v1 uses the storefront APIs only (Catalog Service and Live Search GraphQL) with the store's public
   API key. It cannot change products, synonyms, rules or facets.
+- **Commerce Optimizer.** A scope can also be a public Commerce Optimizer catalog view (`LB_API=optimizer`); search,
+  facets, products, variants and attributes work there, the customer-group and category-tree tools do not. See the
+  [configuration guide](docs/guide/configuration.md#commerce-optimizer-catalog-views).
 - **Scope-aware.** Every answer is for one data space, website, store, store view and customer group, and says so.
   Several scopes (for example guest and B2B) can be configured and compared side by side.
 - **Safe with untrusted text.** Product names and descriptions come back inside marked `<untrusted-data>` blocks;
@@ -39,10 +42,10 @@ ABC-123 show up in the tents category?"*
 Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=… LB_API_KEY=… npx -y livesearch-bridge doctor`.
 
 The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, two commands
-(`/ls-search`, `/ls-diagnose`) and skills; it asks for the settings once and keeps the key in the system keychain.
+(`/ls-search`, `/ls-diagnose`, `/ls-status`, `/ls-audit`, `/ls-facet`) and skills; it asks for the settings once and keeps the key in the system keychain.
 
 More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
-stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting.md).
+stores, views and customer groups, group names, storefront links), [troubleshooting](docs/guide/troubleshooting.md).
 
 ## Tools
 
@@ -50,15 +53,28 @@ stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting
 |---|---|
 | `whoami` | Which data space, store view and customer group am I searching as? Does the key work? |
 | `search_products` | What does a shopper see for this phrase / category / filters, in ranked order, with prices? |
+| `get_search_suggestions` | What does the search popover show while a shopper types: suggestions, related terms, first products? |
 | `get_facets` | Which filters and bucket counts does the sidebar show? |
 | `list_search_attributes` | Which attributes can be filtered and sorted on? |
-| `get_product` | What does the search service hold for this SKU (attributes, images, options, price for the group)? |
+| `list_categories` | Which categories can this customer group browse, and what is the path of *name*? |
+| `get_product` | What does the search service hold for this SKU (attributes, images, options, price for the group; per group with `customer_groups`)? |
 | `get_product_variants` | Which variants does a configurable product have; what does a selection resolve to? |
 | `diagnose_product_visibility` | Why is this SKU missing for this phrase, category or customer group? Check by check. |
-| `compare_search_scopes` | How do results differ between customer groups or store views? |
+| `diagnose_facet` | Why is this facet or filter value missing or counted oddly? Check by check. |
+| `scan_listing_quality` | What is wrong with this listing: no view data, price, image or URL, out of stock near the top, wrong context? Counts and example SKUs. |
+| `check_search_queries` | Do these 20 search phrases return what they should: result counts, zero results, rank of expected SKUs, suggestions? |
+| `compare_search_scopes` | How do results differ between customer groups (`customer_groups`) or store views (`compare`)? |
 
-Full arguments: [docs/reference/tools.md](docs/reference/tools.md). Prompts: `investigate-missing-product`,
-`explain-search-results`. Resource: `livesearch://reference/filters`.
+Full arguments: [docs/reference/tools.md](docs/reference/tools.md).
+
+Prompts (shown only when the tools they use are available): `investigate-missing-product`, `explain-search-results`,
+`audit-search-quality`, `investigate-facet`, `compare-search-scopes`, `check-listing-quality`. Prompt arguments for
+scope, customer group, attribute and category path complete as you type, from configuration and from what earlier
+calls cached (never an upstream request: a cold cache suggests nothing).
+
+Resources: `livesearch://scopes` (configured scopes, no keys), `livesearch://scopes/{scope}/attributes` and
+`livesearch://scopes/{scope}/categories` (one upstream request when not cached, first 1 000 rows), and the references
+`livesearch://reference/filters`, `.../sort` and `.../visibility`.
 
 ## Status and roadmap
 

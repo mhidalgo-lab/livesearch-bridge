@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { checkAttributes, toClauses, toSort } from '../../livesearch/filters.ts';
 import { facetRows, productRow } from '../../livesearch/normalize.ts';
 import { describeScope, scopeFingerprint } from '../../livesearch/scope.ts';
+import { itemLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { bindingHash, decodeCursor, encodeCursor } from '../../paging.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
@@ -13,10 +14,12 @@ import {
   filtersArg,
   formatArg,
   limitArg,
+  pageLinks,
   phraseArg,
   resolveScope,
   scopeArg,
   sortArg,
+  withCategoryFilter,
 } from '../common.ts';
 import { runProductSearch } from './run.ts';
 
@@ -48,18 +51,17 @@ export const searchProducts: ToolDefinition = defineTool({
   name: 'search_products',
   title: 'Search products',
   description:
-    'Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the ranked result list (products, prices, stock) a search or category page shows. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.',
+    'Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the top results in ranked order (products, prices, stock) as a search or category page lists them, sorted by relevance, price or name. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.',
   kind: 'read',
   group: 'search',
-  // One search, plus attribute metadata when cold and a custom filter or sort is used.
-  cost: 2,
+  // One search, plus attribute metadata when cold and a custom filter or sort is used, plus the category tree when
+  // cold and category_path is given.
+  cost: 3,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveScope(ctx, args);
-    const filters = [
-      ...(args.category_path === undefined ? [] : [{ attribute: 'categoryPath', eq: args.category_path }]),
-      ...args.filters,
-    ];
+    const category = await withCategoryFilter(ctx, scope, args.category_path, args.filters);
+    const { filters } = category;
     const binding = bindingHash({
       tool: 'search_products',
       scope: scopeFingerprint(scope),
@@ -73,6 +75,7 @@ export const searchProducts: ToolDefinition = defineTool({
     const page = typeof paging.page === 'number' ? paging.page : 1;
     const size = Math.min(paging.size, ctx.limits.maxRows);
     const { notes } = await checkAttributes(ctx, scope, filters, args.sort);
+    notes.unshift(...category.notes);
 
     const { data, warnings } = await runProductSearch(ctx, scope, {
       phrase: args.phrase,
@@ -82,10 +85,13 @@ export const searchProducts: ToolDefinition = defineTool({
       page_size: size,
     });
     const result = data.productSearch;
-    const withView = scope.api === 'catalog-service';
+    const withView = scope.api !== 'search';
     const items = (result?.items ?? []).map((item, i) =>
       productRow(item, (page - 1) * size + i + 1, withView),
     );
+    const rowLinks = (result?.items ?? []).map((item) => itemLink(scope.storefront, item));
+    const links = pageLinks(scope, args.phrase, args.category_path, category.path);
+    notes.push(...links.notes);
     const total = typeof result?.total_count === 'number' ? result.total_count : undefined;
     const totalPages = result?.page_info?.total_pages ?? undefined;
     const more =
@@ -116,6 +122,7 @@ export const searchProducts: ToolDefinition = defineTool({
       notes,
       format: args.format,
       blocks: [
+        ...category.blocks,
         { source: 'products', rows: items, columns: PRODUCT_COLUMNS },
         ...(facets
           ? [
@@ -135,7 +142,8 @@ export const searchProducts: ToolDefinition = defineTool({
         scope: describeScope(scope),
         ...(total === undefined ? {} : { totalCount: total }),
         page,
-        items,
+        items: scope.storefront === undefined ? items : items.map((r, i) => withLink(r, rowLinks[i])),
+        ...(Object.keys(links.structured).length === 0 ? {} : { links: links.structured }),
         ...(facets ? { facets: facets.rows } : {}),
         ...(nextCursor === undefined ? {} : { nextCursor }),
         ...(warnings.length > 0 ? { warnings } : {}),
@@ -143,3 +151,7 @@ export const searchProducts: ToolDefinition = defineTool({
     });
   },
 });
+
+/** A row with its storefront link (structured content only: the link may carry upstream text). */
+const withLink = <T extends object>(row: T, link: string | undefined): T & { storefrontUrl?: string } =>
+  link === undefined ? row : { ...row, storefrontUrl: link };

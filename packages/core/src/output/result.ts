@@ -7,7 +7,7 @@
 // Tools never format output themselves; they call `shapeResult`.
 import type { ToolContext } from '../context.ts';
 import type { ToolOutput } from '../tool.ts';
-import { envelope, newEnvelopeId } from './envelope.ts';
+import { envelope, neutralise, newEnvelopeId } from './envelope.ts';
 import { formatRows, type OutputFormat, type Row, resolveCaps } from './format.ts';
 import { cleanText } from './text.ts';
 
@@ -45,6 +45,18 @@ export interface ResultSpec {
 
 const isRows = (b: Block): b is RowsBlock => 'rows' in b;
 
+/**
+ * `structuredContent` carries the same catalog values as the enveloped text, without a marker around them. Strings
+ * get the same cleaning as envelope text (control, bidi and zero-width characters, marker look-alikes), and `_meta`
+ * says the values are untrusted data (THREAT_MODEL T1).
+ */
+function cleanStructured(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return neutralise(cleanText(value));
+  if (depth > 16 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => cleanStructured(v, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanStructured(v, depth + 1)]));
+}
+
 export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Record<string, unknown>> {
   const id = newEnvelopeId(ctx.random);
   const caps = resolveCaps({ maxRows: ctx.limits.maxOutputRows });
@@ -75,7 +87,12 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
   }
   const text = [spec.summary, ...notes.map((n) => `Note: ${n}`), ...parts].join('\n');
   const structured =
-    spec.structured === undefined ? undefined : { ...spec.structured, ...(notes.length ? { notes } : {}) };
+    spec.structured === undefined
+      ? undefined
+      : (cleanStructured({ ...spec.structured, ...(notes.length ? { notes } : {}) }) as Record<
+          string,
+          unknown
+        >);
   return {
     text,
     ...(structured === undefined ? {} : { structured }),
@@ -84,6 +101,15 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
         requestId: ctx.requestId,
         upstreamRequests: ctx.budget.used,
         truncated,
+        ...(structured === undefined ? {} : { structuredContent: 'untrusted-data' }),
+        ...(ctx.budget.cacheHits > 0
+          ? {
+              cache: {
+                hits: ctx.budget.cacheHits,
+                maxAgeSeconds: Math.round((ctx.budget.cacheMaxAgeMs ?? 0) / 1000),
+              },
+            }
+          : {}),
         ...(spec.meta ?? {}),
       },
     },

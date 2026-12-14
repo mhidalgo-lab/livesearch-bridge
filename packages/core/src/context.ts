@@ -2,7 +2,7 @@
 // Everything a tool call may use, injected by the host (ADR-0004). Core never reads a global for request data: a
 // fresh, frozen context is built for every call (THREAT_MODEL T6), so concurrent calls never see each other's state.
 
-import type { TtlCache } from './cache.ts';
+import type { ResponseCache } from './cache.ts';
 import { ErrorCode, LbError } from './errors.ts';
 import type { LimiterPool } from './graphql/limiter.ts';
 import type { ScopeSet } from './livesearch/scope.ts';
@@ -69,14 +69,31 @@ export interface Budget {
   canSpend(n?: number): boolean;
   /** Spend `n` requests or throw LB_BUDGET_EXHAUSTED. */
   spend(n?: number, what?: string): void;
+  /** Responses this call took from the response cache (they cost nothing). */
+  readonly cacheHits: number;
+  /** Age of the oldest cached response this call used, in milliseconds; undefined without a hit. */
+  readonly cacheMaxAgeMs: number | undefined;
+  recordCacheHit(ageMs: number): void;
 }
 
 export function createBudget(limit: number): Budget {
   let used = 0;
+  let cacheHits = 0;
+  let cacheMaxAgeMs: number | undefined;
   return {
     limit,
     get used() {
       return used;
+    },
+    get cacheHits() {
+      return cacheHits;
+    },
+    get cacheMaxAgeMs() {
+      return cacheMaxAgeMs;
+    },
+    recordCacheHit(ageMs: number) {
+      cacheHits++;
+      cacheMaxAgeMs = Math.max(cacheMaxAgeMs ?? 0, ageMs);
     },
     get remaining() {
       return Math.max(0, limit - used);
@@ -99,13 +116,13 @@ export function createBudget(limit: number): Budget {
   };
 }
 
-/** Process-lifetime services a host owns and shares across calls. They hold counters and cached metadata, never
- * request data or results. */
+/** Process-lifetime services a host owns and shares across calls. They hold counters and cached upstream responses
+ * (keyed by credential and scope, P2-15), never a caller's arguments or results. */
 export interface SharedServices {
   readonly fetch: FetchLike;
   readonly limiters: LimiterPool;
-  /** Cached attribute metadata per scope fingerprint (ADR-0011). */
-  readonly metadataCache: TtlCache<unknown>;
+  /** Upstream responses reused for a short time (P2-15). Absent: caching is off (`LB_CACHE=off`). */
+  readonly responseCache?: ResponseCache;
 }
 
 export interface ToolContext {

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { customerGroupHash, ScopeSet, scopeHeaders, scopeProblems, withCustomerGroup } from '../src/index.ts';
+import {
+  type CommerceScope,
+  customerGroupHash,
+  ScopeSet,
+  scopeHeaders,
+  scopeProblems,
+  withCustomerGroup,
+} from '../src/index.ts';
 import { testScope } from './harness/index.ts';
 
 describe('scope', () => {
@@ -43,7 +50,7 @@ describe('scope', () => {
   });
 
   it('overrides the customer group per call', () => {
-    expect(withCustomerGroup(testScope(), '2').customerGroup).toBe('2');
+    expect((withCustomerGroup(testScope(), '2') as CommerceScope).customerGroup).toBe('2');
     expect(() => withCustomerGroup(testScope(), 'x')).toThrow();
   });
 

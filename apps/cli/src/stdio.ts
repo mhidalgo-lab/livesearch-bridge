@@ -14,12 +14,12 @@ import {
   type Logger,
   newRequestId,
   outboundFetch,
+  ResponseCache,
   ScopeSet,
   systemClock,
   type ToolContext,
   type ToolDefinition,
   ToolRegistry,
-  TtlCache,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -29,22 +29,28 @@ import { ConfigError, type LoadedConfig, type ServerConfig } from './config.ts';
 export const SETUP_HINT =
   'Set LB_ENVIRONMENT_ID (the Live Search data space id) and LB_API_KEY (the storefront API key) in the env block of your MCP client, plus LB_STORE_CODE and LB_STORE_VIEW_CODE if your store does not use the defaults, then restart the server. See docs/guide/configuration.md.';
 
-/** The only tool of an unconfigured server: it says what to set. */
-export const setupTool: ToolDefinition = defineTool({
-  name: 'whoami',
-  title: 'Check connection and scope',
-  description:
-    'Show which Live Search data space and store this server searches as. This server is not configured yet: the result explains which settings to add. Not paged.',
-  kind: 'read',
-  group: 'core',
-  cost: 0,
-  inputSchema: z.object({}),
-  async handler() {
-    throw new LbError(ErrorCode.ConfigMissing, 'livesearch-bridge is not configured yet.', {
-      hint: SETUP_HINT,
-    });
-  },
-}) as unknown as ToolDefinition;
+/** The only tool of an unconfigured server: it says what to set, naming what is missing (never a value). */
+export function setupToolFor(missing: readonly string[] = []): ToolDefinition {
+  const hint =
+    missing.length === 0
+      ? SETUP_HINT
+      : `Missing: ${missing.join(', ')}. ${SETUP_HINT} In the Claude Code plugin, run /plugin, open livesearch-bridge and fill in its settings (environment id and API key), then restart.`;
+  return defineTool({
+    name: 'whoami',
+    title: 'Check connection and scope',
+    description:
+      'Show which Live Search data space and store this server searches as. This server is not configured yet: the result explains which settings to add. Not paged.',
+    kind: 'read',
+    group: 'core',
+    cost: 0,
+    inputSchema: z.object({}),
+    async handler() {
+      throw new LbError(ErrorCode.ConfigMissing, 'livesearch-bridge is not configured yet.', { hint });
+    },
+  }) as unknown as ToolDefinition;
+}
+
+export const setupTool: ToolDefinition = setupToolFor();
 
 /** The tools this configuration serves; an unknown name in LB_TOOLS fails startup and lists the valid ones. */
 export function selectTools(config: ServerConfig): ToolDefinition[] {
@@ -75,7 +81,16 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
   const shared = {
     fetch: services.fetch,
     limiters: new LimiterPool(config.concurrency),
-    metadataCache: new TtlCache<unknown>({ max: 200, ttlMs: 10 * 60_000, clock: systemClock }),
+    ...(config.cache
+      ? {
+          responseCache: new ResponseCache({
+            maxEntries: 500,
+            // Estimated heap (four times the wire size): room for a few large category trees.
+            maxBytes: 128 * 1024 * 1024,
+            clock: systemClock,
+          }),
+        }
+      : {}),
   };
   return () => ({
     requestId: newRequestId(webCryptoRandom),
@@ -101,7 +116,7 @@ export function startStdio(
 ): StdioHandle {
   const logger = options.logger ?? createLogger({ level: config.logLevel });
   if (config.kind === 'setup') {
-    logger.warn('not configured: serving the setup tool only', { hint: SETUP_HINT });
+    logger.warn('not configured: serving the setup tool only', { missing: config.missing, hint: SETUP_HINT });
     const ctx = contextFactory(
       {
         kind: 'ready',
@@ -120,6 +135,7 @@ export function startStdio(
           },
         ],
         defaultScope: 'setup',
+        cache: false,
         tools: undefined,
         groups: ['core'],
         limits: {
@@ -136,7 +152,7 @@ export function startStdio(
       },
       { fetch: async () => new Response(null, { status: 503 }), logger },
     );
-    return serveStdio(() => buildMcpServer({ tools: [setupTool], contextFor: ctx }));
+    return serveStdio(() => buildMcpServer({ tools: [setupToolFor(config.missing)], contextFor: ctx }));
   }
   const tools = selectTools(config);
   if (config.endpointOverride !== undefined) {

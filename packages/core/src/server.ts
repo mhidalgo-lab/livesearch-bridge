@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type CallToolResult, McpServer, type StandardSchemaWithJSON } from '@modelcontextprotocol/server';
+import {
+  type CallToolResult,
+  completable,
+  McpServer,
+  type StandardSchemaWithJSON,
+} from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { type Completer, createCompleters } from './completion.ts';
 import { freezeContext, type ToolContext } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, LbError, toProtocolError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
-import { availablePrompts } from './prompts.ts';
-import { RESOURCES } from './resources.ts';
+import { availablePrompts, type CompletionKind, type PromptDefinition } from './prompts.ts';
+import { RESOURCES, registerLiveResources } from './resources.ts';
 import { annotationsFor, type ToolDefinition, type ToolOutput } from './tool.ts';
 import { VERSION } from './version.ts';
 
@@ -111,6 +118,34 @@ export function toCallToolResult(out: ToolOutput): CallToolResult {
 }
 
 /**
+ * The arguments of a prompt with completion attached to the ones that declare a kind. The shared schema is never
+ * touched: each server gets copies, because completion needs this server's context factory.
+ */
+function completableArguments(
+  prompt: PromptDefinition,
+  completers: Record<CompletionKind, Completer>,
+): z.ZodObject<z.ZodRawShape> {
+  if (prompt.completions === undefined) return prompt.arguments;
+  const shape: Record<string, z.core.$ZodType> = { ...prompt.arguments.shape };
+  for (const [name, kind] of Object.entries(prompt.completions)) {
+    const field = shape[name] as (z.ZodType & { def: { innerType?: z.ZodType }; type: string }) | undefined;
+    if (field === undefined) continue;
+    const complete = completers[kind];
+    const wrap = (schema: z.ZodType) =>
+      completable(
+        schema.clone() as never,
+        ((value: string, context?: { arguments?: Record<string, string> }) =>
+          complete(value, context)) as never,
+      ) as unknown as z.ZodType;
+    shape[name] =
+      field.type === 'optional' && field.def.innerType !== undefined
+        ? wrap(field.def.innerType).optional()
+        : wrap(field);
+  }
+  return z.object(shape);
+}
+
+/**
  * Builds an MCP server for one connection (stdio) or one request (HTTP, stateless). Tools not in `tools` are not
  * registered, so they are neither listed nor callable. Prompts appear only when every tool they use is granted.
  */
@@ -168,10 +203,15 @@ export function buildMcpServer({
       },
     );
   }
+  const completers = createCompleters(contextFor, granted);
   for (const prompt of availablePrompts(granted)) {
     server.registerPrompt(
       prompt.id,
-      { title: prompt.title, description: prompt.description, argsSchema: prompt.arguments as never },
+      {
+        title: prompt.title,
+        description: prompt.description,
+        argsSchema: completableArguments(prompt, completers) as never,
+      },
       ((args: Record<string, string | undefined>) => {
         try {
           return {
@@ -194,5 +234,6 @@ export function buildMcpServer({
       async (uri: URL) => ({ contents: [{ uri: uri.href, mimeType: res.mimeType, text: res.text }] }),
     );
   }
+  registerLiveResources(server, { contextFor, granted, completers });
   return server;
 }

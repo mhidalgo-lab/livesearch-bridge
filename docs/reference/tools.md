@@ -7,13 +7,18 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | Tool | Group | Cost |
 |---|---|---|
 | [`whoami`](#whoami) | core | 1 |
-| [`search_products`](#search_products) | search | 2 |
-| [`get_facets`](#get_facets) | search | 2 |
+| [`search_products`](#search_products) | search | 3 |
+| [`get_facets`](#get_facets) | search | 3 |
 | [`list_search_attributes`](#list_search_attributes) | catalog | 1 |
-| [`get_product`](#get_product) | catalog | 1 |
+| [`list_categories`](#list_categories) | catalog | 1 |
+| [`get_product`](#get_product) | catalog | 3 |
 | [`get_product_variants`](#get_product_variants) | catalog | 1 |
-| [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 8 |
-| [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 3 |
+| [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 9 |
+| [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
+| [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
+| [`diagnose_facet`](#diagnose_facet) | diagnostics | 6 |
+| [`scan_listing_quality`](#scan_listing_quality) | diagnostics | 6 |
+| [`check_search_queries`](#check_search_queries) | search | 20 |
 
 ## whoami
 
@@ -26,12 +31,12 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## search_products
 
-**Search products.** Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the ranked result list (products, prices, stock) a search or category page shows. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.
+**Search products.** Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the top results in ranked order (products, prices, stock) as a search or category page lists them, sorted by relevance, price or name. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `include_facets` | boolean |  | Also return facets and bucket counts. |
@@ -43,12 +48,12 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_facets
 
-**Get facets.** List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: counts per value and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.
+**Get facets.** List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: how many products per value (per size, per color) and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
@@ -56,7 +61,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## list_search_attributes
 
-**List search attributes.** List the product attributes Live Search can filter and sort on for a scope (attribute metadata), with attribute codes, labels and whether each is numeric, filterable or sortable. Use it before filtering on a custom attribute, or when a filter or sort is refused. Use get_facets for the facets a search actually returns. Not paged.
+**List search attributes.** List the product attributes Live Search can filter and sort on for a scope (attribute metadata), with attribute codes, labels and whether each is numeric, filterable or sortable. Use it to answer "can I filter by material?", before filtering on a custom attribute, or when a filter or sort is refused. Use get_facets for the facets a search actually returns. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -65,20 +70,36 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
+## list_categories
+
+**List categories.** List the category tree (menu) a guest or customer group can browse in a store view: category names, URL paths (what category_path takes), levels, positions and subcategory counts, optionally below a parent category, to a depth or matching text. Use it to look up the path of a category name. Use search_products for the products in a category. Paged: pass nextCursor back as cursor.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `parent_path` | string |  | Only this category and the categories below it: a URL path (e.g. camping) or a category name. Default: the whole tree. |
+| `depth` | integer |  | Levels below parent_path (or below the root) to include, e.g. 1 for direct children only. Default: all. |
+| `contains` | string |  | Keep categories whose name or path contains this text (case-insensitive), e.g. jacket. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `limit` | integer |  | Rows per page (1-100). |
+| `cursor` | string |  | nextCursor from the previous page. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
 ## get_product
 
-**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price for the customer group, URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
+**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price a customer group pays, such as a wholesale buyer (or per group with customer_groups), URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `sku` | string | yes | Product SKU, exactly as in the catalog. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `customer_groups` | array |  | Two or three customer groups to compare for one scope (numeric ids such as ["0","2"] or sha1 hashes). Use instead of customer_group. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## get_product_variants
 
-**Get product variants.** List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price,, optionally narrowed to selected option value ids, or with refine resolve a selection to its product. Use get_product first to read the option ids. Catalog-service scopes only. Paged: pass nextCursor back as cursor.
+**Get product variants.** List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service and optimizer scopes only. Paged: pass nextCursor back as cursor.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -92,26 +113,79 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## diagnose_product_visibility
 
-**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 8 Live Search requests.
+**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `sku` | string | yes | Product SKU, exactly as in the catalog. |
 | `phrase` | string |  | The search phrase the product should appear for. |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 
 ## compare_search_scopes
 
-**Compare search across scopes.** Run the same search in two or three scopes or customer groups and compare them side by side: which SKUs appear where, and at which position. Use it for "why does a B2B buyer see different results than a guest" or store view differences. Use search_products for one scope with full product details. Not paged.
+**Compare search across scopes.** Run the same search in two or three scopes (compare) or customer groups of one scope (customer_groups) and compare them side by side: which SKUs appear where, and at which position. Use it for "why does a B2B buyer see different results than a guest" or store view differences. Use search_products for one scope with full product details. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
-| `compare` | array | yes | Two or three scope / customer group combinations to compare. |
+| `compare` | array |  | Two or three scope / customer group combinations to compare. Give exactly one of compare or customer_groups. |
+| `customer_groups` | array |  | Two or three customer groups to compare for one scope (numeric ids such as ["0","2"] or sha1 hashes). Use instead of customer_group. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `limit` | integer |  | Rows per page (1-50). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## get_search_suggestions
+
+**Get search suggestions.** Show the autocomplete a shopper sees while typing (popover, typeahead): query suggestions, related terms and the first few hits for a partial phrase, in a store view and customer group. Use search_products for the full ranked result list and get_facets for facet counts. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `phrase` | string | yes | Partial phrase as typed in the search box, e.g. "ten" or "rain ja". |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `limit` | integer |  | Products to show (1-8). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## diagnose_facet
+
+**Diagnose a facet.** Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 6 Live Search requests.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `attribute` | string | yes | Attribute code of the facet or filter to investigate, e.g. color or material. |
+| `value` | string |  | A bucket value or title expected in the facet, e.g. Green. Omit to check the facet only. |
+| `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
+| `sku` | string |  | A SKU that should carry the value or appear in the results; its own value is read. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+
+## scan_listing_quality
+
+**Scan listing quality.** Scan a search or category listing for quality problems: products without catalog view data, without a price for the customer group, out of stock near the top, without an image or URL, or visible in the wrong context. Returns findings with counts and example SKUs; facts the API does not return are reported as unknown. Use diagnose_product_visibility for one SKU and search_products to read the products themselves. Reads up to 5 pages in one call. Not paged. Cold call: up to 6 Live Search requests.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
+| `pages` | integer |  | Pages of results to read (1-5); each page is one Live Search request. |
+| `limit` | integer |  | Rows per page (1-100). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## check_search_queries
+
+**Check search queries.** Audit up to 20 phrases against expectations: hit count, zero-hit phrases, rank of expected products (max_rank), min_results, suggestions for empty phrases; pass or fail per phrase, for one store view and customer group. Use search_products to browse one list and diagnose_product_visibility to explain a missing SKU. Not paged. Cold call: up to 20 Live Search requests; phrases beyond the budget are reported as not run.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `queries` | array | yes | Queries to check, 1-20, each with a phrase and optional expectations. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |

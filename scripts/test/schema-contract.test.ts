@@ -10,11 +10,21 @@ import { loadSchema, type SchemaName } from '../schema-fixtures.ts';
 const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbProductSearch: ['catalog-service'],
   LbProductSearchStorefront: ['search'],
+  LbSearchSuggestions: ['catalog-service'],
+  LbSearchSuggestionsStorefront: ['search'],
   LbProductsBySku: ['catalog-service'],
   LbProductProbe: ['catalog-service', 'search'],
+  LbCheckSearchQuery: ['catalog-service', 'search'],
   LbAttributeMetadata: ['catalog-service', 'search'],
   LbRefineProduct: ['catalog-service'],
   LbVariants: ['catalog-service'],
+  LbCategories: ['catalog-service'],
+  LbListingScan: ['catalog-service'],
+  LbListingScanStorefront: ['search'],
+  // Commerce Optimizer has no snapshot yet (ADR-0013, to-verify): its documents select a subset of what Catalog Service
+  // documents, so they are checked against that schema as a proxy until a snapshot of the real one exists.
+  LbProductSearchOptimizer: ['catalog-service'],
+  LbProductProbeOptimizer: ['catalog-service'],
 };
 
 describe('GraphQL documents', () => {

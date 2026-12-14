@@ -5,9 +5,14 @@
 // `extensions.valueCompletion`. It is not a GraphQL implementation: it checks the operation name and variables only.
 import {
   CATALOG,
+  CATEGORIES,
   FAKE_API_KEY,
   FAKE_ENVIRONMENT_ID,
   FAKE_STORE,
+  FAKE_TENANT_ID,
+  FAKE_VIEW_ID,
+  FAKE_VIEW_LIGHTING_ID,
+  type FakeCategory,
   type FakeProduct,
   FILTERABLE,
   SORTABLE,
@@ -36,6 +41,10 @@ export interface FakeOptions {
   readonly retryAfter?: string;
   /** Text injected into every product name and description (hostile-upstream tests). */
   readonly poison?: string;
+  /** The category tree `categories` returns; default: the synthetic store's. */
+  readonly categories?: readonly FakeCategory[];
+  /** Attributes the search returns a facet for, in order; default: color and material (price is always there). */
+  readonly facetAttributes?: readonly string[];
 }
 
 async function sha1(text: string): Promise<string> {
@@ -62,6 +71,7 @@ export class FakeLiveSearch {
       ...p,
       name: `${p.name} ${poison}`,
       description: `${p.description} ${poison}`,
+      urlKey: `${p.sku.toLowerCase()}-${poison}`,
     }));
   }
 
@@ -90,6 +100,7 @@ export class FakeLiveSearch {
         headers: this.#opts.retryAfter ? { 'retry-after': this.#opts.retryAfter } : {},
       });
     }
+    if (headers['ac-view-id'] !== undefined) return this.#optimizer(url, headers, body);
     if (headers['magento-environment-id'] !== FAKE_ENVIRONMENT_ID)
       return json({ message: 'Unauthorized' }, 401);
     if (headers['x-api-key'] !== undefined && headers['x-api-key'] !== FAKE_API_KEY)
@@ -106,9 +117,87 @@ export class FakeLiveSearch {
       case 'LbProductSearch':
       case 'LbProductSearchStorefront':
       case 'LbProductProbe':
+      case 'LbListingScan':
+      case 'LbListingScanStorefront':
         return json(this.#search(body.operationName, vars, storeMatches ? group : undefined));
+      case 'LbSearchSuggestions':
+      case 'LbSearchSuggestionsStorefront':
+      case 'LbCheckSearchQuery':
+        return json(this.#suggestions(body.operationName, vars, storeMatches ? group : undefined));
       case 'LbProductsBySku':
         return json(this.#products(vars, storeMatches ? group : undefined));
+      case 'LbVariants':
+        return json(this.#variants(vars));
+      case 'LbRefineProduct':
+        return json(this.#refine(vars));
+      case 'LbCategories':
+        return json(this.#categories(storeMatches ? group : undefined));
+      default:
+        return json(
+          {
+            errors: [
+              {
+                message: `Unknown operation ${body.operationName}`,
+                extensions: { classification: 'ValidationError' },
+              },
+            ],
+          },
+          400,
+        );
+    }
+  };
+
+  /**
+   * Commerce Optimizer mode (ADR-0013, shapes assumed from public docs): the view in `AC-View-ID` decides what is
+   * visible (no customer groups), `AC-Price-Book-ID: wholesale` prices as group 2 does, and an `AC-Policy-{attribute}`
+   * header keeps only products whose attribute has that value. Only the operations the optimizer tools send are known;
+   * `categories` is not one of them, so a tool that wrongly sends it fails the test.
+   */
+  async #optimizer(
+    url: string,
+    headers: Record<string, string>,
+    body: { operationName?: string; variables?: Record<string, unknown> },
+  ): Promise<Response> {
+    if (
+      new URL(url).hostname.endsWith('.api.commerce.adobe.com') &&
+      !url.endsWith(`/${FAKE_TENANT_ID}/graphql`)
+    )
+      return json({ message: 'Not found' }, 404);
+    const view = headers['ac-view-id'];
+    const inView: ((p: FakeProduct) => boolean) | undefined =
+      view === FAKE_VIEW_ID
+        ? () => true
+        : view === FAKE_VIEW_LIGHTING_ID
+          ? (p) => p.categories.some((c) => c.startsWith('camping/lighting'))
+          : undefined;
+    if (inView === undefined) return json({ errors: [{ message: 'Catalog view not found' }] });
+    const policies = Object.entries(headers)
+      .filter(([k]) => k.startsWith('ac-policy-'))
+      .map(([k, v]) => [k.slice('ac-policy-'.length), v] as const);
+    const viewFilter = (p: FakeProduct) =>
+      inView(p) &&
+      policies.every(([attr, value]) => p.attributes[attr]?.toLowerCase() === value.toLowerCase());
+    const group = headers['ac-price-book-id'] === 'wholesale' ? '2' : '0';
+    const vars = body.variables ?? {};
+    switch (body.operationName) {
+      case 'LbAttributeMetadata':
+        return json({ data: { attributeMetadata: { filterableInSearch: FILTERABLE, sortable: SORTABLE } } });
+      case 'LbProductSearchOptimizer':
+      case 'LbProductProbeOptimizer': {
+        const res = this.#search('LbProductSearch', vars, group, viewFilter) as {
+          data?: { productSearch: { items: Record<string, unknown>[]; facets?: unknown } };
+        };
+        const ps = res.data?.productSearch;
+        if (ps === undefined) return json(res);
+        const items = ps.items.map((i) => ({ productView: i['productView'] }));
+        const probe = body.operationName === 'LbProductProbeOptimizer';
+        return json({
+          ...res,
+          data: { productSearch: { ...ps, items, ...(probe ? { facets: undefined } : {}) } },
+        });
+      }
+      case 'LbProductsBySku':
+        return json(this.#products(vars, group, viewFilter));
       case 'LbVariants':
         return json(this.#variants(vars));
       case 'LbRefineProduct':
@@ -126,7 +215,7 @@ export class FakeLiveSearch {
           400,
         );
     }
-  };
+  }
 
   async #group(hash: string): Promise<string | undefined> {
     for (const id of GROUP_IDS) if ((await sha1(id)) === hash) return id;
@@ -167,7 +256,12 @@ export class FakeLiveSearch {
     return true;
   }
 
-  #search(op: string, vars: Record<string, unknown>, group: string | undefined) {
+  #search(
+    op: string,
+    vars: Record<string, unknown>,
+    group: string | undefined,
+    viewFilter?: (p: FakeProduct) => boolean,
+  ) {
     const phrase = String(vars['phrase'] ?? '')
       .toLowerCase()
       .trim();
@@ -189,7 +283,10 @@ export class FakeLiveSearch {
     }
     const pageSize = Number(vars['page_size'] ?? 20);
     const page = Number(vars['current_page'] ?? 1);
-    let hits = group === undefined ? [] : this.catalog.filter((p) => this.#visible(p, group));
+    let hits =
+      group === undefined
+        ? []
+        : this.catalog.filter((p) => (viewFilter ? viewFilter(p) : this.#visible(p, group)));
     hits = hits.filter((p) => filters.every((f) => this.#matches(p, f)));
     if (phrase !== '') {
       const words = phrase.split(/\s+/);
@@ -211,7 +308,8 @@ export class FakeLiveSearch {
     if (sort?.attribute === 'name')
       hits = [...hits].sort((a, b) => a.name.localeCompare(b.name) * (sort.direction === 'DESC' ? -1 : 1));
     const slice = hits.slice((page - 1) * pageSize, page * pageSize);
-    const withView = op === 'LbProductSearch';
+    const listing = op === 'LbListingScan' || op === 'LbListingScanStorefront';
+    const withView = op === 'LbProductSearch' || op === 'LbListingScan';
     const completion: unknown[] = [];
     const items = slice.map((p, i) => {
       const price = p.prices[group ?? '0'] ?? p.prices['0'];
@@ -221,14 +319,17 @@ export class FakeLiveSearch {
           __typename: p.type === 'simple' ? 'SimpleProduct' : 'ConfigurableProduct',
           sku: p.sku,
           name: p.name,
-          canonical_url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+          canonical_url: p.noUrl ? null : `https://shop.example.test/${p.urlKey ?? p.sku.toLowerCase()}.html`,
+          ...(listing
+            ? { image: { url: p.noImage ? null : `https://media.example.test/${p.sku}.jpg` } }
+            : {}),
           price_range: {
             minimum_price: { final_price: money, regular_price: money },
             maximum_price: { final_price: money, regular_price: money },
           },
         },
       };
-      if (op !== 'LbProductProbe')
+      if (op !== 'LbProductProbe' && !listing)
         item['highlights'] = phrase ? [{ attribute: 'name', value: p.name, matched_words: [phrase] }] : [];
       if (withView) {
         if (p.viewMissing) {
@@ -238,7 +339,7 @@ export class FakeLiveSearch {
             path: ['productSearch', 'items', i, 'productView', 'id'],
           });
         } else {
-          item['productView'] = this.#view(p, money, false);
+          item['productView'] = this.#view(p, money, false, listing);
         }
       }
       return item;
@@ -246,16 +347,24 @@ export class FakeLiveSearch {
     const facets =
       op === 'LbProductSearch' || op === 'LbProductSearchStorefront'
         ? [
-            {
-              title: 'Color',
-              attribute: 'color',
-              buckets: [...new Set(hits.map((p) => p.attributes['color']))].map((c) => ({
-                __typename: 'ScalarBucket',
-                title: c,
-                id: c,
-                count: hits.filter((p) => p.attributes['color'] === c).length,
-              })),
-            },
+            ...(this.#opts.facetAttributes ?? ['color', 'material']).flatMap((attr) => {
+              const values = [
+                ...new Set(hits.map((p) => p.attributes[attr]).filter((v): v is string => v !== undefined)),
+              ];
+              if (values.length === 0) return [];
+              return [
+                {
+                  title: attr[0]?.toUpperCase() + attr.slice(1),
+                  attribute: attr,
+                  buckets: values.map((c) => ({
+                    __typename: 'ScalarBucket',
+                    title: c,
+                    id: c,
+                    count: hits.filter((p) => p.attributes[attr] === c).length,
+                  })),
+                },
+              ];
+            }),
             {
               title: 'Price',
               attribute: 'price',
@@ -288,16 +397,53 @@ export class FakeLiveSearch {
     };
   }
 
-  #view(p: FakeProduct, money: { value: number; currency: string } | null, detail: boolean) {
+  /**
+   * The search popover: the first products for a partial phrase, plus `suggestions` (names of matching products) and
+   * `related_terms` (other words from those names), all derived from the catalog. Whether the real service answers
+   * for so short a phrase is to-verify (docs/RESEARCH.md).
+   */
+  #suggestions(op: string, vars: Record<string, unknown>, group: string | undefined) {
+    const res = this.#search(
+      op === 'LbSearchSuggestions'
+        ? 'LbProductSearch'
+        : op === 'LbCheckSearchQuery'
+          ? 'LbProductProbe'
+          : 'LbProductSearchStorefront',
+      vars,
+      group,
+    ) as { data?: { productSearch: Record<string, unknown> } };
+    const search = res.data?.productSearch;
+    if (!search) return res;
+    const phrase = String(vars['phrase'] ?? '')
+      .toLowerCase()
+      .trim();
+    const matching = (group === undefined ? [] : this.catalog.filter((p) => this.#visible(p, group))).filter(
+      (p) => p.visibility.includes('Search') && p.name.toLowerCase().includes(phrase),
+    );
+    const suggestions = [...new Set(matching.map((p) => p.name.toLowerCase()))].slice(0, 5);
+    const related = [
+      ...new Set(
+        matching.flatMap((p) => p.name.toLowerCase().split(/\s+/)).filter((w) => !phrase.includes(w)),
+      ),
+    ].slice(0, 5);
+    return { ...res, data: { productSearch: { ...search, suggestions, related_terms: related } } };
+  }
+
+  #view(p: FakeProduct, money: { value: number; currency: string } | null, detail: boolean, listing = false) {
     const amount = { amount: money };
     const base: Record<string, unknown> = {
       __typename: p.type === 'simple' ? 'SimpleProductView' : 'ComplexProductView',
       id: `id-${p.sku}`,
       sku: p.sku,
       name: p.name,
-      url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
-      urlKey: p.sku.toLowerCase(),
+      url: p.noUrl ? null : `https://shop.example.test/${p.urlKey ?? p.sku.toLowerCase()}.html`,
+      urlKey: p.urlKey ?? p.sku.toLowerCase(),
     };
+    if (listing) {
+      base['inStock'] = p.inStock;
+      base['visibility'] = p.visibility;
+      base['images'] = p.noImage ? [] : [{ url: `https://media.example.test/${p.sku}.jpg` }];
+    }
     if (p.type === 'simple') base['price'] = { final: amount, regular: amount };
     else
       base['priceRange'] = {
@@ -305,6 +451,7 @@ export class FakeLiveSearch {
         maximum: { final: amount, regular: amount },
       };
     if (detail) {
+      base['inStock'] = p.inStock;
       base['shortDescription'] = p.description;
       base['attributes'] = Object.entries(p.attributes).map(([name, value]) => ({
         name,
@@ -329,13 +476,22 @@ export class FakeLiveSearch {
    * `products(skus:)`: every requested product of the store view regardless of search visibility. Assumed to honour
    * customer-group restrictions like `categories` does (to-verify: docs/RESEARCH.md). No view data, no row.
    */
-  #products(vars: Record<string, unknown>, group: string | undefined) {
+  #products(
+    vars: Record<string, unknown>,
+    group: string | undefined,
+    viewFilter?: (p: FakeProduct) => boolean,
+  ) {
     const skus = (vars['skus'] ?? []) as string[];
     const products =
       group === undefined
         ? []
         : this.catalog
-            .filter((p) => skus.includes(p.sku) && this.#visible(p, group) && !p.viewMissing)
+            .filter(
+              (p) =>
+                skus.includes(p.sku) &&
+                (viewFilter ? viewFilter(p) : this.#visible(p, group)) &&
+                !p.viewMissing,
+            )
             .map((p) => {
               const price = p.prices[group] ?? p.prices['0'];
               return this.#view(p, price === undefined ? null : { value: price, currency: 'USD' }, true);
@@ -343,10 +499,33 @@ export class FakeLiveSearch {
     return { data: { products } };
   }
 
+  /** `categories`: every category of the store view the customer group may see, in one response. */
+  #categories(group: string | undefined) {
+    const poison = this.#opts.poison;
+    const all = this.#opts.categories ?? CATEGORIES;
+    const categories =
+      group === undefined
+        ? []
+        : all
+            .filter((c) => c.groups === undefined || c.groups.includes(group))
+            .map((c) => ({
+              id: c.id,
+              name: poison === undefined ? c.name : `${c.name} ${poison}`,
+              urlPath: c.urlPath,
+              urlKey: c.urlPath === null ? null : (c.urlPath.split('/').pop() ?? null),
+              level: c.level,
+              parentId: c.parentId,
+              position: c.position,
+              roles: ['visible_in_menu'],
+            }));
+    return { data: { categories } };
+  }
+
   #variants(vars: Record<string, unknown>) {
     const p = this.catalog.find((x) => x.sku === vars['sku']);
     const optionIds = (vars['optionIds'] ?? []) as string[];
-    const all = (p?.options ?? []).flatMap((o) => o.values);
+    // Variants are listed per value of the first option (size); refineProduct models combinations.
+    const all = p?.options?.[0]?.values ?? [];
     const chosen = optionIds.length ? all.filter((v) => optionIds.includes(v.id)) : all;
     const size = Number(vars['pageSize'] ?? 25);
     const start = vars['cursor'] === undefined ? 0 : Number(vars['cursor']);
@@ -370,25 +549,80 @@ export class FakeLiveSearch {
     };
   }
 
+  /**
+   * `refineProduct`: a partial selection answers the configurable parent with the options still to choose (values with
+   * their own stock); a complete selection answers the child with its price and stock; a selection naming no known
+   * option value, or two values of one option, answers null. A child is sellable unless the catalog marks the
+   * product out of stock (every size L child of the synthetic jacket).
+   */
   #refine(vars: Record<string, unknown>) {
     const p = this.catalog.find((x) => x.sku === vars['sku']);
     const ids = (vars['optionIds'] ?? []) as string[];
-    const v = (p?.options ?? []).flatMap((o) => o.values).find((x) => ids.includes(x.id));
-    if (!p || !v) return { data: { refineProduct: null } };
+    const options = p?.options ?? [];
+    const chosen = options.map((o) => o.values.filter((x) => ids.includes(x.id)));
+    const known = options.flatMap((o) => o.values).map((x) => x.id);
+    if (
+      !p ||
+      options.length === 0 ||
+      ids.some((id) => !known.includes(id)) ||
+      chosen.some((c) => c.length > 1)
+    )
+      return { data: { refineProduct: null } };
+    const price = p.prices['0'];
+    const money = price === undefined ? null : { value: price, currency: 'USD' };
+    if (chosen.every((c) => c.length === 1)) {
+      const picked = chosen.flat();
+      const sku = `${p.sku}-${picked.map((v) => v.title.toUpperCase()).join('-')}`;
+      const sellable = p.inStock && !picked.some((v) => OUT_OF_STOCK_VALUES.includes(v.id));
+      return {
+        data: {
+          refineProduct: {
+            __typename: 'SimpleProductView',
+            id: `id-${sku}`,
+            sku,
+            name: `${p.name} ${picked.map((v) => v.title).join(' ')}`,
+            inStock: sellable,
+            addToCartAllowed: sellable,
+            lowStock: false,
+            attributes: [],
+            price: { final: { amount: money }, regular: { amount: money } },
+          },
+        },
+      };
+    }
     return {
       data: {
         refineProduct: {
-          __typename: 'SimpleProductView',
-          id: `id-${v.sku}`,
-          sku: v.sku,
-          name: `${p.name} ${v.title}`,
+          __typename: 'ComplexProductView',
+          id: `id-${p.sku}`,
+          sku: p.sku,
+          name: p.name,
+          inStock: p.inStock,
+          addToCartAllowed: p.inStock,
+          lowStock: false,
           attributes: [],
-          price: { final: { amount: { value: p.prices['0'], currency: 'USD' } } },
+          priceRange: {
+            minimum: { final: { amount: money }, regular: { amount: money } },
+            maximum: { final: { amount: money }, regular: { amount: money } },
+          },
+          options: options.map((o) => ({
+            id: o.id,
+            title: o.title,
+            required: true,
+            values: o.values.map((v) => ({
+              id: v.id,
+              title: v.title,
+              inStock: !OUT_OF_STOCK_VALUES.includes(v.id),
+            })),
+          })),
         },
       },
     };
   }
 }
+
+/** Option values whose children are out of stock (size L of the synthetic jacket). */
+const OUT_OF_STOCK_VALUES = ['opt-size-l'];
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

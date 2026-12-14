@@ -5,9 +5,14 @@
 import { z } from 'zod';
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
-import { queryLiveSearch } from '../graphql/client.ts';
-import { ATTRIBUTE_METADATA, type ProductSearchSortInput, type SearchClauseInput } from './documents.ts';
-import { type StoreScope, scopeFingerprint } from './scope.ts';
+import { peekCached, queryLiveSearch } from '../graphql/client.ts';
+import {
+  ATTRIBUTE_METADATA,
+  type AttributeMetadataData,
+  type ProductSearchSortInput,
+  type SearchClauseInput,
+} from './documents.ts';
+import type { StoreScope } from './scope.ts';
 
 export const ATTRIBUTE_RE: RegExp = /^[A-Za-z][A-Za-z0-9_.]{0,63}$/;
 
@@ -109,9 +114,22 @@ function entries(
     | null
     | undefined,
 ): AttributeInfo[] {
-  return (list ?? [])
-    .filter((e): e is NonNullable<typeof e> => e !== null && typeof e.attribute === 'string')
-    .map((e) => ({ attribute: e.attribute as string, label: e.label ?? '', numeric: e.numeric === true }));
+  return (
+    (list ?? [])
+      // A code that is not a valid attribute name can never be filtered on, and is not passed on to anyone.
+      .filter(
+        (e): e is NonNullable<typeof e> =>
+          e !== null && typeof e.attribute === 'string' && ATTRIBUTE_RE.test(e.attribute),
+      )
+      .map((e) => ({ attribute: e.attribute as string, label: e.label ?? '', numeric: e.numeric === true }))
+  );
+}
+
+function toMetadata(data: AttributeMetadataData): AttributeMetadata {
+  return {
+    filterable: entries(data.attributeMetadata?.filterableInSearch),
+    sortable: entries(data.attributeMetadata?.sortable),
+  };
 }
 
 /** Attribute metadata for a scope, cached per scope fingerprint by the host (one request when cold). */
@@ -119,16 +137,17 @@ export async function loadAttributeMetadata(
   ctx: ToolContext,
   scope: StoreScope,
 ): Promise<{ metadata: AttributeMetadata; cached: boolean }> {
-  const key = `attributes:${scopeFingerprint(scope)}`;
-  const hit = ctx.services.metadataCache.get(key) as AttributeMetadata | undefined;
-  if (hit !== undefined) return { metadata: hit, cached: true };
-  const { data } = await queryLiveSearch(ctx, scope, ATTRIBUTE_METADATA, {});
-  const metadata: AttributeMetadata = {
-    filterable: entries(data.attributeMetadata?.filterableInSearch),
-    sortable: entries(data.attributeMetadata?.sortable),
-  };
-  ctx.services.metadataCache.set(key, metadata);
-  return { metadata, cached: false };
+  const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, ATTRIBUTE_METADATA, {});
+  return { metadata: toMetadata(data), cached: cachedAgeMs !== undefined };
+}
+
+/** Attribute metadata when it is already in the response cache; `undefined` when cold. Never makes a request. */
+export async function peekAttributeMetadata(
+  ctx: ToolContext,
+  scope: StoreScope,
+): Promise<AttributeMetadata | undefined> {
+  const hit = await peekCached(ctx, scope, ATTRIBUTE_METADATA, {});
+  return hit === undefined ? undefined : toMetadata(hit.data);
 }
 
 /** Levenshtein distance, bounded to short attribute codes. */
@@ -191,9 +210,9 @@ export async function checkAttributes(
       ErrorCode.InputInvalid,
       `"${f.attribute}" is not filterable in search for this scope.`,
       {
-        hint: `${near.length ? `Did you mean ${near.join(', ')}? ` : ''}Run list_search_attributes for the full list. An attribute must be marked filterable in search in the commerce admin, then re-synced, before Live Search can filter on it.`,
+        // Suggestions are attribute codes from the catalog: they go in the enveloped details, never in the hint.
+        hint: `${near.length ? 'Did you mean one of the suggestions in details? ' : ''}Run list_search_attributes for the full list. An attribute must be marked filterable in search in the commerce admin, then re-synced, before Live Search can filter on it.`,
         details: { attribute: f.attribute, suggestions: near },
-        localDetails: true,
       },
     );
   }
@@ -201,9 +220,8 @@ export async function checkAttributes(
     if (SYSTEM_SORT_ATTRIBUTES.includes(s.attribute) || sortable.includes(s.attribute)) continue;
     const near = closest(s.attribute, [...sortable, ...SYSTEM_SORT_ATTRIBUTES]);
     throw new LbError(ErrorCode.InputInvalid, `"${s.attribute}" is not sortable for this scope.`, {
-      hint: `${near.length ? `Did you mean ${near.join(', ')}? ` : ''}Run list_search_attributes for the sortable attributes.`,
+      hint: `${near.length ? 'Did you mean one of the suggestions in details? ' : ''}Run list_search_attributes for the sortable attributes.`,
       details: { attribute: s.attribute, suggestions: near },
-      localDetails: true,
     });
   }
   return { notes: [] };

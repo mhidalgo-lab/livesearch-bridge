@@ -7,14 +7,24 @@ import { ErrorCode, isLbError } from '../../errors.ts';
 import type { SearchClauseInput } from '../../livesearch/documents.ts';
 import { VISIBILITY } from '../../livesearch/filters.ts';
 import {
+  type CommerceScope,
   describeScope,
+  groupLabel,
   NOT_LOGGED_IN_GROUP,
-  type StoreScope,
   withCustomerGroup,
 } from '../../livesearch/scope.ts';
+import { productLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
-import { categoryPathArg, customerGroupArg, resolveScope, scopeArg, skuArg } from '../common.ts';
+import {
+  categoryPathArg,
+  customerGroupArg,
+  pageLinks,
+  resolveCommerceScope,
+  scopeArg,
+  skuArg,
+  withCategoryFilter,
+} from '../common.ts';
 import { type ProbeResult, probe } from '../probe.ts';
 
 type Status = 'pass' | 'fail' | 'unknown' | 'skipped';
@@ -40,14 +50,17 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
   name: 'diagnose_product_visibility',
   title: 'Diagnose product visibility',
   description:
-    'Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 8 Live Search requests.',
+    'Explain why a SKU is missing, hidden or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.',
   kind: 'read',
   group: 'diagnostics',
-  cost: 8,
+  // Up to seven probes, attribute-free; plus the category tree when cold and category_path is given.
+  cost: 9,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'diagnose_product_visibility');
     const checks: Check[] = [];
+    // Resolved first: an ambiguous or unknown category name is an input problem, not a failed check.
+    const category = await withCategoryFilter(ctx, scope, args.category_path, []);
     const sku: SearchClauseInput = { attribute: 'sku', eq: args.sku };
 
     const ask = async (fn: () => Promise<ProbeResult>): Promise<ProbeResult | { error: string }> => {
@@ -65,7 +78,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     const exists = await ask(() => probe(ctx, scope, '', [sku]));
     if ('error' in exists) {
       unknown('indexed in this scope', exists);
-      return finish(ctx, scope, args.sku, checks);
+      return finish(ctx, scope, args.sku, checks, category.notes, category.blocks);
     }
     const found = (exists.total ?? exists.skus.length) > 0;
     checks.push({
@@ -91,9 +104,17 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
           });
         }
       }
-      return finish(ctx, scope, args.sku, checks, [
-        'Likely causes when a SKU is not indexed: the SKU is misspelled (matching is exact); the product is disabled, or not assigned to this website; catalog data has not been synced yet (check the commerce data export and its cron jobs); the store or store view code of this scope is wrong; or the product is hidden for this customer group.',
-      ]);
+      return finish(
+        ctx,
+        scope,
+        args.sku,
+        checks,
+        [
+          ...category.notes,
+          'Likely causes when a SKU is not indexed: the SKU is misspelled (matching is exact); the product is disabled, or not assigned to this website; catalog data has not been synced yet (check the commerce data export and its cron jobs); the store or store view code of this scope is wrong; or the product is hidden for this customer group.',
+        ],
+        category.blocks,
+      );
     }
 
     // 2. Price for the group.
@@ -152,7 +173,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     if (args.category_path === undefined) {
       checks.push({ check: 'in category', status: 'skipped', detail: 'no category_path given' });
     } else {
-      const path = args.category_path;
+      const path = category.path ?? args.category_path;
       const inCat = await ask(() => probe(ctx, scope, '', [sku, { attribute: 'categoryPath', eq: path }]));
       if ('error' in inCat) unknown('in category', inCat);
       else {
@@ -200,11 +221,25 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
         }
       }
     }
-    return finish(ctx, scope, args.sku, checks);
+    const page = pageLinks(scope, args.phrase ?? '', args.category_path, category.path);
+    // The product link may carry upstream text (the URL): structured content only.
+    const product = productLink(scope.storefront, { url: exists.firstUrl, sku: args.sku });
+    return finish(ctx, scope, args.sku, checks, [...category.notes, ...page.notes], category.blocks, {
+      ...page.structured,
+      ...(product === undefined ? {} : { product }),
+    });
   },
 });
 
-function finish(ctx: ToolContext, scope: StoreScope, sku: string, checks: Check[], extra: string[] = []) {
+async function finish(
+  ctx: ToolContext,
+  scope: CommerceScope,
+  sku: string,
+  checks: Check[],
+  extra: string[] = [],
+  extraBlocks: ReadonlyArray<{ source: string; rows: Record<string, unknown>[]; columns: string[] }> = [],
+  links: Record<string, string> = {},
+) {
   const failed = checks.filter((c) => c.status === 'fail');
   const unknown = checks.filter((c) => c.status === 'unknown');
   const verdict =
@@ -215,15 +250,22 @@ function finish(ctx: ToolContext, scope: StoreScope, sku: string, checks: Check[
         : `${unknown.length} check(s) could not be run`;
   const notes = [
     ...extra,
-    'Checks reflect the search index now. Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
+    'Checks reflect the search index now, or up to 30 seconds ago when _meta reports cache hits (LB_CACHE=off to avoid). Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
   ];
   return shapeResult(ctx, {
-    summary: `Diagnosis in scope "${scope.name}", customer group ${scope.customerGroup}: ${verdict}.`,
+    summary: `Diagnosis in scope "${scope.name}", ${await groupLabel(scope, scope.customerGroup)}: ${verdict}.`,
     notes,
     // The SKU is caller input echoed back: it goes in the data block, not the summary.
     blocks: [
+      ...extraBlocks,
       { source: 'checks', rows: checks.map((c) => ({ ...c, sku })), columns: ['check', 'status', 'detail'] },
     ],
-    structured: { scope: describeScope(scope), sku, verdict, items: checks },
+    structured: {
+      scope: describeScope(scope),
+      sku,
+      verdict,
+      items: checks,
+      ...(Object.keys(links).length === 0 ? {} : { links }),
+    },
   });
 }

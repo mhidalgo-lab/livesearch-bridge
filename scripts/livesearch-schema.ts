@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { liveSettings } from '../live/env.ts';
 import { readonlyFetch } from '../live/readonly-fetch.ts';
-import { type ApiKind, endpointFor, scopeHeaders } from '../packages/core/src/index.ts';
+import { endpointFor, type FixedApiKind, scopeHeaders } from '../packages/core/src/index.ts';
 
 const INTROSPECTION = `query LbIntrospection {
   __schema {
@@ -33,7 +33,7 @@ if (!settings) {
 }
 const fetchRO = readonlyFetch();
 let saved = 0;
-for (const api of ['catalog-service', 'search'] as ApiKind[]) {
+for (const api of ['catalog-service', 'search'] as FixedApiKind[]) {
   const scope = { ...settings.scope, api };
   const res = await fetchRO(endpointFor(api, scope.environment), {
     method: 'POST',

@@ -13,6 +13,7 @@ import {
   phraseArg,
   resolveScope,
   scopeArg,
+  withCategoryFilter,
 } from '../common.ts';
 import { runProductSearch } from './run.ts';
 
@@ -29,18 +30,18 @@ export const getFacets: ToolDefinition = defineTool({
   name: 'get_facets',
   title: 'Get facets',
   description:
-    'List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: counts per value and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.',
+    'List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: how many products per value (per size, per color) and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.',
   kind: 'read',
   group: 'search',
-  cost: 2,
+  // One search, attribute metadata and the category tree when cold.
+  cost: 3,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveScope(ctx, args);
-    const filters = [
-      ...(args.category_path === undefined ? [] : [{ attribute: 'categoryPath', eq: args.category_path }]),
-      ...args.filters,
-    ];
+    const category = await withCategoryFilter(ctx, scope, args.category_path, args.filters);
+    const { filters } = category;
     const { notes } = await checkAttributes(ctx, scope, filters, []);
+    notes.unshift(...category.notes);
     const { data, warnings } = await runProductSearch(ctx, scope, {
       phrase: args.phrase,
       filter: toClauses(filters),
@@ -60,6 +61,7 @@ export const getFacets: ToolDefinition = defineTool({
       notes,
       format: args.format,
       blocks: [
+        ...category.blocks,
         { source: 'facets', rows, columns: ['facet', 'attribute', 'value', 'count'] },
         ...(warnings.length > 0
           ? [{ source: 'upstream warnings', text: JSON.stringify(warnings, null, 1) }]

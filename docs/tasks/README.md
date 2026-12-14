@@ -16,24 +16,24 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P1-05: CI, security and release pipeline](phase-1/P1-05-ci-release.md) | done |
 | [P1-06: First release 0.1.0](phase-1/P1-06-first-release.md) | todo |
 | [P1-07: Spike follow-ups (storefront)](phase-1/P1-07-spike-follow-ups.md) | todo |
-| [P2-01: Tool: list_categories](phase-2/P2-01-tool-list-categories.md) | todo |
-| [P2-02: Category names wherever a category path is taken](phase-2/P2-02-category-names-wherever-a-category-path-is-taken.md) | todo |
-| [P2-03: Tool: get_search_suggestions](phase-2/P2-03-tool-get-search-suggestions.md) | todo |
-| [P2-04: Resolve a configurable selection in get_product_variants](phase-2/P2-04-resolve-a-configurable-selection-in-get-product.md) | todo |
-| [P2-05: Tool: check_search_queries](phase-2/P2-05-tool-check-search-queries.md) | todo |
-| [P2-06: Tool: scan_listing_quality](phase-2/P2-06-tool-scan-listing-quality.md) | todo |
-| [P2-07: Tool: diagnose_facet](phase-2/P2-07-tool-diagnose-facet.md) | todo |
-| [P2-08: Compare customer groups](phase-2/P2-08-compare-customer-groups.md) | todo |
-| [P2-09: Storefront deep links](phase-2/P2-09-storefront-deep-links.md) | todo |
-| [P2-10: Spike: Commerce Optimizer catalog views](phase-2/P2-10-spike-commerce-optimizer-catalog-views.md) | todo |
-| [P2-11: Commerce Optimizer scopes](phase-2/P2-11-commerce-optimizer-scopes.md) | todo |
-| [P2-12: Spike: product recommendations](phase-2/P2-12-spike-product-recommendations.md) | todo |
-| [P2-13: Prompts and argument completion](phase-2/P2-13-prompts-and-argument-completion.md) | todo |
-| [P2-14: Resources: scopes, attributes and categories](phase-2/P2-14-resources-scopes-attributes-and-categories.md) | todo |
-| [P2-15: Response cache](phase-2/P2-15-response-cache.md) | todo |
-| [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | todo |
-| [P2-17: Evals and descriptions for the new tools](phase-2/P2-17-evals-and-descriptions-for-the-new-tools.md) | todo |
-| [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | todo |
+| [P2-01: Tool: list_categories](phase-2/P2-01-tool-list-categories.md) | done |
+| [P2-02: Category names wherever a category path is taken](phase-2/P2-02-category-names-wherever-a-category-path-is-taken.md) | done |
+| [P2-03: Tool: get_search_suggestions](phase-2/P2-03-tool-get-search-suggestions.md) | doing |
+| [P2-04: Resolve a configurable selection in get_product_variants](phase-2/P2-04-resolve-a-configurable-selection-in-get-product.md) | done |
+| [P2-05: Tool: check_search_queries](phase-2/P2-05-tool-check-search-queries.md) | done |
+| [P2-06: Tool: scan_listing_quality](phase-2/P2-06-tool-scan-listing-quality.md) | done |
+| [P2-07: Tool: diagnose_facet](phase-2/P2-07-tool-diagnose-facet.md) | done |
+| [P2-08: Compare customer groups](phase-2/P2-08-compare-customer-groups.md) | done |
+| [P2-09: Storefront deep links](phase-2/P2-09-storefront-deep-links.md) | done |
+| [P2-10: Spike: Commerce Optimizer catalog views](phase-2/P2-10-spike-commerce-optimizer-catalog-views.md) | done |
+| [P2-11: Commerce Optimizer scopes](phase-2/P2-11-commerce-optimizer-scopes.md) | done |
+| [P2-12: Spike: product recommendations](phase-2/P2-12-spike-product-recommendations.md) | done |
+| [P2-13: Prompts and argument completion](phase-2/P2-13-prompts-and-argument-completion.md) | done |
+| [P2-14: Resources: scopes, attributes and categories](phase-2/P2-14-resources-scopes-attributes-and-categories.md) | done |
+| [P2-15: Response cache](phase-2/P2-15-response-cache.md) | done |
+| [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | done |
+| [P2-17: Evals and descriptions for the new tools](phase-2/P2-17-evals-and-descriptions-for-the-new-tools.md) | doing |
+| [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | doing |
 | [P3-01: Storage interface, schema and migrations](phase-3/P3-01-storage-interface-schema-and-migrations.md) | todo |
 | [P3-02: SQLite adapter for Node](phase-3/P3-02-sqlite-adapter-for-node.md) | todo |
 | [P3-03: Secrets encryption and master-key rotation](phase-3/P3-03-secrets-encryption-and-master-key-rotation.md) | todo |

@@ -1,32 +1,83 @@
 {
   "//": "Router eval: which tool should answer each question first. Synthetic questions about a generic store; keep them free of real store names.",
   "cases": [
-    { "q": "Is the Live Search connection working and which store view am I querying?", "tool": "whoami" },
-    { "q": "Which environment and customer group is this server configured for?", "tool": "whoami" },
-    { "q": "Check my API key works", "tool": "whoami" },
-    { "q": "What do shoppers see when they search for rain jacket?", "tool": "search_products" },
-    { "q": "Show the top 10 results for 'camping stove'", "tool": "search_products" },
-    { "q": "List products in the camping/tents category sorted by price", "tool": "search_products" },
-    { "q": "Search for red tents under 200 dollars", "tool": "search_products" },
-    { "q": "Find in-stock sleeping bags", "tool": "search_products" },
+    {
+      "q": "Is the Live Search connection working and which store view am I querying?",
+      "tool": "whoami"
+    },
+    {
+      "q": "Which environment and customer group is this server configured for?",
+      "tool": "whoami"
+    },
+    {
+      "q": "Check my API key works",
+      "tool": "whoami"
+    },
+    {
+      "q": "What do shoppers see when they search for rain jacket?",
+      "tool": "search_products"
+    },
+    {
+      "q": "Show the top 10 results for 'camping stove'",
+      "tool": "search_products"
+    },
+    {
+      "q": "List products in the camping/tents category sorted by price",
+      "tool": "search_products"
+    },
+    {
+      "q": "Search for red tents under 200 dollars",
+      "tool": "search_products"
+    },
+    {
+      "q": "Find in-stock sleeping bags",
+      "tool": "search_products"
+    },
     {
       "q": "What are the first products a guest sees on the apparel category page?",
       "tool": "search_products"
     },
-    { "q": "Which filters does the sidebar show for the tents category?", "tool": "get_facets" },
-    { "q": "What facet buckets and counts come back for the phrase 'jacket'?", "tool": "get_facets" },
-    { "q": "How many products are there per color in camping?", "tool": "get_facets" },
-    { "q": "Show the price ranges shoppers can narrow by for stoves", "tool": "get_facets" },
-    { "q": "Can I filter search results by material?", "tool": "list_search_attributes" },
-    { "q": "Which attributes are sortable in Live Search?", "tool": "list_search_attributes" },
-    { "q": "What attribute codes are filterable in search?", "tool": "list_search_attributes" },
-    { "q": "Show me product TENT-2P with its attributes and images", "tool": "get_product" },
+    {
+      "q": "Which filters does the sidebar show for the tents category?",
+      "tool": "get_facets"
+    },
+    {
+      "q": "What facet buckets and counts come back for the phrase 'jacket'?",
+      "tool": "get_facets"
+    },
+    {
+      "q": "How many products are there per color in camping?",
+      "tool": "get_facets"
+    },
+    {
+      "q": "Show the price ranges shoppers can narrow by for stoves",
+      "tool": "get_facets"
+    },
+    {
+      "q": "Can I filter search results by material?",
+      "tool": "list_search_attributes"
+    },
+    {
+      "q": "Which attributes are sortable in Live Search?",
+      "tool": "list_search_attributes"
+    },
+    {
+      "q": "What attribute codes are filterable in search?",
+      "tool": "list_search_attributes"
+    },
+    {
+      "q": "Show me product TENT-2P with its attributes and images",
+      "tool": "get_product"
+    },
     {
       "q": "What price does a wholesale buyer get for SKU STOVE-PRO?",
       "tool": "get_product",
       "also": ["whoami"]
     },
-    { "q": "Get the details of SKU JKT-RAIN", "tool": "get_product" },
+    {
+      "q": "Get the details of SKU JKT-RAIN",
+      "tool": "get_product"
+    },
     {
       "q": "What is the description and URL of the steel mug?",
       "tool": "get_product",
@@ -47,13 +98,22 @@
       "tool": "get_product_variants",
       "also": ["get_product"]
     },
-    { "q": "Why doesn't SKU BAG-20 show up on the category page?", "tool": "diagnose_product_visibility" },
-    { "q": "TENT-4P is missing when I search 'tent', why?", "tool": "diagnose_product_visibility" },
+    {
+      "q": "Why doesn't SKU BAG-20 show up on the category page?",
+      "tool": "diagnose_product_visibility"
+    },
+    {
+      "q": "TENT-4P is missing when I search 'tent', why?",
+      "tool": "diagnose_product_visibility"
+    },
     {
       "q": "A customer says LAMP-OLD can't be found in search. Investigate.",
       "tool": "diagnose_product_visibility"
     },
-    { "q": "Is STOVE-PRO hidden for guests?", "tool": "diagnose_product_visibility" },
+    {
+      "q": "Is STOVE-PRO hidden for guests?",
+      "tool": "diagnose_product_visibility"
+    },
     {
       "q": "Why does a wholesale buyer see different results for 'stove' than a guest?",
       "tool": "compare_search_scopes",
@@ -65,7 +125,134 @@
       "also": ["whoami"]
     },
     {
+      "q": "What does the search box suggest when a shopper types 'ten'?",
+      "tool": "get_search_suggestions"
+    },
+    {
+      "q": "Which related terms and autocomplete suggestions appear while typing 'rain ja'?",
+      "tool": "get_search_suggestions"
+    },
+    {
+      "q": "Show the search popover for 'sle' as a wholesale customer",
+      "tool": "get_search_suggestions"
+    },
+    {
+      "q": "Which options are still left to choose after picking size M on JKT-RAIN, and is the chosen jacket in stock?",
+      "tool": "get_product_variants",
+      "also": ["get_product"]
+    },
+    {
       "q": "Diff the search results for 'jacket' across customer groups 0 and 2",
+      "tool": "compare_search_scopes"
+    },
+    {
+      "q": "Which categories can a guest browse on this store view?",
+      "tool": "list_categories"
+    },
+    {
+      "q": "What is the URL path of the Sleeping Bags category?",
+      "tool": "list_categories"
+    },
+    {
+      "q": "Show the subcategories of camping",
+      "tool": "list_categories"
+    },
+    {
+      "q": "Does the wholesale customer group see extra categories in the menu tree?",
+      "tool": "list_categories"
+    },
+    {
+      "q": "Why is there no Nylon bucket in the material facet for tents?",
+      "tool": "diagnose_facet"
+    },
+    {
+      "q": "Why is the color facet missing for this search?",
+      "tool": "diagnose_facet"
+    },
+    {
+      "q": "Why is the Green bucket count different from what filtering on Green returns?",
+      "tool": "diagnose_facet"
+    },
+    {
+      "q": "Why does TENT-2P not count in the material facet bucket for 'tent', what value does it carry?",
+      "tool": "diagnose_facet",
+      "also": ["get_product"]
+    },
+    {
+      "q": "Show the filter buckets and counts for the camping category",
+      "tool": "get_facets"
+    },
+    {
+      "q": "Is material filterable and what is its attribute code?",
+      "tool": "list_search_attributes"
+    },
+    {
+      "q": "Audit the camping lighting category page: any products without an image, price or URL?",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Scan the first few pages of the 'tent' search for out-of-stock items near the top",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Which products in the camping category listing are missing catalog view data or visible in the wrong place?",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Run a quality check on the jackets listing for wholesale buyers: unpriced or broken products",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Show me the first page of results for 'tent' with prices",
+      "tool": "search_products"
+    },
+    {
+      "q": "Run this list of 12 search phrases and tell me which return zero results",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Check that TENT-2P ranks in the top 3 for 'tent' and BAG-20 for 'sleeping bag'",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Regression check of our top search terms: which ones lost their expected products?",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Do any of these phrases return fewer than 5 results: rain jacket, stove, lantern, mug?",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Audit these queries for zero results and show suggestions for the ones that fail",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Search for lantern and show the first page",
+      "tool": "search_products"
+    },
+    {
+      "q": "Why is TENT-4P missing when a guest searches for tent?",
+      "tool": "diagnose_product_visibility"
+    },
+    {
+      "q": "Audit these 15 search terms against the expected products and report pass or fail for each",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Which of our monitored phrases return no hits at all in the wholesale group?",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Audit expected products for these phrases and flag any that no longer rank in the top 5",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Compare the price of SKU TENT-2P for guests and for the wholesale customer group",
+      "tool": "get_product",
+      "also": ["compare_search_scopes"]
+    },
+    {
+      "q": "Which products does customer group 0 see for 'tent' compared with group 2, in the same store view?",
       "tool": "compare_search_scopes"
     }
   ]

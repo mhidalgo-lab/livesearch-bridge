@@ -31,7 +31,8 @@ const input = z.object({
 });
 
 function requireCatalogService(scope: StoreScope): void {
-  if (scope.api !== 'catalog-service') {
+  // Commerce Optimizer shares the `variants` and `refineProduct` names (ADR-0013, to-verify).
+  if (scope.api === 'search') {
     throw new LbError(ErrorCode.InputInvalid, 'Variants are served by the catalog-service API only.', {
       hint: `Scope "${scope.name}" uses the storefront search API. Configure a scope with LB_API=catalog-service.`,
     });
@@ -52,13 +53,58 @@ async function refine(
   }
   const { data, warnings } = await queryLiveSearch(ctx, scope, REFINE_PRODUCT, { sku, optionIds });
   const view = data.refineProduct ?? null;
-  const row = productRow(view === null ? null : { productView: view }, 1, true);
+  const base = productRow(view === null ? null : { productView: view }, 1, true);
+  const row = {
+    ...base,
+    ...(typeof view?.inStock === 'boolean' ? { inStock: view.inStock } : {}),
+    ...(typeof view?.addToCartAllowed === 'boolean' ? { addToCartAllowed: view.addToCartAllowed } : {}),
+  };
   const attributes = attributeRows(view);
+  // Options the selection leaves open: a configurable view lists them; options with a chosen value are done.
+  const remainingOptions: Array<Record<string, unknown>> = [];
+  const open = new Set<string>();
+  for (const o of view?.options ?? []) {
+    if (o === null) continue;
+    const values = (o.values ?? []).filter((v): v is NonNullable<typeof v> => v !== null);
+    if (values.some((v) => typeof v.id === 'string' && optionIds.includes(v.id))) continue;
+    open.add(o.id ?? o.title ?? String(open.size));
+    for (const v of values)
+      remainingOptions.push({
+        option: o.title ?? '',
+        optionId: o.id ?? '',
+        value: v.title ?? '',
+        valueId: v.id ?? '',
+        ...(typeof v.inStock === 'boolean' ? { inStock: v.inStock } : {}),
+      });
+  }
+  const resolved = view !== null && view.__typename === 'SimpleProductView';
+  const sellable =
+    resolved && (view?.inStock !== undefined || view?.addToCartAllowed !== undefined)
+      ? view?.inStock !== false && view?.addToCartAllowed !== false
+      : undefined;
+  const notes: string[] = [];
+  let summary: string;
+  if (view === null) {
+    summary = `The selection does not resolve to a product in scope "${scope.name}".`;
+    notes.push(
+      'Check the option ids with get_product (valueId column): an unknown id, or two values of one option, resolves to nothing.',
+    );
+  } else if (resolved) {
+    summary =
+      sellable === undefined
+        ? `The selection resolves to one child product in scope "${scope.name}"; stock was not reported.`
+        : sellable
+          ? `The selection resolves to one sellable child product in scope "${scope.name}".`
+          : `The selection resolves to one child product in scope "${scope.name}" that is not sellable (out of stock or not purchasable).`;
+  } else if (open.size > 0) {
+    summary = `${open.size} option(s) still to choose before the selection resolves to a child in scope "${scope.name}".`;
+    notes.push('Pass more option_ids from the remaining options block to narrow it to one child.');
+  } else {
+    summary = `The selection does not resolve to a single child in scope "${scope.name}".`;
+  }
   return shapeResult(ctx, {
-    summary:
-      view === null
-        ? `The selection does not resolve to a product in scope "${scope.name}".`
-        : `The selection resolves to one product view in scope "${scope.name}".`,
+    summary,
+    notes,
     format,
     blocks: [
       ...(view === null
@@ -67,15 +113,32 @@ async function refine(
             {
               source: 'product',
               rows: [row],
-              columns: ['sku', 'name', 'type', 'price', 'regularPrice', 'url'],
+              columns: ['sku', 'name', 'type', 'price', 'regularPrice', 'inStock', 'addToCartAllowed', 'url'],
             },
           ]),
+      ...(remainingOptions.length > 0
+        ? [
+            {
+              source: 'remaining options',
+              rows: remainingOptions,
+              columns: ['option', 'optionId', 'value', 'valueId', 'inStock'],
+            },
+          ]
+        : []),
       { source: 'attributes', rows: attributes, columns: ['name', 'label', 'value'] },
       ...(warnings.length > 0
         ? [{ source: 'upstream warnings', text: JSON.stringify(warnings, null, 1) }]
         : []),
     ],
-    structured: { scope: describeScope(scope), items: view === null ? [] : [row], attributes },
+    structured: {
+      scope: describeScope(scope),
+      resolved,
+      ...(sellable === undefined ? {} : { sellable }),
+      remainingOptionCount: open.size,
+      remainingOptions,
+      items: view === null ? [] : [row],
+      attributes,
+    },
   });
 }
 
@@ -83,7 +146,7 @@ export const getProductVariants: ToolDefinition = defineTool({
   name: 'get_product_variants',
   title: 'Get product variants',
   description:
-    'List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price,, optionally narrowed to selected option value ids, or with refine resolve a selection to its product. Use get_product first to read the option ids. Catalog-service scopes only. Paged: pass nextCursor back as cursor.',
+    'List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service and optimizer scopes only. Paged: pass nextCursor back as cursor.',
   kind: 'read',
   group: 'catalog',
   cost: 1,

@@ -10,6 +10,7 @@ const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
  */
 export class Secret {
   readonly #value: string;
+  #fingerprint: string | undefined;
 
   constructor(value: string) {
     this.#value = value;
@@ -23,6 +24,20 @@ export class Secret {
   /** The last four characters, for `whoami` and `doctor` ("…a1b2"). Never more. */
   hint(): string {
     return this.#value.length >= 12 ? `…${this.#value.slice(-4)}` : '…';
+  }
+
+  /**
+   * A one-way fingerprint (16 hex characters of SHA-256) that tells two secrets apart without revealing either, for
+   * cache keys. Not a hint: never shown to anyone.
+   */
+  async fingerprint(): Promise<string> {
+    if (this.#fingerprint === undefined) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(this.#value));
+      this.#fingerprint = Array.from(new Uint8Array(digest).slice(0, 8), (b) =>
+        b.toString(16).padStart(2, '0'),
+      ).join('');
+    }
+    return this.#fingerprint;
   }
 
   toString(): string {

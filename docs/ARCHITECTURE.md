@@ -39,6 +39,8 @@ MCP client ─ tools/call ─▶ McpServer (SDK v2)          packages/core/src/s
 |---|---|
 | `tool.ts`, `registry.ts` | `defineTool`, groups, cost, annotations; registry lints (names, title, secret-like arguments, reserved groups) and selection |
 | `server.ts` | `buildMcpServer`: tools (schemas cached, validation done by us), prompts, resources, instructions |
+| `prompts.ts`, `completion.ts` | Prompt manifest (each prompt lists the tools it uses and is offered only when all are granted) and `completion/complete` for prompt and resource-template arguments: configuration and cache reads only, never upstream |
+| `resources.ts` | Reference resources, `livesearch://scopes` and the scope attribute and category templates (own context and budget per read, envelope for upstream text) |
 | `context.ts` | `ToolContext`, limits, budget, shared services |
 | `errors.ts` | `LbError`, `LB_*` codes, fault classes, tool and protocol error mapping |
 | `outbound.ts` | The only `fetch`: no redirects |
@@ -54,6 +56,13 @@ A scope is one view of the catalog: data space (`environmentId`), environment ty
 (group), store view and customer group, plus a key. The CLI builds one (`default`) from `LB_*` variables, or several
 from YAML. Tools take an optional `scope` (configured name) and `customer_group` (overrides the scope's group for one
 call). `compare_search_scopes` runs one query in two or three of them.
+
+The scope is a union keyed by API kind (ADR-0013). `catalog-service` and `search` scopes are as above. An `optimizer`
+scope is a Commerce Optimizer catalog view: region, tenant id (in the URL path), view id, optional price book and
+policies; it has no customer group and no key (public views only). Its host is built by `optimizerEndpoint` from a
+closed region list and a validated tenant id. Tools that need a customer group, the category tree or a Catalog
+Service-only query refuse such a scope with `LB_INPUT_INVALID` ("not available for this API kind"); `search_products`,
+`get_facets`, `get_product`, `get_product_variants`, `list_search_attributes` and `whoami` run on it.
 
 ## What later phases add without touching core
 

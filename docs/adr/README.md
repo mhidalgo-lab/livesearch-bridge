@@ -16,3 +16,4 @@ See ADR-0001 for when an ADR is needed.
 | [0010](0010-read-only-v1.md) | Read-only v1; writes as an opt-in later phase |
 | [0011](0011-multi-scope-config.md) | Multi-scope configuration |
 | [0012](0012-feed-ingestion-non-goal.md) | Feed ingestion is a non-goal |
+| [0013](0013-commerce-optimizer-api-kind.md) | Commerce Optimizer as a third API kind |

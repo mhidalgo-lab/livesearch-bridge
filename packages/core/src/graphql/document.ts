@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { CacheClass } from '../cache.ts';
 
 declare const resultType: unique symbol;
 
@@ -13,6 +14,10 @@ export interface GraphQLDocument<TData, TVars extends Record<string, unknown>> {
   /** Operation name, used in logs (never the variables). */
   readonly name: string;
   readonly query: string;
+  /** How long a response may be reused (P2-15). */
+  readonly cache: CacheClass;
+  /** A response cap of its own, for documents whose one response is large by design (`categories`). */
+  readonly maxResponseBytes?: number;
   /** Type-level only. */
   readonly [resultType]?: { data: TData; variables: TVars };
 }
@@ -55,8 +60,15 @@ export function definedDocuments(): readonly GraphQLDocument<unknown, Record<str
   return DEFINED;
 }
 
+export interface DocumentOptions {
+  /** Default `none`: responses are not reused. */
+  readonly cache?: CacheClass;
+  readonly maxResponseBytes?: number;
+}
+
 export function defineDocument<TData, TVars extends Record<string, unknown> = Record<string, never>>(
   query: string,
+  options: DocumentOptions = {},
 ): GraphQLDocument<TData, TVars> {
   const op = OPERATION_RE.exec(query);
   if (!op?.[2]) throw new DocumentError('GraphQL documents must start with a named query.');
@@ -71,7 +83,12 @@ export function defineDocument<TData, TVars extends Record<string, unknown> = Re
     throw new DocumentError(`Document ${op[2]} must hold exactly one operation and nothing after it.`);
   }
   if (DEFINED.some((d) => d.name === op[2])) throw new DocumentError(`Duplicate document name ${op[2]}.`);
-  const doc = Object.freeze({ name: op[2], query: query.trim() });
+  const doc = Object.freeze({
+    name: op[2],
+    query: query.trim(),
+    cache: options.cache ?? 'none',
+    ...(options.maxResponseBytes === undefined ? {} : { maxResponseBytes: options.maxResponseBytes }),
+  });
   DEFINED.push(doc);
   return doc;
 }

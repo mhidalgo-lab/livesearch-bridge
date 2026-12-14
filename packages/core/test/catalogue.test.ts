@@ -12,7 +12,8 @@ import { connect } from './helpers.ts';
 
 const MAX_DESCRIPTION_CHARS = 600;
 /** tools/list in bytes: a budget, so adding text is a decision (clients pay for it on every turn). */
-const TOOLS_LIST_BUDGET_BYTES = 24_000;
+// 13 tools take about 23.6 KB (2026-12-14); the budget keeps about 25% headroom for phase 2 and 3 tools.
+const TOOLS_LIST_BUDGET_BYTES = 30_000;
 
 describe('catalogue', () => {
   it('registers cleanly', () => {
@@ -70,7 +71,11 @@ describe('catalogue', () => {
   it('lists prompts and the filters resource', async () => {
     const t = await connect();
     expect((await t.client.listPrompts()).prompts.map((p) => p.name).sort()).toEqual([
+      'audit-search-quality',
+      'check-listing-quality',
+      'compare-search-scopes',
       'explain-search-results',
+      'investigate-facet',
       'investigate-missing-product',
     ]);
     const res = await t.client.readResource({ uri: 'livesearch://reference/filters' });

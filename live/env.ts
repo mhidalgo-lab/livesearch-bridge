@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The live suite's own settings (LB_LIVE_*): a sandbox data space the person running the suite may read. They are
 // separate from the server's LB_* settings so a developer's server configuration never leaks into a live run.
-import { API_KINDS, ENVIRONMENT_TYPES, Secret, type StoreScope } from '../packages/core/src/index.ts';
+import {
+  type CommerceScope,
+  ENVIRONMENT_TYPES,
+  FIXED_API_KINDS,
+  Secret,
+} from '../packages/core/src/index.ts';
 
 /** A trimmed setting, or undefined when unset or blank (CI passes unset variables as empty strings). */
 function setting(env: Readonly<Record<string, string | undefined>>, name: string): string | undefined {
@@ -24,7 +29,7 @@ function oneOf<T extends string>(
 }
 
 export interface LiveSettings {
-  readonly scope: StoreScope;
+  readonly scope: CommerceScope;
   /** A SKU expected to be searchable in the scope, when the runner names one. */
   readonly knownSku: string | undefined;
 }
@@ -45,7 +50,7 @@ export function liveSettings(
         ENVIRONMENT_TYPES,
         'sandbox',
       ),
-      api: oneOf('LB_LIVE_API', setting(env, 'LB_LIVE_API'), API_KINDS, 'catalog-service'),
+      api: oneOf('LB_LIVE_API', setting(env, 'LB_LIVE_API'), FIXED_API_KINDS, 'catalog-service'),
       websiteCode: setting(env, 'LB_LIVE_WEBSITE_CODE') ?? 'base',
       storeCode: setting(env, 'LB_LIVE_STORE_CODE') ?? 'main_website_store',
       storeViewCode: setting(env, 'LB_LIVE_STORE_VIEW_CODE') ?? 'default',

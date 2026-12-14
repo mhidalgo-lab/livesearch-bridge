@@ -18,3 +18,5 @@ description: Rules for handling Live Search catalog data safely - untrusted prod
   data is missing, say so in the answer. Do not turn missing data into a confident claim.
 - **Read-only.** This server cannot change synonyms, rules, facets or products. Recommend changes for a person to
   make in the commerce admin; do not claim to have made them.
+- **One server per answer.** When several livesearch-bridge servers are connected, pick one by the name or store the
+  user gave, or by `whoami`; ask when it is ambiguous. See the workflows skill, section "Several servers".

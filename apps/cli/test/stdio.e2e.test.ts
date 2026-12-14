@@ -44,7 +44,7 @@ describe('stdio', () => {
     const client = new Client({ name: 'e2e', version: '0.0.0' });
     await client.connect(transport);
     const tools = await client.listTools();
-    expect(tools.tools.length).toBe(8);
+    expect(tools.tools.length).toBe(13);
     const r = (await client.callTool({ name: 'search_products', arguments: { phrase: 'tent' } })) as {
       content: Array<{ text: string }>;
     };
@@ -71,6 +71,26 @@ describe('stdio', () => {
     };
     expect(r.isError).toBe(true);
     expect(r.content[0]?.text).toMatch(/^LB_CONFIG_MISSING/);
+    await client.close();
+  });
+
+  it('explains what is missing when the data space id is set but the key is empty', async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ['--conditions=source', ENTRY],
+      env: { PATH: process.env['PATH'] ?? '', LB_ENVIRONMENT_ID: FAKE_ENVIRONMENT_ID, LB_API_KEY: '' },
+      stderr: 'ignore',
+    });
+    const client = new Client({ name: 'e2e', version: '0.0.0' });
+    await client.connect(transport);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['whoami']);
+    const r = (await client.callTool({ name: 'whoami', arguments: {} })) as {
+      content: Array<{ text: string }>;
+      isError?: boolean;
+    };
+    expect(r.isError).toBe(true);
+    expect(r.content[0]?.text).toMatch(/^LB_CONFIG_MISSING/);
+    expect(r.content[0]?.text).toContain('Missing: LB_API_KEY');
     await client.close();
   });
 });

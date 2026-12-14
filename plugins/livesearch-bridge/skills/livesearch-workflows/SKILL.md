@@ -11,10 +11,12 @@ description: How to answer questions about an Adobe Live Search storefront catal
 |---|---|
 | "Is this connected? Which store am I looking at?" | `whoami` |
 | "What do shoppers see for *phrase* / in *category*?" | `search_products` (add `include_facets`) |
+| "What does the search box suggest while typing *ten*?" | `get_search_suggestions` |
 | "Which filters does the sidebar show?" | `get_facets` |
 | "Can I filter or sort by *attribute*?" | `list_search_attributes` |
 | "Show me SKU X" | `get_product` |
 | "What sizes/colours does X come in?" | `get_product` then `get_product_variants` |
+| "Which options are left after picking size M, and is that child in stock?" | `get_product_variants` with `option_ids` and `refine: true` |
 | "Why doesn't X show up?" | `diagnose_product_visibility` |
 | "Why does a wholesale buyer see different results?" | `compare_search_scopes` |
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
+import { FakeLiveSearch, testScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
 describe('search_products', () => {
@@ -105,7 +106,7 @@ describe('get_product and variants', () => {
     const t = await connect();
     const r = await t.call('get_product', { sku: 'JKT-RAIN' });
     expect(r.structured?.['found']).toBe(true);
-    expect(r.structured?.['options']).toHaveLength(2);
+    expect(r.structured?.['options']).toHaveLength(4);
     expect(r.text).toContain('opt-size-m');
   });
 
@@ -147,10 +148,65 @@ describe('get_product and variants', () => {
     expect(p2.text).toContain('JKT-RAIN-L');
     const refined = await t.call('get_product_variants', {
       sku: 'JKT-RAIN',
+      option_ids: ['opt-size-m', 'opt-color-red'],
+      refine: true,
+    });
+    expect(refined.text).toContain('JKT-RAIN-M-RED');
+  });
+
+  it('refine: a partial selection lists the options still to choose', async () => {
+    const t = await connect();
+    const r = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
       option_ids: ['opt-size-m'],
       refine: true,
     });
-    expect(refined.text).toContain('JKT-RAIN-M');
+    expect(r.structured).toMatchObject({ resolved: false, remainingOptionCount: 1 });
+    const remaining = r.structured?.['remainingOptions'] as Array<Record<string, unknown>>;
+    expect(remaining.map((o) => o['valueId'])).toEqual(['opt-color-red', 'opt-color-blue']);
+    expect(r.text).toContain('Colour');
+    expect(r.text).toMatch(/1 option\(s\) still to choose/);
+  });
+
+  it('refine: a full selection resolves to a sellable child with price and stock', async () => {
+    const t = await connect();
+    const r = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
+      option_ids: ['opt-size-m', 'opt-color-blue'],
+      refine: true,
+    });
+    expect(r.structured).toMatchObject({ resolved: true, sellable: true, remainingOptionCount: 0 });
+    const [item] = (r.structured?.['items'] ?? []) as Array<Record<string, unknown>>;
+    expect(item).toMatchObject({ sku: 'JKT-RAIN-M-BLUE', price: '129 USD', inStock: true });
+    expect(r.text).toMatch(/sellable/);
+  });
+
+  it('refine: says when the resolved child is out of stock', async () => {
+    const t = await connect();
+    const r = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
+      option_ids: ['opt-size-l', 'opt-color-red'],
+      refine: true,
+    });
+    expect(r.structured).toMatchObject({ resolved: true, sellable: false });
+    expect(r.text).toMatch(/not sellable/);
+  });
+
+  it('refine: a selection that cannot exist does not resolve', async () => {
+    const t = await connect();
+    const two = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
+      option_ids: ['opt-size-m', 'opt-size-l'],
+      refine: true,
+    });
+    expect(two.structured).toMatchObject({ resolved: false, remainingOptionCount: 0 });
+    expect(two.text).toMatch(/does not resolve/);
+    const unknown = await t.call('get_product_variants', {
+      sku: 'JKT-RAIN',
+      option_ids: ['opt-nope'],
+      refine: true,
+    });
+    expect(unknown.structured).toMatchObject({ resolved: false });
   });
 });
 
@@ -214,5 +270,38 @@ describe('whoami', () => {
     expect(r.text).not.toContain('lb-test-public-api-key-0001');
     expect(r.text).toContain('…0001');
     expect(r.text).toContain('b6589fc6ab0dc82cf12099d1c2d40ab994e8410c');
+  });
+});
+
+describe('get_search_suggestions', () => {
+  it('returns suggestions, related terms and products for a partial phrase, in one request', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake);
+    const r = await t.call('get_search_suggestions', { phrase: 'ten' });
+    expect(r.structured?.['suggestions']).toEqual(['ridge 2-person tent', 'basecamp 4-person tent']);
+    expect(((r.structured?.['relatedTerms'] ?? []) as string[]).length).toBeGreaterThan(0);
+    expect(((r.structured?.['items'] ?? []) as unknown[]).length).toBe(2);
+    expect(r.text).toContain('Ridge 2-Person Tent');
+    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbSearchSuggestions']);
+    expect(fake.requests[0]?.variables).toMatchObject({ phrase: 'ten', page_size: 8 });
+  });
+
+  it('uses the storefront document for a search-api scope and the customer group', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake, [testScope({ api: 'search' })]);
+    const r = await t.call('get_search_suggestions', { phrase: 'stove', customer_group: '2', limit: 1 });
+    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbSearchSuggestionsStorefront']);
+    expect(fake.requests[0]?.variables).toMatchObject({
+      page_size: 1,
+      context: { customerGroup: expect.any(String) },
+    });
+    expect(r.structured?.['suggestions']).toEqual(['pro backpacking stove']);
+  });
+
+  it('says so when nothing comes back', async () => {
+    const t = await connect();
+    const r = await t.call('get_search_suggestions', { phrase: 'zzz' });
+    expect(r.structured?.['suggestions']).toEqual([]);
+    expect(r.text).toMatch(/No suggestions or related terms/);
   });
 });

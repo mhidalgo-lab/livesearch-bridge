@@ -65,6 +65,23 @@
       "also": ["whoami"]
     },
     {
+      "q": "What does the search box suggest when a shopper types 'ten'?",
+      "tool": "get_search_suggestions"
+    },
+    {
+      "q": "Which related terms and autocomplete suggestions appear while typing 'rain ja'?",
+      "tool": "get_search_suggestions"
+    },
+    {
+      "q": "Show the search popover for 'sle' as a wholesale customer",
+      "tool": "get_search_suggestions"
+    },
+    {
+      "q": "Which options are still left to choose after picking size M on JKT-RAIN, and is the chosen jacket in stock?",
+      "tool": "get_product_variants",
+      "also": ["get_product"]
+    },
+    {
       "q": "Diff the search results for 'jacket' across customer groups 0 and 2",
       "tool": "compare_search_scopes"
     }

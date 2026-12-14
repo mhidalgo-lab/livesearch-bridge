@@ -2,7 +2,7 @@
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { buildMcpServer, CORE_TOOLS, type ToolContext } from '../src/index.ts';
-import { FakeLiveSearch, testContext } from './harness/index.ts';
+import { FakeLiveSearch, type TestContextOptions, testContext } from './harness/index.ts';
 
 export interface Connected {
   readonly client: Client;
@@ -19,12 +19,15 @@ export interface CallResult {
   readonly meta: Record<string, unknown> | undefined;
 }
 
-export async function connect(fake: FakeLiveSearch = new FakeLiveSearch()): Promise<Connected> {
+export async function connect(
+  fake: FakeLiveSearch = new FakeLiveSearch(),
+  scopes?: TestContextOptions['scopes'],
+): Promise<Connected> {
   const contexts: ToolContext[] = [];
   const server = buildMcpServer({
     tools: CORE_TOOLS,
     contextFor: () => {
-      const ctx = testContext({ fetch: fake.fetch });
+      const ctx = testContext({ fetch: fake.fetch, ...(scopes ? { scopes } : {}) });
       contexts.push(ctx);
       return ctx;
     },

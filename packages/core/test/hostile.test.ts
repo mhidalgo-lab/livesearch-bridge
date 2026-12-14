@@ -21,6 +21,9 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
   ['get_product_variants', { sku: 'JKT-RAIN' }],
   ['diagnose_product_visibility', { sku: 'TENT-2P', phrase: 'tent' }],
   ['compare_search_scopes', { compare: [{}, { scope: 'wholesale' }] }],
+  ['get_search_suggestions', { phrase: 'ten' }],
+  ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m'], refine: true }],
+  ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m', 'opt-color-red'], refine: true }],
 ];
 
 describe('hostile catalog text', () => {

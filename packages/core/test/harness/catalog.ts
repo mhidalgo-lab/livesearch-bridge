@@ -80,6 +80,14 @@ export const CATALOG: readonly FakeProduct[] = [
           { id: 'opt-size-l', title: 'L', sku: 'JKT-RAIN-L' },
         ],
       },
+      {
+        id: 'color',
+        title: 'Colour',
+        values: [
+          { id: 'opt-color-red', title: 'Red', sku: 'JKT-RAIN-RED' },
+          { id: 'opt-color-blue', title: 'Blue', sku: 'JKT-RAIN-BLUE' },
+        ],
+      },
     ],
   },
   {

@@ -50,6 +50,7 @@ stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting
 |---|---|
 | `whoami` | Which data space, store view and customer group am I searching as? Does the key work? |
 | `search_products` | What does a shopper see for this phrase / category / filters, in ranked order, with prices? |
+| `get_search_suggestions` | What does the search popover show while a shopper types: suggestions, related terms, first products? |
 | `get_facets` | Which filters and bucket counts does the sidebar show? |
 | `list_search_attributes` | Which attributes can be filtered and sorted on? |
 | `get_product` | What does the search service hold for this SKU (attributes, images, options, price for the group)? |

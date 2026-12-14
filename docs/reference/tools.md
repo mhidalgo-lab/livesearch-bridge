@@ -14,6 +14,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`get_product_variants`](#get_product_variants) | catalog | 1 |
 | [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 8 |
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 3 |
+| [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
 
 ## whoami
 
@@ -78,7 +79,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_product_variants
 
-**Get product variants.** List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price,, optionally narrowed to selected option value ids, or with refine resolve a selection to its product. Use get_product first to read the option ids. Catalog-service scopes only. Paged: pass nextCursor back as cursor.
+**Get product variants.** List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service scopes only. Paged: pass nextCursor back as cursor.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -114,4 +115,16 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `compare` | array | yes | Two or three scope / customer group combinations to compare. |
 | `limit` | integer |  | Rows per page (1-50). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## get_search_suggestions
+
+**Get search suggestions.** Show the autocomplete a shopper sees while typing (popover, typeahead): query suggestions, related terms and the first few hits for a partial phrase, in a store view and customer group. Use search_products for the full ranked result list and get_facets for facet counts. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `phrase` | string | yes | Partial phrase as typed in the search box, e.g. "ten" or "rain ja". |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `limit` | integer |  | Products to show (1-8). |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |

@@ -42,6 +42,7 @@ Public documentation: the Live Search and Catalog Service GraphQL references on 
 | System filter attributes include `price`, `visibility`, `inStock`, `categoryPath`, `categoryIds`; custom attributes must be *filterable in search* to filter. `attributeMetadata { filterableInSearch, sortable }` lists them. | to-verify |
 | `visibility` values: `Catalog`, `Search`, `Catalog, Search`, `Not Visible Individually`. Search pages show items visible in Search; category pages show items visible in Catalog. | to-verify |
 | Results: `total_count`, `items { product, productView, highlights }`, `facets`, `page_info`, `suggestions`, `related_terms`. | to-verify |
+| `productSearch` also returns `suggestions` and `related_terms` (both `[String]` in both schema snapshots). Which API kind fills them, and for how short a phrase, is not known; `get_search_suggestions` reads them with one request and says so when they come back empty. No sandbox access when it was written. | to-verify |
 | Facet buckets are a union: `ScalarBucket` (title, count), `RangeBucket` (from, to, count), `StatsBucket` (min, max), and on Catalog Service a category view bucket. | to-verify |
 | `productView: null` for an item means the view data is not indexed for this scope (or the scope is wrong); the response then carries an `errors` entry or `extensions.valueCompletion` warning about a non-nullable field. | to-verify |
 | `page_size` 500 is accepted; 1000 is refused with a validation error. Deep paging limits not yet known. | verified on sandbox (spike, 2026-12-10) |

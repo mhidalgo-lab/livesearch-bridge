@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: Apache-2.0
+import { CORE_TOOLS } from '@livesearch-bridge/core';
+import type {
+  AccessRows,
+  CredentialRow,
+  GrantRow,
+  ScopeRow,
+  UserRow,
+  WorkspaceRow,
+} from '@livesearch-bridge/storage';
+import { describe, expect, it } from 'vitest';
+import { buildScopes, KeyRing, resolveAccess, ScopeBuildError, seal } from '../src/index.ts';
+
+const NOW = 1_800_000_000_000;
+const HARD = 8;
+const deps = { now: NOW, tools: CORE_TOOLS, hardCallBudget: HARD };
+
+const user: UserRow = { id: 'u1', email: null, name: 'Ana', role: 'member', disabledAt: null, createdAt: 0 };
+const commerceConfig = {
+  environment: 'sandbox',
+  api: 'search',
+  environmentId: 'env-12345678',
+  websiteCode: 'base',
+  storeCode: 'main',
+  storeViewCode: 'default',
+  customerGroup: '0',
+};
+const scopeRow = (name: string, credentialId: string | null, config: unknown = commerceConfig): ScopeRow => ({
+  id: `sc_${name}`,
+  name,
+  config: JSON.stringify(config),
+  credentialId,
+  createdAt: 0,
+  updatedAt: 0,
+});
+const credRow = (id: string, sealed = 'x'): CredentialRow => ({
+  id,
+  name: id,
+  kind: 'storefront-key',
+  sealed,
+  hint: '…abcd',
+  status: 'unknown',
+  statusCode: null,
+  checkedAt: null,
+  createdAt: 0,
+  updatedAt: 0,
+});
+const scopes = ['s_a', 's_b', 's_c'].map((n) => scopeRow(n, `cr_${n}`));
+const credentials = ['s_a', 's_b', 's_c'].map((n) => credRow(`cr_${n}`));
+
+const workspace = (over: Partial<WorkspaceRow> = {}): WorkspaceRow => ({
+  id: 'w1',
+  name: 'shop',
+  mode: 'stored',
+  groups: ['core', 'search', 'catalog'],
+  tools: null,
+  callBudget: 5,
+  dailyQuota: 500,
+  defaultScope: 's_b',
+  disabledAt: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+const grant = (over: Partial<GrantRow> = {}): GrantRow => ({
+  id: 'g1',
+  workspaceId: 'w1',
+  userId: 'u1',
+  scopes: null,
+  groups: null,
+  tools: null,
+  callBudget: null,
+  createdAt: 0,
+  ...over,
+});
+const rows = (w: WorkspaceRow, g: GrantRow): AccessRows => ({
+  user,
+  workspace: w,
+  grant: g,
+  scopes,
+  credentials,
+});
+
+const inGroups = (...g: string[]) => CORE_TOOLS.filter((t) => g.includes(t.group)).map((t) => t.name);
+const wsToolList = inGroups('core', 'search', 'catalog').filter((_, i) => i % 2 === 0);
+
+type Variant<T> = Array<[string, T]>;
+const scopeVariants: Variant<string[] | null> = [
+  ['absent', null],
+  ['narrower', ['s_c']],
+  ['disjoint', ['zzz']],
+  ['wider', ['s_a', 's_b', 's_c', 's_extra']],
+];
+const groupVariants: Variant<string[] | null> = [
+  ['absent', null],
+  ['narrower', ['core']],
+  ['disjoint', ['diagnostics']],
+  ['wider', ['core', 'search', 'catalog', 'diagnostics']],
+];
+const budgetVariants: Variant<number | null> = [
+  ['absent', null],
+  ['narrower', 2],
+  ['disjoint', 0],
+  ['wider', 100],
+];
+const wsToolVariants: Variant<string[] | null> = [
+  ['absent', null],
+  ['listed', wsToolList],
+];
+
+function toolVariants(ws: string[] | null): Variant<string[] | null> {
+  const base = ws ?? CORE_TOOLS.map((t) => t.name);
+  return [
+    ['absent', null],
+    ['narrower', base.slice(0, 2)],
+    ['disjoint', ['no_such_tool']],
+    ['wider', [...CORE_TOOLS.map((t) => t.name), 'no_such_tool']],
+  ];
+}
+
+interface Expected {
+  ok: boolean;
+  scopes: string[];
+  groups: string[];
+  tools: string[];
+  budget: number;
+  defaultScope: string;
+}
+
+function oracle(w: WorkspaceRow, g: GrantRow): Expected {
+  const wsScopes = ['s_a', 's_b', 's_c'];
+  const sc = wsScopes.filter((n) => g.scopes === null || g.scopes.includes(n));
+  const gr = w.groups.filter((x) => g.groups === null || g.groups.includes(x));
+  const budget = Math.min(w.callBudget, g.callBudget ?? Infinity, HARD);
+  const tools = CORE_TOOLS.filter(
+    (t) =>
+      gr.includes(t.group) &&
+      (w.tools === null || w.tools.includes(t.name)) &&
+      (g.tools === null || g.tools.includes(t.name)) &&
+      t.cost <= budget,
+  ).map((t) => t.name);
+  return {
+    ok: sc.length > 0 && gr.length > 0 && budget >= 1 && tools.length > 0,
+    scopes: sc,
+    groups: gr,
+    tools,
+    budget,
+    defaultScope: sc.includes('s_b') ? 's_b' : (sc[0] as string),
+  };
+}
+
+describe('resolveAccess narrowing (every combination)', () => {
+  let cases = 0;
+  for (const [wtName, wt] of wsToolVariants) {
+    for (const [sName, s] of scopeVariants) {
+      for (const [gName, gr] of groupVariants) {
+        for (const [bName, b] of budgetVariants) {
+          for (const [tName, t] of toolVariants(wt)) {
+            const label = `workspace tools ${wtName}; grant scopes ${sName}, groups ${gName}, tools ${tName}, budget ${bName}`;
+            it(label, () => {
+              cases++;
+              const w = workspace({ tools: wt });
+              const g = grant({ scopes: s, groups: gr, tools: t, callBudget: b });
+              const want = oracle(w, g);
+              const got = resolveAccess(rows(w, g), deps);
+              expect(got.ok).toBe(want.ok);
+              if (!got.ok) return;
+              const a = got.access;
+              expect(a.scopes.map((x) => x.scope.name)).toEqual(want.scopes);
+              expect([...a.groups].sort()).toEqual([...want.groups].sort());
+              expect([...a.toolNames].sort()).toEqual([...want.tools].sort());
+              expect(a.callBudget).toBe(want.budget);
+              expect(a.defaultScope).toBe(want.defaultScope);
+              // never wider than the workspace
+              expect(a.callBudget).toBeLessThanOrEqual(w.callBudget);
+              expect(a.tools.every((x) => x.cost <= a.callBudget)).toBe(true);
+              expect(a.dailyQuota).toBe(500);
+              expect(a.tools.every((x) => a.groups.includes(x.group))).toBe(true);
+            });
+          }
+        }
+      }
+    }
+  }
+  it('covered the whole table', () => {
+    expect(cases).toBe(2 * 4 * 4 * 4 * 4);
+  });
+});
+
+describe('resolveAccess other rules', () => {
+  const base = () => rows(workspace(), grant());
+
+  it('denies with one shape when nothing was loaded', () => {
+    expect(resolveAccess(undefined, deps)).toEqual({ ok: false });
+  });
+
+  it('denies disabled users and workspaces, with the same answer', () => {
+    const a = resolveAccess({ ...base(), user: { ...user, disabledAt: 1 } }, deps);
+    const b = resolveAccess(rows(workspace({ disabledAt: 1 }), grant()), deps);
+    const c = resolveAccess(undefined, deps);
+    expect(a).toEqual(c);
+    expect(b).toEqual(c);
+  });
+
+  it('denies a grant that belongs to another user or workspace', () => {
+    expect(resolveAccess(rows(workspace(), grant({ userId: 'u2' })), deps).ok).toBe(false);
+    expect(resolveAccess(rows(workspace(), grant({ workspaceId: 'w2' })), deps).ok).toBe(false);
+  });
+
+  it('is capped by the server hard limit', () => {
+    const r = resolveAccess(rows(workspace({ callBudget: 50 }), grant({ callBudget: 40 })), deps);
+    expect(r.ok && r.access.callBudget).toBe(HARD);
+  });
+
+  it('hides tools whose cost exceeds the budget', () => {
+    const costly = CORE_TOOLS.filter((t) => t.cost > 1);
+    expect(costly.length).toBeGreaterThan(0);
+    const r = resolveAccess(
+      rows(workspace({ callBudget: 1, groups: ['core', 'search', 'catalog', 'diagnostics'] }), grant()),
+      deps,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) for (const t of costly) expect(r.access.toolNames).not.toContain(t.name);
+  });
+
+  it('refuses unknown or reserved groups', () => {
+    expect(resolveAccess(rows(workspace({ groups: ['admin', 'writes', 'bogus'] }), grant()), deps).ok).toBe(
+      false,
+    );
+  });
+
+  it('default scope: the workspace default if the grant keeps it, else the first by name', () => {
+    const keep = resolveAccess(
+      rows(workspace({ defaultScope: 's_c' }), grant({ scopes: ['s_a', 's_c'] })),
+      deps,
+    );
+    expect(keep.ok && keep.access.defaultScope).toBe('s_c');
+    const drop = resolveAccess(
+      rows(workspace({ defaultScope: 's_b' }), grant({ scopes: ['s_c', 's_a'] })),
+      deps,
+    );
+    expect(drop.ok && drop.access.defaultScope).toBe('s_a');
+    const none = resolveAccess(rows(workspace({ defaultScope: null }), grant()), deps);
+    expect(none.ok && none.access.defaultScope).toBe('s_a');
+  });
+
+  it('drops a scope whose credential is missing instead of serving it without a key', () => {
+    const r = resolveAccess({ ...base(), credentials: credentials.filter((c) => c.id !== 'cr_s_a') }, deps);
+    expect(r.ok && r.access.scopes.map((s) => s.scope.name)).toEqual(['s_b', 's_c']);
+    const none = resolveAccess({ ...base(), credentials: [] }, deps);
+    expect(none.ok).toBe(false);
+  });
+
+  it('pass-through workspaces have no stored scopes but still check groups, tools and budget', () => {
+    const w = workspace({ mode: 'pass-through', defaultScope: 's_b' });
+    const r = resolveAccess({ ...rows(w, grant()), scopes: [], credentials: [] }, deps);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.access.mode).toBe('pass-through');
+      expect(r.access.scopes).toEqual([]);
+      expect(r.access.defaultScope).toBeNull();
+      expect(r.access.toolNames.length).toBeGreaterThan(0);
+    }
+    expect(resolveAccess(rows({ ...w, groups: ['core'] }, grant({ groups: ['diagnostics'] })), deps).ok).toBe(
+      false,
+    );
+    expect(resolveAccess(rows(w, grant({ callBudget: 0 })), deps).ok).toBe(false);
+    expect(resolveAccess(rows(w, grant({ tools: ['no_such_tool'] })), deps).ok).toBe(false);
+  });
+
+  it('result is frozen', () => {
+    const r = resolveAccess(base(), deps);
+    expect(r.ok && Object.isFrozen(r.access)).toBe(true);
+  });
+});
+
+describe('buildScopes', () => {
+  const rawKey = () => crypto.getRandomValues(new Uint8Array(32));
+
+  it('opens keys, sets credential ids and the default scope', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const sealedA = await seal(ring, 'storefront-key', 'cr_s_a', 'key-for-a-0001');
+    const sealedB = await seal(ring, 'storefront-key', 'cr_s_b', 'key-for-b-0002');
+    const optimizer = {
+      environment: 'sandbox',
+      api: 'optimizer',
+      region: 'na1',
+      tenantId: 'tenant-one',
+      viewId: 'view1',
+    };
+    const all = [scopeRow('s_a', 'cr_s_a'), scopeRow('s_b', 'cr_s_b'), scopeRow('s_opt', null, optimizer)];
+    const r = resolveAccess(
+      {
+        user,
+        workspace: workspace({ defaultScope: 's_b' }),
+        grant: grant(),
+        scopes: all,
+        credentials: [credRow('cr_s_a', sealedA), credRow('cr_s_b', sealedB)],
+      },
+      deps,
+    );
+    if (!r.ok) throw new Error('expected access');
+    const set = await buildScopes(r.access, ring);
+    expect(set.names()).toEqual(['s_a', 's_b', 's_opt']);
+    expect(set.defaultName).toBe('s_b');
+    const a = set.get('s_a');
+    expect(a.credentialId).toBe('cr_s_a');
+    expect('apiKey' in a && a.apiKey?.reveal()).toBe('key-for-a-0001');
+    expect(set.get('s_opt').credentialId).toBe('scope:sc_s_opt');
+    expect(JSON.stringify(set.get('s_b'))).not.toContain('key-for-b-0002');
+  });
+
+  it('ignores an apiKey smuggled into the stored config', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const sealed = await seal(ring, 'storefront-key', 'cr_s_a', 'real-key-000001');
+    const r = resolveAccess(
+      {
+        user,
+        workspace: workspace(),
+        grant: grant({ scopes: ['s_a'] }),
+        scopes: [scopeRow('s_a', 'cr_s_a', { ...commerceConfig, apiKey: 'planted', credentialId: 'other' })],
+        credentials: [credRow('cr_s_a', sealed)],
+      },
+      deps,
+    );
+    if (!r.ok) throw new Error('expected access');
+    const s = (await buildScopes(r.access, ring)).get('s_a');
+    expect('apiKey' in s && s.apiKey?.reveal()).toBe('real-key-000001');
+    expect(s.credentialId).toBe('cr_s_a');
+  });
+
+  it('fails with our own message on invalid config and on a credential moved to another record', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const sealedElsewhere = await seal(ring, 'storefront-key', 'someone-else', 'real-key-000001');
+    const make = (config: unknown, sealed: string) =>
+      resolveAccess(
+        {
+          user,
+          workspace: workspace(),
+          grant: grant({ scopes: ['s_a'] }),
+          scopes: [scopeRow('s_a', 'cr_s_a', config)],
+          credentials: [credRow('cr_s_a', sealed)],
+        },
+        deps,
+      );
+    const bad = make({ ...commerceConfig, storeCode: 'bad code!' }, sealedElsewhere);
+    if (!bad.ok) throw new Error('expected access');
+    await expect(buildScopes(bad.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
+    const moved = make(commerceConfig, sealedElsewhere);
+    if (!moved.ok) throw new Error('expected access');
+    await expect(buildScopes(moved.access, ring)).rejects.toMatchObject({
+      name: 'SealError',
+      code: 'auth-failed',
+    });
+    const text = make('not json', 'x');
+    const textRaw = resolveAccess(
+      {
+        user,
+        workspace: workspace(),
+        grant: grant({ scopes: ['s_a'] }),
+        scopes: [{ ...scopeRow('s_a', 'cr_s_a'), config: '{nope' }],
+        credentials: [credRow('cr_s_a')],
+      },
+      deps,
+    );
+    if (!textRaw.ok || !text.ok) throw new Error('expected access');
+    await expect(buildScopes(textRaw.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
+  });
+
+  it('refuses pass-through workspaces', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const r = resolveAccess(
+      { user, workspace: workspace({ mode: 'pass-through' }), grant: grant(), scopes: [], credentials: [] },
+      deps,
+    );
+    if (!r.ok) throw new Error('expected access');
+    await expect(buildScopes(r.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
+  });
+});

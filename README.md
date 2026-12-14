@@ -59,6 +59,7 @@ stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting
 | `diagnose_product_visibility` | Why is this SKU missing for this phrase, category or customer group? Check by check. |
 | `diagnose_facet` | Why is this facet or filter value missing or counted oddly? Check by check. |
 | `scan_listing_quality` | What is wrong with this listing: no view data, price, image or URL, out of stock near the top, wrong context? Counts and example SKUs. |
+| `check_search_queries` | Do these 20 search phrases return what they should: result counts, zero results, rank of expected SKUs, suggestions? |
 | `compare_search_scopes` | How do results differ between customer groups or store views? |
 
 Full arguments: [docs/reference/tools.md](docs/reference/tools.md). Prompts: `investigate-missing-product`,

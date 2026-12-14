@@ -14,6 +14,7 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbSearchSuggestionsStorefront: ['search'],
   LbProductsBySku: ['catalog-service'],
   LbProductProbe: ['catalog-service', 'search'],
+  LbCheckSearchQuery: ['catalog-service', 'search'],
   LbAttributeMetadata: ['catalog-service', 'search'],
   LbRefineProduct: ['catalog-service'],
   LbVariants: ['catalog-service'],

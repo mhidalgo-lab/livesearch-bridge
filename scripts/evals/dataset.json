@@ -205,6 +205,46 @@
     {
       "q": "Show me the first page of results for 'tent' with prices",
       "tool": "search_products"
+    },
+    {
+      "q": "Run this list of 12 search phrases and tell me which return zero results",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Check that TENT-2P ranks in the top 3 for 'tent' and BAG-20 for 'sleeping bag'",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Regression check of our top search terms: which ones lost their expected products?",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Do any of these phrases return fewer than 5 results: rain jacket, stove, lantern, mug?",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Audit these queries for zero results and show suggestions for the ones that fail",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Search for lantern and show the first page",
+      "tool": "search_products"
+    },
+    {
+      "q": "Why is TENT-4P missing when a guest searches for tent?",
+      "tool": "diagnose_product_visibility"
+    },
+    {
+      "q": "Audit these 15 search terms against the expected products and report pass or fail for each",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Which of our monitored phrases return no hits at all in the wholesale group?",
+      "tool": "check_search_queries"
+    },
+    {
+      "q": "Audit expected products for these phrases and flag any that no longer rank in the top 5",
+      "tool": "check_search_queries"
     }
   ]
 }

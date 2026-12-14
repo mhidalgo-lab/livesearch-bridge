@@ -20,6 +20,7 @@ description: How to answer questions about an Adobe Live Search storefront catal
 | "Which options are left after picking size M, and is that child in stock?" | `get_product_variants` with `option_ids` and `refine: true` |
 | "Why doesn't X show up?" | `diagnose_product_visibility` |
 | "What is wrong with this category or search page?" (missing images, prices, stock, view data) | `scan_listing_quality` (up to 5 pages; says unknown for what the API does not return) |
+| "Do these search phrases still return the right products?" (up to 20, with expected SKUs and ranks) | `check_search_queries` |
 | "Why does a wholesale buyer see different results?" | `compare_search_scopes` |
 | "Do these queries return what we expect?" | `check_search_queries` (if the server has it; `/ls-audit`) |
 | "Why is this facet or filter value missing or wrong?" | `diagnose_facet` (if the server has it; `/ls-facet`) |

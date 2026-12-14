@@ -30,6 +30,16 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
   ['diagnose_facet', { attribute: 'material', value: 'Nylan', category_path: 'Camp Kitchen' }],
   ['scan_listing_quality', { category_path: 'camping/lighting' }],
   ['scan_listing_quality', { phrase: 'tent', pages: 2 }],
+  [
+    'check_search_queries',
+    {
+      queries: [
+        { phrase: 'tent', expect_skus: ['TENT-2P'] },
+        { phrase: 'tent', category_path: 'Camp Kitchen' },
+        { phrase: 'tent', category_path: 'camping/cooking' },
+      ],
+    },
+  ],
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m'], refine: true }],
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m', 'opt-color-red'], refine: true }],
 ];

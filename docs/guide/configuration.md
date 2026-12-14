@@ -166,3 +166,52 @@ scopes:
 
 `npx -y livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a ready block with
 placeholders. VS Code's snippet prompts for the key as a password input.
+
+## Team server (`livesearch-bridge serve`)
+
+`serve` runs the same tools over HTTP for a team: `POST /mcp/{workspace}`, Streamable HTTP, stateless, with a device
+token (`Authorization: Bearer lbt_...`). Storefront keys live in the database, sealed with the master key; the
+stdio settings above (`LB_API_KEY`, `LB_CONFIG`, ...) are refused in this mode. Settings are environment variables;
+an unknown `LB_*` name stops the server from starting.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LB_MASTER_KEY` / `LB_MASTER_KEY_FILE` | (required, one of them) | Base64 or base64url of 32 random bytes (`openssl rand -base64 32`). Several keys, comma or newline separated: the first seals, all open (rotation). The file form reads one key per line. Never both. Errors name the position of a bad key, never its text. |
+| `LB_DB_PATH` | `./livesearch-bridge.db` | SQLite file (created with mode 0600, WAL). One server process per database. |
+| `LB_SERVE_HOST` / `LB_SERVE_PORT` | `127.0.0.1` / `8787` | Listen address. A non-loopback host without `LB_SERVE_ALLOWED_HOSTS` logs a warning. |
+| `LB_SERVE_ALLOWED_HOSTS` | `localhost`, `127.0.0.1`, `[::1]` with the port | `Host` header values accepted, lower case, with the port unless it is the default for the scheme. Anything else gets `403` (DNS rebinding). `/healthz` ignores this check. |
+| `LB_SERVE_ALLOWED_ORIGINS` | none | Browser origins accepted (`https://app.example`). A request with any other `Origin` header gets `403`. No CORS headers are ever sent. |
+| `LB_TRUST_PROXY` | `false` | `true`: the client address (for the failed-login throttle) is the last `X-Forwarded-For` hop. Only behind a proxy that sets it. |
+| `LB_AUDIT_RETENTION_DAYS` | `90` | Audit rows older than this are deleted at startup and every 6 hours. |
+| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. Over the limit: `429` with `Retry-After`. |
+| `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
+| `LB_CALL_BUDGET` | `20` | Server cap on the upstream requests of one tool call (max 100); a workspace or grant can only lower it. |
+| `LB_CONCURRENCY`, `LB_CACHE`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
+
+Every request gets an `X-Request-Id`. The access log (one line per request on stderr) holds method, path without the
+query, status, duration and that id: never tokens, bodies or keys. Bodies over 1 MiB get `413`.
+
+**Workspace limits.** A workspace has a per-call budget and an optional daily quota of upstream requests (UTC day,
+counted in the database). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`; `whoami` shows the
+workspace, the effective call budget, the quota and today's use.
+
+**Audit.** One row per tool call: time, request id, user, token, workspace, scope names, tool, the names of the
+arguments that were given (never values), upstream requests, duration and outcome. See ADR-0015.
+
+### Pass-through workspaces
+
+A workspace in `pass-through` mode stores no key: each request carries its own, and nothing is stored or logged. A device
+token is still required. The request headers are checked like configuration; a bad one gets `400` naming the header (never
+its value):
+
+| Header | Required | Default |
+|---|---|---|
+| `LB-Api-Key` | yes | storefront API key, 8 to 512 visible ASCII characters |
+| `LB-Environment-Id` | yes | data space id |
+| `LB-Environment` | no | `production` (or `sandbox`) |
+| `LB-Api` | no | `catalog-service` (or `search`; Commerce Optimizer is not available this way) |
+| `LB-Website-Code` / `LB-Store-Code` / `LB-Store-View-Code` | no | `base` / `main_website_store` / `default` |
+| `LB-Customer-Group` | no | `0` |
+
+The audit row keeps only the first 8 hex characters of the key's fingerprint. The response cache never shares an entry
+between two keys. A stored workspace ignores these headers.

@@ -1,2 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
+export { createApp } from './app.ts';
+export { purgeExpiredAudit, utcDay } from './audit.ts';
+export { type AppDeps, MAX_BODY_BYTES } from './deps.ts';
 export type { AppEnv, AppVariables, Principal } from './env.ts';
+export { httpError } from './http.ts';
+export { PASS_THROUGH_HEADERS, type PassThroughResult, parsePassThrough } from './passthrough.ts';
+export {
+  createTokenBucketLimiter,
+  type RateClass,
+  type RateDecision,
+  type RateLimiter,
+  type TokenBucketOptions,
+} from './ratelimit.ts';
+export { type TenantLimiterDeps, tenantLimiters } from './tenant.ts';

@@ -50,13 +50,14 @@ All new packages are private and bundled into the one published package, as core
 
 - `POST /mcp/{workspace}`: Streamable HTTP, stateless (ADR-0005), both protocol eras; `GET` and `DELETE` answer `405`.
   `Authorization: Bearer lbt_…` is required, also for pass-through workspaces.
-- `GET /healthz` (process alive) and `GET /readyz` (storage reachable, schema current, keys open the stored records).
+- `GET /healthz` (process alive) and `GET /readyz` (storage reachable, schema current, keys open the stored records;
+  `503` with `{"status":"unavailable","reason":"storage"|"schema"|"keys"}`, the key check cached for 60 s).
 - `/admin/v1/*`: JSON REST for users, tokens, credentials, scopes, workspaces, grants and audit; owner or admin role,
   except a member's own tokens. Every change writes its audit row in the same transaction, before the change.
   OpenAPI document at `/admin/v1/openapi.json`, also committed as `docs/reference/admin-api.openapi.json`.
 - No CORS headers by default. A request with an `Origin` not in `LB_SERVE_ALLOWED_ORIGINS` gets `403`. The `Host`
   must be in `LB_SERVE_ALLOWED_HOSTS` (default: `localhost`, `127.0.0.1`, `[::1]` with the port), against DNS
-  rebinding. Bodies over 1 MiB get `413`. Every response carries `X-Request-Id`; one access-log line per request on
+  rebinding; `/healthz` alone ignores the Host check so a container healthcheck works behind any public name. Bodies over 1 MiB get `413`. Every response carries `X-Request-Id`; one access-log line per request on
   stderr, without query strings, tokens or bodies.
 - Pass-through headers (P3-12): `LB-Api-Key`, `LB-Environment-Id`, `LB-Environment`, `LB-Api`, `LB-Website-Code`,
   `LB-Store-Code`, `LB-Store-View-Code`, `LB-Customer-Group`. Validated like configuration; the key is held only for
@@ -75,7 +76,8 @@ All new packages are private and bundled into the one published package, as core
 | `LB_SERVE_ALLOWED_ORIGINS` | none |
 | `LB_TRUST_PROXY` | `false`; `true` takes the client address from the last `X-Forwarded-For` hop |
 | `LB_AUDIT_RETENTION_DAYS` | `90` |
-| `LB_RATE_LIMIT_PER_MINUTE` | `120` tool calls per token, `600` upstream requests per credential |
+| `LB_RATE_LIMIT_PER_MINUTE` | `120` MCP requests per minute per token; per user twice that |
+| `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` upstream requests per minute per credential |
 | `LB_LOG_LEVEL`, `LB_CONCURRENCY`, `LB_CACHE`, `LB_CALL_BUDGET` | as on stdio |
 
 Unknown `LB_*` variables fail startup, as on stdio.
@@ -85,6 +87,8 @@ Unknown `LB_*` variables fail startup, as on stdio.
 - A `RateLimiter` interface (`take(key, cost, now)` → allowed or retry-after seconds), in-memory token buckets in
   phase 3, keys `token:{id}`, `user:{id}`, `credential:{id}`. Phase 4 supplies a Workers implementation.
 - Daily upstream quota per workspace, counted in storage by UTC day; `whoami` reports budget, quota and use.
+- The credential limit and the quota are charged where every upstream attempt passes with its credential id known (the
+  per-credential limiter of the client), not around `fetch`: a pass-through key is limited by its fingerprint.
 - `429` answers carry `Retry-After`. A quota or rate refusal inside MCP is a tool error, not an HTTP error, so the
   client sees the reason.
 - Audit rows: time, request id, user, device token, workspace, scope names, tool or admin action, argument **names**,

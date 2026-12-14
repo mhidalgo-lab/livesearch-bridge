@@ -33,6 +33,37 @@ MCP client ─ tools/call ─▶ McpServer (SDK v2)          packages/core/src/s
                           CallToolResult  (errors: isError + "LB_CODE: message" + _meta)
 ```
 
+## Request flow in `serve` (mode C)
+
+```
+HTTP ─ POST /mcp/{workspace} ─▶ Hono app                        packages/http-app/src/app.ts
+                                  │ request id → client address → access log → Host/Origin checks → 1 MiB body cap
+                                  │ bearer auth (verify first; the failure throttle only counts failures)  → principal
+                                  ▼
+                              mcp.ts                              packages/http-app/src/mcp.ts
+                                  │ rate limit per token and per user (429 + Retry-After)
+                                  │ storage.loadAccess (one round trip) → resolveAccess → 404 LB_NOT_FOUND if nothing remains
+                                  │ stored: buildScopes (opens keys with the ring)  ·  pass-through: scope from LB-* headers
+                                  │ per-request state travels in authInfo.extra
+                                  ▼
+                              createMcpHandler (SDK v2, stateless, both eras) → factory → buildMcpServer(access.tools)
+                                  │ per tool call: contextFor(state) → frozen ToolContext (tenant info, effective budget,
+                                  │ services = shared fetch + response cache + tenantLimiters)
+                                  ▼
+                              core tool handler → queryLiveSearch
+                                  │ limiters.for(credentialId).run(attempt)   ← tenantLimiters (tenant.ts):
+                                  │   daily workspace quota (storage) · credential rate limit · addUsage · then the
+                                  │   shared per-credential concurrency limiter
+                                  ▼
+                              onToolCall → appendAudit (argument names only) + addUsage(calls)
+```
+
+The credential rate limit and the quota are charged in the limiter wrapper because that is the one place every upstream
+attempt passes through with its credential id known; a refusal is an `LbError` and reaches the agent as a tool error
+(`LB_UPSTREAM_RATE_LIMITED`, `LB_BUDGET_EXHAUSTED`), not an HTTP error. Transport problems use JSON bodies
+`{ "error": { "code", "message" } }` with `LB_NOT_FOUND` / `LB_INPUT_INVALID` / `LB_INTERNAL` where those fit and short
+lower-case codes (`unauthorized`, `forbidden`, `rate_limited`, `payload_too_large`, ...) otherwise.
+
 ## Core modules
 
 | Module | Responsibility |

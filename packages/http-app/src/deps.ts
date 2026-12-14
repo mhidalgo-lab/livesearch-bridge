@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import type { FailureThrottle, KeyRing } from '@livesearch-bridge/auth';
+import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
+import type { Storage } from '@livesearch-bridge/storage';
+import type { Context, Hono } from 'hono';
+import type { AppEnv } from './env.ts';
+import type { RateLimiter } from './ratelimit.ts';
+
+/** Everything `createApp` needs. The host (Node today, Workers in phase 4) supplies the platform pieces. */
+export interface AppDeps {
+  readonly storage: Storage;
+  readonly ring: KeyRing;
+  /** Upstream fetch (`outboundFetch` in production, a loopback router in tests). */
+  readonly fetch: FetchLike;
+  readonly clock: Clock;
+  readonly random: Random;
+  /** Writes to stderr in `serve`. Receives access-log lines, errors and audit failures. */
+  readonly logger: Logger;
+  /** The tool catalogue a workspace's groups and names select from (normally `CORE_TOOLS`). */
+  readonly tools: readonly ToolDefinition[];
+  /** Per-call limits; `limits.callBudget` is also the server's hard cap on a workspace or grant budget. */
+  readonly limits: Limits;
+  /** Upstream requests in flight per credential. */
+  readonly concurrency: number;
+  /** Response cache on or off (`LB_CACHE`). */
+  readonly cache: boolean;
+  /** `Host` header values (lower case, with the port) the server answers to. */
+  readonly allowedHosts: readonly string[];
+  /** `Origin` values accepted; a request with any other `Origin` is refused. Empty: no browser origin. */
+  readonly allowedOrigins: readonly string[];
+  /** Take the client address from the last `X-Forwarded-For` hop (only behind a proxy that sets it). */
+  readonly trustProxy: boolean;
+  /** The peer address from the platform's connection (used unless `trustProxy` finds a forwarded hop). */
+  readonly clientAddress?: (c: Context<AppEnv>) => string | undefined;
+  readonly rateLimiter: RateLimiter;
+  readonly throttle: FailureThrottle;
+  readonly version: string;
+  /** Routes mounted at `/admin/v1` behind the same bearer authentication (P3-09). */
+  readonly adminRoutes?: Hono<AppEnv>;
+  /** Test-only upstream override (loopback), copied into every tool context. */
+  readonly endpointOverride?: string;
+}
+
+/** Largest request body the server reads (ADR-0015). */
+export const MAX_BODY_BYTES = 1_048_576;

@@ -4,7 +4,6 @@
 
 import type { ResponseCache } from './cache.ts';
 import { ErrorCode, LbError } from './errors.ts';
-import type { LimiterPool } from './graphql/limiter.ts';
 import type { ScopeSet } from './livesearch/scope.ts';
 import type { Logger } from './logger.ts';
 import type { FetchLike } from './outbound.ts';
@@ -116,13 +115,32 @@ export function createBudget(limit: number): Budget {
   };
 }
 
+/**
+ * Where a call gets the limiter of a credential. `LimiterPool` is the process-wide implementation; a team server
+ * wraps it per call to charge rate limits and quotas at the one place every upstream attempt passes through.
+ */
+export interface LimiterSource {
+  for(credentialId: string): Limiter;
+}
+
 /** Process-lifetime services a host owns and shares across calls. They hold counters and cached upstream responses
  * (keyed by credential and scope, P2-15), never a caller's arguments or results. */
 export interface SharedServices {
   readonly fetch: FetchLike;
-  readonly limiters: LimiterPool;
+  readonly limiters: LimiterSource;
   /** Upstream responses reused for a short time (P2-15). Absent: caching is off (`LB_CACHE=off`). */
   readonly responseCache?: ResponseCache;
+}
+
+/** What `whoami` reports about the workspace a team-server call runs in. Our own configuration, never upstream text. */
+export interface TenantInfo {
+  readonly workspace: string;
+  /** The effective per-call budget (workspace, grant and server limit). */
+  readonly callBudget: number;
+  /** Upstream requests per UTC day for the workspace; null = no quota. */
+  readonly dailyQuota: number | null;
+  /** Upstream requests the workspace used so far today (UTC), when the call started. */
+  readonly usedToday: number;
 }
 
 export interface ToolContext {
@@ -137,6 +155,8 @@ export interface ToolContext {
   readonly services: SharedServices;
   /** Names of the tools this caller holds; a composite may only read through these (fails closed when empty). */
   readonly grantedTools: readonly string[];
+  /** Set by the team server only (absent on stdio). */
+  readonly tenant?: TenantInfo;
   /** Test-only upstream override (loopback only, checked by the host). */
   readonly endpointOverride?: string;
 }

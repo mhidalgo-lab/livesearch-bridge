@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["es2023", "dom"],
+    "isolatedDeclarations": false,
+    "declaration": false,
+    "resolveJsonModule": true,
+    "customConditions": [],
+    "paths": {
+      "@livesearch-bridge/core": ["../core/src/index.ts"],
+      "@livesearch-bridge/auth": ["../auth/src/index.ts"],
+      "@livesearch-bridge/storage": ["../storage/src/index.ts"],
+      "@livesearch-bridge/storage-sqlite": ["../storage-sqlite/src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

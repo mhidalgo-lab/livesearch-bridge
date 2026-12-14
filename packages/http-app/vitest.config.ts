@@ -10,6 +10,7 @@ export default defineProject({
       '@livesearch-bridge/core': src('core'),
       '@livesearch-bridge/storage': src('storage'),
       '@livesearch-bridge/auth': src('auth'),
+      '@livesearch-bridge/storage-sqlite': src('storage-sqlite'),
     },
   },
   test: { name: 'http-app', testTimeout: 20_000 },

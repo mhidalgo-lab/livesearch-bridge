@@ -54,6 +54,8 @@ describe('hostile catalog text', () => {
       expect(outside(r.text)).not.toContain(CANARY);
       // The forged closing marker was neutralised.
       expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
+      // structuredContent has no envelope: its strings are cleaned and the marker look-alike neutralised.
+      expect(JSON.stringify(r.structured ?? {})).not.toContain('untrusted-data id=');
     });
   }
 });

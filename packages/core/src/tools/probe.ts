@@ -19,13 +19,20 @@ export async function probe(
   phrase: string,
   filter: readonly SearchClauseInput[],
   pageSize = 1,
+  options: { readonly cache?: boolean } = {},
 ): Promise<ProbeResult> {
-  const { data } = await queryLiveSearch(ctx, scope, PRODUCT_PROBE, {
-    phrase,
-    filter,
-    page_size: pageSize,
-    context: { customerGroup: await customerGroupHash(scope.customerGroup) },
-  });
+  const { data } = await queryLiveSearch(
+    ctx,
+    scope,
+    PRODUCT_PROBE,
+    {
+      phrase,
+      filter,
+      page_size: pageSize,
+      context: { customerGroup: await customerGroupHash(scope.customerGroup) },
+    },
+    options.cache === false ? { cache: false } : {},
+  );
   const items = data.productSearch?.items ?? [];
   const price = items[0]?.product?.price_range?.minimum_price?.final_price;
   return {

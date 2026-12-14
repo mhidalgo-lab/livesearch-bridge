@@ -267,8 +267,10 @@ describe('links in tools', () => {
       productPath: 'products/{url_key}/{sku}',
     });
     const r = await t.call('get_product', { sku: 'TENT-2P' });
-    // The upstream URL is on the same origin and is used as given.
-    expect(r.structured?.['links']).toEqual({ product: 'https://shop.example.test/tent-2p.html' });
+    // The upstream URL is on the same origin but outside the configured /en path: the link is built instead.
+    expect(r.structured?.['links']).toEqual({
+      product: 'https://shop.example.test/en/products/tent-2p/TENT-2P',
+    });
     const other = await connect(new FakeLiveSearch(), {
       scopes: [
         testScope({

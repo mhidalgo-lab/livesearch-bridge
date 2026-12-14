@@ -58,6 +58,8 @@ const input = z.object({
   format: formatArg,
 });
 
+const shortGroup = (g: string): string => (g.length > 10 ? `${g.slice(0, 7)}…` : g);
+
 export const compareSearchScopes: ToolDefinition = defineTool({
   name: 'compare_search_scopes',
   title: 'Compare search across scopes',
@@ -104,13 +106,18 @@ export const compareSearchScopes: ToolDefinition = defineTool({
       args.filters,
     );
     const { filters } = category;
-    const labels = await Promise.all(
+    const named = await Promise.all(
       scopes.map(async (s) => {
         if (byGroup) return groupLabel(s, s.customerGroup);
-        const g = s.customerGroup.length > 10 ? `${s.customerGroup.slice(0, 7)}…` : s.customerGroup;
         const name = await groupName(s, s.customerGroup);
-        return name === undefined ? `${s.name}/g${g}` : `${s.name}/${name}`;
+        return name === undefined ? `${s.name}/g${shortGroup(s.customerGroup)}` : `${s.name}/${name}`;
       }),
+    );
+    // Two groups may share a configured name: the label is a column key, so make it unique with the group id.
+    const labels = named.map((l, i) =>
+      named.indexOf(l) === named.lastIndexOf(l)
+        ? l
+        : `${l} (g${shortGroup((scopes[i] as (typeof scopes)[number]).customerGroup)})`,
     );
     const results = await Promise.all(
       scopes.map(async (scope) => {

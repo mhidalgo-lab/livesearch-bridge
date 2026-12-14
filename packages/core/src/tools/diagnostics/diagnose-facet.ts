@@ -191,7 +191,8 @@ export const diagnoseFacet: ToolDefinition = defineTool({
         detail: 'the attribute is not filterable in search, so a filter on it would be refused',
       });
     } else {
-      const clause: SearchClauseInput = { attribute, eq: args.value };
+      // Filter on the bucket's own spelling when it matched ignoring case, so a case slip is not reported as a count gap.
+      const clause: SearchClauseInput = { attribute, eq: valueBucket?.value ?? args.value };
       const filtered = await ask(() => probe(ctx, scope, args.phrase, [...base, clause]));
       if ('error' in filtered) unknown('count when filtering', filtered);
       else {
@@ -374,7 +375,7 @@ function finish(
         ? `${failed.length} check(s) failed: ${failed.map((c) => c.check).join(', ')}`
         : `${unknown.length} check(s) could not be run`;
   notes.push(
-    'Checks reflect the search index now. Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
+    'Checks reflect the search index now, or up to 30 seconds ago when _meta reports cache hits (LB_CACHE=off to avoid). Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
   );
   return shapeResult(ctx, {
     summary: `Facet diagnosis in scope "${scope.name}", customer group ${scope.customerGroup}: ${verdict}.`,

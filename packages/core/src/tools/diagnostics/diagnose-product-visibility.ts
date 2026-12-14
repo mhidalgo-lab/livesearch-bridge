@@ -78,7 +78,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     const exists = await ask(() => probe(ctx, scope, '', [sku]));
     if ('error' in exists) {
       unknown('indexed in this scope', exists);
-      return finish(ctx, scope, args.sku, checks);
+      return finish(ctx, scope, args.sku, checks, category.notes, category.blocks);
     }
     const found = (exists.total ?? exists.skus.length) > 0;
     checks.push({
@@ -104,9 +104,17 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
           });
         }
       }
-      return finish(ctx, scope, args.sku, checks, [
-        'Likely causes when a SKU is not indexed: the SKU is misspelled (matching is exact); the product is disabled, or not assigned to this website; catalog data has not been synced yet (check the commerce data export and its cron jobs); the store or store view code of this scope is wrong; or the product is hidden for this customer group.',
-      ]);
+      return finish(
+        ctx,
+        scope,
+        args.sku,
+        checks,
+        [
+          ...category.notes,
+          'Likely causes when a SKU is not indexed: the SKU is misspelled (matching is exact); the product is disabled, or not assigned to this website; catalog data has not been synced yet (check the commerce data export and its cron jobs); the store or store view code of this scope is wrong; or the product is hidden for this customer group.',
+        ],
+        category.blocks,
+      );
     }
 
     // 2. Price for the group.
@@ -242,7 +250,7 @@ async function finish(
         : `${unknown.length} check(s) could not be run`;
   const notes = [
     ...extra,
-    'Checks reflect the search index now. Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
+    'Checks reflect the search index now, or up to 30 seconds ago when _meta reports cache hits (LB_CACHE=off to avoid). Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
   ];
   return shapeResult(ctx, {
     summary: `Diagnosis in scope "${scope.name}", ${await groupLabel(scope, scope.customerGroup)}: ${verdict}.`,

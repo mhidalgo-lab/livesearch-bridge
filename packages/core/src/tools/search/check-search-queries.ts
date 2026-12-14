@@ -93,9 +93,12 @@ function categoryResolver(ctx: ToolContext, scope: StoreScope) {
     });
     return tree;
   };
+  // A failed read is not fatal here: queries without a category still run, and each query that needs the tree
+  // reports the error itself.
   const preload = async (): Promise<void> => {
-    if (scope.api === 'catalog-service') await load();
+    if (scope.api === 'catalog-service') await load().catch(() => undefined);
   };
+  const resolved = new Map<string, Promise<{ path: string; name: string | undefined }>>();
   const resolve = async (value: string): Promise<{ path: string; name: string | undefined }> => {
     if (scope.api !== 'catalog-service') {
       if (CATEGORY_PATH_RE.test(value)) return { path: value, name: undefined };
@@ -112,7 +115,15 @@ function categoryResolver(ctx: ToolContext, scope: StoreScope) {
     const r = resolveInTree(loaded.nodes, value);
     return { path: r.path, name: r.match?.name };
   };
-  return { resolve, preload };
+  const resolveOnce = (value: string) => {
+    let r = resolved.get(value);
+    if (r === undefined) {
+      r = resolve(value);
+      resolved.set(value, r);
+    }
+    return r;
+  };
+  return { resolve: resolveOnce, preload };
 }
 
 export const checkSearchQueries: ToolDefinition = defineTool({
@@ -202,8 +213,8 @@ export const checkSearchQueries: ToolDefinition = defineTool({
           return;
         }
         out.status = 'error';
-        if (!isLbError(e)) throw e;
-        out.error = e.code;
+        // Never rethrow: the other workers would keep spending requests after the call failed.
+        out.error = isLbError(e) ? e.code : ErrorCode.Internal;
         out.upstream = upstreamStep;
       }
     };
@@ -227,6 +238,11 @@ export const checkSearchQueries: ToolDefinition = defineTool({
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    // Workers stop early when in-flight queries might use the last requests; those may have been cache hits or
+    // failed before a request. Run what still fits, one at a time, so no query is reported as not run needlessly.
+    while (next < queries.length && ctx.budget.used - startUsed < cap && ctx.budget.canSpend()) {
+      await runOne(next++);
+    }
 
     const ran = outcomes.filter((o) => o.status !== 'not_run');
     const notRun = outcomes.filter((o) => o.status === 'not_run');

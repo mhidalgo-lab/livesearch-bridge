@@ -5,7 +5,7 @@ import { resolveInTree } from '../src/livesearch/categories.ts';
 import { FakeLiveSearch, largeCategoryTree, testScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
-const cache = () => new ResponseCache({ maxEntries: 100, maxBytes: 64 * 1024 * 1024, clock: systemClock });
+const cache = () => new ResponseCache({ maxEntries: 100, maxBytes: 128 * 1024 * 1024, clock: systemClock });
 const rows = <T = unknown>(r: { structured: Record<string, unknown> | undefined }): T[] =>
   (r.structured?.['items'] ?? []) as T[];
 const ops = (fake: FakeLiveSearch, name: string) =>

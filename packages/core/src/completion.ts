@@ -60,8 +60,9 @@ export function createCompleters(
   /** The scope the other arguments point at; `undefined` when they name one that does not exist. */
   const scopeOf = (ctx: ToolContext, args: Record<string, string> | undefined): StoreScope | undefined => {
     try {
-      const base = ctx.scopes.get(args?.['scope']);
-      const group = args?.['customer_group'];
+      // The compare prompt names its first target scope_a / customer_group_a: complete against that one.
+      const base = ctx.scopes.get(args?.['scope'] ?? args?.['scope_a']);
+      const group = args?.['customer_group'] ?? args?.['customer_group_a'];
       return withCustomerGroup(base, group !== undefined && isCustomerGroup(group) ? group : undefined);
     } catch {
       return undefined;

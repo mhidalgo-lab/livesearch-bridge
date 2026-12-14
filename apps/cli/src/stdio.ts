@@ -85,7 +85,8 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
       ? {
           responseCache: new ResponseCache({
             maxEntries: 500,
-            maxBytes: 64 * 1024 * 1024,
+            // Estimated heap (four times the wire size): room for a few large category trees.
+            maxBytes: 128 * 1024 * 1024,
             clock: systemClock,
           }),
         }

@@ -46,8 +46,14 @@ export function requireCategoryApi(scope: StoreScope): void {
   }
 }
 
+const NORMALISED = new WeakMap<object, Omit<CategoryTree, 'cached'>>();
+
 function buildTree(data: CategoriesData, cachedAgeMs: number | undefined): CategoryTree {
   const raw = data.categories ?? [];
+  const cached = cachedAgeMs !== undefined;
+  // A cached response is the same object on every hit: reuse its normalised tree (and the folded names with it).
+  const known = NORMALISED.get(raw);
+  if (known !== undefined) return { ...known, cached };
   const kept = raw.length > MAX_CATEGORY_ROWS ? raw.slice(0, MAX_CATEGORY_ROWS) : raw;
   const nodes: CategoryNode[] = [];
   for (const c of kept) {
@@ -63,7 +69,9 @@ function buildTree(data: CategoriesData, cachedAgeMs: number | undefined): Categ
     });
   }
   nodes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { nodes, rowsCut: raw.length - kept.length, cached: cachedAgeMs !== undefined };
+  const tree = { nodes, rowsCut: raw.length - kept.length };
+  NORMALISED.set(raw, tree);
+  return { ...tree, cached };
 }
 
 /** Reads the tree of a scope and customer group (one request, none when cached). */
@@ -117,37 +125,53 @@ function ambiguous(matches: readonly CategoryNode[]): LbError {
   });
 }
 
+/** Folded names and paths per tree, computed once: resolution runs over up to 50 000 nodes per value. */
+const FOLDED = new WeakMap<readonly CategoryNode[], { name: string[]; path: string[] }>();
+
+function folded(nodes: readonly CategoryNode[]): { name: string[]; path: string[] } {
+  let f = FOLDED.get(nodes);
+  if (f === undefined) {
+    f = { name: nodes.map((n) => fold(n.name)), path: nodes.map((n) => fold(n.path)) };
+    FOLDED.set(nodes, f);
+  }
+  return f;
+}
+
+/** Longest value compared loosely: names are short, and folding a long value over every node costs CPU. */
+const MAX_LOOSE_CHARS = 64;
+
 /**
  * Pure resolution over a tree: exact path, then case-insensitive path, then exact name, then a unique partial match
- * (a path ending in the value, or a name or path containing it). Several candidates at the first step that has any
- * give LB_AMBIGUOUS; none give LB_NOT_FOUND unless the value is path-shaped, in which case it is used as given.
+ * (a path ending in the value; for a value without a slash, also a name or path containing it).
+ * Several candidates at the first step that has any give LB_AMBIGUOUS; none give LB_NOT_FOUND unless the value is
+ * path-shaped, in which case it is used as given.
  */
 export function resolveInTree(nodes: readonly CategoryNode[], value: string): ResolvedCategory {
-  const withPath = nodes.filter((n) => n.path !== '');
-  const exact = withPath.find((n) => n.path === value);
+  const exact = nodes.find((n) => n.path !== '' && n.path === value);
   if (exact) return { path: exact.path, how: 'path', match: { path: exact.path, name: exact.name } };
+  const pathShaped = CATEGORY_PATH_RE.test(value);
   const lower = value.toLowerCase().replace(/^\/+|\/+$/g, '');
-  const steps: Array<[ResolvedCategory['how'], (n: CategoryNode) => boolean]> = [
+  const f = folded(nodes);
+  const fv = fold(value.slice(0, 4 * MAX_LOOSE_CHARS)).slice(0, MAX_LOOSE_CHARS);
+  const steps: Array<[ResolvedCategory['how'], (n: CategoryNode, i: number) => boolean]> = [
     ['path', (n) => n.path.toLowerCase() === lower],
-    ['name', (n) => fold(n.name) === fold(value)],
+    ['name', (_n, i) => fv !== '' && f.name[i] === fv],
     ['partial', (n) => n.path.toLowerCase().endsWith(`/${lower}`)],
-    [
-      'partial',
-      (n) => {
-        const f = fold(value);
-        return f !== '' && (fold(n.name).includes(f) || fold(n.path).includes(f));
-      },
-    ],
   ];
+  // A value with a slash is a path: never matched loosely, so a valid path hidden from this group is not swapped for
+  // a similar visible category. A single word may be a name ("jacket") and is.
+  if (!value.includes('/') && fv !== '') {
+    steps.push(['partial', (_n, i) => (f.name[i] ?? '').includes(fv) || (f.path[i] ?? '').includes(fv)]);
+  }
   for (const [how, test] of steps) {
-    const matches = withPath.filter(test);
+    const matches = nodes.filter((n, i) => n.path !== '' && test(n, i));
     if (matches.length === 1) {
       const m = matches[0] as CategoryNode;
       return { path: m.path, how, match: { path: m.path, name: m.name } };
     }
     if (matches.length > 1) throw ambiguous(matches);
   }
-  if (CATEGORY_PATH_RE.test(value)) {
+  if (pathShaped) {
     return {
       path: value,
       how: 'as-given',

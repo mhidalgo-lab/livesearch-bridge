@@ -188,7 +188,7 @@ export function inspectEntry(name: string, entry: Record<string, unknown>): Entr
         problems.push(`the command does not launch ${PACKAGE} (args lack the package name)`);
       }
     } else if (!direct && !viaNode) {
-      problems.push(`unexpected command "${base.slice(0, 40)}": expected npx, a ${PACKAGE} binary or node`);
+      problems.push(`unexpected command "${printable(base)}": expected npx, a ${PACKAGE} binary or node`);
     }
   }
   const hasConfigFile = nonEmpty(env['LB_CONFIG']);

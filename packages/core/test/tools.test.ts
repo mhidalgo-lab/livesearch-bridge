@@ -53,7 +53,11 @@ describe('search_products', () => {
     const r = await t.call('search_products', { phrase: '', filters: [{ attribute: 'colour', eq: 'Red' }] });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/LB_INPUT_INVALID/);
-    expect(r.text).toMatch(/Did you mean color/);
+    expect(r.text).toMatch(/Did you mean one of the suggestions in details\?/);
+    // The suggestion is a code from the catalog: it only appears inside the envelope.
+    expect(r.text).toMatch(
+      /<untrusted-data[^>]*source="error details">[\s\S]*"color"[\s\S]*<\/untrusted-data/,
+    );
     expect(t.fake.requests.map((x) => x.operationName)).toEqual(['LbAttributeMetadata']);
   });
 

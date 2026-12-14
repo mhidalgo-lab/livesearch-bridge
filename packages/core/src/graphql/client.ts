@@ -51,7 +51,15 @@ export interface ClientOptions {
   /** Jitter source in [0, 1). */
   readonly jitter?: () => number;
   readonly maxAttempts?: number;
+  /** `false`: neither read nor fill the response cache (a connection check must reach Live Search). */
+  readonly cache?: boolean;
 }
+
+/**
+ * Parsed JSON takes several times its wire size in memory; the cache counts this multiple of the response bytes so
+ * its byte bound stays near the real heap cost.
+ */
+const HEAP_PER_WIRE_BYTE = 4;
 
 function sanitizeMessages(raw: unknown): UpstreamMessage[] {
   if (!Array.isArray(raw)) return [];
@@ -271,7 +279,7 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const jitter = options.jitter ?? Math.random;
   const log = ctx.logger.child({ op: document.name, scope: scope.name });
-  const cache = document.cache === 'none' ? undefined : ctx.services.responseCache;
+  const cache = document.cache === 'none' || options.cache === false ? undefined : ctx.services.responseCache;
   const key = cache === undefined ? undefined : await cacheKey(ctx, scope, document, variables);
   if (cache !== undefined && key !== undefined) {
     const hit = cache.get<QueryResult<TData>>(key);
@@ -290,8 +298,14 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
     const outcome = await limiter.run(() => attemptOnce(ctx, scope, document, variables, attempt, log));
     if (outcome.kind === 'ok') {
       const result = interpret<TData>(outcome.body, attempt);
-      if (cache !== undefined && key !== undefined && document.cache !== 'none') {
-        cache.set(key, result, CACHE_TTL_MS[document.cache], outcome.bytes);
+      // A response with field errors or warnings may be partial: it is returned, never reused.
+      if (
+        cache !== undefined &&
+        key !== undefined &&
+        document.cache !== 'none' &&
+        result.warnings.length === 0
+      ) {
+        cache.set(key, result, CACHE_TTL_MS[document.cache], outcome.bytes * HEAP_PER_WIRE_BYTE);
       }
       return result;
     }

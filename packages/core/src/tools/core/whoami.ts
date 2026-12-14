@@ -49,7 +49,8 @@ export const whoami: ToolDefinition = defineTool({
     let check: Record<string, unknown> = { status: 'skipped' };
     if (args.probe) {
       try {
-        const p = await probe(ctx, scope, '', []);
+        // Never from the cache: the point is to reach Live Search now.
+        const p = await probe(ctx, scope, '', [], 1, { cache: false });
         check = { status: 'ok', ...(p.total === undefined ? {} : { productsVisible: p.total }) };
         if (p.total === 0) {
           notes.push(

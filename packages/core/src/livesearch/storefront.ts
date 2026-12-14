@@ -98,11 +98,19 @@ export function storefrontProblems(sf: Storefront): string[] {
 }
 
 /** One path segment run: encoded per segment, never a dot segment. Undefined when it cannot be made safe. */
+/** `encodeURIComponent`, plus the characters it leaves that end or break a Markdown link: ' ( ) * ! */
+function encodeSegment(value: string): string {
+  return encodeURIComponent(value).replace(
+    /['()*!]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
 function encodePath(value: string): string | undefined {
   if (value === '' || value.length > 512) return undefined;
   const segments = value.split('/').filter((s) => s !== '');
   if (segments.length === 0 || segments.some((s) => s === '.' || s === '..')) return undefined;
-  return segments.map(encodeURIComponent).join('/');
+  return segments.map(encodeSegment).join('/');
 }
 
 function fill(
@@ -122,7 +130,7 @@ function fill(
 /** The search results page for a phrase, from caller input and configuration only. */
 export function searchLink(sf: Storefront | undefined, phrase: string): string | undefined {
   if (sf === undefined || phrase.trim() === '') return undefined;
-  return fill(sf, sf.searchPath ?? DEFAULT_SEARCH_PATH, { phrase: encodeURIComponent(phrase.trim()) });
+  return fill(sf, sf.searchPath ?? DEFAULT_SEARCH_PATH, { phrase: encodeSegment(phrase.trim()) });
 }
 
 /** The category page for a category URL path. The path may be upstream text: encoded per segment. */
@@ -141,6 +149,9 @@ function sameOrigin(sf: Storefront, raw: string | null | undefined): string | un
     const base = new URL(sf.url);
     const u = new URL(raw, `${base.origin}/`);
     if (u.origin !== base.origin || u.username !== '' || u.password !== '') return undefined;
+    // Under the configured base path too, when the storefront lives below the origin's root.
+    const prefix = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
+    if (prefix !== '/' && !`${u.pathname}/`.startsWith(prefix)) return undefined;
     u.hash = '';
     u.search = '';
     return u.href;
@@ -165,7 +176,10 @@ export function productLink(
   const upstream = sameOrigin(sf, item.url);
   if (upstream !== undefined) return upstream;
   const key = typeof item.urlKey === 'string' ? encodePath(item.urlKey) : undefined;
-  const sku = typeof item.sku === 'string' && item.sku !== '' ? encodeURIComponent(item.sku) : undefined;
+  const sku =
+    typeof item.sku === 'string' && item.sku !== '' && item.sku !== '.' && item.sku !== '..'
+      ? encodeSegment(item.sku)
+      : undefined;
   return fill(sf, sf.productPath ?? DEFAULT_PRODUCT_PATH, { url_key: key, sku });
 }
 

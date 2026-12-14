@@ -114,9 +114,15 @@ function entries(
     | null
     | undefined,
 ): AttributeInfo[] {
-  return (list ?? [])
-    .filter((e): e is NonNullable<typeof e> => e !== null && typeof e.attribute === 'string')
-    .map((e) => ({ attribute: e.attribute as string, label: e.label ?? '', numeric: e.numeric === true }));
+  return (
+    (list ?? [])
+      // A code that is not a valid attribute name can never be filtered on, and is not passed on to anyone.
+      .filter(
+        (e): e is NonNullable<typeof e> =>
+          e !== null && typeof e.attribute === 'string' && ATTRIBUTE_RE.test(e.attribute),
+      )
+      .map((e) => ({ attribute: e.attribute as string, label: e.label ?? '', numeric: e.numeric === true }))
+  );
 }
 
 function toMetadata(data: AttributeMetadataData): AttributeMetadata {
@@ -204,9 +210,9 @@ export async function checkAttributes(
       ErrorCode.InputInvalid,
       `"${f.attribute}" is not filterable in search for this scope.`,
       {
-        hint: `${near.length ? `Did you mean ${near.join(', ')}? ` : ''}Run list_search_attributes for the full list. An attribute must be marked filterable in search in the commerce admin, then re-synced, before Live Search can filter on it.`,
+        // Suggestions are attribute codes from the catalog: they go in the enveloped details, never in the hint.
+        hint: `${near.length ? 'Did you mean one of the suggestions in details? ' : ''}Run list_search_attributes for the full list. An attribute must be marked filterable in search in the commerce admin, then re-synced, before Live Search can filter on it.`,
         details: { attribute: f.attribute, suggestions: near },
-        localDetails: true,
       },
     );
   }
@@ -214,9 +220,8 @@ export async function checkAttributes(
     if (SYSTEM_SORT_ATTRIBUTES.includes(s.attribute) || sortable.includes(s.attribute)) continue;
     const near = closest(s.attribute, [...sortable, ...SYSTEM_SORT_ATTRIBUTES]);
     throw new LbError(ErrorCode.InputInvalid, `"${s.attribute}" is not sortable for this scope.`, {
-      hint: `${near.length ? `Did you mean ${near.join(', ')}? ` : ''}Run list_search_attributes for the sortable attributes.`,
+      hint: `${near.length ? 'Did you mean one of the suggestions in details? ' : ''}Run list_search_attributes for the sortable attributes.`,
       details: { attribute: s.attribute, suggestions: near },
-      localDetails: true,
     });
   }
   return { notes: [] };

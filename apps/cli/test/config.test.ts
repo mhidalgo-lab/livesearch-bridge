@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { CommerceScope } from '@livesearch-bridge/core';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig, parseConfigFile } from '../src/config.ts';
 import { selectTools } from '../src/stdio.ts';
@@ -90,11 +91,11 @@ defaultScope: guest
 
   it('reads named scopes with defaults and env references', () => {
     const f = parseConfigFile(yaml, env);
-    expect(f.scopes.map((s) => [s.name, s.customerGroup])).toEqual([
+    expect(f.scopes.map((s) => [s.name, (s as CommerceScope).customerGroup])).toEqual([
       ['guest', '0'],
       ['wholesale', '2'],
     ]);
-    expect(f.scopes[0]?.apiKey?.reveal()).toBe(BASE.LB_API_KEY);
+    expect((f.scopes[0] as CommerceScope).apiKey?.reveal()).toBe(BASE.LB_API_KEY);
   });
 
   it('refuses a literal key, unknown keys and missing references', () => {
@@ -116,7 +117,7 @@ describe('customer group names', () => {
   it('reads LB_CUSTOMER_GROUP_NAMES for the default scope', () => {
     const c = loadConfig({ ...BASE, LB_CUSTOMER_GROUP_NAMES: '0=Guest, 2=Wholesale' });
     if (c.kind !== 'ready') throw new Error('expected ready');
-    expect(c.scopes[0]?.customerGroupNames).toEqual({ '0': 'Guest', '2': 'Wholesale' });
+    expect((c.scopes[0] as CommerceScope).customerGroupNames).toEqual({ '0': 'Guest', '2': 'Wholesale' });
   });
 
   it('refuses bad names with our message', () => {
@@ -140,8 +141,8 @@ scopes:
 `,
       {},
     );
-    expect(f.scopes[0]?.customerGroupNames).toEqual({ '0': 'Guest', '2': 'Wholesale' });
-    expect(f.scopes[1]?.customerGroupNames).toEqual({ '0': 'Guest', '2': 'Trade' });
+    expect((f.scopes[0] as CommerceScope).customerGroupNames).toEqual({ '0': 'Guest', '2': 'Wholesale' });
+    expect((f.scopes[1] as CommerceScope).customerGroupNames).toEqual({ '0': 'Guest', '2': 'Trade' });
   });
 
   it('refuses a non-string name in YAML', () => {
@@ -223,5 +224,138 @@ scopes:
         {},
       ),
     ).toThrow(/https/);
+  });
+});
+
+describe('Commerce Optimizer scopes (ADR-0013)', () => {
+  const OPT = {
+    LB_API: 'optimizer',
+    LB_OPTIMIZER_TENANT_ID: 'lb-tenant-01',
+    LB_OPTIMIZER_VIEW_ID: 'lb-view-all',
+  };
+  const ready = (env: Record<string, string>) => {
+    const c = loadConfig(env);
+    if (c.kind !== 'ready') throw new Error('expected ready');
+    return c.scopes[0];
+  };
+
+  it('builds an optimizer scope from LB_OPTIMIZER_* without a data space or a key', () => {
+    expect(ready(OPT)).toMatchObject({
+      api: 'optimizer',
+      region: 'na1',
+      environment: 'production',
+      tenantId: 'lb-tenant-01',
+      viewId: 'lb-view-all',
+      credentialId: 'scope:default',
+    });
+    const full = ready({
+      ...OPT,
+      LB_ENVIRONMENT: 'sandbox',
+      LB_OPTIMIZER_PRICE_BOOK_ID: 'wholesale',
+      LB_OPTIMIZER_POLICIES: 'Brand=Acme, Line=Outdoor Gear',
+    });
+    expect(full).toMatchObject({
+      environment: 'sandbox',
+      priceBookId: 'wholesale',
+      policies: { Brand: 'Acme', Line: 'Outdoor Gear' },
+    });
+  });
+
+  it('names what is missing instead of failing', () => {
+    expect(loadConfig({ LB_API: 'optimizer' })).toMatchObject({
+      kind: 'setup',
+      missing: ['LB_OPTIMIZER_TENANT_ID', 'LB_OPTIMIZER_VIEW_ID'],
+    });
+    expect(loadConfig({ LB_API: 'optimizer', LB_OPTIMIZER_TENANT_ID: 'x' })).toMatchObject({
+      kind: 'setup',
+      missing: ['LB_OPTIMIZER_VIEW_ID'],
+    });
+  });
+
+  it('refuses a key (private views are not supported) and Catalog Service settings', () => {
+    expect(() => loadConfig({ ...OPT, LB_API_KEY: 'k' })).toThrow(/Private catalog views .* not supported/);
+    expect(() => loadConfig({ ...OPT, LB_CUSTOMER_GROUP: '2' })).toThrow(/LB_CUSTOMER_GROUP do not apply/);
+    expect(() => loadConfig({ ...OPT, LB_ENVIRONMENT_ID: 'lb-test-0000-env' })).toThrow(/do not apply/);
+    // Empty values (a client that substitutes unset settings) are not a conflict.
+    expect(ready({ ...OPT, LB_API_KEY: '', LB_ENVIRONMENT_ID: '', LB_CUSTOMER_GROUP: '' })?.api).toBe(
+      'optimizer',
+    );
+  });
+
+  it('validates every field in our words', () => {
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_REGION: 'zz9' })).toThrow(/region must be one of na1/);
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_TENANT_ID: '../x' })).toThrow(/tenant id/);
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_VIEW_ID: 'a b' })).toThrow(/catalog view id/);
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_PRICE_BOOK_ID: 'a\nb' })).toThrow(/price book id/);
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_POLICIES: 'Bad Name=x' })).toThrow(/policy name/);
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_POLICIES: 'Brand=a\r\nHost: x' })).toThrow(/policy value/);
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_POLICIES: 'Brand' })).toThrow(/Brand=Acme/);
+    expect(() => loadConfig({ ...OPT, LB_ENVIRONMENT: 'staging' })).toThrow(/LB_ENVIRONMENT/);
+  });
+
+  it('accepts the new names and still rejects unknown ones', () => {
+    expect(() => loadConfig({ ...OPT, LB_OPTIMIZER_VIEW: 'x' })).toThrow(
+      /Unknown setting LB_OPTIMIZER_VIEW\b/,
+    );
+    expect(() => loadConfig({ ...BASE, LB_OPTIMIZER_VIEW_ID: 'x' })).toThrow(
+      /only apply with LB_API=optimizer/,
+    );
+  });
+
+  const yaml = `
+defaults:
+  environmentId: lb-test-0000-env
+  apiKey: \${LB_API_KEY}
+scopes:
+  shop: {}
+  view:
+    api: optimizer
+    environment: sandbox
+    tenantId: lb-tenant-01
+    viewId: lb-view-all
+    priceBookId: wholesale
+    policies: { Brand: Acme }
+  lighting:
+    api: optimizer
+    tenantId: lb-tenant-01
+    viewId: lb-view-lighting
+`;
+  const env = { LB_API_KEY: BASE.LB_API_KEY };
+
+  it('reads optimizer scopes next to a Catalog Service one; defaults for the other kind do not apply', () => {
+    const f = parseConfigFile(yaml, env);
+    expect(f.scopes.map((s) => [s.name, s.api])).toEqual([
+      ['shop', 'catalog-service'],
+      ['view', 'optimizer'],
+      ['lighting', 'optimizer'],
+    ]);
+    expect(f.scopes[1]).toMatchObject({
+      environment: 'sandbox',
+      region: 'na1',
+      priceBookId: 'wholesale',
+      policies: { Brand: 'Acme' },
+    });
+    expect(JSON.stringify(f.scopes[1])).not.toContain(BASE.LB_API_KEY);
+  });
+
+  it('refuses private-view settings, commerce fields and missing ids in YAML', () => {
+    const one = (body: string) => `scopes:\n  v:\n    api: optimizer\n${body}`;
+    const ids = '    tenantId: t1\n    viewId: v1\n';
+    expect(() => parseConfigFile(one(`${ids}    viewAccessToken: abc\n`), {})).toThrow(
+      /Private catalog views .* not supported/,
+    );
+    expect(() => parseConfigFile(one(`${ids}    privateKey: abc\n`), {})).toThrow(/not supported/);
+    expect(() => parseConfigFile(one(`${ids}    apiKey: \${LB_API_KEY}\n`), env)).toThrow(
+      /apiKey does not apply/,
+    );
+    expect(() => parseConfigFile(one(`${ids}    customerGroup: 2\n`), {})).toThrow(
+      /do not apply to an optimizer scope/,
+    );
+    expect(() => parseConfigFile(one('    viewId: v1\n'), {})).toThrow(/tenantId is required/);
+    expect(() => parseConfigFile(one('    tenantId: t1\n'), {})).toThrow(/viewId is required/);
+    expect(() => parseConfigFile(one(`${ids}    policies: { Bad Name: x }\n`), {})).toThrow(/policy name/);
+    expect(() =>
+      parseConfigFile('scopes:\n  a:\n    environmentId: lb-test-0000-env\n    viewId: v1\n', {}),
+    ).toThrow(/only apply with api: optimizer/);
   });
 });

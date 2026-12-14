@@ -52,6 +52,8 @@ Each filter names one attribute code and exactly one condition:
 ## Scope
 
 Results depend on the data space (environment id), the website, store and store view codes, and the customer group. \`whoami\` shows the scope each call uses; most tools take \`scope\` and \`customer_group\` to change it for one call.
+
+A Commerce Optimizer scope (API kind \`optimizer\`) is a catalog view instead: region, tenant, view id, optional price book and policies. It has no customer group (\`customer_group\` is refused), no category tree and no diagnostics; search, facets, product, variants and attributes work.
 `;
 
 const SORT_GUIDE = `# Live Search sort rules
@@ -149,6 +151,17 @@ export interface LiveResourceOptions {
 export function scopesDocument(ctx: ToolContext): string {
   const scopes = ctx.scopes.names().map((name) => {
     const s = ctx.scopes.get(name);
+    if (s.api === 'optimizer') {
+      return {
+        scope: s.name,
+        default: name === ctx.scopes.defaultName,
+        environment: s.environment,
+        api: s.api,
+        region: s.region,
+        viewId: s.viewId,
+        ...(s.priceBookId === undefined ? {} : { priceBookId: s.priceBookId }),
+      };
+    }
     return {
       scope: s.name,
       default: name === ctx.scopes.defaultName,
@@ -334,7 +347,7 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
           }
           if (tree.cached) notes.push('From the category cache (refreshed every 10 minutes).');
           const text = renderResource(ctx, {
-            summary: `${tree.nodes.length} categories in scope "${scope.name}" for customer group ${scope.customerGroup}.`,
+            summary: `${tree.nodes.length} categories in scope "${scope.name}" for customer group ${scope.api === 'optimizer' ? 'n/a' : scope.customerGroup}.`,
             notes,
             source: 'categories',
             rows: categoryRows(tree.nodes),

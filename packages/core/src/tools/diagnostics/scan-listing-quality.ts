@@ -13,7 +13,7 @@ import {
   limitArg,
   pagesArg,
   phraseArg,
-  resolveScope,
+  resolveCommerceScope,
   scopeArg,
   withCategoryFilter,
 } from '../common.ts';
@@ -67,7 +67,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
   cost: 6,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'scan_listing_quality');
     const category = await withCategoryFilter(ctx, scope, args.category_path, []);
     const size = Math.min(args.limit, ctx.limits.maxRows);
     const withView = scope.api === 'catalog-service';

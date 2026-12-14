@@ -85,7 +85,7 @@ export const searchProducts: ToolDefinition = defineTool({
       page_size: size,
     });
     const result = data.productSearch;
-    const withView = scope.api === 'catalog-service';
+    const withView = scope.api !== 'search';
     const items = (result?.items ?? []).map((item, i) =>
       productRow(item, (page - 1) * size + i + 1, withView),
     );

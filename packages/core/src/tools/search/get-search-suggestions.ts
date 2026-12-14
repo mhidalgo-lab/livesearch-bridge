@@ -10,7 +10,7 @@ import { productRow } from '../../livesearch/normalize.ts';
 import { customerGroupHash, describeScope } from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
-import { customerGroupArg, formatArg, resolveScope, scopeArg } from '../common.ts';
+import { customerGroupArg, formatArg, resolveCommerceScope, scopeArg } from '../common.ts';
 import { PRODUCT_COLUMNS } from './search-products.ts';
 
 const MAX_PRODUCTS = 8;
@@ -47,7 +47,7 @@ export const getSearchSuggestions: ToolDefinition = defineTool({
   cost: 1,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'get_search_suggestions');
     const doc = scope.api === 'catalog-service' ? SEARCH_SUGGESTIONS_CATALOG : SEARCH_SUGGESTIONS_STOREFRONT;
     const { data, warnings }: QueryResult<ProductSearchData> = await queryLiveSearch(ctx, scope, doc, {
       phrase: args.phrase,

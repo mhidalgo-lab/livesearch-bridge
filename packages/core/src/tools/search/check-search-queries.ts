@@ -18,7 +18,7 @@ import {
   customerGroupArg,
   formatArg,
   phraseArg,
-  resolveScope,
+  resolveCommerceScope,
   scopeArg,
 } from '../common.ts';
 
@@ -137,7 +137,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
   cost: MAX_REQUESTS,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'check_search_queries');
     const startUsed = ctx.budget.used;
     const cap = Math.min(MAX_REQUESTS, ctx.budget.remaining);
     const customerGroup = await customerGroupHash(scope.customerGroup);

@@ -91,6 +91,25 @@ website, store and store view.
 | The Optimizer GraphQL reference describes the API as built for backend applications, over one base catalog filtered into custom catalogs. | [Using the API](https://developer.adobe.com/commerce/services/optimizer/merchandising-services/using-the-api) | to-verify |
 | Whether introspection is allowed, what a missing or wrong `AC-View-ID` returns, rate limits and edge caching are not documented in the pages read. | n/a | to-verify |
 
+### What the code assumes (P2-11, ADR-0013)
+
+Built before any sandbox check, so each line below is still to-verify and a check that contradicts it reopens the ADR.
+
+- Host `https://{region}[-sandbox].api.commerce.adobe.com/{tenantId}/graphql`: region from the closed list (`na1`
+  only), `production` has no environment part (never seen in a source), tenant id validated. Method POST, JSON body.
+- Headers: `AC-View-ID` always; `AC-Price-Book-ID` and `AC-Policy-{name}` when configured. No `X-Api-Key` and none of
+  the `Magento-*` headers.
+- `productSearch(phrase, filter, sort, current_page, page_size)` with `total_count`, `page_info`, `items { productView }`
+  and `facets { title attribute buckets }` (scalar, range and stats buckets). Assumed: no `product` per item, no
+  `highlights`, no `context` argument. Customer group does not apply.
+- `products(skus)`, `attributeMetadata`, `refineProduct` and `variants` are sent with the same selections as for
+  Catalog Service. The field sets of `productView` and its price, option and image types are assumed to match.
+- Not used: `categoryTree`, `navigation`, `searchCategory` (so `list_categories` and category names are refused or
+  used as a path), search suggestions and `related_terms` (field not confirmed), `recommendationsByUnits`.
+- A wrong `AC-View-ID`, a private view and introspection behaviour are unknown: they surface as an upstream error
+  (`LB_UPSTREAM_FORBIDDEN`, `LB_UPSTREAM_ERROR`), never as an empty result.
+- The two new documents are validated against the Catalog Service snapshot as a proxy until an Optimizer snapshot exists.
+
 ## Product recommendations
 
 Spike P2-12. The first two rows come from our own introspection snapshot of Catalog Service

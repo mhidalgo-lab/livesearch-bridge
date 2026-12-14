@@ -164,6 +164,20 @@ describe('doctor: client configuration files', () => {
     ).toEqual([]);
   });
 
+  it('checks the optimizer settings instead of the data space and key for LB_API=optimizer', () => {
+    const entry = (env: Record<string, string>) => ({ command: 'npx', args: ['livesearch-bridge'], env });
+    const ok = inspectEntry(
+      'ls',
+      entry({ LB_API: 'optimizer', LB_OPTIMIZER_TENANT_ID: 't', LB_OPTIMIZER_VIEW_ID: 'v' }),
+    );
+    expect(ok.problems).toEqual([]);
+    const bad = inspectEntry('ls', entry({ LB_API: 'optimizer', LB_API_KEY: 'k' }));
+    expect(bad.problems.join('\n')).toMatch(/LB_OPTIMIZER_TENANT_ID is not set/);
+    expect(bad.problems.join('\n')).toMatch(/LB_OPTIMIZER_VIEW_ID is not set/);
+    expect(bad.problems.join('\n')).toMatch(/takes no key/);
+    expect(JSON.stringify(bad)).not.toContain('"k"');
+  });
+
   it('runs first in `doctor`, even when the server is not configured', async () => {
     const out: string[] = [];
     const err: string[] = [];

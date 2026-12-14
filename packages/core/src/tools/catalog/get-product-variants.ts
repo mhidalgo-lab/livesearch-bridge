@@ -31,7 +31,8 @@ const input = z.object({
 });
 
 function requireCatalogService(scope: StoreScope): void {
-  if (scope.api !== 'catalog-service') {
+  // Commerce Optimizer shares the `variants` and `refineProduct` names (ADR-0013, to-verify).
+  if (scope.api === 'search') {
     throw new LbError(ErrorCode.InputInvalid, 'Variants are served by the catalog-service API only.', {
       hint: `Scope "${scope.name}" uses the storefront search API. Configure a scope with LB_API=catalog-service.`,
     });
@@ -145,7 +146,7 @@ export const getProductVariants: ToolDefinition = defineTool({
   name: 'get_product_variants',
   title: 'Get product variants',
   description:
-    'List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service scopes only. Paged: pass nextCursor back as cursor.',
+    'List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service and optimizer scopes only. Paged: pass nextCursor back as cursor.',
   kind: 'read',
   group: 'catalog',
   cost: 1,

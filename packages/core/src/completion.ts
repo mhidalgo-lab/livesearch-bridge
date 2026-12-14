@@ -72,7 +72,10 @@ export function createCompleters(
     scope: async (value) => completeFrom(ctxOf().scopes.names(), value),
     customer_group: async (value) => {
       const ctx = ctxOf();
-      const groups = ctx.scopes.names().map((n) => ctx.scopes.get(n).customerGroup);
+      const groups = ctx.scopes
+        .names()
+        .map((n) => ctx.scopes.get(n))
+        .flatMap((s) => (s.api === 'optimizer' ? [] : [s.customerGroup]));
       return completeFrom(groups, value);
     },
     attribute: async (value, context) => {

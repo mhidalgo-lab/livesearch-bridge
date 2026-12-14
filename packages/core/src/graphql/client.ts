@@ -5,7 +5,7 @@
 import { CACHE_TTL_MS } from '../cache.ts';
 import { HARD_LIMITS, type ToolContext, uuidV4 } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
-import { endpointFor } from '../livesearch/endpoints.ts';
+import { endpointFor, optimizerEndpoint } from '../livesearch/endpoints.ts';
 import { customerGroupHash, type StoreScope, scopeFingerprint } from '../livesearch/scope.ts';
 import type { Logger } from '../logger.ts';
 import { noRedirects } from '../outbound.ts';
@@ -155,11 +155,24 @@ async function readJsonPrefix(res: Response): Promise<unknown> {
 
 /** How a scope's headers look on the wire. Kept in one function so tests can assert the exact set. */
 export async function scopeHeaders(scope: StoreScope, requestId: string): Promise<Record<string, string>> {
-  return {
+  const common = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
     'User-Agent': USER_AGENT,
     'X-Request-Id': requestId,
+  };
+  if (scope.api === 'optimizer') {
+    // Public catalog views need no key (ADR-0013, to-verify). Policy names were validated when the scope was built;
+    // they are the only header names that ever come from configuration.
+    return {
+      ...common,
+      'AC-View-ID': scope.viewId,
+      ...(scope.priceBookId === undefined ? {} : { 'AC-Price-Book-ID': scope.priceBookId }),
+      ...Object.fromEntries(Object.entries(scope.policies ?? {}).map(([k, v]) => [`AC-Policy-${k}`, v])),
+    };
+  }
+  return {
+    ...common,
     'Magento-Environment-Id': scope.environmentId,
     'Magento-Website-Code': scope.websiteCode,
     'Magento-Store-Code': scope.storeCode,
@@ -170,6 +183,17 @@ export async function scopeHeaders(scope: StoreScope, requestId: string): Promis
 }
 
 function authError(status: number, scope: StoreScope): LbError {
+  if (scope.api === 'optimizer') {
+    return new LbError(
+      ErrorCode.UpstreamForbidden,
+      `Commerce Optimizer refused this request (HTTP ${status}). This server supports public catalog views only.`,
+      {
+        hint: 'The catalog view may be private (a private view needs a signed token, which is not supported) or the view id, tenant id or environment may be wrong. Run whoami.',
+        details: { scope: scope.name, environment: scope.environment, status },
+        localDetails: true,
+      },
+    );
+  }
   return status === 401
     ? new LbError(ErrorCode.UpstreamAuth, 'Live Search refused the credentials for this scope (HTTP 401).', {
         hint: 'Check LB_API_KEY and LB_ENVIRONMENT_ID: the key must belong to the same Adobe project as the environment id. Run whoami.',
@@ -236,7 +260,8 @@ async function cacheKey(
   document: GraphQLDocument<unknown, Record<string, unknown>>,
   variables: Record<string, unknown>,
 ): Promise<string> {
-  const key = scope.apiKey === undefined ? 'no-key' : await scope.apiKey.fingerprint();
+  const key =
+    scope.api === 'optimizer' || scope.apiKey === undefined ? 'no-key' : await scope.apiKey.fingerprint();
   return [
     document.name,
     scope.credentialId,
@@ -331,7 +356,11 @@ async function attemptOnce(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = ctx.clock.now();
-  const url = ctx.endpointOverride ?? endpointFor(scope.api, scope.environment);
+  const url =
+    ctx.endpointOverride ??
+    (scope.api === 'optimizer'
+      ? optimizerEndpoint(scope.region, scope.environment, scope.tenantId)
+      : endpointFor(scope.api, scope.environment));
   const fetch = noRedirects(ctx.services.fetch);
   let res: Response;
   try {

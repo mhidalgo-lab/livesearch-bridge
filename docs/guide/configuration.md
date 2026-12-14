@@ -10,12 +10,13 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts in setup mode with only `whoami`. |
 | `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`). Never logged or shown; `whoami` shows the last 4 characters. |
 | `LB_ENVIRONMENT` | `production` | `production` or `sandbox`. Must match the key. |
-| `LB_API` | `catalog-service` | `catalog-service` (all tools) or `search` (Live Search GraphQL; no variants). |
+| `LB_API` | `catalog-service` | `catalog-service` (all tools), `search` (Live Search GraphQL; no variants) or `optimizer` (Commerce Optimizer catalog view; see [below](#commerce-optimizer-catalog-views)). |
 | `LB_WEBSITE_CODE` | `base` | Website code. |
 | `LB_STORE_CODE` | `main_website_store` | Store **group** code (not the store view code). |
 | `LB_STORE_VIEW_CODE` | `default` | Store view code. |
 | `LB_CUSTOMER_GROUP` | `0` | Customer group id (hashed for you) or a 40-character SHA-1 hex. `0` is not-logged-in. |
 | `LB_CUSTOMER_GROUP_NAMES` | | Display names for customer groups, `0=Guest,2=Wholesale` (group id or sha1 hash, then a name). See [Customer group names](#customer-group-names). |
+| `LB_OPTIMIZER_REGION` / `LB_OPTIMIZER_TENANT_ID` / `LB_OPTIMIZER_VIEW_ID` / `LB_OPTIMIZER_PRICE_BOOK_ID` / `LB_OPTIMIZER_POLICIES` | `na1` / (required) / (required) / | / | Only with `LB_API=optimizer`. See [Commerce Optimizer](#commerce-optimizer-catalog-views). |
 | `LB_STOREFRONT_URL` | | Base URL of the storefront (`https://shop.example.com`). Turns on [storefront links](#storefront-links). |
 | `LB_STOREFRONT_PRODUCT_PATH` / `LB_STOREFRONT_SEARCH_PATH` / `LB_STOREFRONT_CATEGORY_PATH` | `{url_key}.html` / `catalogsearch/result/?q={phrase}` / `{category_path}.html` | Link path patterns, relative to the storefront URL. Need `LB_STOREFRONT_URL`. |
 | `LB_TOOLS` | all | Comma-separated tool names to offer. |
@@ -60,6 +61,45 @@ Tools take `scope: "wholesale"` to use a named scope and `customer_group: "2"` t
 (`customer_groups: ["0", "2"]`, optionally with `scope`; give either `compare` or `customer_groups`, not both).
 `get_product` also takes `customer_groups` (two or three) and returns price and availability per group, one request
 per group.
+
+## Commerce Optimizer (catalog views)
+
+`LB_API=optimizer` (or `api: optimizer` on a YAML scope) points a scope at an Adobe Commerce Optimizer **catalog
+view** instead of a data space, website, store and store view. Everything here comes from public documentation and
+has not been checked against a live service yet (see `docs/RESEARCH.md`).
+
+| Setting (env / YAML) | Meaning |
+|---|---|
+| `LB_OPTIMIZER_TENANT_ID` / `tenantId` (required) | The tenant (instance) id. It goes into the URL path, so it must be letters, digits and hyphens, up to 64 characters. |
+| `LB_OPTIMIZER_VIEW_ID` / `viewId` (required) | The catalog view id, sent as `AC-View-ID`. |
+| `LB_OPTIMIZER_REGION` / `region` | Closed list; today only `na1` (the default). |
+| `LB_ENVIRONMENT` / `environment` | `production` (host `na1.api.commerce.adobe.com`) or `sandbox` (host `na1-sandbox.api.commerce.adobe.com`). |
+| `LB_OPTIMIZER_PRICE_BOOK_ID` / `priceBookId` | Optional, sent as `AC-Price-Book-ID`. Without it the service uses its default price book. |
+| `LB_OPTIMIZER_POLICIES` / `policies` | Optional policies as `Brand=Acme,Line=Outdoor` (YAML: a mapping). Each is sent as an `AC-Policy-{name}` header. Names come from configuration only. |
+
+```yaml
+scopes:
+  shop-eu:
+    api: optimizer
+    environment: sandbox
+    tenantId: my-tenant
+    viewId: my-view
+    priceBookId: wholesale
+    policies: { Brand: Acme }
+```
+
+- **Public views only.** A public view needs no key, so none is sent. A private view needs a signed token, which is
+  not supported: `LB_API_KEY`, a token or a private key on an optimizer scope fails startup with a message, and so do
+  the data space, store code and customer group settings (in YAML, the same keys in `defaults` are ignored for an
+  optimizer scope).
+- **No customer group.** The view, price book and policies take its place. `customer_group` and `customer_groups`
+  are refused with `LB_INPUT_INVALID` on an optimizer scope.
+- **Tools.** `whoami`, `search_products`, `get_facets`, `get_product`, `get_product_variants` (with `refine`) and
+  `list_search_attributes` run on an optimizer scope. A `category_path` must be a URL path such as `men/tops`: it is
+  used as given (names are not resolved). `list_categories`, `get_search_suggestions`, `check_search_queries`,
+  `diagnose_product_visibility`, `diagnose_facet`, `scan_listing_quality` and `compare_search_scopes` answer
+  `LB_INPUT_INVALID` "not available for this API kind" without sending a request.
+- The response cache keeps views apart: view, price book, policies, tenant, region and environment are part of its key.
 
 ## Customer group names
 

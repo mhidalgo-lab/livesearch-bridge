@@ -18,7 +18,7 @@ import {
   customerGroupArg,
   formatArg,
   limitArg,
-  resolveScope,
+  resolveCommerceScope,
   scopeArg,
 } from '../common.ts';
 
@@ -61,7 +61,7 @@ export const listCategories: ToolDefinition = defineTool({
   cost: 1,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'list_categories');
     const binding = bindingHash({
       tool: 'list_categories',
       scope: scopeFingerprint(scope),

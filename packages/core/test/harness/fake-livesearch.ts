@@ -9,6 +9,9 @@ import {
   FAKE_API_KEY,
   FAKE_ENVIRONMENT_ID,
   FAKE_STORE,
+  FAKE_TENANT_ID,
+  FAKE_VIEW_ID,
+  FAKE_VIEW_LIGHTING_ID,
   type FakeCategory,
   type FakeProduct,
   FILTERABLE,
@@ -97,6 +100,7 @@ export class FakeLiveSearch {
         headers: this.#opts.retryAfter ? { 'retry-after': this.#opts.retryAfter } : {},
       });
     }
+    if (headers['ac-view-id'] !== undefined) return this.#optimizer(url, headers, body);
     if (headers['magento-environment-id'] !== FAKE_ENVIRONMENT_ID)
       return json({ message: 'Unauthorized' }, 401);
     if (headers['x-api-key'] !== undefined && headers['x-api-key'] !== FAKE_API_KEY)
@@ -143,6 +147,73 @@ export class FakeLiveSearch {
     }
   };
 
+  /**
+   * Commerce Optimizer mode (ADR-0013, shapes assumed from public docs): the view in `AC-View-ID` decides what is
+   * visible (no customer groups), `AC-Price-Book-ID: wholesale` prices as group 2 does, and an `AC-Policy-{attribute}`
+   * header keeps only products whose attribute has that value. Only the operations the optimizer tools send are known;
+   * `categories` is not one of them, so a tool that wrongly sends it fails the test.
+   */
+  async #optimizer(
+    url: string,
+    headers: Record<string, string>,
+    body: { operationName?: string; variables?: Record<string, unknown> },
+  ): Promise<Response> {
+    if (url.includes('api.commerce.adobe.com') && !url.endsWith(`/${FAKE_TENANT_ID}/graphql`))
+      return json({ message: 'Not found' }, 404);
+    const view = headers['ac-view-id'];
+    const inView: ((p: FakeProduct) => boolean) | undefined =
+      view === FAKE_VIEW_ID
+        ? () => true
+        : view === FAKE_VIEW_LIGHTING_ID
+          ? (p) => p.categories.some((c) => c.startsWith('camping/lighting'))
+          : undefined;
+    if (inView === undefined) return json({ errors: [{ message: 'Catalog view not found' }] });
+    const policies = Object.entries(headers)
+      .filter(([k]) => k.startsWith('ac-policy-'))
+      .map(([k, v]) => [k.slice('ac-policy-'.length), v] as const);
+    const viewFilter = (p: FakeProduct) =>
+      inView(p) &&
+      policies.every(([attr, value]) => p.attributes[attr]?.toLowerCase() === value.toLowerCase());
+    const group = headers['ac-price-book-id'] === 'wholesale' ? '2' : '0';
+    const vars = body.variables ?? {};
+    switch (body.operationName) {
+      case 'LbAttributeMetadata':
+        return json({ data: { attributeMetadata: { filterableInSearch: FILTERABLE, sortable: SORTABLE } } });
+      case 'LbProductSearchOptimizer':
+      case 'LbProductProbeOptimizer': {
+        const res = this.#search('LbProductSearch', vars, group, viewFilter) as {
+          data?: { productSearch: { items: Record<string, unknown>[]; facets?: unknown } };
+        };
+        const ps = res.data?.productSearch;
+        if (ps === undefined) return json(res);
+        const items = ps.items.map((i) => ({ productView: i['productView'] }));
+        const probe = body.operationName === 'LbProductProbeOptimizer';
+        return json({
+          ...res,
+          data: { productSearch: { ...ps, items, ...(probe ? { facets: undefined } : {}) } },
+        });
+      }
+      case 'LbProductsBySku':
+        return json(this.#products(vars, group, viewFilter));
+      case 'LbVariants':
+        return json(this.#variants(vars));
+      case 'LbRefineProduct':
+        return json(this.#refine(vars));
+      default:
+        return json(
+          {
+            errors: [
+              {
+                message: `Unknown operation ${body.operationName}`,
+                extensions: { classification: 'ValidationError' },
+              },
+            ],
+          },
+          400,
+        );
+    }
+  }
+
   async #group(hash: string): Promise<string | undefined> {
     for (const id of GROUP_IDS) if ((await sha1(id)) === hash) return id;
     return undefined;
@@ -182,7 +253,12 @@ export class FakeLiveSearch {
     return true;
   }
 
-  #search(op: string, vars: Record<string, unknown>, group: string | undefined) {
+  #search(
+    op: string,
+    vars: Record<string, unknown>,
+    group: string | undefined,
+    viewFilter?: (p: FakeProduct) => boolean,
+  ) {
     const phrase = String(vars['phrase'] ?? '')
       .toLowerCase()
       .trim();
@@ -204,7 +280,10 @@ export class FakeLiveSearch {
     }
     const pageSize = Number(vars['page_size'] ?? 20);
     const page = Number(vars['current_page'] ?? 1);
-    let hits = group === undefined ? [] : this.catalog.filter((p) => this.#visible(p, group));
+    let hits =
+      group === undefined
+        ? []
+        : this.catalog.filter((p) => (viewFilter ? viewFilter(p) : this.#visible(p, group)));
     hits = hits.filter((p) => filters.every((f) => this.#matches(p, f)));
     if (phrase !== '') {
       const words = phrase.split(/\s+/);
@@ -394,13 +473,22 @@ export class FakeLiveSearch {
    * `products(skus:)`: every requested product of the store view regardless of search visibility. Assumed to honour
    * customer-group restrictions like `categories` does (to-verify: docs/RESEARCH.md). No view data, no row.
    */
-  #products(vars: Record<string, unknown>, group: string | undefined) {
+  #products(
+    vars: Record<string, unknown>,
+    group: string | undefined,
+    viewFilter?: (p: FakeProduct) => boolean,
+  ) {
     const skus = (vars['skus'] ?? []) as string[];
     const products =
       group === undefined
         ? []
         : this.catalog
-            .filter((p) => skus.includes(p.sku) && this.#visible(p, group) && !p.viewMissing)
+            .filter(
+              (p) =>
+                skus.includes(p.sku) &&
+                (viewFilter ? viewFilter(p) : this.#visible(p, group)) &&
+                !p.viewMissing,
+            )
             .map((p) => {
               const price = p.prices[group] ?? p.prices['0'];
               return this.#view(p, price === undefined ? null : { value: price, currency: 'USD' }, true);

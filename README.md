@@ -9,6 +9,9 @@ store view and customer group, and **why a product does not show up**.
 
 - **Read-only.** v1 uses the storefront APIs only (Catalog Service and Live Search GraphQL) with the store's public
   API key. It cannot change products, synonyms, rules or facets.
+- **Commerce Optimizer.** A scope can also be a public Commerce Optimizer catalog view (`LB_API=optimizer`); search,
+  facets, products, variants and attributes work there, the customer-group and category-tree tools do not. See the
+  [configuration guide](docs/guide/configuration.md#commerce-optimizer-catalog-views).
 - **Scope-aware.** Every answer is for one data space, website, store, store view and customer group, and says so.
   Several scopes (for example guest and B2B) can be configured and compared side by side.
 - **Safe with untrusted text.** Product names and descriptions come back inside marked `<untrusted-data>` blocks;

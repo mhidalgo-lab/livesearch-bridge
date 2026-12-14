@@ -99,7 +99,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_product_variants
 
-**Get product variants.** List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service scopes only. Paged: pass nextCursor back as cursor.
+**Get product variants.** List the variants (child SKUs: sizes, colours) of a configurable product, one row per option combination with SKU and price, optionally narrowed to selected option value ids, or with refine resolve a selection: the options still to choose, or the child with price and stock. Use get_product first to read the option ids. Catalog-service and optimizer scopes only. Paged: pass nextCursor back as cursor.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

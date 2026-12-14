@@ -7,8 +7,10 @@ import { ErrorCode, LbError } from '../errors.ts';
 import { categoryResolutionOutput, resolveCategoryPath } from '../livesearch/categories.ts';
 import { type FilterArg, filterSchema, sortSchema } from '../livesearch/filters.ts';
 import {
+  type CommerceScope,
   customerGroupHash,
   isCustomerGroup,
+  requireCommerceScope,
   type StoreScope,
   withCustomerGroup,
 } from '../livesearch/scope.ts';
@@ -133,6 +135,15 @@ export function resolveScope(
   return withCustomerGroup(ctx.scopes.get(input.scope), input.customer_group);
 }
 
+/** Like `resolveScope`, for tools that need a customer group or a Catalog Service-only query (refuses optimizer). */
+export function resolveCommerceScope(
+  ctx: ToolContext,
+  input: { scope?: string | undefined; customer_group?: string | undefined },
+  what: string,
+): CommerceScope {
+  return requireCommerceScope(resolveScope(ctx, input), what);
+}
+
 /**
  * Filters for a call with an optional `category_path`: the path (resolved from a name through the category tree when
  * needed, P2-02) becomes a `categoryPath` filter in front of the caller's filters. Costs at most one request (the
@@ -167,20 +178,20 @@ export async function resolveGroupScopes(
   ctx: ToolContext,
   input: { scope?: string | undefined; customer_group?: string | undefined },
   groups: readonly string[],
-): Promise<StoreScope[]> {
+): Promise<CommerceScope[]> {
   if (input.customer_group !== undefined) {
     throw new LbError(ErrorCode.InputInvalid, 'Use customer_group or customer_groups, not both.', {
       hint: 'Pass customer_groups alone to compare groups, or customer_group for one group.',
     });
   }
-  const base = ctx.scopes.get(input.scope);
+  const base = requireCommerceScope(ctx.scopes.get(input.scope), 'Comparing customer groups');
   const hashes = await Promise.all(groups.map((g) => customerGroupHash(g)));
   if (new Set(hashes).size !== groups.length) {
     throw new LbError(ErrorCode.InputInvalid, 'customer_groups names the same customer group twice.', {
       hint: 'Give two or three different customer groups.',
     });
   }
-  return groups.map((g) => withCustomerGroup(base, g));
+  return groups.map((g) => withCustomerGroup(base, g) as CommerceScope);
 }
 
 /**

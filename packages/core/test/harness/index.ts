@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  type CommerceScope,
   createBudget,
   DEFAULT_LIMITS,
   type FetchLike,
   LimiterPool,
   type Limits,
+  type OptimizerScope,
   type ResponseCache,
   ScopeSet,
   Secret,
@@ -14,12 +16,12 @@ import {
   type ToolContext,
   webCryptoRandom,
 } from '../../src/index.ts';
-import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE } from './catalog.ts';
+import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE, FAKE_TENANT_ID, FAKE_VIEW_ID } from './catalog.ts';
 
 export * from './catalog.ts';
 export * from './fake-livesearch.ts';
 
-export function testScope(overrides: Partial<StoreScope> = {}): StoreScope {
+export function testScope(overrides: Partial<CommerceScope> = {}): CommerceScope {
   return {
     name: 'default',
     environmentId: FAKE_ENVIRONMENT_ID,
@@ -29,6 +31,19 @@ export function testScope(overrides: Partial<StoreScope> = {}): StoreScope {
     customerGroup: '0',
     apiKey: new Secret(FAKE_API_KEY),
     credentialId: 'scope:default',
+    ...overrides,
+  };
+}
+
+export function testOptimizerScope(overrides: Partial<OptimizerScope> = {}): OptimizerScope {
+  return {
+    name: 'view',
+    environment: 'production',
+    api: 'optimizer',
+    region: 'na1',
+    tenantId: FAKE_TENANT_ID,
+    viewId: FAKE_VIEW_ID,
+    credentialId: 'scope:view',
     ...overrides,
   };
 }

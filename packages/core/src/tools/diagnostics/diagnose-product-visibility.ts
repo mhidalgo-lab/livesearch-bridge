@@ -7,10 +7,10 @@ import { ErrorCode, isLbError } from '../../errors.ts';
 import type { SearchClauseInput } from '../../livesearch/documents.ts';
 import { VISIBILITY } from '../../livesearch/filters.ts';
 import {
+  type CommerceScope,
   describeScope,
   groupLabel,
   NOT_LOGGED_IN_GROUP,
-  type StoreScope,
   withCustomerGroup,
 } from '../../livesearch/scope.ts';
 import { productLink } from '../../livesearch/storefront.ts';
@@ -20,7 +20,7 @@ import {
   categoryPathArg,
   customerGroupArg,
   pageLinks,
-  resolveScope,
+  resolveCommerceScope,
   scopeArg,
   skuArg,
   withCategoryFilter,
@@ -57,7 +57,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
   cost: 9,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'diagnose_product_visibility');
     const checks: Check[] = [];
     // Resolved first: an ambiguous or unknown category name is an input problem, not a failed check.
     const category = await withCategoryFilter(ctx, scope, args.category_path, []);
@@ -233,7 +233,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
 
 async function finish(
   ctx: ToolContext,
-  scope: StoreScope,
+  scope: CommerceScope,
   sku: string,
   checks: Check[],
   extra: string[] = [],

@@ -1,7 +1,7 @@
 ---
 id: P3-01
 title: Storage interface, schema and migrations
-status: todo
+status: done
 depends: [P2-18]
 adr: ADR-0004
 ---
@@ -12,7 +12,7 @@ adr: ADR-0004
 
 ## Acceptance
 
-- [ ] Tables: users, identities, credentials (sealed), scopes, workspaces, grants, device tokens, audit, settings, schema version
-- [ ] Forward-only migrations with a version table and a test that upgrades every previous schema
-- [ ] No Node APIs (runtime-imports check covers the package)
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Tables: users, identities, credentials (sealed), scopes, workspaces, grants, device tokens, audit, settings, schema version
+- [x] Forward-only migrations with a version table and a test that upgrades every previous schema
+- [x] No Node APIs (runtime-imports check covers the package)
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

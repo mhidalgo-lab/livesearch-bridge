@@ -1,5 +1,85 @@
 # livesearch-bridge
 
+## 0.2.0
+
+### Minor Changes
+
+- 8318fff: New `list_categories` tool: the category tree a customer group can browse, with paths, levels and child counts,
+  filtered by parent, depth or text and paged over one capped request. Every `category_path` argument now also takes a
+  category name or a partial path, resolved through the cached tree; several matches give `LB_AMBIGUOUS` with the
+  candidates. A response cache (on by default, `LB_CACHE=off` to disable) reuses attribute metadata and the category
+  tree for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; `_meta` reports
+  cache hits and their age. Declared costs of `search_products`, `get_facets`, `compare_search_scopes` and
+  `diagnose_product_visibility` rise by one for the category tree.
+- 8e6fafd: New `check_search_queries` tool: runs up to 20 search phrases in one scope and customer group and reports, per
+  query, the result count, zero-result flag, top SKUs, the rank of expected SKUs (`expect_skus`, `max_rank`),
+  `min_results`, suggestions when nothing matches, and pass or fail, plus overall counts. Costs up to 20 Live Search
+  requests (one per query, the category tree included); queries beyond the budget are reported as not run.
+- 74cda30: A scope can now target a public Adobe Commerce Optimizer catalog view: `LB_API=optimizer` with
+  `LB_OPTIMIZER_TENANT_ID`, `LB_OPTIMIZER_VIEW_ID` and optional `LB_OPTIMIZER_REGION`, `LB_OPTIMIZER_PRICE_BOOK_ID` and
+  `LB_OPTIMIZER_POLICIES` (YAML: `api: optimizer`, `tenantId`, `viewId`, `region`, `priceBookId`, `policies`). No key is
+  sent and private views are refused. `search_products`, `get_facets`, `get_product`, `get_product_variants`,
+  `list_search_attributes` and `whoami` work on such a scope; tools that need a customer group, the category tree or
+  Catalog Service-only queries answer `LB_INPUT_INVALID` ("not available for this API kind"). `doctor` and `whoami` show
+  the kind and the view. Built from public documentation without a sandbox check.
+- 40d0e09: `compare_search_scopes` takes `customer_groups` (two or three group ids or hashes) to compare customer groups of one
+  scope, as an alternative to `compare`. `get_product` takes `customer_groups` too and returns price and availability
+  per group, one row per group (its declared cost is now 3; one group still costs 1). New setting
+  `LB_CUSTOMER_GROUP_NAMES` (`0=Guest,2=Wholesale`; `customerGroupNames` in the YAML file, per scope or in `defaults`)
+  gives groups readable names in output and in `whoami`; a group is shown by name or id, never only as a hash.
+- 370f5b5: Configuration checks from the phase 2 review. **Behaviour change:** with environment variables, an unset or empty
+  `LB_API_KEY` or `LB_ENVIRONMENT_ID` now starts the server in setup mode (one tool that names what is missing) instead
+  of a server whose every call fails with HTTP 403. An API key must be 8 to 512 visible ASCII characters. `LB_CACHE`
+  accepts any letter case. With `LB_CONFIG`, the env-only scope settings (`LB_CUSTOMER_GROUP_NAMES`, `LB_STOREFRONT_*`,
+  `LB_OPTIMIZER_*`) are refused instead of silently ignored. Network errors are logged by error name only.
+- 2250c35: New `diagnose_facet` tool (diagnostics group): explains why a facet or a facet value is missing, empty or counted
+  oddly for a phrase or category. It checks attribute metadata (filterable, sortable, numeric, with "did you mean" for
+  close codes), whether the facet comes back and how many buckets it has, whether the value is among them, the count
+  when filtering on the value against the bucket count, and the value a SKU carries and whether it is in the result
+  set. Facet configuration is not readable with the storefront key; the tool says so. Takes `attribute`, `value`,
+  `phrase`, `category_path`, `sku`, `scope` and `customer_group`; declared cost 6.
+- 8ba88dc: Setup mode now also applies when the API key is missing or empty (for example an unfilled plugin setting), and the
+  `whoami` setup message names what is missing. `doctor` reports which known MCP client config files (Claude Code,
+  Claude Desktop, Cursor, VS Code) have a livesearch-bridge entry, whether its command looks right and whether the
+  environment id and key are set (never their values), and compares pinned and plugin versions with the package
+  version. The Claude Code plugin gains `/ls-status`, `/ls-audit` and `/ls-facet`, and its skills choose one server
+  when several are connected.
+- 1a14bb1: Four new prompts (`audit-search-quality`, `investigate-facet`, `compare-search-scopes`, `check-listing-quality`), each
+  offered only when the tools it uses are available. Prompt and resource arguments now complete: scope names and
+  customer groups from configuration, attribute codes and category paths from the cached metadata and category tree
+  (no upstream request; a cold cache suggests nothing). New resources: `livesearch://scopes` (no keys),
+  `livesearch://scopes/{scope}/attributes` and `livesearch://scopes/{scope}/categories` (first 1 000 rows, upstream text
+  inside the untrusted-data envelope) and the references `livesearch://reference/sort` and `.../visibility`.
+- d8d4d08: New `scan_listing_quality` tool: reads up to 5 pages of a phrase or category listing and reports products without
+  catalog view data, without a price for the customer group, out of stock in the first 10 positions, without an image or
+  URL, or visible in the wrong context, with counts and example SKUs. Facts the API does not return (the storefront
+  endpoint has no product view, so no stock or visibility) are reported as unknown, never as fine. Costs up to 6 Live
+  Search requests.
+- 555164f: Add the `get_search_suggestions` tool (search popover: suggestions, related terms and up to 8 products for a partial phrase). `get_product_variants` with `refine` now lists the options still to choose and says whether the selection resolves to a sellable child (price, stock).
+- 40d0e09: Optional storefront links. Set `LB_STOREFRONT_URL` (or `storefrontUrl` per scope in the YAML file) and
+  `search_products`, `get_product` and `diagnose_product_visibility` return links to the product page, the search results
+  page and the category page in `structuredContent`, and the search and category page links in their notes. Path
+  patterns are configurable (`LB_STOREFRONT_PRODUCT_PATH`, `LB_STOREFRONT_SEARCH_PATH`, `LB_STOREFRONT_CATEGORY_PATH`).
+  Links are built from the configured URL with encoded values, an upstream URL is used only on the same origin, and
+  nothing is fetched. `whoami` shows the settings.
+
+### Patch Changes
+
+- dec7d6d: `doctor` reads client files with comments, trailing commas or a byte order mark (VS Code, Windows editors), says
+  when an unreadable file may hide an entry, finds Claude Code project entries keyed with forward slashes or a
+  resolved path, marks `${VAR}` references, skips anything that is not a regular file, and never echoes control
+  characters from a client file.
+- 16a1938: Fixes from the phase 2 review and security audit: attribute-code suggestions now sit inside the untrusted-data
+  envelope instead of the hint; string values in `structuredContent` are cleaned like envelope text and `_meta` marks
+  them as untrusted; responses with warnings are not cached and the cache counts estimated heap size; `whoami` always
+  checks the connection upstream; `check_search_queries` runs every query that fits the budget and never stops the
+  call on one query's internal error; a category value with a slash is never matched loosely; `compare_search_scopes`
+  keeps columns apart when two groups share a name; `diagnose_facet` filters on the bucket's own spelling; storefront
+  links stay under the configured base path and escape characters that break Markdown links.
+- ff710d0: `scan_listing_quality` accepts `format` like the other tools that return rows.
+- 22ef951: Clearer tool descriptions for `search_products`, `get_facets`, `list_search_attributes`, `get_product` and
+  `diagnose_product_visibility`, so agents pick the right tool among the phase 2 additions.
+
 ## 0.1.0
 
 ### Minor Changes

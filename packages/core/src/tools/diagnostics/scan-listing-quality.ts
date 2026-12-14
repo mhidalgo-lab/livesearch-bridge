@@ -10,6 +10,7 @@ import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
   categoryPathArg,
   customerGroupArg,
+  formatArg,
   limitArg,
   pagesArg,
   phraseArg,
@@ -54,6 +55,7 @@ const input = z.object({
   limit: limitArg(100, 50),
   scope: scopeArg,
   customer_group: customerGroupArg,
+  format: formatArg,
 });
 
 export const scanListingQuality: ToolDefinition = defineTool({
@@ -194,6 +196,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
           ? [{ source: 'upstream warnings', text: JSON.stringify(warnings, null, 1) }]
           : []),
       ],
+      format: args.format,
       structured: {
         scope: describeScope(scope),
         scanned,

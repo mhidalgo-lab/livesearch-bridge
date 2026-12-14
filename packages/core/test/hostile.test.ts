@@ -2,6 +2,7 @@
 // Hostile upstream: catalog text carrying instructions and fake envelope markers. Every occurrence of the canary
 // must sit inside an envelope on every output path, and the markers must not be forgeable.
 import { describe, expect, it } from 'vitest';
+import { CORE_TOOLS } from '../src/tools/index.ts';
 import { FakeLiveSearch, testOptimizerScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
@@ -14,6 +15,8 @@ function outside(text: string): string {
 }
 
 const CALLS: Array<[string, Record<string, unknown>]> = [
+  ['whoami', {}],
+  ['list_search_attributes', {}],
   ['search_products', { phrase: '', include_facets: true }],
   ['get_facets', {}],
   ['get_product', { sku: 'TENT-2P' }],
@@ -47,6 +50,10 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
 ];
 
 describe('hostile catalog text', () => {
+  it('covers every tool', () => {
+    const covered = new Set(CALLS.map(([tool]) => tool));
+    expect(CORE_TOOLS.map((t) => t.name).filter((n) => !covered.has(n))).toEqual([]);
+  });
   for (const [tool, args] of CALLS) {
     it(`${tool} keeps the canary inside the envelope`, async () => {
       const t = await connect(new FakeLiveSearch({ poison: POISON }));

@@ -33,7 +33,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-15: Response cache](phase-2/P2-15-response-cache.md) | done |
 | [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | done |
 | [P2-17: Evals and descriptions for the new tools](phase-2/P2-17-evals-and-descriptions-for-the-new-tools.md) | doing |
-| [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | todo |
+| [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | doing |
 | [P3-01: Storage interface, schema and migrations](phase-3/P3-01-storage-interface-schema-and-migrations.md) | todo |
 | [P3-02: SQLite adapter for Node](phase-3/P3-02-sqlite-adapter-for-node.md) | todo |
 | [P3-03: Secrets encryption and master-key rotation](phase-3/P3-03-secrets-encryption-and-master-key-rotation.md) | todo |

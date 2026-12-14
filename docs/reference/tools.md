@@ -177,6 +177,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `limit` | integer |  | Rows per page (1-100). |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## check_search_queries
 

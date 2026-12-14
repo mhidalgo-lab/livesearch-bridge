@@ -30,7 +30,7 @@ export const getFacets: ToolDefinition = defineTool({
   name: 'get_facets',
   title: 'Get facets',
   description:
-    'List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: counts per value and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.',
+    'List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: how many products per value (per size, per color) and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.',
   kind: 'read',
   group: 'search',
   // One search, attribute metadata and the category tree when cold.

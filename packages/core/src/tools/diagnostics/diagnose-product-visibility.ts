@@ -50,7 +50,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
   name: 'diagnose_product_visibility',
   title: 'Diagnose product visibility',
   description:
-    'Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.',
+    'Explain why a SKU is missing, hidden or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.',
   kind: 'read',
   group: 'diagnostics',
   // Up to seven probes, attribute-free; plus the category tree when cold and category_path is given.

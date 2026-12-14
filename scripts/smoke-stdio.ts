@@ -9,7 +9,8 @@ import { serveFake } from '../apps/cli/test/fake-server.ts';
 import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FakeLiveSearch } from '../packages/core/test/harness/index.ts';
 
 const BIN = fileURLToPath(new URL('../apps/cli/dist/index.mjs', import.meta.url));
-const TOOLS_LIST_BUDGET_BYTES = 24_000;
+// 13 tools take about 23.6 KB (2026-12-14); the budget keeps about 25% headroom for phase 2 and 3 tools.
+const TOOLS_LIST_BUDGET_BYTES = 30_000;
 
 if (!existsSync(BIN)) {
   console.error('smoke:stdio: apps/cli/dist/index.mjs is missing. Run pnpm build first.');

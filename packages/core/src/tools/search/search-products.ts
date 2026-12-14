@@ -51,7 +51,7 @@ export const searchProducts: ToolDefinition = defineTool({
   name: 'search_products',
   title: 'Search products',
   description:
-    'Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the ranked result list (products, prices, stock) a search or category page shows. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.',
+    'Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the top results in ranked order (products, prices, stock) as a search or category page lists them, sorted by relevance, price or name. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.',
   kind: 'read',
   group: 'search',
   // One search, plus attribute metadata when cold and a custom filter or sort is used, plus the category tree when

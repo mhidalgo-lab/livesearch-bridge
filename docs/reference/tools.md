@@ -31,7 +31,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## search_products
 
-**Search products.** Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the ranked result list (products, prices, stock) a search or category page shows. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.
+**Search products.** Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the top results in ranked order (products, prices, stock) as a search or category page lists them, sorted by relevance, price or name. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -48,7 +48,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_facets
 
-**Get facets.** List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: counts per value and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.
+**Get facets.** List the facets (filters) and bucket counts Live Search returns for a phrase or category in a scope, the way a storefront filter sidebar sees them: how many products per value (per size, per color) and price ranges to narrow by. Use search_products for the products themselves and list_search_attributes for every filterable attribute. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -61,7 +61,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## list_search_attributes
 
-**List search attributes.** List the product attributes Live Search can filter and sort on for a scope (attribute metadata), with attribute codes, labels and whether each is numeric, filterable or sortable. Use it before filtering on a custom attribute, or when a filter or sort is refused. Use get_facets for the facets a search actually returns. Not paged.
+**List search attributes.** List the product attributes Live Search can filter and sort on for a scope (attribute metadata), with attribute codes, labels and whether each is numeric, filterable or sortable. Use it to answer "can I filter by material?", before filtering on a custom attribute, or when a filter or sort is refused. Use get_facets for the facets a search actually returns. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -87,7 +87,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_product
 
-**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price for the customer group (or per group with customer_groups), URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
+**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price a customer group pays, such as a wholesale buyer (or per group with customer_groups), URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -113,7 +113,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## diagnose_product_visibility
 
-**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.
+**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

@@ -34,7 +34,7 @@ export const getProduct: ToolDefinition = defineTool({
   name: 'get_product',
   title: 'Get product',
   description:
-    "Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price for the customer group (or per group with customer_groups), URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.",
+    "Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price a customer group pays, such as a wholesale buyer (or per group with customer_groups), URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.",
   kind: 'read',
   group: 'catalog',
   // One read; with customer_groups one read per group (at most 3).

@@ -24,7 +24,7 @@ export const listSearchAttributes: ToolDefinition = defineTool({
   name: 'list_search_attributes',
   title: 'List search attributes',
   description:
-    'List the product attributes Live Search can filter and sort on for a scope (attribute metadata), with attribute codes, labels and whether each is numeric, filterable or sortable. Use it before filtering on a custom attribute, or when a filter or sort is refused. Use get_facets for the facets a search actually returns. Not paged.',
+    'List the product attributes Live Search can filter and sort on for a scope (attribute metadata), with attribute codes, labels and whether each is numeric, filterable or sortable. Use it to answer "can I filter by material?", before filtering on a custom attribute, or when a filter or sort is refused. Use get_facets for the facets a search actually returns. Not paged.',
   kind: 'read',
   group: 'catalog',
   cost: 1,

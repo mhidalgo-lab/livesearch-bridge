@@ -4,8 +4,8 @@
 // Category names and paths are catalog text: they only ever reach the agent inside a data block.
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
-import { queryLiveSearch } from '../graphql/client.ts';
-import { CATEGORIES_TREE } from './documents.ts';
+import { peekCached, queryLiveSearch } from '../graphql/client.ts';
+import { CATEGORIES_TREE, type CategoriesData } from './documents.ts';
 import type { StoreScope } from './scope.ts';
 
 /** Rows kept from one `categories` response; the rest are dropped and the tree is reported as partial. */
@@ -46,10 +46,7 @@ export function requireCategoryApi(scope: StoreScope): void {
   }
 }
 
-/** Reads the tree of a scope and customer group (one request, none when cached). */
-export async function loadCategoryTree(ctx: ToolContext, scope: StoreScope): Promise<CategoryTree> {
-  requireCategoryApi(scope);
-  const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, CATEGORIES_TREE, {});
+function buildTree(data: CategoriesData, cachedAgeMs: number | undefined): CategoryTree {
   const raw = data.categories ?? [];
   const kept = raw.length > MAX_CATEGORY_ROWS ? raw.slice(0, MAX_CATEGORY_ROWS) : raw;
   const nodes: CategoryNode[] = [];
@@ -67,6 +64,23 @@ export async function loadCategoryTree(ctx: ToolContext, scope: StoreScope): Pro
   }
   nodes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { nodes, rowsCut: raw.length - kept.length, cached: cachedAgeMs !== undefined };
+}
+
+/** Reads the tree of a scope and customer group (one request, none when cached). */
+export async function loadCategoryTree(ctx: ToolContext, scope: StoreScope): Promise<CategoryTree> {
+  requireCategoryApi(scope);
+  const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, CATEGORIES_TREE, {});
+  return buildTree(data, cachedAgeMs);
+}
+
+/** The tree when it is already in the response cache; `undefined` when cold. Never makes a request. */
+export async function peekCategoryTree(
+  ctx: ToolContext,
+  scope: StoreScope,
+): Promise<CategoryTree | undefined> {
+  if (scope.api !== 'catalog-service') return undefined;
+  const hit = await peekCached(ctx, scope, CATEGORIES_TREE, {});
+  return hit === undefined ? undefined : buildTree(hit.data, hit.cachedAgeMs);
 }
 
 /** How a `category_path` argument was understood. */

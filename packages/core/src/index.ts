@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 export { CACHE_TTL_MS, type CacheClass, ResponseCache, TtlCache } from './cache.ts';
+export {
+  cleanCompletion,
+  completeFrom,
+  createCompleters,
+  MAX_COMPLETION_CHARS,
+  MAX_COMPLETIONS,
+} from './completion.ts';
 export * from './context.ts';
 export * from './errors.ts';
 export {
@@ -34,7 +41,7 @@ export { DEFAULT_OUTPUT_CAPS, formatRows, MAX_OUTPUT_CAPS, type OutputFormat } f
 export { RESULT_META_KEY, shapeResult } from './output/result.ts';
 export { cleanText, htmlToText } from './output/text.ts';
 export { bindingHash, decodeCursor, encodeCursor } from './paging.ts';
-export { availablePrompts, PROMPT_MANIFEST, type PromptDefinition } from './prompts.ts';
+export { availablePrompts, type CompletionKind, PROMPT_MANIFEST, type PromptDefinition } from './prompts.ts';
 export { redact, redactValue } from './redact.ts';
 export {
   collectPropertyNames,
@@ -44,7 +51,7 @@ export {
   type SelectOptions,
   ToolRegistry,
 } from './registry.ts';
-export { RESOURCES } from './resources.ts';
+export { RESOURCE_MAX_ROWS, RESOURCES } from './resources.ts';
 export { Secret } from './secret.ts';
 export {
   buildMcpServer,

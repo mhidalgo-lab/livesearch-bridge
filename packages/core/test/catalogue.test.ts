@@ -70,7 +70,11 @@ describe('catalogue', () => {
   it('lists prompts and the filters resource', async () => {
     const t = await connect();
     expect((await t.client.listPrompts()).prompts.map((p) => p.name).sort()).toEqual([
+      'audit-search-quality',
+      'check-listing-quality',
+      'compare-search-scopes',
       'explain-search-results',
+      'investigate-facet',
       'investigate-missing-product',
     ]);
     const res = await t.client.readResource({ uri: 'livesearch://reference/filters' });

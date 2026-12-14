@@ -39,6 +39,8 @@ MCP client ─ tools/call ─▶ McpServer (SDK v2)          packages/core/src/s
 |---|---|
 | `tool.ts`, `registry.ts` | `defineTool`, groups, cost, annotations; registry lints (names, title, secret-like arguments, reserved groups) and selection |
 | `server.ts` | `buildMcpServer`: tools (schemas cached, validation done by us), prompts, resources, instructions |
+| `prompts.ts`, `completion.ts` | Prompt manifest (each prompt lists the tools it uses and is offered only when all are granted) and `completion/complete` for prompt and resource-template arguments: configuration and cache reads only, never upstream |
+| `resources.ts` | Reference resources, `livesearch://scopes` and the scope attribute and category templates (own context and budget per read, envelope for upstream text) |
 | `context.ts` | `ToolContext`, limits, budget, shared services |
 | `errors.ts` | `LbError`, `LB_*` codes, fault classes, tool and protocol error mapping |
 | `outbound.ts` | The only `fetch`: no redirects |

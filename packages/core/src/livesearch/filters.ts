@@ -5,8 +5,13 @@
 import { z } from 'zod';
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
-import { queryLiveSearch } from '../graphql/client.ts';
-import { ATTRIBUTE_METADATA, type ProductSearchSortInput, type SearchClauseInput } from './documents.ts';
+import { peekCached, queryLiveSearch } from '../graphql/client.ts';
+import {
+  ATTRIBUTE_METADATA,
+  type AttributeMetadataData,
+  type ProductSearchSortInput,
+  type SearchClauseInput,
+} from './documents.ts';
 import type { StoreScope } from './scope.ts';
 
 export const ATTRIBUTE_RE: RegExp = /^[A-Za-z][A-Za-z0-9_.]{0,63}$/;
@@ -114,17 +119,29 @@ function entries(
     .map((e) => ({ attribute: e.attribute as string, label: e.label ?? '', numeric: e.numeric === true }));
 }
 
+function toMetadata(data: AttributeMetadataData): AttributeMetadata {
+  return {
+    filterable: entries(data.attributeMetadata?.filterableInSearch),
+    sortable: entries(data.attributeMetadata?.sortable),
+  };
+}
+
 /** Attribute metadata for a scope, cached per scope fingerprint by the host (one request when cold). */
 export async function loadAttributeMetadata(
   ctx: ToolContext,
   scope: StoreScope,
 ): Promise<{ metadata: AttributeMetadata; cached: boolean }> {
   const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, ATTRIBUTE_METADATA, {});
-  const metadata: AttributeMetadata = {
-    filterable: entries(data.attributeMetadata?.filterableInSearch),
-    sortable: entries(data.attributeMetadata?.sortable),
-  };
-  return { metadata, cached: cachedAgeMs !== undefined };
+  return { metadata: toMetadata(data), cached: cachedAgeMs !== undefined };
+}
+
+/** Attribute metadata when it is already in the response cache; `undefined` when cold. Never makes a request. */
+export async function peekAttributeMetadata(
+  ctx: ToolContext,
+  scope: StoreScope,
+): Promise<AttributeMetadata | undefined> {
+  const hit = await peekCached(ctx, scope, ATTRIBUTE_METADATA, {});
+  return hit === undefined ? undefined : toMetadata(hit.data);
 }
 
 /** Levenshtein distance, bounded to short attribute codes. */

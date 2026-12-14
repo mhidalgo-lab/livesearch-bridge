@@ -22,6 +22,7 @@
     "prepare": "lefthook install || true",
     "check:package": "node scripts/check-package.ts",
     "docs:tools": "node scripts/tool-reference.ts",
+    "docs:admin-api": "node --conditions=source scripts/admin-openapi.ts",
     "eval:router": "node scripts/evals/run-router.ts",
     "eval:llm": "node scripts/eval-llm.ts",
     "smoke:stdio": "node scripts/smoke-stdio.ts",

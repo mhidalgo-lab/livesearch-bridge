@@ -224,6 +224,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
+      hono:
+        specifier: 5.0.1
+        version: 5.0.1
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -231,9 +234,21 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@livesearch-bridge/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@livesearch-bridge/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@livesearch-bridge/http-app':
+        specifier: workspace:*
+        version: link:../../packages/http-app
+      '@livesearch-bridge/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
+      '@livesearch-bridge/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/storage-sqlite
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0

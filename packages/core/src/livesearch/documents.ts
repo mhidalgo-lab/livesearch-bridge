@@ -37,6 +37,7 @@ export interface ProductInterfaceData {
   readonly sku?: string | null;
   readonly name?: string | null;
   readonly canonical_url?: string | null;
+  readonly image?: { readonly url?: string | null } | null;
   readonly price_range?: {
     readonly minimum_price?: ProductPrice | null;
     readonly maximum_price?: ProductPrice | null;
@@ -83,6 +84,8 @@ export interface ProductViewData {
   readonly inStock?: boolean | null;
   readonly addToCartAllowed?: boolean | null;
   readonly lowStock?: boolean | null;
+  /** Free text such as "Catalog, Search"; the listing scan reads it. */
+  readonly visibility?: string | null;
   readonly id?: string | null;
   readonly sku?: string | null;
   readonly name?: string | null;
@@ -234,6 +237,61 @@ query LbProductSearchStorefront($phrase: String!, $filter: [SearchClauseInput!],
         ... on ScalarBucket { id count }
         ... on RangeBucket { from to count }
         ... on StatsBucket { min max }
+      }
+    }
+  }
+}`,
+    { cache: 'search' },
+  );
+
+// ---- listing scan ------------------------------------------------------------------------------------------------
+
+const LISTING_PRICE_RANGE = `
+        price_range {
+          minimum_price { regular_price { value currency } final_price { value currency } }
+          maximum_price { regular_price { value currency } final_price { value currency } }
+        }`;
+
+/** The fields a quality scan reads per listed product: price, image, URL, stock and visibility. */
+export const LISTING_SCAN_CATALOG: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
+  defineDocument<ProductSearchData, ProductSearchVariables>(
+    `
+query LbListingScan($phrase: String!, $filter: [SearchClauseInput!], $sort: [ProductSearchSortInput!], $current_page: Int, $page_size: Int, $context: QueryContextInput) {
+  productSearch(phrase: $phrase, filter: $filter, sort: $sort, current_page: $current_page, page_size: $page_size, context: $context) {
+    total_count
+    page_info { current_page page_size total_pages }
+    items {
+      product {
+        __typename sku name canonical_url image { url }${LISTING_PRICE_RANGE}
+      }
+      productView {
+        __typename id sku name url urlKey inStock visibility
+        images { url }
+        ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
+        ... on ComplexProductView {
+          priceRange {
+            minimum { final { amount { value currency } } regular { amount { value currency } } }
+            maximum { final { amount { value currency } } regular { amount { value currency } } }
+          }
+        }
+      }
+    }
+  }
+}`,
+    { cache: 'search' },
+  );
+
+/** The storefront endpoint has no `productView`: no stock and no visibility, only price, image and URL. */
+export const LISTING_SCAN_STOREFRONT: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
+  defineDocument<ProductSearchData, ProductSearchVariables>(
+    `
+query LbListingScanStorefront($phrase: String!, $filter: [SearchClauseInput!], $sort: [ProductSearchSortInput!], $current_page: Int, $page_size: Int, $context: QueryContextInput) {
+  productSearch(phrase: $phrase, filter: $filter, sort: $sort, current_page: $current_page, page_size: $page_size, context: $context) {
+    total_count
+    page_info { current_page page_size total_pages }
+    items {
+      product {
+        __typename sku name canonical_url image { url }${LISTING_PRICE_RANGE}
       }
     }
   }

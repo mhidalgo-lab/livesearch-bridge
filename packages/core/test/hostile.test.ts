@@ -28,6 +28,8 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
   ['get_search_suggestions', { phrase: 'ten' }],
   ['diagnose_facet', { attribute: 'material', value: 'Nylon', sku: 'TENT-2P', category_path: 'Tents' }],
   ['diagnose_facet', { attribute: 'material', value: 'Nylan', category_path: 'Camp Kitchen' }],
+  ['scan_listing_quality', { category_path: 'camping/lighting' }],
+  ['scan_listing_quality', { phrase: 'tent', pages: 2 }],
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m'], refine: true }],
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m', 'opt-color-red'], refine: true }],
 ];

@@ -17,6 +17,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
 | [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
 | [`diagnose_facet`](#diagnose_facet) | diagnostics | 6 |
+| [`scan_listing_quality`](#scan_listing_quality) | diagnostics | 6 |
 
 ## whoami
 
@@ -157,5 +158,18 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
 | `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `sku` | string |  | A SKU that should carry the value or appear in the results; its own value is read. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+
+## scan_listing_quality
+
+**Scan listing quality.** Scan a search or category listing for quality problems: products without catalog view data, without a price for the customer group, out of stock near the top, without an image or URL, or visible in the wrong context. Returns findings with counts and example SKUs; facts the API does not return are reported as unknown. Use diagnose_product_visibility for one SKU and search_products to read the products themselves. Reads up to 5 pages in one call. Not paged. Cold call: up to 6 Live Search requests.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
+| `pages` | integer |  | Pages of results to read (1-5); each page is one Live Search request. |
+| `limit` | integer |  | Rows per page (1-100). |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |

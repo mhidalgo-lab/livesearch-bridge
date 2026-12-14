@@ -18,6 +18,8 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbRefineProduct: ['catalog-service'],
   LbVariants: ['catalog-service'],
   LbCategories: ['catalog-service'],
+  LbListingScan: ['catalog-service'],
+  LbListingScanStorefront: ['search'],
 };
 
 describe('GraphQL documents', () => {

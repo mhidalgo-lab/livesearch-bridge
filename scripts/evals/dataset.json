@@ -185,6 +185,26 @@
     {
       "q": "Is material filterable and what is its attribute code?",
       "tool": "list_search_attributes"
+    },
+    {
+      "q": "Audit the camping lighting category page: any products without an image, price or URL?",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Scan the first few pages of the 'tent' search for out-of-stock items near the top",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Which products in the camping category listing are missing catalog view data or visible in the wrong place?",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Run a quality check on the jackets listing for wholesale buyers: unpriced or broken products",
+      "tool": "scan_listing_quality"
+    },
+    {
+      "q": "Show me the first page of results for 'tent' with prices",
+      "tool": "search_products"
     }
   ]
 }

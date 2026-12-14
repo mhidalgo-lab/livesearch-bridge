@@ -16,6 +16,9 @@ export interface FakeProduct {
   readonly groups?: readonly string[];
   /** Simulates catalog view data missing for this product (productView null with a valueCompletion warning). */
   readonly viewMissing?: boolean;
+  /** Simulates a product without any image or without a URL (listing quality scans). */
+  readonly noImage?: boolean;
+  readonly noUrl?: boolean;
   readonly options?: ReadonlyArray<{
     id: string;
     title: string;
@@ -26,6 +29,30 @@ export interface FakeProduct {
 export const FAKE_ENVIRONMENT_ID = 'lb-test-0000-env';
 export const FAKE_API_KEY = 'lb-test-public-api-key-0001';
 export const FAKE_STORE = { websiteCode: 'base', storeCode: 'main_website_store', storeViewCode: 'default' };
+
+const lamp = (sku: string, name: string, extra: Partial<FakeProduct> = {}): FakeProduct => ({
+  sku,
+  name,
+  type: 'simple',
+  description: 'Battery lamp.',
+  visibility: 'Catalog, Search',
+  inStock: true,
+  categories: ['camping/lighting'],
+  prices: { '0': 25 },
+  attributes: { color: 'Yellow', material: 'Plastic' },
+  ...extra,
+});
+
+/** The lighting category: one healthy product and one seeded with each listing defect (scan_listing_quality). */
+const LIGHTING: readonly FakeProduct[] = [
+  lamp('GLOW-OK', 'Glow Basic Lamp'),
+  lamp('GLOW-OOS', 'Glow Dusk Lamp', { inStock: false }),
+  lamp('GLOW-NOPRICE', 'Glow Ember Lamp', { prices: {} }),
+  lamp('GLOW-NOIMG', 'Glow Moon Lamp', { noImage: true }),
+  lamp('GLOW-NOURL', 'Glow Star Lamp', { noUrl: true }),
+  lamp('GLOW-SEARCHONLY', 'Glow Spark Lamp', { visibility: 'Search' }),
+  lamp('GLOW-NOVIEW', 'Glow Flare Lamp', { viewMissing: true }),
+];
 
 export const CATALOG: readonly FakeProduct[] = [
   {
@@ -125,6 +152,7 @@ export const CATALOG: readonly FakeProduct[] = [
     attributes: { color: 'Silver', material: 'Steel' },
     viewMissing: true,
   },
+  ...LIGHTING,
 ];
 
 export interface FakeAttribute {
@@ -181,6 +209,7 @@ export const CATEGORIES: readonly FakeCategory[] = [
   cat('11', 'Tents', 'camping/tents', '10', 1),
   cat('12', 'Sleeping Bags', 'camping/sleeping-bags', '10', 2),
   cat('13', 'Camp Kitchen', 'camping/cooking', '10', 3),
+  cat('14', 'Lighting', 'camping/lighting', '10', 4),
   cat('20', 'Apparel', 'apparel', '2', 2),
   cat('21', 'Jackets', 'apparel/jackets', '20', 1),
   cat('30', 'Kids', 'kids', '2', 3),

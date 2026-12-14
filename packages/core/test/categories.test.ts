@@ -19,7 +19,7 @@ describe('list_categories', () => {
     const items = r.structured?.['items'] as Array<{ path: string; children: number }>;
     expect(items.map((i) => i.path)).toContain('camping/tents');
     expect(items.map((i) => i.path)).not.toContain('trade-deals');
-    expect(items.find((i) => i.path === 'camping')?.children).toBe(3);
+    expect(items.find((i) => i.path === 'camping')?.children).toBe(4);
     expect(r.text).toMatch(/category permissions/i);
   });
 
@@ -36,6 +36,7 @@ describe('list_categories', () => {
     expect(rows<{ path: string }>(byPath).map((i) => i.path)).toEqual([
       'camping',
       'camping/cooking',
+      'camping/lighting',
       'camping/sleeping-bags',
       'camping/tents',
     ]);

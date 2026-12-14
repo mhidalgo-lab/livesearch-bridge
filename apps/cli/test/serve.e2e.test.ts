@@ -256,7 +256,9 @@ describe('serve', () => {
       expect(rows.map((x) => x.name)).toContain('search_products');
 
       running.child.kill('SIGTERM');
-      expect(await running.exited()).toBe(0);
+      // Windows has no signals: kill() ends the process at once, so only POSIX can show a clean exit.
+      const code = await running.exited();
+      if (process.platform !== 'win32') expect(code).toBe(0);
       const log = running.stderr();
       expect(log).toContain('"msg":"serving"');
       expect(log).toContain('LB_TEST_ENDPOINT is set');

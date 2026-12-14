@@ -82,6 +82,30 @@ export function requireCommerceScope(scope: StoreScope, what: string): CommerceS
 
 export const NOT_LOGGED_IN_GROUP = '0';
 
+/** Storefront defaults of a fresh commerce install (configuration on stdio, pass-through headers on the server). */
+export const SCOPE_DEFAULTS: Readonly<{
+  environment: EnvironmentType;
+  api: FixedApiKind;
+  websiteCode: string;
+  storeCode: string;
+  storeViewCode: string;
+  customerGroup: string;
+}> = Object.freeze({
+  environment: 'production' as EnvironmentType,
+  api: 'catalog-service' as FixedApiKind,
+  websiteCode: 'base',
+  storeCode: 'main_website_store',
+  storeViewCode: 'default',
+  customerGroup: NOT_LOGGED_IN_GROUP,
+});
+
+/** What a storefront API key looks like: visible ASCII, no spaces. Anything else would only fail later, in a header. */
+const API_KEY_RE = /^[\x21-\x7e]{8,512}$/;
+
+export function isApiKey(value: string): boolean {
+  return API_KEY_RE.test(value);
+}
+
 const CODE_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ENV_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const GROUP_ID_RE = /^\d{1,10}$/;

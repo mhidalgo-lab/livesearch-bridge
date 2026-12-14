@@ -274,6 +274,9 @@ describe('whoami', () => {
     expect(r.text).not.toContain('lb-test-public-api-key-0001');
     expect(r.text).toContain('…0001');
     expect(r.text).toContain('b6589fc6ab0dc82cf12099d1c2d40ab994e8410c');
+    // Without a tenant (stdio) there is nothing about a workspace, quota or use.
+    expect(r.text).not.toMatch(/usedToday|dailyQuota/);
+    expect(r.structured).not.toHaveProperty('workspace');
   });
 });
 

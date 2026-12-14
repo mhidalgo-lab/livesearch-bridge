@@ -14,9 +14,9 @@ import {
   type EnvironmentType,
   groupNameProblems,
   HARD_LIMITS,
+  isApiKey,
   isLoopbackEndpoint,
   type Limits,
-  NOT_LOGGED_IN_GROUP,
   OPTIMIZER_REGIONS,
   parseGroupNames,
   parsePolicies,
@@ -24,6 +24,7 @@ import {
   patternProblem,
   policyProblems,
   type RawScope,
+  SCOPE_DEFAULTS,
   Secret,
   type Storefront,
   type StoreScope,
@@ -76,17 +77,9 @@ export const ENV_KEYS = [
 
 /** Names the live test suite reads; ignored here so one environment can hold both. */
 /** Names used by the live suite and the repository scripts, never by the server. */
-const IGNORED_PREFIXES = ['LB_LIVE_', 'LB_DENYLIST'];
+export const IGNORED_PREFIXES = ['LB_LIVE_', 'LB_DENYLIST'];
 
-/** Storefront defaults of a fresh commerce install. Every one can be overridden. */
-export const SCOPE_DEFAULTS = Object.freeze({
-  environment: 'production' as EnvironmentType,
-  api: 'catalog-service' as ApiKind,
-  websiteCode: 'base',
-  storeCode: 'main_website_store',
-  storeViewCode: 'default',
-  customerGroup: NOT_LOGGED_IN_GROUP,
-});
+export { SCOPE_DEFAULTS };
 
 export interface ServerConfig {
   readonly kind: 'ready';
@@ -113,9 +106,9 @@ export interface SetupConfig {
 
 export type LoadedConfig = ServerConfig | SetupConfig;
 
-type Env = Readonly<Record<string, string | undefined>>;
+export type Env = Readonly<Record<string, string | undefined>>;
 
-function list(value: string | undefined): string[] | undefined {
+export function list(value: string | undefined): string[] | undefined {
   if (value === undefined || value.trim() === '') return undefined;
   return value
     .split(',')
@@ -123,7 +116,7 @@ function list(value: string | undefined): string[] | undefined {
     .filter(Boolean);
 }
 
-function int(name: string, value: string | undefined, def: number, max: number, min = 1): number {
+export function int(name: string, value: string | undefined, def: number, max: number, min = 1): number {
   if (value === undefined || value.trim() === '') return def;
   const n = Number(value);
   if (!Number.isInteger(n) || n < min || n > max)
@@ -131,7 +124,12 @@ function int(name: string, value: string | undefined, def: number, max: number, 
   return n;
 }
 
-function oneOf<T extends string>(name: string, value: string | undefined, allowed: readonly T[], def: T): T {
+export function oneOf<T extends string>(
+  name: string,
+  value: string | undefined,
+  allowed: readonly T[],
+  def: T,
+): T {
   if (value === undefined || value.trim() === '') return def;
   if (!(allowed as readonly string[]).includes(value))
     throw new ConfigError(`${name} must be one of ${allowed.join(', ')}.`);
@@ -152,7 +150,7 @@ function checkUnknownEnv(env: Env): void {
   }
 }
 
-function limitsFrom(env: Env, fileBudget?: number): Limits {
+export function limitsFrom(env: Env, fileBudget?: number): Limits {
   return {
     ...DEFAULT_LIMITS,
     defaultRows: int(
@@ -322,7 +320,7 @@ function groupsFrom(env: Env): ToolGroup[] {
   return names as ToolGroup[];
 }
 
-function endpointOverrideFrom(env: Env): string | undefined {
+export function endpointOverrideFrom(env: Env): string | undefined {
   const v = env['LB_TEST_ENDPOINT'];
   if (v === undefined || v === '') return undefined;
   if (!isLoopbackEndpoint(v)) {
@@ -374,12 +372,9 @@ function str(obj: Record<string, unknown>, key: string, where: string): string |
   return v;
 }
 
-/** What a storefront API key looks like: visible ASCII, no spaces. Anything else would only fail later, in a header. */
-const API_KEY_RE = /^[\x21-\x7e]{8,512}$/;
-
 /** A key as a `Secret`, or a configuration error that names the setting, never the value. */
 function apiKeySecret(value: string, setting: string): Secret {
-  if (!API_KEY_RE.test(value))
+  if (!isApiKey(value))
     throw new ConfigError(
       `${setting} does not look like an API key: 8 to 512 visible ASCII characters, no spaces.`,
     );

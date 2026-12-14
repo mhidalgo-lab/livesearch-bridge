@@ -17,6 +17,7 @@ import {
 } from '@livesearch-bridge/core';
 import {
   type AppEnv,
+  adminRoutes,
   createApp,
   createTokenBucketLimiter,
   purgeExpiredAudit,
@@ -39,7 +40,7 @@ export interface ServeHandle {
 export interface ServeOptions {
   readonly fetch?: FetchLike;
   readonly logger?: Logger;
-  /** Routes for `/admin/v1` (P3-09). */
+  /** Routes for `/admin/v1` (P3-09); default: the admin API over this server's storage. */
   readonly adminRoutes?: Hono<AppEnv>;
   /** Install SIGINT/SIGTERM handlers that close the server (default true; tests turn it off). */
   readonly handleSignals?: boolean;
@@ -78,10 +79,22 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     }
     if (check.malformed > 0) logger.warn('stored secrets in an unknown format', { count: check.malformed });
 
+    const fetch = options.fetch ?? outboundFetch;
+    const admin =
+      options.adminRoutes ??
+      adminRoutes({
+        storage,
+        ring,
+        fetch,
+        clock: systemClock,
+        random: webCryptoRandom,
+        logger,
+        tools: CORE_TOOLS,
+      });
     const app = createApp({
       storage,
       ring,
-      fetch: options.fetch ?? outboundFetch,
+      fetch,
       clock: systemClock,
       random: webCryptoRandom,
       logger,
@@ -102,7 +115,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       }),
       throttle: new FailureThrottle(),
       version: VERSION,
-      ...(options.adminRoutes === undefined ? {} : { adminRoutes: options.adminRoutes }),
+      adminRoutes: admin,
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
     });
 

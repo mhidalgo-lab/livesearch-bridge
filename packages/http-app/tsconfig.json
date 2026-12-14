@@ -3,7 +3,8 @@
   "compilerOptions": {
     "types": [],
     "lib": ["es2023", "webworker"],
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "isolatedDeclarations": false
   },
   "include": ["src"]
 }

@@ -1,0 +1,155 @@
+# Managing the team server
+
+`livesearch-bridge admin` manages what `serve` serves: users, device tokens, storefront credentials, scopes,
+workspaces, grants and the audit log. Every command is a client of the admin REST API
+([reference](../reference/admin-api.openapi.json)), so the rules (roles, validation, audit) are the same whether you
+run it on the server's database or from your laptop. Background: [ADR-0014](../adr/0014-access-model.md) (who may do
+what) and [ADR-0015](../adr/0015-team-server.md) (storage, sealing, tokens).
+
+Add `--json` to any command to print the API's JSON for scripts. Exit codes: `0` done, `1` refused or failed (the
+message names an `LB_*` code), `2` the command line is wrong.
+
+## Two targets
+
+| Target | Use it | How |
+|---|---|---|
+| Local (default) | On the machine that holds the database | Opens `LB_DB_PATH` (default `./livesearch-bridge.db`) with the master key from `LB_MASTER_KEY_FILE` (or `LB_MASTER_KEY`). The same admin routes run in this process. It acts as the only owner, or as `--as <id\|email>` (an enabled owner or admin). |
+| Remote | From anywhere | `--server https://livesearch.example.com` with an admin device token in `LB_ADMIN_TOKEN`. `http://` is accepted for localhost only, and a redirect is not followed. |
+
+`admin init`, `audit purge` and `rotate-keys` work on the local database only.
+
+Secrets never go on the command line: `--key`, `--token`, `--api-key`, `--password` and similar are refused. A
+storefront key is typed at a hidden prompt, or piped with `--key-stdin`. The only secret in the environment is
+`LB_ADMIN_TOKEN` for a remote target (plus the master key, as for `serve`).
+
+## Bootstrap
+
+```sh
+export LB_DB_PATH=/data/livesearch-bridge.db
+export LB_MASTER_KEY_FILE=/run/secrets/lb-master-key     # openssl rand -base64 32 > file; chmod 600
+livesearch-bridge admin init --name "Ada" --email ada@example.com --workspace team
+```
+
+`init` runs the migrations and creates the first owner, a workspace (no scopes yet), a grant for the owner on it and a
+device token, printed once. It refuses to run if any user exists. An owner has no tool access without a grant, which is
+why `init` makes one.
+
+Then add the storefront:
+
+```sh
+# 1. a scope: which storefront view of the catalog (no key in it)
+livesearch-bridge admin scopes create --name shop --api search --environment production \
+  --environment-id <data space id> --website-code base --store-code main_website_store --store-view-code default
+# 2. the key, sealed at rest; checked with one minimal search against the scope you name
+printf '%s' "$STOREFRONT_KEY" | livesearch-bridge admin credentials create --name shop-key --key-stdin --scope shop
+# 3. connect them, put the scope in the workspace
+livesearch-bridge admin scopes update shop --credential shop-key
+livesearch-bridge admin workspaces set-scopes team --scopes shop
+```
+
+Scope flags: `--api catalog-service|search|optimizer`, `--environment production|sandbox`, `--environment-id`,
+`--website-code`, `--store-code`, `--store-view-code`, `--customer-group`, `--storefront-url`, and for Commerce
+Optimizer `--region`, `--tenant-id`, `--view-id`, `--price-book-id`. `--file scope.json` takes the same fields as a JSON
+object (plus optional `name` and `credential`). The stored configuration obeys the same rules as the YAML
+configuration; a key or credential id inside it is refused.
+
+## Users and tokens
+
+```sh
+livesearch-bridge admin users create --name "Bo" --email bo@example.com            # a member
+livesearch-bridge admin users create --name "Cy" --email cy@example.com --role admin
+livesearch-bridge admin tokens create bo@example.com --name laptop --days 90        # token shown once
+livesearch-bridge admin tokens list bo@example.com
+livesearch-bridge admin tokens revoke <prefix|id> --user bo@example.com
+livesearch-bridge admin tokens revoke-all bo@example.com
+livesearch-bridge admin users disable bo@example.com
+```
+
+Roles: an **owner** does everything and is the only one who creates, promotes, demotes, disables or deletes owners and
+admins (and manages their tokens) or rotates the master key. An **admin** manages credentials, scopes, workspaces,
+grants, members and their tokens, and reads the audit log. A **member** can list and revoke their own tokens. The last
+enabled owner cannot be demoted, disabled or deleted. A role never grants tool access; a grant does.
+
+A token lives 90 days by default (1 to 365), a user holds at most 20 live ones, and the token itself is never shown
+again: only its prefix, name and dates.
+
+## Credentials: check and status
+
+A credential holds one storefront key, sealed with AES-GCM under the first master key. Lists show its name, the last
+four characters, and the result of its last check (`status`, `statusCode`, `checkedAt`); never the key.
+
+A key is checked by one minimal search (cost 1) against a **scope that uses it**, because a key alone does not say
+which data space to ask. So the check needs a scope:
+
+- `--scope <name>`: an existing scope. Or `--file scope.json`: a scope configuration used for the check only.
+- With neither, the first scope that references the credential is used. A credential with no scope yet is saved with
+  status `unknown` and is checked the first time a scope that references it is created or changed.
+
+The check runs on save (`credentials create`, `set-key`, and `scopes create/update` with a credential) and on demand:
+
+```sh
+livesearch-bridge admin credentials test shop-key
+livesearch-bridge admin credentials set-key shop-key --key-stdin       # replace the key; checked again
+```
+
+The answer is our own code and sentence, never the key or upstream text. A failed check makes the command exit `1`.
+
+| Code | Meaning | Stored status |
+|---|---|---|
+| (none) | Live Search accepted the key | `ok` |
+| `LB_UPSTREAM_AUTH` | HTTP 401: the environment id is probably wrong, or does not match sandbox or production | `failed` |
+| `LB_UPSTREAM_FORBIDDEN` | HTTP 403: the key is revoked, mistyped or not allowed for this environment id | `failed` |
+| `LB_UPSTREAM_REJECTED` | The API kind or the environment of the scope does not match this data space | `failed` |
+| `LB_UPSTREAM_UNAVAILABLE`, `_TIMEOUT`, `_RATE_LIMITED`, `_ERROR` | Live Search could not be reached or answered unusably: inconclusive | `unknown` |
+
+A credential that a scope still uses cannot be deleted.
+
+## Workspaces and grants
+
+```sh
+livesearch-bridge admin workspaces create --name team --groups core,search,catalog --call-budget 20 --daily-quota 5000
+livesearch-bridge admin workspaces update team --tools whoami,search_products     # allow-list; --tools all clears it
+livesearch-bridge admin grants create --workspace team --user bo@example.com --scopes shop --call-budget 10
+livesearch-bridge admin grants update <grant id> --reset scopes
+```
+
+Groups are `core`, `search`, `catalog` and `diagnostics` (`admin` and `writes` are reserved). Tool names must exist, the
+call budget is capped at the server hard limit (100), and a grant can only narrow its workspace (a subset of its scopes,
+groups and tools, a lower budget). One grant per user and workspace. A disabled user or workspace, or an expired or
+revoked token, gets the same `404` as a workspace that does not exist.
+
+## Audit
+
+```sh
+livesearch-bridge admin audit list --action admin --since 2026-12-01 --limit 50
+livesearch-bridge admin audit list --user bo@example.com --before-id 1200      # page back with --before-id
+livesearch-bridge admin audit purge --older-than-days 90                       # local database only
+```
+
+Every admin change writes a row first, in the same transaction as the change: who, when, which action
+(`credential.create`, `grant.update`, ...), the id it touched, and the **names** of the fields sent, never values. The
+server also purges by `LB_AUDIT_RETENTION_DAYS`; `audit purge` is the manual form and records that it ran.
+
+## Rotating the master key
+
+1. Generate a new key: `openssl rand -base64 32`.
+2. Put it **first** in `LB_MASTER_KEY` (comma separated) or on the first line of `LB_MASTER_KEY_FILE`, and keep the old
+   one after it. The first key seals, all of them open, so the server keeps working.
+3. Run `livesearch-bridge rotate-keys` (`--batch-size N`, 1 to 1000). It re-seals every stored key in batches, can be
+   repeated or interrupted, and reports `checked`, `resealed`, `skipped` (already current) and `failed`. It exits `1`
+   if some key could not be opened; those are left untouched.
+4. When nothing failed, drop the old key from the configuration and restart the server. Startup fails if a stored key
+   names a master key that is not configured.
+
+## Remote use
+
+```sh
+export LB_ADMIN_TOKEN=lbt_...      # an owner's or admin's device token
+livesearch-bridge admin --server https://livesearch.example.com credentials list --json
+```
+
+The token is sent in an `Authorization` header only to the URL you give, never followed through a redirect. Use a
+token with the least role you need and revoke it when the job is done.
+
+The API itself is documented in [`admin-api.openapi.json`](../reference/admin-api.openapi.json) (also served, to
+authenticated callers, at `/admin/v1/openapi.json`); regenerate it with `pnpm docs:admin-api`.

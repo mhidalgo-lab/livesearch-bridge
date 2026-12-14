@@ -1,0 +1,1324 @@
+// SPDX-License-Identifier: Apache-2.0
+// The admin REST API (P3-09, ADR-0014, ADR-0015): `/admin/v1`. The route table below is the single source of both the
+// Hono handlers and the OpenAPI document. `principal` and `requestId` are set by the middleware that mounts this app;
+// authorization (roles) is decided here, per route, because it often depends on the target record.
+
+import {
+  generateToken,
+  type KeyRing,
+  MAX_LIVE_TOKENS_PER_USER,
+  open,
+  SealError,
+  seal,
+  tokenExpiry,
+} from '@livesearch-bridge/auth';
+import {
+  type Clock,
+  type FetchLike,
+  HARD_LIMITS,
+  type Logger,
+  parseStorefrontUrl,
+  type Random,
+  type RawScope,
+  Secret,
+  scopeProblems,
+  type ToolDefinition,
+  uuidV4,
+} from '@livesearch-bridge/core';
+import type {
+  Audited,
+  CredentialRow,
+  DeviceTokenRow,
+  GrantRow,
+  NewAuditRow,
+  Role,
+  ScopeRow,
+  Storage,
+  UserRow,
+  WorkspaceRow,
+} from '@livesearch-bridge/storage';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AppEnv, Principal } from '../env.ts';
+import {
+  AdminCode,
+  AdminError,
+  conflict,
+  forbidden,
+  fromZod,
+  invalid,
+  notFound,
+  toAdminError,
+} from './errors.ts';
+import { buildOpenApi, type RouteDoc } from './openapi.ts';
+import * as S from './schemas.ts';
+import { type CheckResult, type ProbeFn, validateCredential } from './validate.ts';
+
+export interface AdminDeps {
+  readonly storage: Storage;
+  readonly ring: KeyRing;
+  /** For the credential check (the host passes its outbound fetch; tests a loopback one). */
+  readonly fetch: FetchLike;
+  readonly clock: Clock;
+  readonly random: Random;
+  readonly logger: Logger;
+  /** The tools the server offers: workspace and grant tool lists are validated against these names. */
+  readonly tools: readonly ToolDefinition[];
+  /** Replaces the Live Search probe of credential checks. */
+  readonly probe?: ProbeFn;
+}
+
+const MAX_BODY_CHARS = 64 * 1024;
+const SECRET_FIELDS = ['apiKey', 'credentialId', 'key', 'secret', 'token', 'password'];
+
+// ---- views (never `sealed`, never a token hash)
+const userView = (u: UserRow): z.infer<typeof S.userView> => ({
+  id: u.id,
+  email: u.email,
+  name: u.name,
+  role: u.role,
+  disabled: u.disabledAt !== null,
+  disabledAt: u.disabledAt,
+  createdAt: u.createdAt,
+});
+const tokenView = (t: DeviceTokenRow): z.infer<typeof S.tokenView> => ({
+  id: t.id,
+  userId: t.userId,
+  name: t.name,
+  prefix: t.prefix,
+  createdAt: t.createdAt,
+  expiresAt: t.expiresAt,
+  lastUsedAt: t.lastUsedAt,
+  revokedAt: t.revokedAt,
+});
+const credentialView = (c: CredentialRow): z.infer<typeof S.credentialView> => ({
+  id: c.id,
+  name: c.name,
+  kind: c.kind,
+  hint: c.hint,
+  status: c.status,
+  statusCode: c.statusCode,
+  checkedAt: c.checkedAt,
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt,
+});
+function storedConfig(s: ScopeRow): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(s.config);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const { apiKey: _k, credentialId: _c, ...rest } = parsed as Record<string, unknown>;
+      return rest;
+    }
+  } catch {
+    // fall through: a damaged row is shown as an empty configuration
+  }
+  return {};
+}
+const scopeView = (s: ScopeRow): z.infer<typeof S.scopeView> => ({
+  id: s.id,
+  name: s.name,
+  config: storedConfig(s),
+  credentialId: s.credentialId,
+  createdAt: s.createdAt,
+  updatedAt: s.updatedAt,
+});
+const workspaceView = (w: WorkspaceRow, scopes: string[]): z.infer<typeof S.workspaceView> => ({
+  id: w.id,
+  name: w.name,
+  mode: w.mode,
+  groups: [...w.groups],
+  tools: w.tools === null ? null : [...w.tools],
+  callBudget: w.callBudget,
+  dailyQuota: w.dailyQuota,
+  defaultScope: w.defaultScope,
+  disabled: w.disabledAt !== null,
+  disabledAt: w.disabledAt,
+  scopes,
+  createdAt: w.createdAt,
+  updatedAt: w.updatedAt,
+});
+const grantView = (g: GrantRow): z.infer<typeof S.grantView> => ({
+  id: g.id,
+  workspaceId: g.workspaceId,
+  userId: g.userId,
+  scopes: g.scopes === null ? null : [...g.scopes],
+  groups: g.groups === null ? null : [...g.groups],
+  tools: g.tools === null ? null : [...g.tools],
+  callBudget: g.callBudget,
+  createdAt: g.createdAt,
+});
+
+// ---- roles
+const isAdmin = (role: Role): boolean => role === 'owner' || role === 'admin';
+function requireAdmin(p: Principal): void {
+  if (!isAdmin(p.user.role)) throw forbidden('This needs the owner or admin role.');
+}
+function requireOwner(p: Principal): void {
+  if (p.user.role !== 'owner') throw forbidden('This needs the owner role.');
+}
+/** Owners manage anyone; admins manage members and themselves; members only themselves (ADR-0014). */
+function mayManageTokens(p: Principal, target: Pick<UserRow, 'id' | 'role'>): boolean {
+  if (p.user.role === 'owner') return true;
+  if (target.id === p.user.id) return true;
+  return p.user.role === 'admin' && target.role === 'member';
+}
+
+// ---- the route table
+interface RouteCtx<P, Q, B> {
+  readonly deps: AdminDeps;
+  readonly storage: Storage;
+  readonly principal: Principal;
+  readonly requestId: string;
+  readonly now: number;
+  readonly params: P;
+  readonly query: Q;
+  readonly body: B;
+  /** Names of the fields the caller sent (never values), for the audit row. */
+  readonly fields: readonly string[];
+  /** An audit row for an admin change, for the storage method to write first in its batch. */
+  audited(name: string, target: string | null, extra?: Partial<NewAuditRow>): Audited;
+}
+
+interface RouteDef<P, Q, B> extends RouteDoc {
+  readonly params?: z.ZodType<P>;
+  readonly query?: z.ZodType<Q>;
+  readonly body?: z.ZodType<B>;
+  /** The body may be left out entirely. */
+  readonly bodyOptional?: boolean;
+  readonly handle: (rc: RouteCtx<P, Q, B>) => Promise<unknown>;
+}
+
+type AnyRoute = RouteDef<never, never, never>;
+function route<P = Record<string, never>, Q = Record<string, never>, B = undefined>(
+  def: RouteDef<P, Q, B>,
+): AnyRoute {
+  return def as unknown as AnyRoute;
+}
+
+const rejectSecretFields = (body: unknown): void => {
+  const scan = (v: unknown, depth: number): void => {
+    if (v === null || typeof v !== 'object' || Array.isArray(v) || depth > 3) return;
+    for (const [k, inner] of Object.entries(v)) {
+      if (depth > 0 && SECRET_FIELDS.includes(k)) {
+        throw invalid(
+          'A scope holds no key. Store the key as a credential and reference it with credentialId; never put it in a scope configuration.',
+        );
+      }
+      if (k === 'config' || k === 'probe') scan(inner, depth + 1);
+    }
+  };
+  scan(body, 0);
+};
+
+const fieldNames = (body: unknown): string[] =>
+  body !== null && typeof body === 'object' && !Array.isArray(body)
+    ? Object.keys(body)
+        .filter((k) => /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(k))
+        .slice(0, 20)
+    : [];
+
+// ---- scope helpers
+function rawScope(name: string, config: S.ScopeConfig): RawScope {
+  let c = config;
+  if (c.storefront !== undefined) {
+    const parsed = parseStorefrontUrl(c.storefront.url);
+    if ('url' in parsed) c = { ...c, storefront: { ...c.storefront, url: parsed.url } };
+  }
+  return { name, ...c } as unknown as RawScope;
+}
+function checkedScope(name: string, config: S.ScopeConfig): RawScope {
+  const raw = rawScope(name, config);
+  const problems = scopeProblems(raw);
+  if (problems.length > 0) throw invalid(`The scope configuration is not valid: ${problems.join('; ')}.`);
+  return raw;
+}
+const configJson = (raw: RawScope): string => {
+  const { name: _n, ...rest } = raw as unknown as Record<string, unknown>;
+  return JSON.stringify(rest);
+};
+function scopeFromRow(row: ScopeRow): RawScope {
+  const parsed = S.scopeConfig.safeParse(storedConfig(row));
+  if (!parsed.success) throw conflict(`The stored configuration of scope "${row.name}" is not valid.`);
+  return checkedScope(row.name, parsed.data);
+}
+
+const documents = new WeakMap<object, Record<string, unknown>>();
+
+/** The OpenAPI document of the admin API. It depends on the route table only, so no storage or keys are needed. */
+export function adminOpenApi(): Record<string, unknown> {
+  const stub = {
+    storage: {},
+    ring: {},
+    fetch: () => Promise.reject(new Error('not available')),
+    clock: { now: () => 0 },
+    random: { bytes: (n: number) => new Uint8Array(n) },
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    tools: [],
+  } as unknown as AdminDeps;
+  return documents.get(adminRoutes(stub)) ?? {};
+}
+
+export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
+  const { storage, clock, random } = deps;
+  const newId = (): string => uuidV4(random);
+  const toolNames = new Set(deps.tools.map((t) => t.name));
+
+  function checkTools(tools: readonly string[] | null | undefined, within?: readonly string[] | null): void {
+    if (tools === null || tools === undefined) return;
+    tools.forEach((t, i) => {
+      if (!toolNames.has(t)) throw invalid(`tools[${i}] is not a tool this server offers.`);
+      if (within != null && !within.includes(t)) {
+        throw invalid(`tools[${i}] is not one of the tools of the workspace.`);
+      }
+    });
+  }
+
+  async function scopeIds(names: readonly string[]): Promise<string[]> {
+    const all = await storage.listScopes();
+    const byName = new Map(all.map((s) => [s.name, s.id]));
+    return names.map((n, i) => {
+      const id = byName.get(n);
+      if (id === undefined) throw invalid(`scopes[${i}] is not a known scope.`);
+      return id;
+    });
+  }
+  async function scopeNamesOf(workspaceId: string): Promise<string[]> {
+    const ids = new Set(await storage.workspaceScopeIds(workspaceId));
+    return (await storage.listScopes()).filter((s) => ids.has(s.id)).map((s) => s.name);
+  }
+  async function workspaceOut(w: WorkspaceRow): Promise<z.infer<typeof S.workspaceView>> {
+    return workspaceView(w, await scopeNamesOf(w.id));
+  }
+
+  async function loadUser(id: string): Promise<UserRow> {
+    const u = await storage.getUser(id);
+    if (u === undefined) throw notFound('user');
+    return u;
+  }
+  async function loadCredential(id: string): Promise<CredentialRow> {
+    const c = await storage.getCredential(id);
+    if (c === undefined) throw notFound('credential');
+    return c;
+  }
+  async function loadWorkspace(id: string): Promise<WorkspaceRow> {
+    const w = await storage.getWorkspace(id);
+    if (w === undefined) throw notFound('workspace');
+    return w;
+  }
+
+  /** Last-owner guard (ADR-0014): the change would remove the only enabled owner. */
+  async function guardLastOwner(target: UserRow): Promise<void> {
+    if (target.role === 'owner' && target.disabledAt === null && (await storage.countOwners()) <= 1) {
+      throw conflict(
+        'The last owner cannot be demoted, disabled or deleted. Make another user an owner first.',
+      );
+    }
+  }
+
+  const validateDeps = {
+    storage,
+    fetch: deps.fetch,
+    clock,
+    random,
+    logger: deps.logger,
+    ...(deps.probe === undefined ? {} : { probe: deps.probe }),
+  };
+
+  /** Where a credential check runs; undefined when there is nothing to check against. */
+  async function probeScope(
+    credentialId: string,
+    target: z.infer<typeof S.probeTarget> | undefined,
+  ): Promise<RawScope | undefined> {
+    if (target?.config !== undefined) {
+      if (target.config.api === 'optimizer') throw invalid('A Commerce Optimizer scope uses no key.');
+      return checkedScope('inline', target.config);
+    }
+    if (target?.scope !== undefined) {
+      const row = await storage.getScopeByName(target.scope);
+      if (row === undefined) throw notFound('scope');
+      const raw = scopeFromRow(row);
+      if (raw.api === 'optimizer') throw invalid('A Commerce Optimizer scope uses no key.');
+      return raw;
+    }
+    const users = (await storage.listScopes()).filter((s) => s.credentialId === credentialId);
+    for (const row of users) {
+      const raw = scopeFromRow(row);
+      if (raw.api !== 'optimizer') return raw;
+    }
+    return undefined;
+  }
+
+  /** Opens the stored key and checks it against `raw`; a key that cannot be opened is a failed credential. */
+  async function checkStored(row: CredentialRow, raw: RawScope): Promise<CheckResult> {
+    let key: Secret;
+    try {
+      key = await open(deps.ring, 'storefront-key', row.id, row.sealed);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      const result: CheckResult = {
+        ok: false,
+        status: 'failed',
+        code: 'LB_INTERNAL',
+        message:
+          'The stored key cannot be opened with the configured master keys. Set the key again, or restore the master key that sealed it.',
+        checkedAt: clock.now(),
+        scope: raw.name,
+      };
+      await storage.setCredentialStatus(row.id, result.status, result.code, result.checkedAt);
+      return result;
+    }
+    return validateCredential(validateDeps, row.id, key, raw);
+  }
+
+  const routes: AnyRoute[] = [];
+
+  // ================= me
+  routes.push(
+    route({
+      method: 'get',
+      path: '/me',
+      id: 'getMe',
+      summary: 'The caller: user, current token and the workspaces they hold a grant on',
+      access: 'any role',
+      status: 200,
+      response: S.meView,
+      async handle({ principal, storage: st }) {
+        const grants = await st.listGrants({ userId: principal.user.id });
+        const workspaces = await st.listWorkspaces();
+        const names = grants
+          .map((g) => workspaces.find((w) => w.id === g.workspaceId)?.name)
+          .filter((n): n is string => n !== undefined)
+          .sort();
+        return {
+          user: userView(principal.user),
+          token: {
+            id: principal.token.id,
+            prefix: principal.token.prefix,
+            name: principal.token.name,
+            expiresAt: principal.token.expiresAt,
+          },
+          workspaces: names,
+        };
+      },
+    }),
+  );
+
+  // ================= users
+  routes.push(
+    route({
+      method: 'get',
+      path: '/users',
+      id: 'listUsers',
+      summary: 'List users',
+      access: 'owner or admin',
+      status: 200,
+      response: z.object({ items: z.array(S.userView) }),
+      async handle({ principal, storage: st }) {
+        requireAdmin(principal);
+        return { items: (await st.listUsers()).map(userView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/users',
+      id: 'createUser',
+      summary: 'Create a user',
+      description: 'Creating an owner or admin needs the owner role.',
+      access: 'owner or admin (owner for owner and admin users)',
+      status: 201,
+      body: S.userCreate,
+      response: S.userView,
+      async handle({ principal, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        if (body.role !== 'member') requireOwner(principal);
+        const row: UserRow = {
+          id: newId(),
+          email: body.email ?? null,
+          name: body.name,
+          role: body.role,
+          disabledAt: null,
+          createdAt: now,
+        };
+        await st.createUser(row, audited('user.create', row.id));
+        return userView(row);
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/users/:id',
+      id: 'getUser',
+      summary: 'Read a user',
+      access: 'owner or admin; anyone for themselves',
+      status: 200,
+      params: S.idParams,
+      response: S.userView,
+      async handle({ principal, params }) {
+        if (params.id !== principal.user.id) requireAdmin(principal);
+        return userView(await loadUser(params.id));
+      },
+    }),
+    route({
+      method: 'patch',
+      path: '/users/:id',
+      id: 'updateUser',
+      summary: 'Change a user: name, email, role, disabled',
+      description:
+        'Changing, disabling or enabling an owner or admin, or promoting to either role, needs the owner role. The last enabled owner cannot be demoted or disabled.',
+      access: 'owner or admin (owner for owner and admin users)',
+      status: 200,
+      params: S.idParams,
+      body: S.userPatch,
+      response: S.userView,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const target = await loadUser(params.id);
+        const privileged = target.role !== 'member' || (body.role !== undefined && body.role !== 'member');
+        if (privileged) requireOwner(principal);
+        if ((body.role !== undefined && body.role !== 'owner') || body.disabled === true) {
+          await guardLastOwner(target);
+        }
+        const patch: Parameters<Storage['updateUser']>[1] = {
+          ...(body.name === undefined ? {} : { name: body.name }),
+          ...(body.email === undefined ? {} : { email: body.email }),
+          ...(body.role === undefined ? {} : { role: body.role }),
+          ...(body.disabled === undefined
+            ? {}
+            : { disabledAt: body.disabled ? (target.disabledAt ?? now) : null }),
+        };
+        await st.updateUser(target.id, patch, audited('user.update', target.id));
+        return userView(await loadUser(target.id));
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/users/:id',
+      id: 'deleteUser',
+      summary: 'Delete a user with their tokens and grants',
+      access: 'owner or admin (owner for owner and admin users)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const target = await loadUser(params.id);
+        if (target.role !== 'member') requireOwner(principal);
+        await guardLastOwner(target);
+        await st.deleteUser(target.id, audited('user.delete', target.id));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= tokens
+  async function tokenTarget(p: Principal, userId: string): Promise<UserRow> {
+    // A member who names someone else learns nothing about whether that user exists.
+    if (!isAdmin(p.user.role) && userId !== p.user.id)
+      throw forbidden('You can manage your own tokens only.');
+    const target = await loadUser(userId);
+    if (!mayManageTokens(p, target))
+      throw forbidden('Only an owner manages the tokens of owners and admins.');
+    return target;
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/users/:id/tokens',
+      id: 'listTokens',
+      summary: "List a user's device tokens (prefix, name and dates; never the token)",
+      access: 'owner or admin (members: own tokens)',
+      status: 200,
+      params: S.idParams,
+      response: z.object({ items: z.array(S.tokenView) }),
+      async handle({ principal, params, storage: st }) {
+        const target = await tokenTarget(principal, params.id);
+        return { items: (await st.listTokens(target.id)).map(tokenView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/users/:id/tokens',
+      id: 'createToken',
+      summary: 'Create a device token',
+      description:
+        'The token is in the response once and cannot be read again. At most 20 live tokens per user.',
+      access: 'owner or admin (members: own tokens)',
+      status: 201,
+      params: S.idParams,
+      body: S.tokenCreate,
+      response: S.tokenCreated,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        const target = await tokenTarget(principal, params.id);
+        if (target.disabledAt !== null) throw conflict('A disabled user cannot hold new tokens.');
+        if ((await st.countLiveTokens(target.id, now)) >= MAX_LIVE_TOKENS_PER_USER) {
+          throw conflict(`A user holds at most ${MAX_LIVE_TOKENS_PER_USER} live tokens. Revoke one first.`);
+        }
+        const generated = await generateToken((n) => random.bytes(n));
+        const row: DeviceTokenRow = {
+          id: newId(),
+          userId: target.id,
+          name: body.name,
+          prefix: generated.prefix,
+          hash: generated.hash,
+          createdAt: now,
+          expiresAt: tokenExpiry(now, body.expiresInDays),
+          lastUsedAt: null,
+          revokedAt: null,
+        };
+        await st.createToken(row, audited('token.create', row.id));
+        return { ...tokenView(row), token: generated.token };
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/tokens/:id',
+      id: 'revokeToken',
+      summary: 'Revoke a device token',
+      access: 'owner or admin (members: own tokens)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        const token = (await st.listTokens()).find((t) => t.id === params.id);
+        if (token === undefined) {
+          // Same answer for a member asking about someone else's token.
+          if (!isAdmin(principal.user.role)) throw forbidden('You can manage your own tokens only.');
+          throw notFound('token');
+        }
+        await tokenTarget(principal, token.userId);
+        await st.revokeToken(token.id, now, audited('token.revoke', token.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/users/:id/tokens/revoke-all',
+      id: 'revokeAllTokens',
+      summary: 'Revoke every live token of a user',
+      access: 'owner or admin (members: own tokens)',
+      status: 200,
+      params: S.idParams,
+      response: z.object({ revoked: z.number() }),
+      async handle({ principal, params, now, audited, storage: st }) {
+        const target = await tokenTarget(principal, params.id);
+        const revoked = await st.revokeAllTokens(target.id, now, audited('token.revoke-all', target.id));
+        return { revoked };
+      },
+    }),
+  );
+
+  // ================= credentials
+  routes.push(
+    route({
+      method: 'get',
+      path: '/credentials',
+      id: 'listCredentials',
+      summary: 'List credentials (name, hint and last check; never the key)',
+      access: 'owner or admin',
+      status: 200,
+      response: z.object({ items: z.array(S.credentialView) }),
+      async handle({ principal, storage: st }) {
+        requireAdmin(principal);
+        return { items: (await st.listCredentials()).map(credentialView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/credentials',
+      id: 'createCredential',
+      summary: 'Store a storefront key, sealed, and check it',
+      description:
+        'The key travels in the body only. It is checked with one minimal search against `probe.scope` (an existing scope), `probe.config` (a scope configuration, not stored) or, when neither is given, left unchecked until a scope uses it. A failed check still saves the credential, with status `failed`.',
+      access: 'owner or admin',
+      status: 201,
+      body: S.credentialCreate,
+      response: S.credentialWithCheck,
+      async handle({ principal, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        if ((await st.getCredentialByName(body.name)) !== undefined) {
+          throw conflict('A credential with this name exists.');
+        }
+        const key = new Secret(body.key);
+        const id = newId();
+        const row: CredentialRow = {
+          id,
+          name: body.name,
+          kind: 'storefront-key',
+          sealed: await seal(deps.ring, 'storefront-key', id, body.key),
+          hint: key.hint(),
+          status: 'unknown',
+          statusCode: null,
+          checkedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const target = await probeScope(id, body.probe);
+        await st.createCredential(row, audited('credential.create', id));
+        const check = target === undefined ? null : await validateCredential(validateDeps, id, key, target);
+        return { ...credentialView(await loadCredential(id)), check };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/credentials/:id',
+      id: 'getCredential',
+      summary: 'Read a credential (never the key)',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      response: S.credentialView,
+      async handle({ principal, params }) {
+        requireAdmin(principal);
+        return credentialView(await loadCredential(params.id));
+      },
+    }),
+    route({
+      method: 'put',
+      path: '/credentials/:id/key',
+      id: 'setCredentialKey',
+      summary: 'Replace the key of a credential, and check it',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      body: S.credentialKeyBody,
+      response: S.credentialWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await loadCredential(params.id);
+        const key = new Secret(body.key);
+        const target = await probeScope(row.id, body.probe);
+        await st.updateCredentialSecret(
+          row.id,
+          await seal(deps.ring, 'storefront-key', row.id, body.key),
+          key.hint(),
+          now,
+          audited('credential.set-key', row.id),
+        );
+        const check =
+          target === undefined ? null : await validateCredential(validateDeps, row.id, key, target);
+        return { ...credentialView(await loadCredential(row.id)), check };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/credentials/:id/test',
+      id: 'testCredential',
+      summary: 'Check a stored key now with one minimal search (cost 1)',
+      description:
+        'Runs against `scope` (an existing scope), `config` (a scope configuration, not stored) or, with no body, the first scope that uses the credential. The answer is our own code and sentence, never the key or upstream text.',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      body: S.credentialTestBody,
+      bodyOptional: true,
+      response: S.checkResult,
+      async handle({ principal, params, body, now, requestId, storage: st }) {
+        requireAdmin(principal);
+        const row = await loadCredential(params.id);
+        const target = await probeScope(row.id, body);
+        if (target === undefined) {
+          throw invalid(
+            'No scope uses this credential yet. Give the check a scope: `scope` (an existing scope name) or `config` (a scope configuration) in the body.',
+          );
+        }
+        const result = await checkStored(row, target);
+        await st.appendAudit({
+          at: now,
+          requestId,
+          userId: principal.user.id,
+          tokenId: principal.token.id,
+          workspaceId: null,
+          scopes: [],
+          action: 'admin',
+          name: 'credential.test',
+          target: row.id,
+          argNames: [],
+          upstreamRequests: 1,
+          durationMs: Math.max(0, clock.now() - now),
+          outcome: result.code ?? 'ok',
+          keyFingerprint: null,
+        });
+        return result;
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/credentials/:id',
+      id: 'deleteCredential',
+      summary: 'Delete a credential no scope uses',
+      access: 'owner or admin',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await loadCredential(params.id);
+        if ((await st.listScopes()).some((s) => s.credentialId === row.id)) {
+          throw conflict('A scope still uses this credential. Change or delete that scope first.');
+        }
+        await st.deleteCredential(row.id, audited('credential.delete', row.id));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= scopes
+  async function checkCredentialRef(raw: RawScope, credentialId: string | null | undefined): Promise<void> {
+    if (credentialId === null || credentialId === undefined) return;
+    if (raw.api === 'optimizer')
+      throw invalid('A Commerce Optimizer scope uses no key, so it takes no credential.');
+    if ((await storage.getCredential(credentialId)) === undefined)
+      throw invalid('credentialId is not a known credential.');
+  }
+  async function checkAfterSave(row: ScopeRow, raw: RawScope): Promise<CheckResult | null> {
+    if (row.credentialId === null || raw.api === 'optimizer') return null;
+    const cred = await storage.getCredential(row.credentialId);
+    return cred === undefined ? null : checkStored(cred, raw);
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/scopes',
+      id: 'listScopes',
+      summary: 'List scopes',
+      access: 'owner or admin',
+      status: 200,
+      response: z.object({ items: z.array(S.scopeView) }),
+      async handle({ principal, storage: st }) {
+        requireAdmin(principal);
+        return { items: (await st.listScopes()).map(scopeView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/scopes',
+      id: 'createScope',
+      summary: 'Create a scope',
+      description:
+        'The configuration follows the YAML scope rules (ADR-0011). It never holds a key: reference a credential with `credentialId`. When a credential is referenced, one check runs and its result is returned.',
+      access: 'owner or admin',
+      status: 201,
+      body: S.scopeCreate,
+      response: S.scopeWithCheck,
+      async handle({ principal, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const raw = checkedScope(body.name, body.config);
+        await checkCredentialRef(raw, body.credentialId);
+        const row: ScopeRow = {
+          id: newId(),
+          name: body.name,
+          config: configJson(raw),
+          credentialId: body.credentialId ?? null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await st.createScope(row, audited('scope.create', row.id));
+        return { ...scopeView(row), check: await checkAfterSave(row, raw) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/scopes/:id',
+      id: 'getScope',
+      summary: 'Read a scope',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      response: S.scopeView,
+      async handle({ principal, params, storage: st }) {
+        requireAdmin(principal);
+        const row = await st.getScope(params.id);
+        if (row === undefined) throw notFound('scope');
+        return scopeView(row);
+      },
+    }),
+    route({
+      method: 'patch',
+      path: '/scopes/:id',
+      id: 'updateScope',
+      summary: 'Change the configuration or credential of a scope',
+      description: 'The name cannot change. The configuration is replaced as a whole.',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      body: S.scopePatch,
+      response: S.scopeWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const current = await st.getScope(params.id);
+        if (current === undefined) throw notFound('scope');
+        const raw =
+          body.config === undefined ? scopeFromRow(current) : checkedScope(current.name, body.config);
+        const credentialId = body.credentialId === undefined ? current.credentialId : body.credentialId;
+        await checkCredentialRef(raw, credentialId);
+        const patch: Parameters<Storage['updateScope']>[1] = {
+          ...(body.config === undefined ? {} : { config: configJson(raw) }),
+          ...(body.credentialId === undefined ? {} : { credentialId: body.credentialId }),
+        };
+        await st.updateScope(current.id, patch, now, audited('scope.update', current.id));
+        const next = (await st.getScope(current.id)) as ScopeRow;
+        return { ...scopeView(next), check: await checkAfterSave(next, raw) };
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/scopes/:id',
+      id: 'deleteScope',
+      summary: 'Delete a scope (it leaves its workspaces)',
+      access: 'owner or admin',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        await st.deleteScope(params.id, audited('scope.delete', params.id));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= workspaces
+  routes.push(
+    route({
+      method: 'get',
+      path: '/workspaces',
+      id: 'listWorkspaces',
+      summary: 'List workspaces',
+      access: 'owner or admin',
+      status: 200,
+      response: z.object({ items: z.array(S.workspaceView) }),
+      async handle({ principal, storage: st }) {
+        requireAdmin(principal);
+        const [workspaces, scopes] = await Promise.all([st.listWorkspaces(), st.listScopes()]);
+        const items = await Promise.all(
+          workspaces.map(async (w) => {
+            const ids = new Set(await st.workspaceScopeIds(w.id));
+            return workspaceView(
+              w,
+              scopes.filter((s) => ids.has(s.id)).map((s) => s.name),
+            );
+          }),
+        );
+        return { items };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/workspaces',
+      id: 'createWorkspace',
+      summary: 'Create a workspace',
+      description:
+        'Groups are limited to the servable ones (`admin` and `writes` are reserved). Tools must exist; the call budget cannot exceed the server hard limit. A `pass-through` workspace has no stored scopes.',
+      access: 'owner or admin',
+      status: 201,
+      body: S.workspaceCreate,
+      response: S.workspaceView,
+      async handle({ principal, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        checkTools(body.tools);
+        if (body.mode === 'pass-through' && (body.scopes.length > 0 || body.defaultScope !== null)) {
+          throw invalid('A pass-through workspace has no stored scopes and no default scope.');
+        }
+        if (body.defaultScope !== null && !body.scopes.includes(body.defaultScope)) {
+          throw invalid('defaultScope must be one of the workspace scopes.');
+        }
+        const ids = await scopeIds(body.scopes);
+        const row: WorkspaceRow = {
+          id: newId(),
+          name: body.name,
+          mode: body.mode,
+          groups: [...new Set(body.groups)],
+          tools: body.tools === null ? null : [...new Set(body.tools)],
+          callBudget: Math.min(body.callBudget, HARD_LIMITS.callBudget),
+          dailyQuota: body.dailyQuota,
+          defaultScope: body.defaultScope,
+          disabledAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await st.createWorkspace(row, ids, audited('workspace.create', row.id, { workspaceId: row.id }));
+        return workspaceView(row, [...new Set(body.scopes)].sort());
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/workspaces/:id',
+      id: 'getWorkspace',
+      summary: 'Read a workspace',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      response: S.workspaceView,
+      async handle({ principal, params }) {
+        requireAdmin(principal);
+        return workspaceOut(await loadWorkspace(params.id));
+      },
+    }),
+    route({
+      method: 'patch',
+      path: '/workspaces/:id',
+      id: 'updateWorkspace',
+      summary: 'Change a workspace',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      body: S.workspacePatch,
+      response: S.workspaceView,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const w = await loadWorkspace(params.id);
+        const scopes = await scopeNamesOf(w.id);
+        checkTools(body.tools);
+        const mode = body.mode ?? w.mode;
+        const defaultScope = body.defaultScope === undefined ? w.defaultScope : body.defaultScope;
+        if (mode === 'pass-through' && (scopes.length > 0 || defaultScope !== null)) {
+          throw invalid(
+            'A pass-through workspace has no stored scopes and no default scope. Remove them first.',
+          );
+        }
+        if (defaultScope !== null && !scopes.includes(defaultScope)) {
+          throw invalid('defaultScope must be one of the workspace scopes.');
+        }
+        const patch: Parameters<Storage['updateWorkspace']>[1] = {
+          ...(body.mode === undefined ? {} : { mode: body.mode }),
+          ...(body.groups === undefined ? {} : { groups: [...new Set(body.groups)] }),
+          ...(body.tools === undefined
+            ? {}
+            : { tools: body.tools === null ? null : [...new Set(body.tools)] }),
+          ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
+          ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
+          ...(body.defaultScope === undefined ? {} : { defaultScope: body.defaultScope }),
+          ...(body.disabled === undefined
+            ? {}
+            : { disabledAt: body.disabled ? (w.disabledAt ?? now) : null }),
+        };
+        await st.updateWorkspace(w.id, patch, now, audited('workspace.update', w.id, { workspaceId: w.id }));
+        return workspaceOut(await loadWorkspace(w.id));
+      },
+    }),
+    route({
+      method: 'put',
+      path: '/workspaces/:id/scopes',
+      id: 'setWorkspaceScopes',
+      summary: 'Replace the scopes of a workspace',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      body: S.workspaceScopesBody,
+      response: S.workspaceView,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const w = await loadWorkspace(params.id);
+        if (w.mode !== 'stored') throw invalid('A pass-through workspace has no stored scopes.');
+        if (w.defaultScope !== null && !body.scopes.includes(w.defaultScope)) {
+          throw invalid(
+            'The default scope of the workspace must stay one of its scopes. Change defaultScope first.',
+          );
+        }
+        const ids = await scopeIds(body.scopes);
+        await st.setWorkspaceScopes(
+          w.id,
+          ids,
+          now,
+          audited('workspace.set-scopes', w.id, { workspaceId: w.id }),
+        );
+        return workspaceOut(await loadWorkspace(w.id));
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/workspaces/:id',
+      id: 'deleteWorkspace',
+      summary: 'Delete a workspace with its grants',
+      access: 'owner or admin',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        await st.deleteWorkspace(
+          params.id,
+          audited('workspace.delete', params.id, { workspaceId: params.id }),
+        );
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= grants
+  async function checkNarrowing(
+    w: WorkspaceRow,
+    n: {
+      scopes?: readonly string[] | null | undefined;
+      groups?: readonly string[] | null | undefined;
+      tools?: readonly string[] | null | undefined;
+      callBudget?: number | null | undefined;
+    },
+  ): Promise<void> {
+    if (n.scopes != null) {
+      const have = await scopeNamesOf(w.id);
+      n.scopes.forEach((s, i) => {
+        if (!have.includes(s)) throw invalid(`scopes[${i}] is not a scope of the workspace.`);
+      });
+    }
+    n.groups?.forEach((g, i) => {
+      if (!w.groups.includes(g)) throw invalid(`groups[${i}] is not a group of the workspace.`);
+    });
+    checkTools(n.tools, w.tools);
+    if (n.callBudget != null && n.callBudget > w.callBudget) {
+      throw invalid('callBudget cannot be higher than the budget of the workspace.');
+    }
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/grants',
+      id: 'listGrants',
+      summary: 'List grants, optionally of one workspace or user',
+      access: 'owner or admin',
+      status: 200,
+      query: S.grantQuery,
+      response: z.object({ items: z.array(S.grantView) }),
+      async handle({ principal, query, storage: st }) {
+        requireAdmin(principal);
+        return {
+          items: (
+            await st.listGrants({
+              ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+              ...(query.userId === undefined ? {} : { userId: query.userId }),
+            })
+          ).map(grantView),
+        };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/grants',
+      id: 'createGrant',
+      summary: 'Give a user access to a workspace, optionally narrowed',
+      description:
+        'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.',
+      access: 'owner or admin',
+      status: 201,
+      body: S.grantCreate,
+      response: S.grantView,
+      async handle({ principal, body, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const w = await loadWorkspace(body.workspaceId);
+        await loadUser(body.userId);
+        if (w.mode === 'pass-through' && body.scopes !== null) {
+          throw invalid('A pass-through workspace has no stored scopes to narrow.');
+        }
+        await checkNarrowing(w, body);
+        if ((await st.listGrants({ workspaceId: w.id, userId: body.userId })).length > 0) {
+          throw conflict('This user already has a grant on this workspace. Change that one.');
+        }
+        const row: GrantRow = {
+          id: newId(),
+          workspaceId: w.id,
+          userId: body.userId,
+          scopes: body.scopes === null ? null : [...new Set(body.scopes)],
+          groups: body.groups === null ? null : [...new Set(body.groups)],
+          tools: body.tools === null ? null : [...new Set(body.tools)],
+          callBudget: body.callBudget,
+          createdAt: now,
+        };
+        await st.createGrant(row, audited('grant.create', row.id, { workspaceId: w.id }));
+        return grantView(row);
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/grants/:id',
+      id: 'getGrant',
+      summary: 'Read a grant',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      response: S.grantView,
+      async handle({ principal, params, storage: st }) {
+        requireAdmin(principal);
+        const g = await st.getGrant(params.id);
+        if (g === undefined) throw notFound('grant');
+        return grantView(g);
+      },
+    }),
+    route({
+      method: 'patch',
+      path: '/grants/:id',
+      id: 'updateGrant',
+      summary: 'Change the narrowing of a grant (null clears a field)',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      body: S.grantPatch,
+      response: S.grantView,
+      async handle({ principal, params, body, audited, storage: st }) {
+        requireAdmin(principal);
+        const g = await st.getGrant(params.id);
+        if (g === undefined) throw notFound('grant');
+        const w = await loadWorkspace(g.workspaceId);
+        await checkNarrowing(w, body);
+        const patch: Parameters<Storage['updateGrant']>[1] = {
+          ...(body.scopes === undefined ? {} : { scopes: body.scopes }),
+          ...(body.groups === undefined ? {} : { groups: body.groups }),
+          ...(body.tools === undefined ? {} : { tools: body.tools }),
+          ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
+        };
+        await st.updateGrant(g.id, patch, audited('grant.update', g.id, { workspaceId: g.workspaceId }));
+        return grantView((await st.getGrant(g.id)) as GrantRow);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/grants/:id',
+      id: 'deleteGrant',
+      summary: 'Remove a grant',
+      access: 'owner or admin',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const g = await st.getGrant(params.id);
+        if (g === undefined) throw notFound('grant');
+        await st.deleteGrant(g.id, audited('grant.delete', g.id, { workspaceId: g.workspaceId }));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= audit
+  routes.push(
+    route({
+      method: 'get',
+      path: '/audit',
+      id: 'queryAudit',
+      summary: 'Query the audit log, newest first',
+      description:
+        'Rows hold argument names, never values. Filters combine; page backwards with `beforeId` from `nextBeforeId`.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.auditQuery,
+      response: S.auditPage,
+      async handle({ principal, query, storage: st }) {
+        requireAdmin(principal);
+        const limit = Math.min(1000, Math.max(1, query.limit ?? 100));
+        const rows = await st.queryAudit({
+          ...(query.userId === undefined ? {} : { userId: query.userId }),
+          ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+          ...(query.action === undefined ? {} : { action: query.action }),
+          ...(query.since === undefined ? {} : { since: query.since }),
+          ...(query.until === undefined ? {} : { until: query.until }),
+          ...(query.beforeId === undefined ? {} : { beforeId: query.beforeId }),
+          limit,
+        });
+        return {
+          items: rows.map((r) => ({ ...r, scopes: [...r.scopes], argNames: [...r.argNames] })),
+          nextBeforeId: rows.length === limit ? (rows[rows.length - 1]?.id ?? null) : null,
+        };
+      },
+    }),
+  );
+
+  // ================= app
+  const app = new Hono<AppEnv>();
+  const openapi = buildOpenApi(routes);
+  documents.set(app, openapi);
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
+
+  app.get('/openapi.json', (c) => {
+    if (c.get('principal') === undefined) {
+      throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+    }
+    return c.json(openapi);
+  });
+
+  for (const r of routes) {
+    const def = r as unknown as RouteDef<Record<string, string>, Record<string, unknown>, unknown>;
+    app.on(def.method.toUpperCase(), def.path, async (c) => {
+      const principal = c.get('principal') as Principal | undefined;
+      if (principal === undefined) {
+        throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+      }
+      const params = def.params ? parseWith(def.params, c.req.param(), 'path') : {};
+      const query = def.query ? parseWith(def.query, c.req.query(), 'query') : {};
+      let body: unknown;
+      let fields: string[] = [];
+      if (def.body !== undefined) {
+        const text = await c.req.text();
+        if (text.length > MAX_BODY_CHARS) throw invalid('The body is too large.');
+        let json: unknown;
+        if (text.trim() === '') {
+          if (def.bodyOptional !== true) throw invalid('A JSON body is required.');
+        } else {
+          try {
+            json = JSON.parse(text);
+          } catch {
+            throw invalid('The body is not valid JSON.');
+          }
+          rejectSecretFields(json);
+          if (json === null || typeof json !== 'object' || Array.isArray(json)) {
+            throw invalid('The body must be a JSON object.');
+          }
+        }
+        fields = fieldNames(json);
+        body = json === undefined ? undefined : parseWith(def.body, json, 'body');
+      }
+      const requestId = c.get('requestId');
+      const now = clock.now();
+      const result = await def.handle({
+        deps,
+        storage,
+        principal,
+        requestId,
+        now,
+        params,
+        query,
+        body,
+        fields,
+        audited: (name, target, extra = {}) => ({
+          audit: {
+            at: now,
+            requestId,
+            userId: principal.user.id,
+            tokenId: principal.token.id,
+            workspaceId: null,
+            scopes: [],
+            action: 'admin',
+            name,
+            target,
+            argNames: fields,
+            upstreamRequests: 0,
+            durationMs: 0,
+            outcome: 'ok',
+            keyFingerprint: null,
+            ...extra,
+          },
+        }),
+      });
+      if (def.status === 204) return c.body(null, 204);
+      return c.json(result as object, def.status);
+    });
+  }
+
+  app.all('*', () => {
+    throw notFound('admin endpoint');
+  });
+
+  app.onError((error, c) => {
+    const e = toAdminError(error);
+    if (e.status >= 500) {
+      deps.logger.error('admin request failed', {
+        requestId: c.get('requestId'),
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+    return c.json({ error: { code: e.code, message: e.message } }, e.status);
+  });
+
+  return app;
+}
+
+function parseWith<T>(schema: z.ZodType<T>, data: unknown, where: string): T {
+  const parsed = schema.safeParse(data);
+  if (!parsed.success) throw fromZod(parsed.error, where);
+  return parsed.data;
+}

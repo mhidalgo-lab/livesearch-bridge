@@ -90,7 +90,9 @@ function bool(name: string, value: string | undefined): boolean {
   return oneOf(name, value?.trim().toLowerCase(), ['true', 'false'] as const, 'false') === 'true';
 }
 
-function masterKeys(env: Env, readFile: (path: string) => string): Uint8Array[] {
+/** The master keys from `LB_MASTER_KEY` or `LB_MASTER_KEY_FILE` (never both); errors name the setting, never a key.
+ * Shared by `serve`, `admin` and `rotate-keys`. */
+export function masterKeys(env: Env, readFile: (path: string) => string): Uint8Array[] {
   const inline = env['LB_MASTER_KEY'];
   const file = env['LB_MASTER_KEY_FILE'];
   const hasInline = inline !== undefined && inline.trim() !== '';

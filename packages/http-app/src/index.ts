@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+
+export * from './admin/index.ts';
 export { createApp } from './app.ts';
 export { purgeExpiredAudit, utcDay } from './audit.ts';
 export { type AppDeps, MAX_BODY_BYTES } from './deps.ts';

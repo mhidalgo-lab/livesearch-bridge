@@ -224,6 +224,14 @@ describe('serve', () => {
       // Unknown host name: refused.
       expect(await statusWithHost(port, 'evil.example')).toBe(403);
 
+      // The admin API is mounted: a member reads /me but cannot list users.
+      const auth = { authorization: `Bearer ${token}` };
+      const me = await fetch(`http://127.0.0.1:${port}/admin/v1/me`, { headers: auth });
+      expect(me.status).toBe(200);
+      expect(await me.text()).not.toContain(token);
+      expect((await fetch(`http://127.0.0.1:${port}/admin/v1/users`, { headers: auth })).status).toBe(403);
+      expect((await fetch(`http://127.0.0.1:${port}/admin/v1/me`)).status).toBe(401);
+
       const client = new Client({ name: 'e2e', version: '0.0.0' });
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/main`), {

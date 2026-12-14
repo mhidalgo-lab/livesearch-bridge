@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
+import { adminCommand, rotateKeysCommand } from './admin/index.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
@@ -24,6 +25,9 @@ Usage:
   livesearch-bridge config snippet <client>
                                          Print a client configuration (${CLIENTS.join(', ')})
   livesearch-bridge healthcheck          Exit 0 if a local serve answers /healthz (the container HEALTHCHECK; reads LB_SERVE_PORT only)
+  livesearch-bridge admin <resource> <verb>
+                                         Manage the team server: users, tokens, credentials, scopes, workspaces, grants, audit (admin --help)
+  livesearch-bridge rotate-keys          Re-seal stored keys under the first master key (local database)
   livesearch-bridge version              Print the version
   livesearch-bridge help                 This text
 
@@ -78,6 +82,10 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
       }
       case 'healthcheck':
         return await healthcheck(io);
+      case 'admin':
+        return await adminCommand(rest, io);
+      case 'rotate-keys':
+        return await rotateKeysCommand(rest, io);
       case 'stdio': {
         const config = loadConfig(io.env);
         startStdio(config);

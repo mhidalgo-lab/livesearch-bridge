@@ -3,6 +3,7 @@
 // tools import these instead of declaring their own, and a test refuses argument names outside this list.
 import { z } from 'zod';
 import type { ToolContext } from '../context.ts';
+import { categoryResolutionOutput, resolveCategoryPath } from '../livesearch/categories.ts';
 import { type FilterArg, filterSchema, sortSchema } from '../livesearch/filters.ts';
 import { isCustomerGroup, type StoreScope, withCustomerGroup } from '../livesearch/scope.ts';
 
@@ -30,9 +31,14 @@ export const phraseArg: z.ZodDefault<z.ZodString> = z
 
 export const categoryPathArg: z.ZodOptional<z.ZodString> = z
   .string()
-  .regex(/^[A-Za-z0-9_\-/.]{1,256}$/, 'a category URL path such as men/tops')
+  .min(1)
+  .max(256)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
+  .regex(/^[^\u0000-\u001f\u007f]+$/, 'a category URL path such as men/tops, or a category name')
   .optional()
-  .describe('Category URL path (e.g. men/tops), as the storefront uses it. Not a category id.');
+  .describe(
+    'Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id.',
+  );
 
 export const filtersArg: z.ZodDefault<z.ZodArray<z.ZodType<FilterArg>>> = z
   .array(filterSchema)
@@ -85,6 +91,8 @@ export const ARGUMENT_VOCABULARY: readonly string[] = Object.freeze([
   'contains',
   'probe',
   'compare',
+  'parent_path',
+  'depth',
 ]);
 
 /** The scope a call runs in: the named (or default) scope with an optional customer group override. */
@@ -93,4 +101,30 @@ export function resolveScope(
   input: { scope?: string | undefined; customer_group?: string | undefined },
 ): StoreScope {
   return withCustomerGroup(ctx.scopes.get(input.scope), input.customer_group);
+}
+
+/**
+ * Filters for a call with an optional `category_path`: the path (resolved from a name through the category tree when
+ * needed, P2-02) becomes a `categoryPath` filter in front of the caller's filters. Costs at most one request (the
+ * tree), none when it is cached or the scope cannot read it.
+ */
+export async function withCategoryFilter(
+  ctx: ToolContext,
+  scope: StoreScope,
+  categoryPath: string | undefined,
+  filters: readonly FilterArg[],
+): Promise<{
+  filters: FilterArg[];
+  path: string | undefined;
+  notes: string[];
+  blocks: Array<{ source: string; rows: Record<string, unknown>[]; columns: string[] }>;
+}> {
+  if (categoryPath === undefined) return { filters: [...filters], path: undefined, notes: [], blocks: [] };
+  const resolved = await resolveCategoryPath(ctx, scope, categoryPath);
+  const out = categoryResolutionOutput(categoryPath, resolved);
+  return {
+    filters: [{ attribute: 'categoryPath', eq: resolved.path }, ...filters],
+    path: resolved.path,
+    ...out,
+  };
 }

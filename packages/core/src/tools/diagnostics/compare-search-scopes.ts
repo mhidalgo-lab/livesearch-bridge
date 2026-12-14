@@ -15,6 +15,7 @@ import {
   phraseArg,
   resolveScope,
   sortArg,
+  withCategoryFilter,
 } from '../common.ts';
 
 const target = z.object({
@@ -50,7 +51,8 @@ export const compareSearchScopes: ToolDefinition = defineTool({
     'Run the same search in two or three scopes or customer groups and compare them side by side: which SKUs appear where, and at which position. Use it for "why does a B2B buyer see different results than a guest" or store view differences. Use search_products for one scope with full product details. Not paged.',
   kind: 'read',
   group: 'diagnostics',
-  cost: 3,
+  // One search per target (at most 3) and the category tree when cold.
+  cost: 4,
   inputSchema: input,
   async handler(args, ctx) {
     const scopes = args.compare.map((t) => resolveScope(ctx, t));
@@ -63,10 +65,14 @@ export const compareSearchScopes: ToolDefinition = defineTool({
         },
       );
     }
-    const filters = [
-      ...(args.category_path === undefined ? [] : [{ attribute: 'categoryPath', eq: args.category_path }]),
-      ...args.filters,
-    ];
+    // The category is resolved in the first target's tree: category paths are per store view, not per group.
+    const category = await withCategoryFilter(
+      ctx,
+      scopes[0] as (typeof scopes)[number],
+      args.category_path,
+      args.filters,
+    );
+    const { filters } = category;
     const labels = scopes.map(
       (s) =>
         `${s.name}/g${s.customerGroup.length > 10 ? `${s.customerGroup.slice(0, 7)}…` : s.customerGroup}`,
@@ -105,9 +111,12 @@ export const compareSearchScopes: ToolDefinition = defineTool({
       summary: `Compared ${scopes.length} targets over the first ${args.limit} results: ${onlyIn
         .map((o) => `${o.target} has ${o.total ?? '?'} total, ${o.onlyHere} only there`)
         .join('; ')}.`,
-      notes: ['Cells show the position of each SKU in each target; "-" means not in its first results.'],
+      notes: [
+        ...category.notes,
+        'Cells show the position of each SKU in each target; "-" means not in its first results.',
+      ],
       format: args.format,
-      blocks: [{ source: 'comparison', rows, columns: ['sku', ...labels] }],
+      blocks: [...category.blocks, { source: 'comparison', rows, columns: ['sku', ...labels] }],
       structured: { targets: labels, totals: onlyIn, items: rows },
     });
   },

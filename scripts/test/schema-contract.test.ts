@@ -15,6 +15,7 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbAttributeMetadata: ['catalog-service', 'search'],
   LbRefineProduct: ['catalog-service'],
   LbVariants: ['catalog-service'],
+  LbCategories: ['catalog-service'],
 };
 
 describe('GraphQL documents', () => {

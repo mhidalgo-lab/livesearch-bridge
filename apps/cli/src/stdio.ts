@@ -14,12 +14,12 @@ import {
   type Logger,
   newRequestId,
   outboundFetch,
+  ResponseCache,
   ScopeSet,
   systemClock,
   type ToolContext,
   type ToolDefinition,
   ToolRegistry,
-  TtlCache,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -75,7 +75,15 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
   const shared = {
     fetch: services.fetch,
     limiters: new LimiterPool(config.concurrency),
-    metadataCache: new TtlCache<unknown>({ max: 200, ttlMs: 10 * 60_000, clock: systemClock }),
+    ...(config.cache
+      ? {
+          responseCache: new ResponseCache({
+            maxEntries: 500,
+            maxBytes: 64 * 1024 * 1024,
+            clock: systemClock,
+          }),
+        }
+      : {}),
   };
   return () => ({
     requestId: newRequestId(webCryptoRandom),
@@ -120,6 +128,7 @@ export function startStdio(
           },
         ],
         defaultScope: 'setup',
+        cache: false,
         tools: undefined,
         groups: ['core'],
         limits: {

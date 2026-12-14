@@ -162,7 +162,8 @@ export interface ProductSearchData {
 
 /** Catalog Service: `product` and `productView` per item, facets with every known bucket type. */
 export const PRODUCT_SEARCH_CATALOG: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
-  defineDocument<ProductSearchData, ProductSearchVariables>(`
+  defineDocument<ProductSearchData, ProductSearchVariables>(
+    `
 query LbProductSearch($phrase: String!, $filter: [SearchClauseInput!], $sort: [ProductSearchSortInput!], $current_page: Int, $page_size: Int, $context: QueryContextInput) {
   productSearch(phrase: $phrase, filter: $filter, sort: $sort, current_page: $current_page, page_size: $page_size, context: $context) {
     total_count
@@ -198,11 +199,14 @@ query LbProductSearch($phrase: String!, $filter: [SearchClauseInput!], $sort: [P
       }
     }
   }
-}`);
+}`,
+    { cache: 'search' },
+  );
 
 /** Live Search storefront endpoint: no `productView`, and only the bucket types it documents. */
 export const PRODUCT_SEARCH_STOREFRONT: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
-  defineDocument<ProductSearchData, ProductSearchVariables>(`
+  defineDocument<ProductSearchData, ProductSearchVariables>(
+    `
 query LbProductSearchStorefront($phrase: String!, $filter: [SearchClauseInput!], $sort: [ProductSearchSortInput!], $current_page: Int, $page_size: Int, $context: QueryContextInput) {
   productSearch(phrase: $phrase, filter: $filter, sort: $sort, current_page: $current_page, page_size: $page_size, context: $context) {
     total_count
@@ -227,7 +231,9 @@ query LbProductSearchStorefront($phrase: String!, $filter: [SearchClauseInput!],
       }
     }
   }
-}`);
+}`,
+    { cache: 'search' },
+  );
 
 export interface ProductsBySkuData {
   readonly products?: readonly (ProductViewData | null)[] | null;
@@ -244,7 +250,8 @@ export interface ProductsBySkuVariables extends Record<string, unknown> {
 export const PRODUCTS_BY_SKU: GraphQLDocument<ProductsBySkuData, ProductsBySkuVariables> = defineDocument<
   ProductsBySkuData,
   ProductsBySkuVariables
->(`
+>(
+  `
 query LbProductsBySku($skus: [String]) {
   products(skus: $skus) {
     __typename id sku name url urlKey shortDescription
@@ -259,13 +266,16 @@ query LbProductsBySku($skus: [String]) {
       options { id title required values { id title } }
     }
   }
-}`);
+}`,
+  { cache: 'search' },
+);
 
 /** Only the count and the SKUs: the cheapest probe (whoami, diagnostics). */
 export const PRODUCT_PROBE: GraphQLDocument<ProductSearchData, ProductSearchVariables> = defineDocument<
   ProductSearchData,
   ProductSearchVariables
->(`
+>(
+  `
 query LbProductProbe($phrase: String!, $filter: [SearchClauseInput!], $sort: [ProductSearchSortInput!], $current_page: Int, $page_size: Int, $context: QueryContextInput) {
   productSearch(phrase: $phrase, filter: $filter, sort: $sort, current_page: $current_page, page_size: $page_size, context: $context) {
     total_count
@@ -276,7 +286,9 @@ query LbProductProbe($phrase: String!, $filter: [SearchClauseInput!], $sort: [Pr
       }
     }
   }
-}`);
+}`,
+  { cache: 'search' },
+);
 
 // ---- attributeMetadata ---------------------------------------------------------------------------------------------
 
@@ -296,13 +308,16 @@ export interface AttributeMetadataData {
 export const ATTRIBUTE_METADATA: GraphQLDocument<
   AttributeMetadataData,
   Record<string, never>
-> = defineDocument<AttributeMetadataData, Record<string, never>>(`
+> = defineDocument<AttributeMetadataData, Record<string, never>>(
+  `
 query LbAttributeMetadata {
   attributeMetadata {
     sortable { attribute label numeric }
     filterableInSearch { attribute label numeric }
   }
-}`);
+}`,
+  { cache: 'metadata' },
+);
 
 // ---- refineProduct and variants (Catalog Service) ------------------------------------------------------------------
 
@@ -318,7 +333,8 @@ export interface RefineProductData {
 export const REFINE_PRODUCT: GraphQLDocument<RefineProductData, RefineProductVariables> = defineDocument<
   RefineProductData,
   RefineProductVariables
->(`
+>(
+  `
 query LbRefineProduct($sku: String!, $optionIds: [String!]!) {
   refineProduct(sku: $sku, optionIds: $optionIds) {
     __typename id sku name url urlKey
@@ -332,7 +348,9 @@ query LbRefineProduct($sku: String!, $optionIds: [String!]!) {
       options { id title required values { id title } }
     }
   }
-}`);
+}`,
+  { cache: 'search' },
+);
 
 export interface VariantsVariables extends Record<string, unknown> {
   readonly sku: string;
@@ -356,7 +374,8 @@ export interface VariantsData {
 export const VARIANTS: GraphQLDocument<VariantsData, VariantsVariables> = defineDocument<
   VariantsData,
   VariantsVariables
->(`
+>(
+  `
 query LbVariants($sku: String!, $optionIds: [String!], $pageSize: Int, $cursor: String) {
   variants(sku: $sku, optionIds: $optionIds, pageSize: $pageSize, cursor: $cursor) {
     variants {
@@ -369,4 +388,48 @@ query LbVariants($sku: String!, $optionIds: [String!], $pageSize: Int, $cursor: 
     }
     cursor
   }
-}`);
+}`,
+  { cache: 'search' },
+);
+
+// ---- categories (Catalog Service) ----------------------------------------------------------------------------------
+
+export interface CategoryViewData {
+  readonly id?: string | null;
+  readonly name?: string | null;
+  readonly urlPath?: string | null;
+  readonly urlKey?: string | null;
+  readonly level?: number | null;
+  readonly parentId?: string | null;
+  readonly position?: number | null;
+  readonly roles?: readonly (string | null)[] | null;
+}
+
+export interface CategoriesData {
+  readonly categories?: readonly (CategoryViewData | null)[] | null;
+}
+
+/**
+ * Every category of the store view the customer group may see, in one response (docs/RESEARCH.md: tens of thousands
+ * of rows on a large catalog). It has a response cap of its own and is cached as metadata; `children` is left out
+ * because `parentId` carries the same tree in fewer bytes.
+ */
+export const CATEGORIES_TREE: GraphQLDocument<CategoriesData, Record<string, never>> = defineDocument<
+  CategoriesData,
+  Record<string, never>
+>(
+  `
+query LbCategories {
+  categories {
+    id
+    name
+    urlPath
+    urlKey
+    level
+    parentId
+    position
+    roles
+  }
+}`,
+  { cache: 'metadata', maxResponseBytes: 12 * 1024 * 1024 },
+);

@@ -5,9 +5,11 @@
 // `extensions.valueCompletion`. It is not a GraphQL implementation: it checks the operation name and variables only.
 import {
   CATALOG,
+  CATEGORIES,
   FAKE_API_KEY,
   FAKE_ENVIRONMENT_ID,
   FAKE_STORE,
+  type FakeCategory,
   type FakeProduct,
   FILTERABLE,
   SORTABLE,
@@ -36,6 +38,8 @@ export interface FakeOptions {
   readonly retryAfter?: string;
   /** Text injected into every product name and description (hostile-upstream tests). */
   readonly poison?: string;
+  /** The category tree `categories` returns; default: the synthetic store's. */
+  readonly categories?: readonly FakeCategory[];
 }
 
 async function sha1(text: string): Promise<string> {
@@ -113,6 +117,8 @@ export class FakeLiveSearch {
         return json(this.#variants(vars));
       case 'LbRefineProduct':
         return json(this.#refine(vars));
+      case 'LbCategories':
+        return json(this.#categories(storeMatches ? group : undefined));
       default:
         return json(
           {
@@ -341,6 +347,28 @@ export class FakeLiveSearch {
               return this.#view(p, price === undefined ? null : { value: price, currency: 'USD' }, true);
             });
     return { data: { products } };
+  }
+
+  /** `categories`: every category of the store view the customer group may see, in one response. */
+  #categories(group: string | undefined) {
+    const poison = this.#opts.poison;
+    const all = this.#opts.categories ?? CATEGORIES;
+    const categories =
+      group === undefined
+        ? []
+        : all
+            .filter((c) => c.groups === undefined || c.groups.includes(group))
+            .map((c) => ({
+              id: c.id,
+              name: poison === undefined ? c.name : `${c.name} ${poison}`,
+              urlPath: c.urlPath,
+              urlKey: c.urlPath === null ? null : (c.urlPath.split('/').pop() ?? null),
+              level: c.level,
+              parentId: c.parentId,
+              position: c.position,
+              roles: ['visible_in_menu'],
+            }));
+    return { data: { categories } };
   }
 
   #variants(vars: Record<string, unknown>) {

@@ -23,6 +23,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_LIMITS_RESPONSE_BYTES` | 4 MiB | Largest upstream response read. |
 | `LB_LIMITS_TIMEOUT_MS` | `20000` | Per-request timeout. |
 | `LB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (stderr). |
+| `LB_CACHE` | `on` | `off` turns the response cache off. When on, attribute metadata and the category tree are reused for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; a result says in `_meta` when it used the cache and how old the entry was. |
 | `LB_CONFIG` | | Path to a YAML file (below). |
 | `LB_SCOPE` | | With `LB_CONFIG`: which scope is the default. |
 

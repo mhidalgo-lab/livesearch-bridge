@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-export { TtlCache } from './cache.ts';
+export { CACHE_TTL_MS, type CacheClass, ResponseCache, TtlCache } from './cache.ts';
 export * from './context.ts';
 export * from './errors.ts';
 export {

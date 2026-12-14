@@ -17,6 +17,7 @@ import {
   resolveScope,
   scopeArg,
   sortArg,
+  withCategoryFilter,
 } from '../common.ts';
 import { runProductSearch } from './run.ts';
 
@@ -51,15 +52,14 @@ export const searchProducts: ToolDefinition = defineTool({
     'Run a Live Search product search exactly as a shopper in a given store view and customer group would see it: phrase, category path, attribute filters and sort, returning the ranked result list (products, prices, stock) a search or category page shows. Use get_facets for facet counts only and diagnose_product_visibility to explain why a SKU is missing. Paged: pass nextCursor back as cursor.',
   kind: 'read',
   group: 'search',
-  // One search, plus attribute metadata when cold and a custom filter or sort is used.
-  cost: 2,
+  // One search, plus attribute metadata when cold and a custom filter or sort is used, plus the category tree when
+  // cold and category_path is given.
+  cost: 3,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveScope(ctx, args);
-    const filters = [
-      ...(args.category_path === undefined ? [] : [{ attribute: 'categoryPath', eq: args.category_path }]),
-      ...args.filters,
-    ];
+    const category = await withCategoryFilter(ctx, scope, args.category_path, args.filters);
+    const { filters } = category;
     const binding = bindingHash({
       tool: 'search_products',
       scope: scopeFingerprint(scope),
@@ -73,6 +73,7 @@ export const searchProducts: ToolDefinition = defineTool({
     const page = typeof paging.page === 'number' ? paging.page : 1;
     const size = Math.min(paging.size, ctx.limits.maxRows);
     const { notes } = await checkAttributes(ctx, scope, filters, args.sort);
+    notes.unshift(...category.notes);
 
     const { data, warnings } = await runProductSearch(ctx, scope, {
       phrase: args.phrase,
@@ -116,6 +117,7 @@ export const searchProducts: ToolDefinition = defineTool({
       notes,
       format: args.format,
       blocks: [
+        ...category.blocks,
         { source: 'products', rows: items, columns: PRODUCT_COLUMNS },
         ...(facets
           ? [

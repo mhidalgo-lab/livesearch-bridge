@@ -13,6 +13,7 @@ description: How to answer questions about an Adobe Live Search storefront catal
 | "What do shoppers see for *phrase* / in *category*?" | `search_products` (add `include_facets`) |
 | "Which filters does the sidebar show?" | `get_facets` |
 | "Can I filter or sort by *attribute*?" | `list_search_attributes` |
+| "Which categories are there?", "What is the path of *category*?" | `list_categories` (any `category_path` also takes a category name) |
 | "Show me SKU X" | `get_product` |
 | "What sizes/colours does X come in?" | `get_product` then `get_product_variants` |
 | "Why doesn't X show up?" | `diagnose_product_visibility` |

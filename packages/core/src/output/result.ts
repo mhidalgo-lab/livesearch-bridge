@@ -84,6 +84,14 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
         requestId: ctx.requestId,
         upstreamRequests: ctx.budget.used,
         truncated,
+        ...(ctx.budget.cacheHits > 0
+          ? {
+              cache: {
+                hits: ctx.budget.cacheHits,
+                maxAgeSeconds: Math.round((ctx.budget.cacheMaxAgeMs ?? 0) / 1000),
+              },
+            }
+          : {}),
         ...(spec.meta ?? {}),
       },
     },

@@ -7,13 +7,14 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | Tool | Group | Cost |
 |---|---|---|
 | [`whoami`](#whoami) | core | 1 |
-| [`search_products`](#search_products) | search | 2 |
-| [`get_facets`](#get_facets) | search | 2 |
+| [`search_products`](#search_products) | search | 3 |
+| [`get_facets`](#get_facets) | search | 3 |
 | [`list_search_attributes`](#list_search_attributes) | catalog | 1 |
+| [`list_categories`](#list_categories) | catalog | 1 |
 | [`get_product`](#get_product) | catalog | 1 |
 | [`get_product_variants`](#get_product_variants) | catalog | 1 |
-| [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 8 |
-| [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 3 |
+| [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 9 |
+| [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
 
 ## whoami
 
@@ -31,7 +32,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `include_facets` | boolean |  | Also return facets and bucket counts. |
@@ -48,7 +49,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
@@ -63,6 +64,21 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `kind` | `all` \| `filterable` \| `sortable` |  | Which list: attributes filterable in search, sortable, or both. |
 | `contains` | string |  | Keep attributes whose code or label contains this text. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## list_categories
+
+**List categories.** List the category tree (menu) a guest or customer group can browse in a store view: category names, URL paths (what category_path takes), levels, positions and subcategory counts, optionally below a parent category, to a depth or matching text. Use it to look up the path of a category name. Use search_products for the products in a category. Paged: pass nextCursor back as cursor.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `parent_path` | string |  | Only this category and the categories below it: a URL path (e.g. camping) or a category name. Default: the whole tree. |
+| `depth` | integer |  | Levels below parent_path (or below the root) to include, e.g. 1 for direct children only. Default: all. |
+| `contains` | string |  | Keep categories whose name or path contains this text (case-insensitive), e.g. jacket. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `limit` | integer |  | Rows per page (1-100). |
+| `cursor` | string |  | nextCursor from the previous page. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## get_product
@@ -92,13 +108,13 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## diagnose_product_visibility
 
-**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 8 Live Search requests.
+**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a scope and customer group: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `sku` | string | yes | Product SKU, exactly as in the catalog. |
 | `phrase` | string |  | The search phrase the product should appear for. |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 
@@ -109,7 +125,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
-| `category_path` | string |  | Category URL path (e.g. men/tops), as the storefront uses it. Not a category id. |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
 | `compare` | array | yes | Two or three scope / customer group combinations to compare. |

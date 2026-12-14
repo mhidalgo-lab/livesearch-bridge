@@ -2,6 +2,7 @@
 import type { ToolDefinition } from '../tool.ts';
 import { getProduct } from './catalog/get-product.ts';
 import { getProductVariants } from './catalog/get-product-variants.ts';
+import { listCategories } from './catalog/list-categories.ts';
 import { listSearchAttributes } from './catalog/list-search-attributes.ts';
 import { whoami } from './core/whoami.ts';
 import { compareSearchScopes } from './diagnostics/compare-search-scopes.ts';
@@ -15,6 +16,7 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   searchProducts,
   getFacets,
   listSearchAttributes,
+  listCategories,
   getProduct,
   getProductVariants,
   diagnoseProductVisibility,

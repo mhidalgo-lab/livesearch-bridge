@@ -5,13 +5,13 @@ import {
   type FetchLike,
   LimiterPool,
   type Limits,
+  type ResponseCache,
   ScopeSet,
   Secret,
   type StoreScope,
   silentLogger,
   systemClock,
   type ToolContext,
-  TtlCache,
   webCryptoRandom,
 } from '../../src/index.ts';
 import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE } from './catalog.ts';
@@ -38,6 +38,8 @@ export interface TestContextOptions {
   readonly scopes?: readonly StoreScope[];
   readonly limits?: Partial<Limits>;
   readonly grantedTools?: readonly string[];
+  /** A response cache shared by the contexts of one test; default: none (every call goes upstream). */
+  readonly responseCache?: ResponseCache;
 }
 
 /** A context like the stdio host builds, with a fresh cache per test. */
@@ -59,7 +61,7 @@ export function testContext(options: TestContextOptions): ToolContext {
     services: {
       fetch: options.fetch,
       limiters: new LimiterPool(5),
-      metadataCache: new TtlCache({ max: 50, ttlMs: 60_000, clock: systemClock }),
+      ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
     },
     grantedTools: options.grantedTools ?? [],
   };

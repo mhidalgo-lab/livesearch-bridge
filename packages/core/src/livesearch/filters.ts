@@ -7,7 +7,7 @@ import type { ToolContext } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
 import { queryLiveSearch } from '../graphql/client.ts';
 import { ATTRIBUTE_METADATA, type ProductSearchSortInput, type SearchClauseInput } from './documents.ts';
-import { type StoreScope, scopeFingerprint } from './scope.ts';
+import type { StoreScope } from './scope.ts';
 
 export const ATTRIBUTE_RE: RegExp = /^[A-Za-z][A-Za-z0-9_.]{0,63}$/;
 
@@ -119,16 +119,12 @@ export async function loadAttributeMetadata(
   ctx: ToolContext,
   scope: StoreScope,
 ): Promise<{ metadata: AttributeMetadata; cached: boolean }> {
-  const key = `attributes:${scopeFingerprint(scope)}`;
-  const hit = ctx.services.metadataCache.get(key) as AttributeMetadata | undefined;
-  if (hit !== undefined) return { metadata: hit, cached: true };
-  const { data } = await queryLiveSearch(ctx, scope, ATTRIBUTE_METADATA, {});
+  const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, ATTRIBUTE_METADATA, {});
   const metadata: AttributeMetadata = {
     filterable: entries(data.attributeMetadata?.filterableInSearch),
     sortable: entries(data.attributeMetadata?.sortable),
   };
-  ctx.services.metadataCache.set(key, metadata);
-  return { metadata, cached: false };
+  return { metadata, cached: cachedAgeMs !== undefined };
 }
 
 /** Levenshtein distance, bounded to short attribute codes. */

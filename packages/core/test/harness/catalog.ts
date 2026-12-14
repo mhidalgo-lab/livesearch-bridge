@@ -135,3 +135,65 @@ export const SORTABLE: readonly FakeAttribute[] = [
   { attribute: 'name', label: 'Product Name', numeric: false },
   { attribute: 'price', label: 'Price', numeric: true },
 ];
+
+/** A category of the synthetic store, as `categories` returns it. */
+export interface FakeCategory {
+  readonly id: string;
+  readonly name: string;
+  /** URL path, as `categoryPath` filters use it; the root has none. */
+  readonly urlPath: string | null;
+  readonly level: number;
+  readonly parentId: string;
+  readonly position: number;
+  /** Customer group ids allowed to see the category (category permissions); undefined = everyone. */
+  readonly groups?: readonly string[];
+}
+
+const cat = (
+  id: string,
+  name: string,
+  urlPath: string | null,
+  parentId: string,
+  position: number,
+  groups?: readonly string[],
+): FakeCategory => ({
+  id,
+  name,
+  urlPath,
+  level: urlPath === null ? 1 : urlPath.split('/').length + 1,
+  parentId,
+  position,
+  ...(groups ? { groups } : {}),
+});
+
+/** Two "Jackets" categories make name resolution ambiguous; "Trade Deals" is visible to customer group 2 only. */
+export const CATEGORIES: readonly FakeCategory[] = [
+  cat('2', 'Default Category', null, '1', 1),
+  cat('10', 'Camping', 'camping', '2', 1),
+  cat('11', 'Tents', 'camping/tents', '10', 1),
+  cat('12', 'Sleeping Bags', 'camping/sleeping-bags', '10', 2),
+  cat('13', 'Camp Kitchen', 'camping/cooking', '10', 3),
+  cat('20', 'Apparel', 'apparel', '2', 2),
+  cat('21', 'Jackets', 'apparel/jackets', '20', 1),
+  cat('30', 'Kids', 'kids', '2', 3),
+  cat('31', 'Jackets', 'kids/jackets', '30', 1),
+  cat('40', 'Trade Deals', 'trade-deals', '2', 4, ['2']),
+];
+
+/** A tree of about `count` categories (ten children per node) for size tests. */
+export function largeCategoryTree(count: number): FakeCategory[] {
+  const out: FakeCategory[] = [cat('2', 'Default Category', null, '1', 1)];
+  const queue: FakeCategory[] = [out[0] as FakeCategory];
+  let next = 100;
+  while (out.length < count) {
+    const parent = queue.shift() as FakeCategory;
+    for (let i = 1; i <= 10 && out.length < count; i++) {
+      const key = `c${next}`;
+      const path = parent.urlPath === null ? key : `${parent.urlPath}/${key}`;
+      const child = cat(String(next++), `Category ${key}`, path, parent.id, i);
+      out.push(child);
+      queue.push(child);
+    }
+  }
+  return out;
+}

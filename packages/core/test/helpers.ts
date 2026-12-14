@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { buildMcpServer, CORE_TOOLS, type ToolContext } from '../src/index.ts';
+import { buildMcpServer, CORE_TOOLS, type ResponseCache, type ToolContext } from '../src/index.ts';
 import { FakeLiveSearch, testContext } from './harness/index.ts';
+
+export interface ConnectOptions {
+  /** Shared by every call of this connection, like a host's; default: no cache. */
+  readonly responseCache?: ResponseCache;
+}
 
 export interface Connected {
   readonly client: Client;
@@ -19,12 +24,18 @@ export interface CallResult {
   readonly meta: Record<string, unknown> | undefined;
 }
 
-export async function connect(fake: FakeLiveSearch = new FakeLiveSearch()): Promise<Connected> {
+export async function connect(
+  fake: FakeLiveSearch = new FakeLiveSearch(),
+  options: ConnectOptions = {},
+): Promise<Connected> {
   const contexts: ToolContext[] = [];
   const server = buildMcpServer({
     tools: CORE_TOOLS,
     contextFor: () => {
-      const ctx = testContext({ fetch: fake.fetch });
+      const ctx = testContext({
+        fetch: fake.fetch,
+        ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
+      });
       contexts.push(ctx);
       return ctx;
     },

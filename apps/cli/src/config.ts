@@ -51,6 +51,7 @@ export const ENV_KEYS = [
   'LB_LIMITS_RESPONSE_BYTES',
   'LB_LIMITS_TIMEOUT_MS',
   'LB_LOG_LEVEL',
+  'LB_CACHE',
   'LB_TEST_ENDPOINT',
 ] as const;
 
@@ -77,6 +78,8 @@ export interface ServerConfig {
   readonly groups: readonly ToolGroup[];
   readonly limits: Limits;
   readonly concurrency: number;
+  /** Response cache on (default) or off (`LB_CACHE=off`). */
+  readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
 }
@@ -340,6 +343,7 @@ export function loadConfig(
   );
   const endpointOverride = endpointOverrideFrom(env);
   const concurrency = int('LB_CONCURRENCY', env['LB_CONCURRENCY'], 5, 25);
+  const cache = oneOf('LB_CACHE', env['LB_CACHE'], ['on', 'off'] as const, 'on') === 'on';
   const path = env['LB_CONFIG'];
   if (path !== undefined && path !== '') {
     let text: string;
@@ -364,6 +368,7 @@ export function loadConfig(
       groups,
       limits: limitsFrom(env, file.callBudget),
       concurrency,
+      cache,
       logLevel,
       endpointOverride,
     };
@@ -399,6 +404,7 @@ export function loadConfig(
     groups: groupsFrom(env),
     limits: limitsFrom(env),
     concurrency,
+    cache,
     logLevel,
     endpointOverride,
   };

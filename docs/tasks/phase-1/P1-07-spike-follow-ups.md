@@ -17,6 +17,6 @@ Open points from the storefront spike (`spikes/livesearch-api/RESULTS.md`).
       `get_product` notes with it
 - [ ] Retest spike question 7 (customer-group header vs `productSearch` `context`) on a catalog with group-specific
       prices. Not urgent: the server always sends the same group in both
-- [ ] Before any categories tool: cap rows and bytes (`categories` returns every category in one response, tens of
+- [x] Before any categories tool: cap rows and bytes (`categories` returns every category in one response, tens of
       thousands of rows on a large catalog) and give it a declared cost and paging of its own
 - [ ] Find the exact `page_size` ceiling between 501 and 1000 only if a tool ever needs more than 500 rows

@@ -2,10 +2,11 @@
 // The single upstream GraphQL client (ADR-0007, ADR-0009). Created per call: it spends the call's budget, runs under
 // the credential's limiter, and logs with the call's logger. Documents are static constants and every value is a
 // variable (THREAT_MODEL T2). The key is read from its `Secret` at one place: the request headers below.
-import { type ToolContext, uuidV4 } from '../context.ts';
+import { CACHE_TTL_MS } from '../cache.ts';
+import { HARD_LIMITS, type ToolContext, uuidV4 } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
 import { endpointFor } from '../livesearch/endpoints.ts';
-import { customerGroupHash, type StoreScope } from '../livesearch/scope.ts';
+import { customerGroupHash, type StoreScope, scopeFingerprint } from '../livesearch/scope.ts';
 import type { Logger } from '../logger.ts';
 import { noRedirects } from '../outbound.ts';
 import { redact } from '../redact.ts';
@@ -26,7 +27,10 @@ export interface QueryResult<T> {
    * in a non-null field). Upstream text: shown only inside the envelope.
    */
   readonly warnings: readonly UpstreamMessage[];
+  /** Upstream attempts; 0 when the response came from the cache. */
   readonly attempts: number;
+  /** Set when the response came from the response cache: its age in milliseconds. */
+  readonly cachedAgeMs?: number;
 }
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -39,7 +43,7 @@ const MAX_MESSAGE_CHARS = 500;
 const MAX_MESSAGES = 20;
 
 type Attempt =
-  | { readonly kind: 'ok'; readonly body: unknown }
+  | { readonly kind: 'ok'; readonly body: unknown; readonly bytes: number }
   | { readonly kind: 'retry'; readonly error: LbError; readonly retryAfterMs: number | undefined };
 
 export interface ClientOptions {
@@ -205,6 +209,36 @@ export function graphQLErrorToLbError(errors: readonly UpstreamMessage[]): LbErr
   });
 }
 
+/** JSON with object keys sorted, so equal variables give equal cache keys. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+}
+
+/**
+ * The response cache key: document, credential (id and key fingerprint), everything that scopes the answer, the
+ * endpoint and the variables. Two scopes or two keys never share an entry (P2-15).
+ */
+async function cacheKey(
+  ctx: ToolContext,
+  scope: StoreScope,
+  document: GraphQLDocument<unknown, Record<string, unknown>>,
+  variables: Record<string, unknown>,
+): Promise<string> {
+  const key = scope.apiKey === undefined ? 'no-key' : await scope.apiKey.fingerprint();
+  return [
+    document.name,
+    scope.credentialId,
+    key,
+    scopeFingerprint(scope),
+    ctx.endpointOverride ?? '',
+    stableJson(variables),
+  ].join('\u0000');
+}
+
 /**
  * Sends one document for one scope. Retries only 429, 502, 503, 504 and network failures, at most 3 attempts with
  * full-jitter backoff, each attempt spending the call's budget (ADR-0009). Timeouts are not retried.
@@ -220,6 +254,16 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const jitter = options.jitter ?? Math.random;
   const log = ctx.logger.child({ op: document.name, scope: scope.name });
+  const cache = document.cache === 'none' ? undefined : ctx.services.responseCache;
+  const key = cache === undefined ? undefined : await cacheKey(ctx, scope, document, variables);
+  if (cache !== undefined && key !== undefined) {
+    const hit = cache.get<QueryResult<TData>>(key);
+    if (hit !== undefined) {
+      ctx.budget.recordCacheHit(hit.ageMs);
+      log.debug('cache hit', { ageMs: hit.ageMs });
+      return { ...hit.value, attempts: 0, cachedAgeMs: hit.ageMs };
+    }
+  }
   const limiter = ctx.services.limiters.for(scope.credentialId);
   let lastError: LbError | undefined;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -227,7 +271,13 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
     if (lastError && !ctx.budget.canSpend()) throw lastError;
     ctx.budget.spend(1, `Live Search ${document.name}`);
     const outcome = await limiter.run(() => attemptOnce(ctx, scope, document, variables, attempt, log));
-    if (outcome.kind === 'ok') return interpret<TData>(outcome.body, attempt);
+    if (outcome.kind === 'ok') {
+      const result = interpret<TData>(outcome.body, attempt);
+      if (cache !== undefined && key !== undefined && document.cache !== 'none') {
+        cache.set(key, result, CACHE_TTL_MS[document.cache], outcome.bytes);
+      }
+      return result;
+    }
     lastError = outcome.error;
     const exp = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** (attempt - 1));
     const delay = Math.max(jitter() * exp, outcome.retryAfterMs ?? 0);
@@ -282,9 +332,17 @@ async function attemptOnce(
     const { status } = res;
     log.debug('upstream response', { attempt, status, ms: ctx.clock.now() - started });
     if (status >= 200 && status < 300) {
-      const bytes = await readCapped(res, ctx.limits.maxResponseBytes);
+      const cap = Math.min(
+        HARD_LIMITS.maxResponseBytes,
+        Math.max(ctx.limits.maxResponseBytes, document.maxResponseBytes ?? 0),
+      );
+      const bytes = await readCapped(res, cap);
       try {
-        return { kind: 'ok', body: JSON.parse(new TextDecoder().decode(bytes)) };
+        return {
+          kind: 'ok',
+          body: JSON.parse(new TextDecoder().decode(bytes)),
+          bytes: bytes.byteLength,
+        };
       } catch {
         throw new LbError(ErrorCode.UpstreamError, 'Live Search returned an unreadable response.');
       }

@@ -55,6 +55,8 @@ Public documentation: the Live Search and Catalog Service GraphQL references on 
 | `variants(sku, optionIds, pageSize, cursor)` lists variants with cursor paging. | to-verify |
 | `products(skus:)` reads products directly by SKU on Catalog Service with the storefront key and returns the same `ProductView` type as `productSearch`. It returns products that searches do not. Whether it applies customer-group restrictions is not known. | verified on sandbox and in the schema (spike, 2026-12-10); group restrictions to-verify |
 | `categories` returns every category of the store view in one response, filtered by the customer-group header (category permissions); a large catalog can return tens of thousands of rows. | verified on sandbox (spike, 2026-12-10) |
+| A `CategoryView` carries `id`, `name`, `urlPath`, `urlKey`, `level`, `parentId`, `position` and `roles` (schema snapshot). `urlPath` is the value a `categoryPath` filter takes; the root category has no `urlPath`. | to-verify (fields from the snapshot; the `urlPath` match is not checked on a sandbox) |
+| With names, paths and levels, one `categories` response is roughly ten times the ids-only size measured in the spike, so a few MB on a large catalog. The server reads it with a 12 MiB cap and keeps at most 50 000 rows. | to-verify |
 
 ## Operations
 

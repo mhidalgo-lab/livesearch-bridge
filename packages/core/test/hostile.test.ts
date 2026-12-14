@@ -21,6 +21,10 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
   ['get_product_variants', { sku: 'JKT-RAIN' }],
   ['diagnose_product_visibility', { sku: 'TENT-2P', phrase: 'tent' }],
   ['compare_search_scopes', { compare: [{}, { scope: 'wholesale' }] }],
+  ['list_categories', {}],
+  ['list_categories', { parent_path: 'Camp Kitchen' }],
+  ['search_products', { category_path: 'Camp Kitchen' }],
+  ['get_facets', { category_path: 'Jackets' }],
 ];
 
 describe('hostile catalog text', () => {

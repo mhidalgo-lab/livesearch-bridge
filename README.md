@@ -52,6 +52,7 @@ stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting
 | `search_products` | What does a shopper see for this phrase / category / filters, in ranked order, with prices? |
 | `get_facets` | Which filters and bucket counts does the sidebar show? |
 | `list_search_attributes` | Which attributes can be filtered and sorted on? |
+| `list_categories` | Which categories can this customer group browse, and what is the path of *name*? |
 | `get_product` | What does the search service hold for this SKU (attributes, images, options, price for the group)? |
 | `get_product_variants` | Which variants does a configurable product have; what does a selection resolve to? |
 | `diagnose_product_visibility` | Why is this SKU missing for this phrase, category or customer group? Check by check. |

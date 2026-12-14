@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `SqlDriver` over the built-in `node:sqlite` (no native dependency). Node only (ADR-0015). The API is synchronous,
 // so each driver call runs to completion without interleaving: `batch` cannot be split by another call.
-import { chmodSync, closeSync, existsSync, openSync } from 'node:fs';
+import { chmodSync, closeSync, fchmodSync, openSync } from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { RunResult, SqlDriver, SqlStatement, SqlValue } from '@livesearch-bridge/storage';
 
@@ -17,8 +17,12 @@ function restrict(path: string): boolean {
   if (!POSIX) return true;
   let all = true;
   for (const file of [path, `${path}-wal`, `${path}-shm`]) {
-    if (existsSync(file)) chmodSync(file, 0o600);
-    else all = false;
+    try {
+      chmodSync(file, 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      all = false;
+    }
   }
   return all;
 }
@@ -29,9 +33,15 @@ function bind(params: readonly SqlValue[] | undefined): SqlValue[] {
 
 export function openSqlite(path: string, options: OpenSqliteOptions = {}): SqlDriver {
   const inMemory = path === ':memory:';
-  if (!inMemory && POSIX && !existsSync(path)) {
-    // Create it private before SQLite does (SQLite would use the umask).
-    closeSync(openSync(path, 'a', 0o600));
+  if (!inMemory && POSIX) {
+    // Create it private before SQLite does (SQLite would use the umask), and tighten an existing file through the
+    // same descriptor, so nothing can swap the file between a check and the change.
+    const fd = openSync(path, 'a', 0o600);
+    try {
+      fchmodSync(fd, 0o600);
+    } finally {
+      closeSync(fd);
+    }
   }
   const db = new DatabaseSync(path);
   db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(options.busyTimeoutMs ?? 5000))}`);

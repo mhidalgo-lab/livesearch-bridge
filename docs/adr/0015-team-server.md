@@ -1,0 +1,97 @@
+# ADR-0015: Team server: storage, sealed keys, device tokens, HTTP surface
+
+- Status: Accepted (2026-12-14)
+- Date: 2026-12-14
+
+## Context
+
+Phase 3 adds `livesearch-bridge serve`: a Node server (and a Docker image) for a team, with the same core tools as
+stdio (ADR-0004, ADR-0005). It stores storefront keys, so it needs storage, encryption at rest, authentication before
+OAuth exists (phase 6), limits per tenant and an audit trail. Phase 4 runs the same server on Workers and D1, so
+every piece except the SQLite driver and the Node listener must be web-runtime code.
+
+## Decision
+
+### Packages
+
+| Package | Runtime | What |
+|---|---|---|
+| `packages/storage` | web | `SqlDriver` (async `all`/`run`/`batch`), forward-only migrations, the `Storage` implementation in SQLite SQL (D1 speaks the same dialect), the shared contract suite |
+| `packages/storage-sqlite` | node | `SqlDriver` over the built-in `node:sqlite` (WAL, busy timeout, file mode 0600) |
+| `packages/auth` | web | key ring and sealing, device tokens, failure throttle, access resolver (ADR-0014) |
+| `packages/http-app` | web | Hono app: `/mcp/{workspace}`, `/admin/v1/*`, health, limits, audit |
+| `apps/cli` | node | `serve`, `admin …`, `rotate-keys`, `audit purge`, `healthcheck`; bundles every workspace package |
+
+All new packages are private and bundled into the one published package, as core is.
+
+### Sealing (P3-03)
+
+- AES-256-GCM through WebCrypto, a fresh 96-bit random nonce per seal, associated data
+  `lb:v1:{kind}:{recordId}` so a sealed value cannot be moved to another record or kind.
+- Stored form: `v1.{kid}.{nonce base64url}.{ciphertext base64url}`. `kid` is the first 8 hex characters of SHA-256 of
+  the raw key, so it identifies a key without revealing it.
+- Master keys come from `LB_MASTER_KEY` (comma-separated, base64 or base64url of 32 random bytes each) or
+  `LB_MASTER_KEY_FILE` (one key per line), never both. The first key seals; all of them open, which is how rotation
+  works: put the new key first, run `livesearch-bridge rotate-keys` (re-seals in batches), then drop the old key.
+  Startup fails if a stored record names a `kid` no configured key has.
+
+### Device tokens (P3-05)
+
+- Format `lbt_{prefix}_{secret}`: `prefix` is 8 random base32 characters (public, unique, shown in lists),
+  `secret` is 32 random bytes in base64url. Shown once at creation.
+- Stored: the prefix and SHA-256 of the whole token (a slow hash adds nothing for 256-bit random secrets). Lookup by
+  prefix, then a constant-time comparison of the digests.
+- Each token has a name, an expiry (default 90 days, at most 365), a last-used time (written at most once a minute),
+  and can be revoked; a user can revoke all of theirs. At most 20 live tokens per user.
+- Failed authentications are counted per client address; above the threshold a failing request gets `429` with
+  `Retry-After`, but a valid token is always checked first and always accepted, so a flood cannot lock a user out.
+
+### HTTP surface (P3-06 to P3-12)
+
+- `POST /mcp/{workspace}`: Streamable HTTP, stateless (ADR-0005), both protocol eras; `GET` and `DELETE` answer `405`.
+  `Authorization: Bearer lbt_…` is required, also for pass-through workspaces.
+- `GET /healthz` (process alive) and `GET /readyz` (storage reachable, schema current, keys open the stored records).
+- `/admin/v1/*`: JSON REST for users, tokens, credentials, scopes, workspaces, grants and audit; owner or admin role,
+  except a member's own tokens. Every change writes its audit row in the same transaction, before the change.
+  OpenAPI document at `/admin/v1/openapi.json`, also committed as `docs/reference/admin-api.openapi.json`.
+- No CORS headers by default. A request with an `Origin` not in `LB_SERVE_ALLOWED_ORIGINS` gets `403`. The `Host`
+  must be in `LB_SERVE_ALLOWED_HOSTS` (default: `localhost`, `127.0.0.1`, `[::1]` with the port), against DNS
+  rebinding. Bodies over 1 MiB get `413`. Every response carries `X-Request-Id`; one access-log line per request on
+  stderr, without query strings, tokens or bodies.
+- Pass-through headers (P3-12): `LB-Api-Key`, `LB-Environment-Id`, `LB-Environment`, `LB-Api`, `LB-Website-Code`,
+  `LB-Store-Code`, `LB-Store-View-Code`, `LB-Customer-Group`. Validated like configuration; the key is held only for
+  the request, wrapped in `Secret`; never stored, logged or audited (the audit row has the key fingerprint's first 8
+  characters only).
+
+### Configuration of `serve`
+
+| Variable | Default |
+|---|---|
+| `LB_SERVE_HOST` | `127.0.0.1` |
+| `LB_SERVE_PORT` | `8787` |
+| `LB_DB_PATH` | `./livesearch-bridge.db` |
+| `LB_MASTER_KEY` / `LB_MASTER_KEY_FILE` | required |
+| `LB_SERVE_ALLOWED_HOSTS` | loopback names with the port |
+| `LB_SERVE_ALLOWED_ORIGINS` | none |
+| `LB_TRUST_PROXY` | `false`; `true` takes the client address from the last `X-Forwarded-For` hop |
+| `LB_AUDIT_RETENTION_DAYS` | `90` |
+| `LB_RATE_LIMIT_PER_MINUTE` | `120` tool calls per token, `600` upstream requests per credential |
+| `LB_LOG_LEVEL`, `LB_CONCURRENCY`, `LB_CACHE`, `LB_CALL_BUDGET` | as on stdio |
+
+Unknown `LB_*` variables fail startup, as on stdio.
+
+### Limits and audit (P3-07, P3-08)
+
+- A `RateLimiter` interface (`take(key, cost, now)` → allowed or retry-after seconds), in-memory token buckets in
+  phase 3, keys `token:{id}`, `user:{id}`, `credential:{id}`. Phase 4 supplies a Workers implementation.
+- Daily upstream quota per workspace, counted in storage by UTC day; `whoami` reports budget, quota and use.
+- `429` answers carry `Retry-After`. A quota or rate refusal inside MCP is a tool error, not an HTTP error, so the
+  client sees the reason.
+- Audit rows: time, request id, user, device token, workspace, scope names, tool or admin action, argument **names**,
+  upstream requests, duration, outcome code. Never argument values, keys or upstream text. Purged after the retention.
+
+## Consequences
+
+- One SQL implementation serves both hosts; only the driver differs.
+- Device tokens are a stopgap until OAuth (phase 6), and stay for scripts.
+- The audit log can tell who asked what kind of question, not the question itself.

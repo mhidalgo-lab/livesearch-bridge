@@ -1,0 +1,29 @@
+{
+  "name": "@livesearch-bridge/storage",
+  "version": "0.0.0",
+  "description": "Team server storage contract, migrations and SQL implementation (web runtime)",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "livesearchBridge": {
+    "runtime": "web"
+  },
+  "devDependencies": {
+    "tsdown": "0.23.8"
+  }
+}

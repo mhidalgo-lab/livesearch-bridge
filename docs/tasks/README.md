@@ -34,22 +34,22 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | done |
 | [P2-17: Evals and descriptions for the new tools](phase-2/P2-17-evals-and-descriptions-for-the-new-tools.md) | doing |
 | [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | doing |
-| [P3-01: Storage interface, schema and migrations](phase-3/P3-01-storage-interface-schema-and-migrations.md) | todo |
-| [P3-02: SQLite adapter for Node](phase-3/P3-02-sqlite-adapter-for-node.md) | todo |
-| [P3-03: Secrets encryption and master-key rotation](phase-3/P3-03-secrets-encryption-and-master-key-rotation.md) | todo |
-| [P3-04: Access model: workspaces and grants](phase-3/P3-04-access-model-workspaces-and-grants.md) | todo |
-| [P3-05: Device access tokens](phase-3/P3-05-device-access-tokens.md) | todo |
-| [P3-06: HTTP app with per-workspace MCP endpoints](phase-3/P3-06-http-app-with-per-workspace-mcp-endpoints.md) | todo |
-| [P3-07: Rate limits and per-tenant budgets](phase-3/P3-07-rate-limits-and-per-tenant-budgets.md) | todo |
-| [P3-08: Audit log](phase-3/P3-08-audit-log.md) | todo |
-| [P3-09: Admin REST API](phase-3/P3-09-admin-rest-api.md) | todo |
-| [P3-10: CLI management commands](phase-3/P3-10-cli-management-commands.md) | todo |
-| [P3-11: Credential validation](phase-3/P3-11-credential-validation.md) | todo |
-| [P3-12: Pass-through workspaces](phase-3/P3-12-pass-through-workspaces.md) | todo |
-| [P3-13: Docker image](phase-3/P3-13-docker-image.md) | todo |
-| [P3-14: Authorization and isolation tests](phase-3/P3-14-authorization-and-isolation-tests.md) | todo |
-| [P3-15: Security inventories and threat model](phase-3/P3-15-security-inventories-and-threat-model.md) | todo |
-| [P3-16: Self-hosting docs, review and release 0.3.0](phase-3/P3-16-self-hosting-docs-review-and-release-0-3-0.md) | todo |
+| [P3-01: Storage interface, schema and migrations](phase-3/P3-01-storage-interface-schema-and-migrations.md) | done |
+| [P3-02: SQLite adapter for Node](phase-3/P3-02-sqlite-adapter-for-node.md) | done |
+| [P3-03: Secrets encryption and master-key rotation](phase-3/P3-03-secrets-encryption-and-master-key-rotation.md) | done |
+| [P3-04: Access model: workspaces and grants](phase-3/P3-04-access-model-workspaces-and-grants.md) | done |
+| [P3-05: Device access tokens](phase-3/P3-05-device-access-tokens.md) | done |
+| [P3-06: HTTP app with per-workspace MCP endpoints](phase-3/P3-06-http-app-with-per-workspace-mcp-endpoints.md) | done |
+| [P3-07: Rate limits and per-tenant budgets](phase-3/P3-07-rate-limits-and-per-tenant-budgets.md) | done |
+| [P3-08: Audit log](phase-3/P3-08-audit-log.md) | done |
+| [P3-09: Admin REST API](phase-3/P3-09-admin-rest-api.md) | done |
+| [P3-10: CLI management commands](phase-3/P3-10-cli-management-commands.md) | done |
+| [P3-11: Credential validation](phase-3/P3-11-credential-validation.md) | done |
+| [P3-12: Pass-through workspaces](phase-3/P3-12-pass-through-workspaces.md) | done |
+| [P3-13: Docker image](phase-3/P3-13-docker-image.md) | doing |
+| [P3-14: Authorization and isolation tests](phase-3/P3-14-authorization-and-isolation-tests.md) | done |
+| [P3-15: Security inventories and threat model](phase-3/P3-15-security-inventories-and-threat-model.md) | done |
+| [P3-16: Self-hosting docs, review and release 0.3.0](phase-3/P3-16-self-hosting-docs-review-and-release-0-3-0.md) | doing |
 | [P4-01: Worker entry, bindings and single-flight boot](phase-4/P4-01-worker-entry-bindings-and-single-flight-boot.md) | todo |
 | [P4-02: D1 adapter and shared migration runner](phase-4/P4-02-d1-adapter-and-shared-migration-runner.md) | todo |
 | [P4-03: Workers plan presets and per-call budgets](phase-4/P4-03-workers-plan-presets-and-per-call-budgets.md) | todo |

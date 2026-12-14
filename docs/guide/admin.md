@@ -134,12 +134,17 @@ server also purges by `LB_AUDIT_RETENTION_DAYS`; `audit purge` is the manual for
 
 1. Generate a new key: `openssl rand -base64 32`.
 2. Put it **first** in `LB_MASTER_KEY` (comma separated) or on the first line of `LB_MASTER_KEY_FILE`, and keep the old
-   one after it. The first key seals, all of them open, so the server keeps working.
-3. Run `livesearch-bridge rotate-keys` (`--batch-size N`, 1 to 1000). It re-seals every stored key in batches, can be
+   one after it. The first key seals, all of them open.
+3. **Restart the server** so it holds both keys. A running server knows only the keys it started with and could not open
+   a value re-sealed with a key it has not loaded.
+4. Run `livesearch-bridge rotate-keys` (`--batch-size N`, 1 to 1000). It re-seals every stored key in batches, can be
    repeated or interrupted, and reports `checked`, `resealed`, `skipped` (already current) and `failed`. It exits `1`
    if some key could not be opened; those are left untouched.
-4. When nothing failed, drop the old key from the configuration and restart the server. Startup fails if a stored key
+5. When nothing failed, drop the old key from the configuration and restart the server. Startup fails if a stored key
    names a master key that is not configured.
+
+The full procedure, with backups first and the commands checked in CI, is in the
+[self-hosting guide](self-hosting.md#key-rotation).
 
 ## Remote use
 

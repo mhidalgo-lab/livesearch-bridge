@@ -479,3 +479,21 @@ describe('P3-14 pass-through requests cannot read stored credentials', () => {
     expectNoKeys(w.h.logLines.join('\n').replaceAll(CALLER_KEY, ''));
   });
 });
+
+describe('P3-14 logger redaction', () => {
+  // BUG: packages/core/src/redact.ts has no pattern for a bare device token (`lbt_{prefix}_{secret}`) or a sealed value
+  // (`v1.{kid}.{nonce}.{ciphertext}`) in free text; only `Bearer ...` and `name=value` shapes are masked. Nothing logs
+  // one today (the test above scans a full run), so this is a missing second line of defence, not a leak. Remove
+  // `.fails` when a pattern is added.
+  it.fails('masks a bare device token and a sealed value in a log message', async () => {
+    const { generateToken } = await import('@livesearch-bridge/auth');
+    const { createLogger } = await import('@livesearch-bridge/core');
+    const lines: string[] = [];
+    const log = createLogger({ sink: (l) => lines.push(l) });
+    const { token } = await generateToken();
+    const sealed = `v1.0a1b2c3d.${'A'.repeat(16)}.${'B'.repeat(40)}`;
+    log.warn(`something odd with ${token} and ${sealed}`);
+    expect(lines.join('\n')).not.toContain(token);
+    expect(lines.join('\n')).not.toContain(sealed);
+  });
+});

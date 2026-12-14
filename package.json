@@ -26,6 +26,7 @@
     "eval:router": "node scripts/evals/run-router.ts",
     "eval:llm": "node scripts/eval-llm.ts",
     "smoke:stdio": "node scripts/smoke-stdio.ts",
+    "check:self-hosting": "node scripts/check-self-hosting.ts",
     "schema:snapshot": "node scripts/livesearch-schema.ts"
   },
   "devDependencies": {

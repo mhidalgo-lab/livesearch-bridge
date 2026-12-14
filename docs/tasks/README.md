@@ -25,9 +25,9 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-07: Tool: diagnose_facet](phase-2/P2-07-tool-diagnose-facet.md) | done |
 | [P2-08: Compare customer groups](phase-2/P2-08-compare-customer-groups.md) | todo |
 | [P2-09: Storefront deep links](phase-2/P2-09-storefront-deep-links.md) | todo |
-| [P2-10: Spike: Commerce Optimizer catalog views](phase-2/P2-10-spike-commerce-optimizer-catalog-views.md) | doing |
-| [P2-11: Commerce Optimizer scopes](phase-2/P2-11-commerce-optimizer-scopes.md) | todo |
-| [P2-12: Spike: product recommendations](phase-2/P2-12-spike-product-recommendations.md) | doing |
+| [P2-10: Spike: Commerce Optimizer catalog views](phase-2/P2-10-spike-commerce-optimizer-catalog-views.md) | done |
+| [P2-11: Commerce Optimizer scopes](phase-2/P2-11-commerce-optimizer-scopes.md) | doing |
+| [P2-12: Spike: product recommendations](phase-2/P2-12-spike-product-recommendations.md) | done |
 | [P2-13: Prompts and argument completion](phase-2/P2-13-prompts-and-argument-completion.md) | todo |
 | [P2-14: Resources: scopes, attributes and categories](phase-2/P2-14-resources-scopes-attributes-and-categories.md) | todo |
 | [P2-15: Response cache](phase-2/P2-15-response-cache.md) | done |

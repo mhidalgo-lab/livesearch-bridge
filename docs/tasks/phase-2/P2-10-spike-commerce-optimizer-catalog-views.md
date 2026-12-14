@@ -1,7 +1,7 @@
 ---
 id: P2-10
 title: Spike: Commerce Optimizer catalog views
-status: doing
+status: done
 depends: [P0-02]
 adr: ADR-0006
 ---

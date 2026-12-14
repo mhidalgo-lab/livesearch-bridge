@@ -71,4 +71,5 @@ Named here so the core is designed for them; not created until their phase: `pac
 | 2026-12-10 | Feed ingestion is a non-goal | ADR-0012 |
 | 2026-12-10 | Names: `livesearch-bridge`, `LB_`/`lb_`, `io.github.mhidalgo-lab/livesearch-bridge` | ADR-0002 |
 | 2026-12-12 | Phases re-planned (2 to 10): storefront breadth first; identity and OAuth split; admin read is now phase 7 and writes phase 8 (ADR-0006 and ADR-0010 say 4 and 6) | this file, tasks/ |
+| 2026-12-14 | ADR-0013 accepted: Commerce Optimizer is a third scope API kind, built in phase 2 (P2-11); `get_recommendations` waits for a sandbox check | ADR-0013, pending-decisions/phase-2-plus.md #8 |
 | 2026-12-14 | Seven phase 2–10 decisions taken: admin read in parallel, spikes before Commerce Optimizer and recommendations, monitors with webhook (ADR needed), full panel, cache on, writes for synonyms then rules | pending-decisions/phase-2-plus.md |

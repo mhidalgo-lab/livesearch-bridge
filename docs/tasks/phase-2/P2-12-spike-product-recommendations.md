@@ -1,7 +1,7 @@
 ---
 id: P2-12
 title: Spike: product recommendations
-status: doing
+status: done
 depends: [P0-02]
 adr: ADR-0006
 ---
@@ -13,7 +13,7 @@ Check whether recommendation units can be read with the storefront key, and whet
 ## Acceptance
 
 - [x] Public facts in RESEARCH.md, tagged
-- [ ] Decision recorded in `pending-decisions/phase-2-plus.md`: build a `get_recommendations` tool or not
+- [x] Decision recorded in `pending-decisions/phase-2-plus.md`: build a `get_recommendations` tool or not
 - [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
 
 ## Result

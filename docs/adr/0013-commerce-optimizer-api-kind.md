@@ -1,6 +1,6 @@
 # ADR-0013: Commerce Optimizer as a third API kind
 
-- Status: Proposed
+- Status: Accepted (2026-12-14)
 - Date: 2026-12-14
 
 ## Context
@@ -52,4 +52,6 @@ Option 1, in two steps, and only after a sandbox check of the `to-verify` rows:
   mode. This is the task of P2-11.
 - Risk: the documentation is thin (no production host, no introspection or rate-limit information). If the sandbox
   check contradicts the table above, this ADR is revised before any code.
-- Not decided here: whether P2-11 is built. The owner decides from this ADR.
+- The owner accepted option 1 on 2026-12-14 and asked for P2-11 in phase 2, before a sandbox check. The
+  facts stay `to-verify` in RESEARCH.md and the code treats them defensively; a sandbox check that contradicts them
+  reopens this ADR.

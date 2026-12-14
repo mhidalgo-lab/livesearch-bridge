@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: Apache-2.0
+// "Why is this facet or filter value missing, or why is its count surprising?" A short, bounded sequence of checks
+// over attribute metadata, the facets a search returns, one filter probe and, for a SKU, its own value. A check that
+// could not be asked is "unknown", never a guess. Attribute codes, values and labels are upstream or caller text:
+// they appear in data blocks only, never in the summary or notes.
+import { z } from 'zod';
+import type { ToolContext } from '../../context.ts';
+import { ErrorCode, isLbError } from '../../errors.ts';
+import { queryLiveSearch } from '../../graphql/client.ts';
+import { PRODUCTS_BY_SKU, type SearchClauseInput } from '../../livesearch/documents.ts';
+import {
+  ATTRIBUTE_RE,
+  type AttributeMetadata,
+  closest,
+  loadAttributeMetadata,
+  SYSTEM_FILTER_ATTRIBUTES,
+  SYSTEM_SORT_ATTRIBUTES,
+  toClauses,
+} from '../../livesearch/filters.ts';
+import { attributeRows, facetRows } from '../../livesearch/normalize.ts';
+import { describeScope, type StoreScope } from '../../livesearch/scope.ts';
+import { shapeResult } from '../../output/result.ts';
+import { defineTool, type ToolDefinition } from '../../tool.ts';
+import {
+  categoryPathArg,
+  customerGroupArg,
+  phraseArg,
+  resolveScope,
+  scopeArg,
+  skuArg,
+  withCategoryFilter,
+} from '../common.ts';
+import { probe } from '../probe.ts';
+import { runProductSearch } from '../search/run.ts';
+
+type Status = 'pass' | 'fail' | 'unknown' | 'skipped';
+
+interface Check {
+  readonly check: string;
+  readonly status: Status;
+  readonly detail: string;
+}
+
+/** Buckets per facet the output keeps (see `facetRows`). */
+const BUCKET_CAP = 50;
+
+const input = z.object({
+  attribute: z
+    .string()
+    .regex(ATTRIBUTE_RE, 'an attribute code: letters, digits, _ or .')
+    .describe('Attribute code of the facet or filter to investigate, e.g. color or material.'),
+  value: z
+    .string()
+    .min(1)
+    .max(256)
+    .optional()
+    .describe('A bucket value or title expected in the facet, e.g. Green. Omit to check the facet only.'),
+  phrase: phraseArg,
+  category_path: categoryPathArg,
+  sku: skuArg
+    .optional()
+    .describe('A SKU that should carry the value or appear in the results; its own value is read.'),
+  scope: scopeArg,
+  customer_group: customerGroupArg,
+});
+
+export const diagnoseFacet: ToolDefinition = defineTool({
+  name: 'diagnose_facet',
+  title: 'Diagnose a facet',
+  description:
+    'Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 6 Live Search requests.',
+  kind: 'read',
+  group: 'diagnostics',
+  cost: 6,
+  inputSchema: input,
+  async handler(args, ctx) {
+    const scope = resolveScope(ctx, args);
+    const checks: Check[] = [];
+    const notes: string[] = [];
+    const attribute = args.attribute;
+
+    const ask = async <T>(fn: () => Promise<T>): Promise<T | { error: string }> => {
+      try {
+        return await fn();
+      } catch (error) {
+        if (isLbError(error) && error.code === ErrorCode.BudgetExhausted) throw error;
+        return { error: isLbError(error) ? error.code : ErrorCode.Internal };
+      }
+    };
+    const unknown = (check: string, r: { error: string }) =>
+      checks.push({ check, status: 'unknown', detail: `could not be checked (${r.error})` });
+
+    // The category is resolved first: an ambiguous or unknown name ends the call with a precise error.
+    const category = await withCategoryFilter(ctx, scope, args.category_path, []);
+    notes.push(...category.notes);
+    const base = toClauses(category.filters);
+    const blocks: Array<
+      | { source: string; rows: Record<string, unknown>[]; columns: string[] }
+      | { source: string; text: string }
+    > = [...category.blocks];
+
+    // 1. Attribute metadata.
+    const system = SYSTEM_FILTER_ATTRIBUTES.includes(attribute);
+    let filterable: boolean | undefined;
+    const meta = await ask(() => loadAttributeMetadata(ctx, scope));
+    if ('error' in meta) {
+      unknown('attribute metadata', meta);
+    } else {
+      filterable = system || meta.metadata.filterable.some((a) => a.attribute === attribute);
+      checks.push(...metadataChecks(attribute, system, meta.metadata));
+    }
+
+    // 2. Facets returned for the phrase or category.
+    let bucketCount: number | undefined;
+    let valueBucket: { value: string; count: number | undefined } | undefined;
+    const search = await ask(() =>
+      runProductSearch(ctx, scope, { phrase: args.phrase, filter: base, page_size: 1 }),
+    );
+    let resultTotal: number | undefined;
+    if ('error' in search) {
+      unknown('facet in the results', search);
+    } else {
+      const productSearch = search.data.productSearch;
+      resultTotal = typeof productSearch?.total_count === 'number' ? productSearch.total_count : undefined;
+      const { rows } = facetRows(productSearch?.facets);
+      const own = rows.filter((r) => r.attribute === attribute);
+      const raw = (productSearch?.facets ?? []).find((f) => f?.attribute === attribute);
+      const rawBuckets = (raw?.buckets ?? []).filter((b) => b !== null).length;
+      const total = resultTotal === undefined ? 'unknown number of' : String(resultTotal);
+      if (raw === undefined || rawBuckets === 0) {
+        checks.push({
+          check: 'facet in the results',
+          status: 'fail',
+          detail: `no facet for this attribute among ${rows.length === 0 ? 'no' : new Set(rows.map((r) => r.attribute)).size} facet(s) returned for ${total} matching product(s): it is not configured as a facet in the Live Search admin, or none of the matching products has a value for it${resultTotal === 0 ? ' (the phrase or category matches no products at all)' : ''}`,
+        });
+      } else {
+        bucketCount = rawBuckets;
+        const capped = rawBuckets > BUCKET_CAP;
+        checks.push({
+          check: 'facet in the results',
+          status: 'pass',
+          detail: `${rawBuckets} bucket(s) for ${total} matching product(s)${capped ? `; only the first ${BUCKET_CAP} are shown (the per-facet cap)` : ''}`,
+        });
+        blocks.push({
+          source: 'facet buckets',
+          rows: own.map((r) => ({ facet: r.facet, value: r.value, count: r.count ?? '' })),
+          columns: ['facet', 'value', 'count'],
+        });
+        if (args.value !== undefined) {
+          const wanted = args.value;
+          const exact = own.find((r) => r.value === wanted);
+          const loose = exact ?? own.find((r) => r.value.toLowerCase() === wanted.toLowerCase());
+          if (loose !== undefined) {
+            valueBucket = { value: loose.value, count: loose.count };
+            checks.push({
+              check: 'value among the buckets',
+              status: 'pass',
+              detail: `bucket "${loose.value}" with count ${loose.count ?? 'unknown'}${exact === undefined ? ' (matched ignoring case: the filter value must be written exactly as the bucket)' : ''}`,
+            });
+          } else if (capped) {
+            checks.push({
+              check: 'value among the buckets',
+              status: 'unknown',
+              detail: `not in the first ${BUCKET_CAP} of ${rawBuckets} buckets that are shown; it may be one of the ones left out`,
+            });
+          } else {
+            const near = closest(
+              wanted,
+              own.map((r) => r.value),
+            );
+            checks.push({
+              check: 'value among the buckets',
+              status: 'fail',
+              detail: `no bucket for this value among ${rawBuckets}${near.length ? `; close values: ${near.join(', ')}` : ''}: no matching product carries it, or the value is spelled differently in the catalog`,
+            });
+          }
+        }
+      }
+    }
+    if (args.value === undefined) {
+      checks.push({ check: 'value among the buckets', status: 'skipped', detail: 'no value given' });
+    }
+
+    // 3. Count when filtering on the value, against the bucket count.
+    if (args.value === undefined) {
+      checks.push({ check: 'count when filtering', status: 'skipped', detail: 'no value given' });
+    } else if (filterable === false) {
+      checks.push({
+        check: 'count when filtering',
+        status: 'skipped',
+        detail: 'the attribute is not filterable in search, so a filter on it would be refused',
+      });
+    } else {
+      const clause: SearchClauseInput = { attribute, eq: args.value };
+      const filtered = await ask(() => probe(ctx, scope, args.phrase, [...base, clause]));
+      if ('error' in filtered) unknown('count when filtering', filtered);
+      else {
+        const n = filtered.total ?? filtered.skus.length;
+        if (valueBucket?.count !== undefined) {
+          checks.push({
+            check: 'count when filtering',
+            status: n === valueBucket.count ? 'pass' : 'fail',
+            detail:
+              n === valueBucket.count
+                ? `${n} product(s) with the value, the same as the bucket count`
+                : `${n} product(s) with the value, but the bucket says ${valueBucket.count}: counts can differ when the facet is computed over a different set, or the index changed between the two requests`,
+          });
+        } else {
+          checks.push({
+            check: 'count when filtering',
+            status: 'fail',
+            detail:
+              n > 0
+                ? `${n} product(s) have the value, but it has no bucket: ${bucketCount === undefined ? 'the attribute is not returned as a facet here' : 'the bucket may be beyond the per-facet limit or the facet may be configured with fewer buckets'}`
+                : 'no product in this result set has the value (filtering on it gives zero), so no bucket is expected',
+          });
+        }
+      }
+    }
+
+    // 4. A SKU: its own value, and whether it is in the result set.
+    if (args.sku === undefined) {
+      checks.push({ check: 'SKU value', status: 'skipped', detail: 'no sku given' });
+      checks.push({ check: 'SKU in the results', status: 'skipped', detail: 'no sku given' });
+    } else {
+      await skuChecks(ctx, scope, args.sku, attribute, args.value, args.phrase, base, checks, ask, unknown);
+    }
+
+    notes.push(
+      'Facet configuration (which attributes are facets, their order and bucket limits) cannot be read with the storefront key, so it is not checked here. It lives in the Live Search admin; the admin tool group planned for a later release will read it.',
+    );
+    if (resultTotal === undefined && !('error' in search)) {
+      notes.push('The search did not report a total count, so counts were not compared with it.');
+    }
+    return finish(ctx, scope, attribute, checks, notes, blocks);
+  },
+});
+
+/** Attribute metadata checks: filterable (with "did you mean"), sortable, numeric. */
+function metadataChecks(attribute: string, system: boolean, metadata: AttributeMetadata): Check[] {
+  const out: Check[] = [];
+  const info = metadata.filterable.find((a) => a.attribute === attribute);
+  if (system || info) {
+    out.push({
+      check: 'filterable in search',
+      status: 'pass',
+      detail: system
+        ? 'a system attribute the search service always accepts'
+        : `filterable in search, label "${info?.label ?? ''}"`,
+    });
+  } else {
+    const near = closest(attribute, [
+      ...metadata.filterable.map((a) => a.attribute),
+      ...SYSTEM_FILTER_ATTRIBUTES,
+    ]);
+    out.push({
+      check: 'filterable in search',
+      status: 'fail',
+      detail: `not filterable in search for this scope${near.length ? `; did you mean ${near.join(', ')}?` : ''} An attribute must be marked filterable in search in the commerce admin and re-synced before it can be a facet or filter`,
+    });
+  }
+  const sortable = metadata.sortable.find((a) => a.attribute === attribute);
+  out.push({
+    check: 'sortable',
+    status: sortable || SYSTEM_SORT_ATTRIBUTES.includes(attribute) ? 'pass' : 'skipped',
+    detail:
+      sortable || SYSTEM_SORT_ATTRIBUTES.includes(attribute)
+        ? 'sortable for this scope'
+        : 'not sortable (informational: facets do not need it)',
+  });
+  const numeric =
+    info?.numeric === true || metadata.sortable.some((a) => a.attribute === attribute && a.numeric);
+  out.push({
+    check: 'numeric',
+    status: info || sortable ? 'pass' : 'skipped',
+    detail:
+      info || sortable
+        ? numeric
+          ? 'numeric: its facet is ranges or statistics, not exact values'
+          : 'not numeric: its facet has one bucket per value'
+        : 'attribute not in the metadata',
+  });
+  return out;
+}
+
+async function skuChecks(
+  ctx: ToolContext,
+  scope: StoreScope,
+  sku: string,
+  attribute: string,
+  value: string | undefined,
+  phrase: string,
+  base: SearchClauseInput[],
+  checks: Check[],
+  ask: <T>(fn: () => Promise<T>) => Promise<T | { error: string }>,
+  unknown: (check: string, r: { error: string }) => number,
+): Promise<void> {
+  // The SKU's own value.
+  if (scope.api !== 'catalog-service') {
+    checks.push({
+      check: 'SKU value',
+      status: 'unknown',
+      detail:
+        "reading a SKU's attributes needs the catalog-service API; this scope uses the storefront search API",
+    });
+  } else {
+    const r = await ask(() => queryLiveSearch(ctx, scope, PRODUCTS_BY_SKU, { skus: [sku] }));
+    if ('error' in r) unknown('SKU value', r);
+    else {
+      const view = (r.data.products ?? []).find((p) => p?.sku === sku) ?? null;
+      if (view === null) {
+        checks.push({
+          check: 'SKU value',
+          status: 'fail',
+          detail: 'no product with this SKU in this scope and customer group (matching is exact)',
+        });
+      } else {
+        const own = attributeRows(view).find((a) => a['name'] === attribute);
+        const ownValue = own?.['value'];
+        if (own === undefined || ownValue === undefined) {
+          checks.push({
+            check: 'SKU value',
+            status: 'fail',
+            detail:
+              'the product carries no value for this attribute (or it is not exported to the catalog view): it cannot be in the facet',
+          });
+        } else {
+          const same = value === undefined ? undefined : ownValue.toLowerCase() === value.toLowerCase();
+          checks.push({
+            check: 'SKU value',
+            status: same === false ? 'fail' : 'pass',
+            detail:
+              same === undefined
+                ? `the product's value is "${ownValue}"`
+                : same
+                  ? `the product's value is "${ownValue}", the one asked about`
+                  : `the product's value is "${ownValue}", not the one asked about`,
+          });
+        }
+      }
+    }
+  }
+  // Is the SKU in the result set the facet was computed over?
+  const inSet = await ask(() => probe(ctx, scope, phrase, [...base, { attribute: 'sku', eq: sku }]));
+  if ('error' in inSet) unknown('SKU in the results', inSet);
+  else {
+    const ok = (inSet.total ?? inSet.skus.length) > 0;
+    checks.push({
+      check: 'SKU in the results',
+      status: ok ? 'pass' : 'fail',
+      detail: ok
+        ? 'the SKU is in the result set for this phrase or category, so it counts in the facets'
+        : 'the SKU is not in the result set for this phrase or category: it does not count in the facets (run diagnose_product_visibility)',
+    });
+  }
+}
+
+function finish(
+  ctx: ToolContext,
+  scope: StoreScope,
+  attribute: string,
+  checks: Check[],
+  notes: string[],
+  blocks: Array<
+    { source: string; rows: Record<string, unknown>[]; columns: string[] } | { source: string; text: string }
+  >,
+) {
+  const failed = checks.filter((c) => c.status === 'fail');
+  const unknown = checks.filter((c) => c.status === 'unknown');
+  const verdict =
+    failed.length === 0 && unknown.length === 0
+      ? 'no problem found'
+      : failed.length > 0
+        ? `${failed.length} check(s) failed: ${failed.map((c) => c.check).join(', ')}`
+        : `${unknown.length} check(s) could not be run`;
+  notes.push(
+    'Checks reflect the search index now. Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
+  );
+  return shapeResult(ctx, {
+    summary: `Facet diagnosis in scope "${scope.name}", customer group ${scope.customerGroup}: ${verdict}.`,
+    notes,
+    // The attribute code is caller input echoed back: it goes in the data block, not the summary.
+    blocks: [
+      {
+        source: 'checks',
+        rows: checks.map((c) => ({ ...c, attribute })),
+        columns: ['check', 'status', 'detail'],
+      },
+      ...blocks,
+    ],
+    structured: { scope: describeScope(scope), attribute, verdict, items: checks },
+  });
+}

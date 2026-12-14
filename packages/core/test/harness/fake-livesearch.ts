@@ -40,6 +40,8 @@ export interface FakeOptions {
   readonly poison?: string;
   /** The category tree `categories` returns; default: the synthetic store's. */
   readonly categories?: readonly FakeCategory[];
+  /** Attributes the search returns a facet for, in order; default: color and material (price is always there). */
+  readonly facetAttributes?: readonly string[];
 }
 
 async function sha1(text: string): Promise<string> {
@@ -255,16 +257,24 @@ export class FakeLiveSearch {
     const facets =
       op === 'LbProductSearch' || op === 'LbProductSearchStorefront'
         ? [
-            {
-              title: 'Color',
-              attribute: 'color',
-              buckets: [...new Set(hits.map((p) => p.attributes['color']))].map((c) => ({
-                __typename: 'ScalarBucket',
-                title: c,
-                id: c,
-                count: hits.filter((p) => p.attributes['color'] === c).length,
-              })),
-            },
+            ...(this.#opts.facetAttributes ?? ['color', 'material']).flatMap((attr) => {
+              const values = [
+                ...new Set(hits.map((p) => p.attributes[attr]).filter((v): v is string => v !== undefined)),
+              ];
+              if (values.length === 0) return [];
+              return [
+                {
+                  title: attr[0]?.toUpperCase() + attr.slice(1),
+                  attribute: attr,
+                  buckets: values.map((c) => ({
+                    __typename: 'ScalarBucket',
+                    title: c,
+                    id: c,
+                    count: hits.filter((p) => p.attributes[attr] === c).length,
+                  })),
+                },
+              ];
+            }),
             {
               title: 'Price',
               attribute: 'price',

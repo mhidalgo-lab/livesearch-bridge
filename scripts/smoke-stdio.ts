@@ -39,7 +39,7 @@ try {
   await client.connect(transport);
   const list = await client.listTools();
   const size = JSON.stringify(list).length;
-  check(list.tools.length === 10, `tools/list has 10 tools (${list.tools.length})`);
+  check(list.tools.length === 11, `tools/list has 11 tools (${list.tools.length})`);
   check(size <= TOOLS_LIST_BUDGET_BYTES, `tools/list is ${size} bytes (budget ${TOOLS_LIST_BUDGET_BYTES})`);
   const calls: Array<[string, Record<string, unknown>, RegExp]> = [
     ['whoami', {}, /connection check ok/],

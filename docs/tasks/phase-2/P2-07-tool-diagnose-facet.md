@@ -1,7 +1,7 @@
 ---
 id: P2-07
 title: Tool: diagnose_facet
-status: todo
+status: done
 depends: [P1-06]
 adr: ADR-0008
 ---
@@ -12,7 +12,7 @@ Explain why a facet or filter value is missing or has surprising counts, the way
 
 ## Acceptance
 
-- [ ] Checks: attribute metadata (filterable, sortable, numeric), facets returned for the phrase or category, and the SKU's own value when a SKU is given
-- [ ] Facet configuration is not readable with the storefront key: say so, and point to the admin group (phase 7) instead of guessing
-- [ ] Declared cost (expected 3-4) asserted by tests; behaviour, hostile and router eval coverage
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Checks: attribute metadata (filterable, sortable, numeric), facets returned for the phrase or category, and the SKU's own value when a SKU is given
+- [x] Facet configuration is not readable with the storefront key: say so, and point to the admin group (phase 7) instead of guessing
+- [x] Declared cost (6 in the worst case: category tree, metadata, facets, value probe, SKU read, SKU in results) asserted by tests; behaviour, hostile and router eval coverage
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

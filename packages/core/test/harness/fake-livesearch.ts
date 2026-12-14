@@ -158,7 +158,10 @@ export class FakeLiveSearch {
     headers: Record<string, string>,
     body: { operationName?: string; variables?: Record<string, unknown> },
   ): Promise<Response> {
-    if (url.includes('api.commerce.adobe.com') && !url.endsWith(`/${FAKE_TENANT_ID}/graphql`))
+    if (
+      new URL(url).hostname.endsWith('.api.commerce.adobe.com') &&
+      !url.endsWith(`/${FAKE_TENANT_ID}/graphql`)
+    )
       return json({ message: 'Not found' }, 404);
     const view = headers['ac-view-id'];
     const inView: ((p: FakeProduct) => boolean) | undefined =

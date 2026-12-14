@@ -2,9 +2,12 @@
 // `livesearch-bridge doctor`, local part: which MCP client configuration files mention this server, and whether the
 // Claude Code plugin matches the running package version. Read-only. The files may hold API keys: this module reports
 // names and whether a setting is present, never a value (not even a prefix), and never the raw text of a file.
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { posix, win32 } from 'node:path';
+
+/** Paths are joined for the platform the Env describes (tests describe one platform while running on another). */
+const joinFor = (platform: NodeJS.Platform) => (platform === 'win32' ? win32.join : posix.join);
 
 export interface Fs {
   readText(path: string): string | undefined;
@@ -14,13 +17,18 @@ export interface Fs {
 
 export const nodeFs: Fs = {
   readText(path) {
+    let fd: number | undefined;
     try {
-      // Regular files only: a FIFO or device at a candidate path would block the read forever.
-      const st = statSync(path);
+      // Regular files only: a FIFO or device at a candidate path would block the read forever. Open without blocking
+      // and check the open descriptor, so the file checked is the file read.
+      fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      const st = fstatSync(fd);
       if (!st.isFile() || st.size > 1_000_000) return undefined;
-      return readFileSync(path, 'utf8');
+      return readFileSync(fd, 'utf8');
     } catch {
       return undefined;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
   },
   list(path) {
@@ -62,7 +70,7 @@ interface Candidate {
 }
 
 export function candidates(e: Env): Candidate[] {
-  const j = (...p: string[]) => join(...p);
+  const j = joinFor(e.platform);
   const desktopDir =
     e.platform === 'darwin'
       ? j(e.home, 'Library', 'Application Support', 'Claude')
@@ -229,7 +237,12 @@ export interface LocalReport {
 }
 
 /** Plugin directories Claude Code may have installed; the search is shallow and bounded. */
-function findInstalledPlugins(fs: Fs, home: string): Array<{ dir: string; version: string }> {
+function findInstalledPlugins(
+  fs: Fs,
+  home: string,
+  platform: NodeJS.Platform,
+): Array<{ dir: string; version: string }> {
+  const join = joinFor(platform);
   const found: Array<{ dir: string; version: string }> = [];
   const walk = (dir: string, depth: number): void => {
     if (depth > 5 || found.length >= 10) return;
@@ -330,7 +343,7 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
       '  Several entries found: assistants see several servers; each skill picks one by name and `whoami`.',
     );
   }
-  const plugins = findInstalledPlugins(fs, env.home);
+  const plugins = findInstalledPlugins(fs, env.home, env.platform);
   if (plugins.length === 0) {
     lines.push(
       'Claude Code plugin: not found under ~/.claude/plugins (fine if you use the plain MCP server).',

@@ -68,7 +68,7 @@ describe('optimizer endpoints', () => {
   });
 
   it('keeps the fixed list of the other two kinds and does not list the optimizer in it', () => {
-    expect(allEndpoints().every((u) => !u.includes('api.commerce.adobe.com'))).toBe(true);
+    expect(allEndpoints().every((u) => !new URL(u).hostname.endsWith('.api.commerce.adobe.com'))).toBe(true);
     expect(() => endpointFor('optimizer', 'production')).toThrow(/No Live Search endpoint/);
   });
 });

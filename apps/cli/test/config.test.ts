@@ -25,6 +25,16 @@ describe('loadConfig (env)', () => {
     expect(loadConfig({}).kind).toBe('setup');
   });
 
+  it('starts in setup mode, naming what is missing, when the key is empty or absent', () => {
+    const noKey = loadConfig({ LB_ENVIRONMENT_ID: 'lb-test-0000-env', LB_API_KEY: '  ' });
+    expect(noKey).toMatchObject({ kind: 'setup', missing: ['LB_API_KEY'] });
+    expect(loadConfig({ LB_API_KEY: BASE.LB_API_KEY })).toMatchObject({
+      kind: 'setup',
+      missing: ['LB_ENVIRONMENT_ID'],
+    });
+    expect(loadConfig({})).toMatchObject({ missing: ['LB_ENVIRONMENT_ID', 'LB_API_KEY'] });
+  });
+
   it('rejects unknown LB_ names, but ignores the live-suite names', () => {
     expect(() => loadConfig({ ...BASE, LB_STORECODE: 'x' })).toThrow(/Unknown setting LB_STORECODE/);
     expect(loadConfig({ ...BASE, LB_LIVE_ENVIRONMENT_ID: 'x' }).kind).toBe('ready');

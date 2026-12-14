@@ -31,7 +31,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-13: Prompts and argument completion](phase-2/P2-13-prompts-and-argument-completion.md) | todo |
 | [P2-14: Resources: scopes, attributes and categories](phase-2/P2-14-resources-scopes-attributes-and-categories.md) | todo |
 | [P2-15: Response cache](phase-2/P2-15-response-cache.md) | done |
-| [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | todo |
+| [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | done |
 | [P2-17: Evals and descriptions for the new tools](phase-2/P2-17-evals-and-descriptions-for-the-new-tools.md) | todo |
 | [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | todo |
 | [P3-01: Storage interface, schema and migrations](phase-3/P3-01-storage-interface-schema-and-migrations.md) | todo |

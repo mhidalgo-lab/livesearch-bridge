@@ -39,7 +39,7 @@ ABC-123 show up in the tents category?"*
 Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=… LB_API_KEY=… npx -y livesearch-bridge doctor`.
 
 The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, two commands
-(`/ls-search`, `/ls-diagnose`) and skills; it asks for the settings once and keeps the key in the system keychain.
+(`/ls-search`, `/ls-diagnose`, `/ls-status`, `/ls-audit`, `/ls-facet`) and skills; it asks for the settings once and keeps the key in the system keychain.
 
 More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
 stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting.md).

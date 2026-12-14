@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { buildMcpServer, CORE_TOOLS, type ResponseCache, type ToolContext } from '../src/index.ts';
+import {
+  buildMcpServer,
+  CORE_TOOLS,
+  type ResponseCache,
+  type ToolContext,
+  type ToolDefinition,
+} from '../src/index.ts';
 import { FakeLiveSearch, type TestContextOptions, testContext } from './harness/index.ts';
 
 export interface ConnectOptions {
@@ -9,6 +15,8 @@ export interface ConnectOptions {
   readonly responseCache?: ResponseCache;
   /** Scopes instead of the default and wholesale test scopes. */
   readonly scopes?: TestContextOptions['scopes'];
+  /** Tools to grant instead of CORE_TOOLS. */
+  readonly tools?: readonly ToolDefinition[];
 }
 
 export interface Connected {
@@ -32,7 +40,7 @@ export async function connect(
 ): Promise<Connected> {
   const contexts: ToolContext[] = [];
   const server = buildMcpServer({
-    tools: CORE_TOOLS,
+    tools: options.tools ?? CORE_TOOLS,
     contextFor: () => {
       const ctx = testContext({
         fetch: fake.fetch,

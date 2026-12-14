@@ -240,6 +240,23 @@ async function cacheKey(
 }
 
 /**
+ * Reads the response cache without fetching: the stored result of an earlier identical call, or `undefined` when it is
+ * cold, expired, the document is not cached or the host has no cache. Never makes a request and never spends budget
+ * (argument completion uses it, P2-13).
+ */
+export async function peekCached<TData, TVars extends Record<string, unknown>>(
+  ctx: ToolContext,
+  scope: StoreScope,
+  document: GraphQLDocument<TData, TVars>,
+  variables: TVars,
+): Promise<QueryResult<TData> | undefined> {
+  const cache = document.cache === 'none' ? undefined : ctx.services.responseCache;
+  if (cache === undefined) return undefined;
+  const hit = cache.get<QueryResult<TData>>(await cacheKey(ctx, scope, document, variables));
+  return hit === undefined ? undefined : { ...hit.value, attempts: 0, cachedAgeMs: hit.ageMs };
+}
+
+/**
  * Sends one document for one scope. Retries only 429, 502, 503, 504 and network failures, at most 3 attempts with
  * full-jitter backoff, each attempt spending the call's budget (ADR-0009). Timeouts are not retried.
  */

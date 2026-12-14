@@ -59,8 +59,16 @@ stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting
 | `diagnose_product_visibility` | Why is this SKU missing for this phrase, category or customer group? Check by check. |
 | `compare_search_scopes` | How do results differ between customer groups or store views? |
 
-Full arguments: [docs/reference/tools.md](docs/reference/tools.md). Prompts: `investigate-missing-product`,
-`explain-search-results`. Resource: `livesearch://reference/filters`.
+Full arguments: [docs/reference/tools.md](docs/reference/tools.md).
+
+Prompts (shown only when the tools they use are available): `investigate-missing-product`, `explain-search-results`,
+`audit-search-quality`, `investigate-facet`, `compare-search-scopes`, `check-listing-quality`. Prompt arguments for
+scope, customer group, attribute and category path complete as you type, from configuration and from what earlier
+calls cached (never an upstream request: a cold cache suggests nothing).
+
+Resources: `livesearch://scopes` (configured scopes, no keys), `livesearch://scopes/{scope}/attributes` and
+`livesearch://scopes/{scope}/categories` (one upstream request when not cached, first 1 000 rows), and the references
+`livesearch://reference/filters`, `.../sort` and `.../visibility`.
 
 ## Status and roadmap
 

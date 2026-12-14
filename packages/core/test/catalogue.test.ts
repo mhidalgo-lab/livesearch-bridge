@@ -70,6 +70,7 @@ describe('catalogue', () => {
   it('lists prompts and the filters resource', async () => {
     const t = await connect();
     expect((await t.client.listPrompts()).prompts.map((p) => p.name).sort()).toEqual([
+      'compare-search-scopes',
       'explain-search-results',
       'investigate-missing-product',
     ]);

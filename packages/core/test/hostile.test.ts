@@ -26,6 +26,8 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
   ['search_products', { category_path: 'Camp Kitchen' }],
   ['get_facets', { category_path: 'Jackets' }],
   ['get_search_suggestions', { phrase: 'ten' }],
+  ['diagnose_facet', { attribute: 'material', value: 'Nylon', sku: 'TENT-2P', category_path: 'Tents' }],
+  ['diagnose_facet', { attribute: 'material', value: 'Nylan', category_path: 'Camp Kitchen' }],
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m'], refine: true }],
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m', 'opt-color-red'], refine: true }],
 ];

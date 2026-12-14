@@ -160,6 +160,31 @@
     {
       "q": "Does the wholesale customer group see extra categories in the menu tree?",
       "tool": "list_categories"
+    },
+    {
+      "q": "Why is there no Nylon bucket in the material facet for tents?",
+      "tool": "diagnose_facet"
+    },
+    {
+      "q": "Why is the color facet missing for this search?",
+      "tool": "diagnose_facet"
+    },
+    {
+      "q": "Why is the Green bucket count different from what filtering on Green returns?",
+      "tool": "diagnose_facet"
+    },
+    {
+      "q": "Why does TENT-2P not count in the material facet bucket for 'tent', what value does it carry?",
+      "tool": "diagnose_facet",
+      "also": ["get_product"]
+    },
+    {
+      "q": "Show the filter buckets and counts for the camping category",
+      "tool": "get_facets"
+    },
+    {
+      "q": "Is material filterable and what is its attribute code?",
+      "tool": "list_search_attributes"
     }
   ]
 }

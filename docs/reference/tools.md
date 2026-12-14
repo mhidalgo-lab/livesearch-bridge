@@ -16,6 +16,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 9 |
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
 | [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
+| [`diagnose_facet`](#diagnose_facet) | diagnostics | 6 |
 
 ## whoami
 
@@ -144,3 +145,17 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `limit` | integer |  | Products to show (1-8). |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## diagnose_facet
+
+**Diagnose a facet.** Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 6 Live Search requests.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `attribute` | string | yes | Attribute code of the facet or filter to investigate, e.g. color or material. |
+| `value` | string |  | A bucket value or title expected in the facet, e.g. Green. Omit to check the facet only. |
+| `phrase` | string |  | Search phrase. Empty string browses (use with category_path or filters). |
+| `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
+| `sku` | string |  | A SKU that should carry the value or appear in the results; its own value is read. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |

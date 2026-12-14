@@ -305,3 +305,121 @@ describe('get_search_suggestions', () => {
     expect(r.text).toMatch(/No suggestions or related terms/);
   });
 });
+
+describe('diagnose_facet', () => {
+  type Row = { check: string; status: string; detail: string };
+  const statuses = (r: { structured: Record<string, unknown> | undefined }) => {
+    const items = (r.structured?.['items'] ?? []) as Row[];
+    return Object.fromEntries(items.map((c) => [c.check, c.status]));
+  };
+
+  it('passes a facet whose value and count agree, and stays within its declared cost', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake);
+    const r = await t.call('diagnose_facet', {
+      attribute: 'material',
+      value: 'Nylon',
+      category_path: 'Tents',
+      sku: 'TENT-2P',
+    });
+    expect(r.isError).toBe(false);
+    expect(statuses(r)).toMatchObject({
+      'filterable in search': 'pass',
+      'facet in the results': 'pass',
+      'value among the buckets': 'pass',
+      'count when filtering': 'pass',
+      'SKU value': 'pass',
+      'SKU in the results': 'pass',
+    });
+    expect(r.structured?.['verdict']).toBe('no problem found');
+    expect(r.text).toMatch(/not be read with the storefront key/);
+    // Worst case: category tree, metadata, facets, value probe, SKU read, SKU in results.
+    expect(fake.requests).toHaveLength(6);
+    expect(Math.max(...t.contexts.map((c) => c.budget.used))).toBeLessThanOrEqual(6);
+  });
+
+  it('says when the attribute is filterable but not returned as a facet', async () => {
+    const t = await connect(new FakeLiveSearch({ facetAttributes: ['color'] }));
+    const r = await t.call('diagnose_facet', { attribute: 'material', value: 'Nylon' });
+    expect(statuses(r)).toMatchObject({
+      'filterable in search': 'pass',
+      'facet in the results': 'fail',
+      'count when filtering': 'fail',
+    });
+    expect(r.text).toMatch(/have the value, but it has no bucket/);
+  });
+
+  it('suggests close codes for an attribute that is not filterable', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake);
+    const r = await t.call('diagnose_facet', { attribute: 'materail', value: 'Nylon' });
+    expect(statuses(r)).toMatchObject({
+      'filterable in search': 'fail',
+      'facet in the results': 'fail',
+      'count when filtering': 'skipped',
+    });
+    expect(r.text).toMatch(/did you mean material/);
+    // The filter probe was never sent for an attribute the scope refuses.
+    expect(fake.requests.filter((q) => q.operationName === 'LbProductProbe')).toHaveLength(0);
+  });
+
+  it('reports a missing value with close values, and a SKU that carries another one', async () => {
+    const t = await connect();
+    const r = await t.call('diagnose_facet', {
+      attribute: 'material',
+      value: 'Nylan',
+      category_path: 'camping/tents',
+      sku: 'TENT-4P',
+    });
+    expect(statuses(r)).toMatchObject({
+      'facet in the results': 'pass',
+      'value among the buckets': 'fail',
+      'SKU value': 'fail',
+      'SKU in the results': 'pass',
+    });
+    expect(r.text).toMatch(/close values: Nylon/);
+    expect(r.text).toMatch(/Polyester/);
+  });
+
+  it('flags a SKU outside the result set and one with no value for the attribute', async () => {
+    const t = await connect();
+    const r = await t.call('diagnose_facet', {
+      attribute: 'material',
+      value: 'Nylon',
+      category_path: 'camping/tents',
+      sku: 'BAG-20',
+    });
+    expect(statuses(r)).toMatchObject({ 'SKU value': 'fail', 'SKU in the results': 'fail' });
+    const none = await t.call('diagnose_facet', { attribute: 'color', sku: 'MUG-STEEL' });
+    expect(statuses(none)['SKU value']).toBe('fail');
+    expect(none.text).toMatch(/no product with this SKU/);
+  });
+
+  it('cannot read a SKU value on the storefront search API, and says so', async () => {
+    const t = await connect(new FakeLiveSearch(), { scopes: [testScope({ api: 'search' })] });
+    const r = await t.call('diagnose_facet', { attribute: 'material', sku: 'TENT-2P' });
+    expect(statuses(r)['SKU value']).toBe('unknown');
+    expect(r.structured?.['verdict']).toMatch(/could not be run/);
+  });
+
+  it('notes the per-facet bucket cap', async () => {
+    const many = Array.from({ length: 55 }, (_, i) => ({
+      sku: `P-${i}`,
+      name: `Item ${i}`,
+      type: 'simple' as const,
+      description: 'x',
+      visibility: 'Catalog, Search' as const,
+      inStock: true,
+      categories: ['camping'],
+      prices: { '0': 10 },
+      attributes: { material: `Mat ${String(i).padStart(2, '0')}` },
+    }));
+    const t = await connect(new FakeLiveSearch({ catalog: many }));
+    const r = await t.call('diagnose_facet', { attribute: 'material', value: 'Mat 54' });
+    expect(statuses(r)).toMatchObject({
+      'value among the buckets': 'unknown',
+      'count when filtering': 'fail',
+    });
+    expect(r.text).toMatch(/per-facet cap/);
+  });
+});

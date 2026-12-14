@@ -44,7 +44,7 @@ describe('stdio', () => {
     const client = new Client({ name: 'e2e', version: '0.0.0' });
     await client.connect(transport);
     const tools = await client.listTools();
-    expect(tools.tools.length).toBe(10);
+    expect(tools.tools.length).toBe(11);
     const r = (await client.callTool({ name: 'search_products', arguments: { phrase: 'tent' } })) as {
       content: Array<{ text: string }>;
     };

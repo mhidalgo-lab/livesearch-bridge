@@ -57,6 +57,7 @@ stores, views and customer groups), [troubleshooting](docs/guide/troubleshooting
 | `get_product` | What does the search service hold for this SKU (attributes, images, options, price for the group)? |
 | `get_product_variants` | Which variants does a configurable product have; what does a selection resolve to? |
 | `diagnose_product_visibility` | Why is this SKU missing for this phrase, category or customer group? Check by check. |
+| `diagnose_facet` | Why is this facet or filter value missing or counted oddly? Check by check. |
 | `compare_search_scopes` | How do results differ between customer groups or store views? |
 
 Full arguments: [docs/reference/tools.md](docs/reference/tools.md). Prompts: `investigate-missing-product`,

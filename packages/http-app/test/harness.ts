@@ -30,6 +30,7 @@ import {
 import {
   type AppDeps,
   type AppEnv,
+  adminRoutes,
   createApp,
   createTokenBucketLimiter,
   type RateLimiter,
@@ -67,6 +68,8 @@ export interface HarnessOptions {
   readonly trustProxy?: boolean;
   readonly hardCallBudget?: number;
   readonly adminRoutes?: Hono<AppEnv>;
+  /** Mount the real admin API at `/admin/v1` (same storage, key ring and loopback upstream as the rest). */
+  readonly admin?: boolean;
   readonly clientAddress?: AppDeps['clientAddress'];
 }
 
@@ -117,6 +120,19 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   };
   const logLines: string[] = [];
   const logger: Logger = createLogger({ level: 'debug', sink: (line) => logLines.push(line) });
+  const admin =
+    options.adminRoutes ??
+    (options.admin === true
+      ? adminRoutes({
+          storage,
+          ring,
+          fetch: fetchImpl,
+          clock,
+          random: webCryptoRandom,
+          logger,
+          tools: CORE_TOOLS,
+        })
+      : undefined);
   const app = createApp({
     storage,
     ring,
@@ -137,7 +153,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
       createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } }),
     throttle: options.throttle ?? new FailureThrottle(),
     version: 'test',
-    ...(options.adminRoutes === undefined ? {} : { adminRoutes: options.adminRoutes }),
+    ...(admin === undefined ? {} : { adminRoutes: admin }),
   });
 
   const clients: Client[] = [];

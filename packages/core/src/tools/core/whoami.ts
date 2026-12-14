@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
 import { isLbError } from '../../errors.ts';
-import { endpointFor } from '../../livesearch/endpoints.ts';
+import { endpointFor, optimizerEndpoint } from '../../livesearch/endpoints.ts';
 import {
+  type CommerceScope,
   customerGroupHash,
   describeScope,
   groupLabel,
@@ -38,12 +39,13 @@ export const whoami: ToolDefinition = defineTool({
     const scope = ctx.scopes.get(args.scope);
     const config = {
       ...describeScope(scope),
-      ...((await groupName(scope, scope.customerGroup)) === undefined
-        ? {}
-        : { customerGroupName: (await groupName(scope, scope.customerGroup)) as string }),
-      customerGroupHash: await customerGroupHash(scope.customerGroup),
+      ...(scope.api === 'optimizer' ? {} : await groupSettings(scope)),
       ...storefrontSettings(scope),
-      endpoint: ctx.endpointOverride ?? endpointFor(scope.api, scope.environment),
+      endpoint:
+        ctx.endpointOverride ??
+        (scope.api === 'optimizer'
+          ? optimizerEndpoint(scope.region, scope.environment, scope.tenantId)
+          : endpointFor(scope.api, scope.environment)),
     };
     const notes: string[] = [];
     let check: Record<string, unknown> = { status: 'skipped' };
@@ -68,9 +70,13 @@ export const whoami: ToolDefinition = defineTool({
           name,
           environment: s.environment,
           api: s.api,
-          storeViewCode: s.storeViewCode,
-          customerGroup: s.customerGroup,
-          customerGroupLabel: await groupLabel(s, s.customerGroup),
+          ...(s.api === 'optimizer'
+            ? { viewId: s.viewId, customerGroupLabel: 'n/a (catalog view)' }
+            : {
+                storeViewCode: s.storeViewCode,
+                customerGroup: s.customerGroup,
+                customerGroupLabel: await groupLabel(s, s.customerGroup),
+              }),
           ...(s.storefront === undefined ? {} : { storefront: s.storefront.url }),
           default: name === ctx.scopes.defaultName,
         };
@@ -91,6 +97,7 @@ export const whoami: ToolDefinition = defineTool({
             'environment',
             'api',
             'storeViewCode',
+            'viewId',
             'customerGroupLabel',
             'storefront',
             'default',
@@ -108,6 +115,14 @@ export const whoami: ToolDefinition = defineTool({
     });
   },
 });
+
+async function groupSettings(scope: CommerceScope): Promise<Record<string, string>> {
+  const name = await groupName(scope, scope.customerGroup);
+  return {
+    ...(name === undefined ? {} : { customerGroupName: name }),
+    customerGroupHash: await customerGroupHash(scope.customerGroup),
+  };
+}
 
 /** Storefront link settings of a scope (our configuration; shown so a wrong URL or pattern is easy to spot). */
 function storefrontSettings(scope: StoreScope): Record<string, string> {

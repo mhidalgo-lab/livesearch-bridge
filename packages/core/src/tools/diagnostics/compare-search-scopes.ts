@@ -20,8 +20,8 @@ import {
   formatArg,
   limitArg,
   phraseArg,
+  resolveCommerceScope,
   resolveGroupScopes,
-  resolveScope,
   scopeArg,
   sortArg,
   withCategoryFilter,
@@ -86,7 +86,7 @@ export const compareSearchScopes: ToolDefinition = defineTool({
     const byGroup = args.customer_groups !== undefined;
     const scopes = args.customer_groups
       ? await resolveGroupScopes(ctx, args, args.customer_groups)
-      : (args.compare ?? []).map((t) => resolveScope(ctx, t));
+      : (args.compare ?? []).map((t) => resolveCommerceScope(ctx, t, 'compare_search_scopes'));
     if (new Set(scopes.map(scopeFingerprint)).size !== scopes.length) {
       throw new LbError(
         ErrorCode.InputInvalid,

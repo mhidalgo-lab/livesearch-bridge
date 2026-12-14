@@ -9,6 +9,9 @@ use and run one minimal search.
 | `doctor` warns that the plugin or pinned version differs from the package | The plugin and the npm package were updated separately | Update the older one so both match |
 | Several livesearch servers are connected and answers mix scopes | The assistant picked a server by guess | Name the server or store in your question; the skills ask when it is ambiguous (`/ls-status` lists each) |
 | `Unknown setting LB_…` at start | A misspelled variable | Use a name from [configuration](configuration.md) |
+| `LB_INPUT_INVALID … not available for this API kind (optimizer)` | The scope is a Commerce Optimizer catalog view, which has no customer group, category tree or diagnostics | Use a catalog-service scope for that tool, or leave out `customer_group`; see [Commerce Optimizer](configuration.md#commerce-optimizer-catalog-views) |
+| Optimizer scope: `LB_UPSTREAM_FORBIDDEN` or "Catalog view not found" style errors | A private view (not supported), or a wrong view id, tenant id or environment | `whoami` shows region, tenant, view id and the endpoint; check them in the Commerce Optimizer admin |
+| Startup says a key does not apply to `LB_API=optimizer` | `LB_API_KEY`, `LB_ENVIRONMENT_ID` or a store setting is set next to an optimizer scope | Remove it: public catalog views need only tenant id and view id |
 | `LB_UPSTREAM_AUTH` | Key and environment id from different projects, or a revoked key | Check both values in the Commerce Services Connector |
 | `LB_UPSTREAM_FORBIDDEN` | Production key used with `LB_ENVIRONMENT=sandbox` or the reverse | Match `LB_ENVIRONMENT` to the key |
 | Searches return 0 products but the store has some | Wrong store codes: `LB_STORE_CODE` must be the **store group** code; `LB_STORE_VIEW_CODE` the view code | Check the codes in *Stores › All Stores* |

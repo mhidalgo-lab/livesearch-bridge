@@ -7,9 +7,9 @@
 import { liveSettings } from '../../live/env.ts';
 import { readonlyFetch } from '../../live/readonly-fetch.ts';
 import {
+  type CommerceScope,
   customerGroupHash,
   endpointFor,
-  type StoreScope,
   scopeHeaders,
 } from '../../packages/core/src/index.ts';
 
@@ -31,7 +31,7 @@ interface Answer {
 }
 
 async function post(
-  scope: StoreScope,
+  scope: CommerceScope,
   query: string,
   variables: Record<string, unknown> = {},
   drop: string[] = [],
@@ -72,7 +72,7 @@ const say = (q: string, a: string) => {
   console.log(`\n${q}\n  ${a.replace(/\n/g, '\n  ')}`);
 };
 
-const other: StoreScope = { ...base, api: base.api === 'catalog-service' ? 'search' : 'catalog-service' };
+const other: CommerceScope = { ...base, api: base.api === 'catalog-service' ? 'search' : 'catalog-service' };
 
 // 1. Introspection
 for (const s of [base, other]) {
@@ -136,7 +136,7 @@ if (process.argv.includes('--burst')) {
 
 // 6. products(skus:) with SKUs that productSearch just returned, and categories
 {
-  const cs: StoreScope = { ...base, api: 'catalog-service' };
+  const cs: CommerceScope = { ...base, api: 'catalog-service' };
   const sample = skus(await post(cs, SEARCH, { size: 5 })).filter((s) => s !== '?');
   const p = await post(cs, 'query Spike($skus: [String]) { products(skus: $skus) { sku } }', {
     skus: sample,
@@ -177,7 +177,7 @@ if (process.argv.includes('--burst')) {
       'query Spike($size: Int!) { productSearch(phrase: "", page_size: $size) { total_count items { product { sku price_range { minimum_price { final_price { value } } } } } } }';
     const PRICED_CTX =
       'query Spike($size: Int!, $group: String!) { productSearch(phrase: "", page_size: $size, context: { customerGroup: $group }) { total_count items { product { sku price_range { minimum_price { final_price { value } } } } } } }';
-    const guest: StoreScope = { ...base, customerGroup: '0' };
+    const guest: CommerceScope = { ...base, customerGroup: '0' };
     const groupHash = /^[0-9a-f]{40}$/i.test(group) ? group : await customerGroupHash(group);
     const guestHash = await customerGroupHash('0');
     // A fingerprint of SKU + price for the first 50 items: compared, never printed.

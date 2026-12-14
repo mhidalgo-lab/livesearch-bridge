@@ -43,14 +43,16 @@ export const getProduct: ToolDefinition = defineTool({
   async handler(args, ctx) {
     if (args.customer_groups !== undefined) return compareGroups(ctx, args, args.customer_groups);
     const scope = resolveScope(ctx, args);
-    const withView = scope.api === 'catalog-service';
+    const withView = scope.api !== 'search';
     const { item, warnings } = await readProduct(ctx, scope, args.sku);
     const notes: string[] = [];
     if (item === null) {
       notes.push(
-        withView
-          ? 'Not found in this scope. The SKU may be wrong (it is matched exactly), not synced yet, not in this website or store view, its catalog view data may not be exported, or it may be hidden for this customer group. Run diagnose_product_visibility.'
-          : 'Not found in this scope. The SKU may be wrong (it is matched exactly), not synced yet, not visible in this store view, or hidden for this customer group. Run diagnose_product_visibility.',
+        scope.api === 'optimizer'
+          ? 'Not found in this catalog view. The SKU may be wrong (it is matched exactly), not part of the view (its policies filter products out), or not synced to the catalog yet.'
+          : withView
+            ? 'Not found in this scope. The SKU may be wrong (it is matched exactly), not synced yet, not in this website or store view, its catalog view data may not be exported, or it may be hidden for this customer group. Run diagnose_product_visibility.'
+            : 'Not found in this scope. The SKU may be wrong (it is matched exactly), not synced yet, not visible in this store view, or hidden for this customer group. Run diagnose_product_visibility.',
       );
       return shapeResult(ctx, {
         summary: `No product with that SKU in scope "${scope.name}".`,
@@ -90,7 +92,11 @@ export const getProduct: ToolDefinition = defineTool({
         'productView is empty for this SKU: the catalog view data is not indexed for this scope, or the scope (website, store, store view, customer group) does not match what was exported. The fields shown come from product.',
       );
     }
-    if (withView) {
+    if (scope.api === 'optimizer') {
+      notes.push(
+        'Read directly by SKU through the catalog view (and its policies and price book): the fields are from the Commerce Optimizer API and not yet checked against a live service.',
+      );
+    } else if (withView) {
       notes.push(
         'Read directly by SKU: a product can be found here and still be missing from searches or category pages. Run diagnose_product_visibility to see what shoppers find.',
       );
@@ -136,7 +142,7 @@ async function readProduct(
   scope: StoreScope,
   sku: string,
 ): Promise<{ item: ProductSearchItem | null; warnings: readonly UpstreamMessage[] }> {
-  if (scope.api === 'catalog-service') {
+  if (scope.api !== 'search') {
     // Read by SKU: finds the product even when searches do not return it (spike 6, decision 4).
     const r = await queryLiveSearch(ctx, scope, PRODUCTS_BY_SKU, { skus: [sku] });
     const view = (r.data.products ?? []).find((p) => p?.sku === sku) ?? null;
@@ -155,7 +161,7 @@ async function readProduct(
 async function compareGroups(ctx: ToolContext, args: z.infer<typeof input>, groups: readonly string[]) {
   const scopes = await resolveGroupScopes(ctx, args, groups);
   const base = scopes[0] as StoreScope;
-  const withView = base.api === 'catalog-service';
+  const withView = base.api !== 'search';
   const reads = await Promise.all(
     scopes.map(async (s) => ({
       label: await groupLabel(s, s.customerGroup),

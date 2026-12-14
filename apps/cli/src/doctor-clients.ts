@@ -95,6 +95,8 @@ export interface EntryReport {
   readonly pinned: string | undefined;
   readonly environmentId: 'set' | 'not set';
   readonly apiKey: 'set' | 'not set';
+  /** `LB_API=optimizer` (a catalog view: tenant and view id instead of data space and key). */
+  readonly optimizer?: { readonly tenantId: 'set' | 'not set'; readonly viewId: 'set' | 'not set' };
 }
 
 function nonEmpty(v: unknown): boolean {
@@ -139,6 +141,24 @@ export function inspectEntry(name: string, entry: Record<string, unknown>): Entr
   const hasConfigFile = nonEmpty(env['LB_CONFIG']);
   const environmentId = nonEmpty(env['LB_ENVIRONMENT_ID']) ? 'set' : 'not set';
   const apiKey = nonEmpty(env['LB_API_KEY']) ? 'set' : 'not set';
+  if (!hasConfigFile && env['LB_API'] === 'optimizer') {
+    const tenantId = nonEmpty(env['LB_OPTIMIZER_TENANT_ID']) ? 'set' : 'not set';
+    const viewId = nonEmpty(env['LB_OPTIMIZER_VIEW_ID']) ? 'set' : 'not set';
+    if (tenantId === 'not set')
+      problems.push('LB_OPTIMIZER_TENANT_ID is not set (the server will start in setup mode)');
+    if (viewId === 'not set')
+      problems.push('LB_OPTIMIZER_VIEW_ID is not set (the server will start in setup mode)');
+    if (apiKey === 'set')
+      problems.push('LB_API_KEY is set, but LB_API=optimizer takes no key (public catalog views only)');
+    return {
+      name,
+      problems,
+      pinned: pinnedVersion(args),
+      environmentId,
+      apiKey,
+      optimizer: { tenantId, viewId },
+    };
+  }
   if (!hasConfigFile) {
     if (environmentId === 'not set')
       problems.push('LB_ENVIRONMENT_ID is not set (the server will start in setup mode)');
@@ -225,7 +245,7 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
       entries++;
       const r = inspectEntry(name, entry);
       lines.push(
-        `  ${c.client}: ${c.path}: entry "${name.slice(0, 40)}": LB_ENVIRONMENT_ID ${r.environmentId}, LB_API_KEY ${r.apiKey}${r.pinned === undefined ? ', version not pinned' : `, pinned to ${r.pinned}`}`,
+        `  ${c.client}: ${c.path}: entry "${name.slice(0, 40)}": ${r.optimizer === undefined ? `LB_ENVIRONMENT_ID ${r.environmentId}, LB_API_KEY ${r.apiKey}` : `optimizer: LB_OPTIMIZER_TENANT_ID ${r.optimizer.tenantId}, LB_OPTIMIZER_VIEW_ID ${r.optimizer.viewId}`}${r.pinned === undefined ? ', version not pinned' : `, pinned to ${r.pinned}`}`,
       );
       for (const p of r.problems) warn(p);
       if (r.pinned !== undefined) {

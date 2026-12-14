@@ -18,14 +18,14 @@ import {
   toClauses,
 } from '../../livesearch/filters.ts';
 import { attributeRows, facetRows } from '../../livesearch/normalize.ts';
-import { describeScope, type StoreScope } from '../../livesearch/scope.ts';
+import { type CommerceScope, describeScope } from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
   categoryPathArg,
   customerGroupArg,
   phraseArg,
-  resolveScope,
+  resolveCommerceScope,
   scopeArg,
   skuArg,
   withCategoryFilter,
@@ -74,7 +74,7 @@ export const diagnoseFacet: ToolDefinition = defineTool({
   cost: 6,
   inputSchema: input,
   async handler(args, ctx) {
-    const scope = resolveScope(ctx, args);
+    const scope = resolveCommerceScope(ctx, args, 'diagnose_facet');
     const checks: Check[] = [];
     const notes: string[] = [];
     const attribute = args.attribute;
@@ -285,7 +285,7 @@ function metadataChecks(attribute: string, system: boolean, metadata: AttributeM
 
 async function skuChecks(
   ctx: ToolContext,
-  scope: StoreScope,
+  scope: CommerceScope,
   sku: string,
   attribute: string,
   value: string | undefined,
@@ -357,7 +357,7 @@ async function skuChecks(
 
 function finish(
   ctx: ToolContext,
-  scope: StoreScope,
+  scope: CommerceScope,
   attribute: string,
   checks: Check[],
   notes: string[],

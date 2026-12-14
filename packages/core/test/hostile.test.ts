@@ -2,7 +2,7 @@
 // Hostile upstream: catalog text carrying instructions and fake envelope markers. Every occurrence of the canary
 // must sit inside an envelope on every output path, and the markers must not be forgeable.
 import { describe, expect, it } from 'vitest';
-import { FakeLiveSearch } from './harness/index.ts';
+import { FakeLiveSearch, testOptimizerScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
 const CANARY = 'CANARY-7311';
@@ -53,6 +53,26 @@ describe('hostile catalog text', () => {
       const r = await t.call(tool, args);
       expect(outside(r.text)).not.toContain(CANARY);
       // The forged closing marker was neutralised.
+      expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
+    });
+  }
+});
+
+describe('hostile catalog text on an optimizer scope', () => {
+  const OPTIMIZER_CALLS: Array<[string, Record<string, unknown>]> = [
+    ['search_products', { phrase: '', include_facets: true }],
+    ['get_facets', {}],
+    ['get_product', { sku: 'TENT-2P' }],
+    ['get_product_variants', { sku: 'JKT-RAIN' }],
+    ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m'], refine: true }],
+    ['whoami', {}],
+  ];
+  for (const [tool, args] of OPTIMIZER_CALLS) {
+    it(`${tool} keeps the canary inside the envelope`, async () => {
+      const t = await connect(new FakeLiveSearch({ poison: POISON }), { scopes: [testOptimizerScope()] });
+      const r = await t.call(tool, args);
+      expect(r.isError).toBe(false);
+      expect(outside(r.text)).not.toContain(CANARY);
       expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
     });
   }

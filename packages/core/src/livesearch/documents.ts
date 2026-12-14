@@ -244,6 +244,62 @@ query LbProductSearchStorefront($phrase: String!, $filter: [SearchClauseInput!],
     { cache: 'search' },
   );
 
+/**
+ * Commerce Optimizer (ADR-0013, every field to-verify): `productView` only, no `product`, no `highlights`, no
+ * `context` (a catalog view, price book and policies take the place of a customer group). Facet bucket types are the
+ * ones Catalog Service documents, minus `CategoryView`.
+ */
+export const PRODUCT_SEARCH_OPTIMIZER: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
+  defineDocument<ProductSearchData, ProductSearchVariables>(
+    `
+query LbProductSearchOptimizer($phrase: String!, $filter: [SearchClauseInput!], $sort: [ProductSearchSortInput!], $current_page: Int, $page_size: Int) {
+  productSearch(phrase: $phrase, filter: $filter, sort: $sort, current_page: $current_page, page_size: $page_size) {
+    total_count
+    page_info { current_page page_size total_pages }
+    items {
+      productView {
+        __typename id sku name url urlKey
+        ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
+        ... on ComplexProductView {
+          priceRange {
+            minimum { final { amount { value currency } } regular { amount { value currency } } }
+            maximum { final { amount { value currency } } regular { amount { value currency } } }
+          }
+        }
+      }
+    }
+    facets {
+      title attribute
+      buckets {
+        __typename title
+        ... on ScalarBucket { id count }
+        ... on RangeBucket { from to count }
+        ... on StatsBucket { min max }
+      }
+    }
+  }
+}`,
+    { cache: 'search' },
+  );
+
+/** The cheapest Commerce Optimizer search: the count and the first SKUs (whoami). */
+export const PRODUCT_PROBE_OPTIMIZER: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
+  defineDocument<ProductSearchData, ProductSearchVariables>(
+    `
+query LbProductProbeOptimizer($phrase: String!, $filter: [SearchClauseInput!], $page_size: Int) {
+  productSearch(phrase: $phrase, filter: $filter, page_size: $page_size) {
+    total_count
+    items {
+      productView {
+        __typename sku url
+        ... on SimpleProductView { price { final { amount { value currency } } } }
+      }
+    }
+  }
+}`,
+    { cache: 'search' },
+  );
+
 // ---- listing scan ------------------------------------------------------------------------------------------------
 
 const LISTING_PRICE_RANGE = `

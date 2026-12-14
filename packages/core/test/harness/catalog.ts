@@ -29,6 +29,10 @@ export interface FakeProduct {
 }
 
 export const FAKE_ENVIRONMENT_ID = 'lb-test-0000-env';
+/** Commerce Optimizer mode: the tenant in the URL path and two catalog views (everything, and only lighting). */
+export const FAKE_TENANT_ID = 'lb-tenant-01';
+export const FAKE_VIEW_ID = 'lb-view-all';
+export const FAKE_VIEW_LIGHTING_ID = 'lb-view-lighting';
 export const FAKE_API_KEY = 'lb-test-public-api-key-0001';
 export const FAKE_STORE = { websiteCode: 'base', storeCode: 'main_website_store', storeViewCode: 'default' };
 

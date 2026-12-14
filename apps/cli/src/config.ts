@@ -17,9 +17,13 @@ import {
   isLoopbackEndpoint,
   type Limits,
   NOT_LOGGED_IN_GROUP,
+  OPTIMIZER_REGIONS,
   parseGroupNames,
+  parsePolicies,
   parseStorefrontUrl,
   patternProblem,
+  policyProblems,
+  type RawScope,
   Secret,
   type Storefront,
   type StoreScope,
@@ -48,6 +52,11 @@ export const ENV_KEYS = [
   'LB_STORE_VIEW_CODE',
   'LB_CUSTOMER_GROUP',
   'LB_CUSTOMER_GROUP_NAMES',
+  'LB_OPTIMIZER_REGION',
+  'LB_OPTIMIZER_TENANT_ID',
+  'LB_OPTIMIZER_VIEW_ID',
+  'LB_OPTIMIZER_PRICE_BOOK_ID',
+  'LB_OPTIMIZER_POLICIES',
   'LB_STOREFRONT_URL',
   'LB_STOREFRONT_PRODUCT_PATH',
   'LB_STOREFRONT_SEARCH_PATH',
@@ -181,10 +190,65 @@ function limitsFrom(env: Env, fileBudget?: number): Limits {
   };
 }
 
-function finishScope(raw: Omit<StoreScope, 'credentialId'>, where: string): StoreScope {
+function finishScope(raw: RawScope, where: string): StoreScope {
   const problems = scopeProblems(raw);
   if (problems.length > 0) throw new ConfigError(`${where}: ${problems.join('; ')}.`);
-  return { ...raw, credentialId: `scope:${raw.name}` };
+  return { ...raw, credentialId: `scope:${raw.name}` } as StoreScope;
+}
+
+/** Settings that only mean something for one API kind (ADR-0013). */
+const OPTIMIZER_ENV = [
+  'LB_OPTIMIZER_REGION',
+  'LB_OPTIMIZER_TENANT_ID',
+  'LB_OPTIMIZER_VIEW_ID',
+  'LB_OPTIMIZER_PRICE_BOOK_ID',
+  'LB_OPTIMIZER_POLICIES',
+] as const;
+const COMMERCE_ENV = [
+  'LB_ENVIRONMENT_ID',
+  'LB_API_KEY',
+  'LB_WEBSITE_CODE',
+  'LB_STORE_CODE',
+  'LB_STORE_VIEW_CODE',
+  'LB_CUSTOMER_GROUP',
+  'LB_CUSTOMER_GROUP_NAMES',
+] as const;
+const OPTIMIZER_KEYS = ['region', 'tenantId', 'viewId', 'priceBookId', 'policies'] as const;
+const COMMERCE_KEYS = [
+  'environmentId',
+  'apiKey',
+  'websiteCode',
+  'storeCode',
+  'storeViewCode',
+  'customerGroup',
+  'customerGroupNames',
+] as const;
+const PRIVATE_VIEW_MESSAGE =
+  'Private catalog views (a signed token) are not supported: use a public catalog view, which needs no key';
+
+const isSet = (v: string | undefined): v is string => v !== undefined && v.trim() !== '';
+
+/** `Brand=Acme` (env) or a mapping (YAML) to validated policies. */
+function policiesFrom(raw: unknown, where: string): Record<string, string> | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw === 'string') {
+    try {
+      return parsePolicies(raw);
+    } catch (e) {
+      throw new ConfigError(`${where}: ${e instanceof Error ? e.message : 'invalid policies'}.`);
+    }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw))
+    throw new ConfigError(`${where} must be a mapping of policy name to value.`);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean')
+      throw new ConfigError(`${where}: the value of policy ${k.slice(0, 12)} must be a string.`);
+    out[k] = String(v).trim();
+  }
+  const problems = policyProblems(out);
+  if (problems.length > 0) throw new ConfigError(`${where}: ${problems.join('; ')}.`);
+  return out;
 }
 
 /** `0=Guest,2=Wholesale` (env) or a mapping (YAML) to validated display names. */
@@ -273,6 +337,11 @@ function endpointOverrideFrom(env: Env): string | undefined {
 
 const FILE_KEYS = ['defaults', 'scopes', 'defaultScope', 'tools', 'groups', 'callBudget'];
 const SCOPE_KEYS = [
+  'region',
+  'tenantId',
+  'viewId',
+  'priceBookId',
+  'policies',
   'environmentId',
   'apiKey',
   'environment',
@@ -291,6 +360,8 @@ const ENV_REF_RE = /^\$\{([A-Z][A-Z0-9_]{0,63})\}$/;
 
 function checkKeys(obj: Record<string, unknown>, allowed: readonly string[], where: string): void {
   const unknown = Object.keys(obj).filter((k) => !allowed.includes(k));
+  if (unknown.some((k) => /token|jwt|private|signing|secret/i.test(k)))
+    throw new ConfigError(`${where}: ${PRIVATE_VIEW_MESSAGE}.`);
   if (unknown.length > 0)
     throw new ConfigError(`${where}: unknown key(s) ${unknown.join(', ')}. Valid: ${allowed.join(', ')}.`);
 }
@@ -354,6 +425,67 @@ export function parseConfigFile(
     if (typeof s !== 'object' || Array.isArray(s)) throw new ConfigError(`${where} must be a mapping.`);
     checkKeys(s, SCOPE_KEYS, where);
     const pick = (k: string) => str(s, k, where) ?? str(defaults, k, 'defaults');
+    const api = oneOf(`${where}.api`, pick('api'), API_KINDS, SCOPE_DEFAULTS.api);
+    const environment = oneOf(
+      `${where}.environment`,
+      pick('environment'),
+      ENVIRONMENT_TYPES,
+      SCOPE_DEFAULTS.environment,
+    );
+    const storefrontOf = () =>
+      storefrontFrom(
+        {
+          url: pick('storefrontUrl'),
+          product: pick('storefrontProductPath'),
+          search: pick('storefrontSearchPath'),
+          category: pick('storefrontCategoryPath'),
+        },
+        where,
+        'storefrontUrl',
+      );
+    if (api === 'optimizer') {
+      // Commerce-only fields in the scope itself are a mistake; the same fields in `defaults` just do not apply.
+      const stray = COMMERCE_KEYS.filter((k) => s[k] !== undefined);
+      if (stray.includes('apiKey'))
+        throw new ConfigError(`${where}: apiKey does not apply: ${PRIVATE_VIEW_MESSAGE}.`);
+      if (stray.length > 0)
+        throw new ConfigError(
+          `${where}: ${stray.join(', ')} do not apply to an optimizer scope (a catalog view has no data space, store codes or customer group).`,
+        );
+      const viewId = pick('viewId');
+      const tenantId = pick('tenantId');
+      if (tenantId === undefined)
+        throw new ConfigError(`${where}: tenantId is required for an optimizer scope.`);
+      if (viewId === undefined) throw new ConfigError(`${where}: viewId is required for an optimizer scope.`);
+      const policies = {
+        ...policiesFrom(defaults['policies'], 'defaults.policies'),
+        ...policiesFrom(s['policies'], `${where}.policies`),
+      };
+      const priceBookId = pick('priceBookId');
+      const storefront = storefrontOf();
+      scopes.push(
+        finishScope(
+          {
+            name,
+            environment,
+            api,
+            region: pick('region') ?? OPTIMIZER_REGIONS[0] ?? 'na1',
+            tenantId,
+            viewId,
+            ...(priceBookId === undefined ? {} : { priceBookId }),
+            ...(Object.keys(policies).length === 0 ? {} : { policies }),
+            ...(storefront === undefined ? {} : { storefront }),
+          },
+          where,
+        ),
+      );
+      continue;
+    }
+    const strayOptimizer = OPTIMIZER_KEYS.filter((k) => s[k] !== undefined);
+    if (strayOptimizer.length > 0)
+      throw new ConfigError(
+        `${where}: ${strayOptimizer.join(', ')} only apply with api: optimizer (this scope uses ${api}).`,
+      );
     const environmentId = pick('environmentId');
     if (environmentId === undefined)
       throw new ConfigError(`${where}: environmentId is required (in the scope or in defaults).`);
@@ -362,28 +494,14 @@ export function parseConfigFile(
       ...groupNames(defaults['customerGroupNames'], 'defaults.customerGroupNames'),
       ...groupNames(s['customerGroupNames'], `${where}.customerGroupNames`),
     };
-    const storefront = storefrontFrom(
-      {
-        url: pick('storefrontUrl'),
-        product: pick('storefrontProductPath'),
-        search: pick('storefrontSearchPath'),
-        category: pick('storefrontCategoryPath'),
-      },
-      where,
-      'storefrontUrl',
-    );
+    const storefront = storefrontOf();
     scopes.push(
       finishScope(
         {
           name,
           environmentId,
-          environment: oneOf(
-            `${where}.environment`,
-            pick('environment'),
-            ENVIRONMENT_TYPES,
-            SCOPE_DEFAULTS.environment,
-          ),
-          api: oneOf(`${where}.api`, pick('api'), API_KINDS, SCOPE_DEFAULTS.api),
+          environment,
+          api,
           websiteCode: pick('websiteCode') ?? SCOPE_DEFAULTS.websiteCode,
           storeCode: pick('storeCode') ?? SCOPE_DEFAULTS.storeCode,
           storeViewCode: pick('storeViewCode') ?? SCOPE_DEFAULTS.storeViewCode,
@@ -418,6 +536,63 @@ export function parseConfigFile(
     ...(tools ? { tools } : {}),
     ...(groups ? { groups } : {}),
     ...(typeof budget === 'number' ? { callBudget: budget } : {}),
+  };
+}
+
+/** One Commerce Optimizer catalog view from LB_OPTIMIZER_* (ADR-0013): public views only, no key. */
+function optimizerFromEnv(
+  env: Env,
+  rest: Pick<ServerConfig, 'limits' | 'concurrency' | 'cache' | 'logLevel' | 'endpointOverride'>,
+): LoadedConfig {
+  if (isSet(env['LB_API_KEY']))
+    throw new ConfigError(`LB_API_KEY does not apply to LB_API=optimizer. ${PRIVATE_VIEW_MESSAGE}.`);
+  const stray = COMMERCE_ENV.filter((k) => isSet(env[k]));
+  if (stray.length > 0)
+    throw new ConfigError(
+      `${stray.join(', ')} do not apply to LB_API=optimizer (a catalog view has no data space, store codes or customer group). Use LB_OPTIMIZER_TENANT_ID, LB_OPTIMIZER_VIEW_ID and the other LB_OPTIMIZER_* settings.`,
+    );
+  const missing = (['LB_OPTIMIZER_TENANT_ID', 'LB_OPTIMIZER_VIEW_ID'] as const).filter((k) => !isSet(env[k]));
+  if (missing.length > 0) return { kind: 'setup', missing, logLevel: rest.logLevel };
+  const policies = policiesFrom(env['LB_OPTIMIZER_POLICIES'], 'LB_OPTIMIZER_POLICIES');
+  const priceBookId = env['LB_OPTIMIZER_PRICE_BOOK_ID']?.trim();
+  const storefront = storefrontFrom(
+    {
+      url: env['LB_STOREFRONT_URL'],
+      product: env['LB_STOREFRONT_PRODUCT_PATH'],
+      search: env['LB_STOREFRONT_SEARCH_PATH'],
+      category: env['LB_STOREFRONT_CATEGORY_PATH'],
+    },
+    'Configuration',
+    'LB_STOREFRONT_URL',
+    true,
+  );
+  const scope = finishScope(
+    {
+      name: 'default',
+      environment: oneOf(
+        'LB_ENVIRONMENT',
+        env['LB_ENVIRONMENT'],
+        ENVIRONMENT_TYPES,
+        SCOPE_DEFAULTS.environment,
+      ),
+      api: 'optimizer',
+      region: env['LB_OPTIMIZER_REGION']?.trim() || OPTIMIZER_REGIONS[0] || 'na1',
+      tenantId: (env['LB_OPTIMIZER_TENANT_ID'] as string).trim(),
+      viewId: (env['LB_OPTIMIZER_VIEW_ID'] as string).trim(),
+      ...(priceBookId ? { priceBookId } : {}),
+      ...(policies === undefined ? {} : { policies }),
+      ...(storefront === undefined ? {} : { storefront }),
+    },
+    'Configuration',
+  );
+  return {
+    kind: 'ready',
+    source: 'env',
+    scopes: [scope],
+    defaultScope: 'default',
+    tools: list(env['LB_TOOLS']),
+    groups: groupsFrom(env),
+    ...rest,
   };
 }
 
@@ -466,6 +641,14 @@ export function loadConfig(
       endpointOverride,
     };
   }
+  const api = oneOf('LB_API', env['LB_API'], API_KINDS, SCOPE_DEFAULTS.api);
+  if (api === 'optimizer')
+    return optimizerFromEnv(env, { logLevel, limits: limitsFrom(env), concurrency, cache, endpointOverride });
+  const strayOptimizer = OPTIMIZER_ENV.filter((k) => isSet(env[k]));
+  if (strayOptimizer.length > 0)
+    throw new ConfigError(
+      `${strayOptimizer.join(', ')} only apply with LB_API=optimizer (LB_API is ${api}).`,
+    );
   const environmentId = env['LB_ENVIRONMENT_ID'];
   const apiKey = env['LB_API_KEY'];
   // A plugin or client that substitutes unset settings leaves them empty: treat that as not configured, so the
@@ -499,7 +682,7 @@ export function loadConfig(
         ENVIRONMENT_TYPES,
         SCOPE_DEFAULTS.environment,
       ),
-      api: oneOf('LB_API', env['LB_API'], API_KINDS, SCOPE_DEFAULTS.api),
+      api,
       websiteCode: env['LB_WEBSITE_CODE'] || SCOPE_DEFAULTS.websiteCode,
       storeCode: env['LB_STORE_CODE'] || SCOPE_DEFAULTS.storeCode,
       storeViewCode: env['LB_STORE_VIEW_CODE'] || SCOPE_DEFAULTS.storeViewCode,

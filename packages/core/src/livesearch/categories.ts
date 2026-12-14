@@ -35,6 +35,15 @@ export interface CategoryTree {
 
 /** `categories` is served by Catalog Service only. */
 export function requireCategoryApi(scope: StoreScope): void {
+  if (scope.api === 'optimizer') {
+    throw new LbError(
+      ErrorCode.InputInvalid,
+      'The category tree is not available for this API kind (optimizer): Commerce Optimizer has categoryTree, which this version does not read.',
+      {
+        hint: `Scope "${scope.name}" targets a catalog view. Pass a category URL path such as men/tops as category_path; it is used as given.`,
+      },
+    );
+  }
   if (scope.api !== 'catalog-service') {
     throw new LbError(
       ErrorCode.InputInvalid,

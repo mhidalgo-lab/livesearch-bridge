@@ -55,3 +55,7 @@ Option 1, in two steps, and only after a sandbox check of the `to-verify` rows:
 - The owner accepted option 1 on 2026-12-14 and asked for P2-11 in phase 2, before a sandbox check. The
   facts stay `to-verify` in RESEARCH.md and the code treats them defensively; a sandbox check that contradicts them
   reopens this ADR.
+- Built in P2-11 (first version): public views only, `productSearch` (search, facets), `products`, `attributeMetadata`,
+  `variants` and `refineProduct` run on an optimizer scope; the category tree, suggestions, search checks and
+  customer-group diagnostics are refused with "not available for this API kind". Hard rule 7 now names the host
+  pattern. `categoryTree` support is a later step once a sandbox shows its shape.

@@ -31,7 +31,8 @@ const input = z.object({
 });
 
 function requireCatalogService(scope: StoreScope): void {
-  if (scope.api !== 'catalog-service') {
+  // Commerce Optimizer shares the `variants` and `refineProduct` names (ADR-0013, to-verify).
+  if (scope.api === 'search') {
     throw new LbError(ErrorCode.InputInvalid, 'Variants are served by the catalog-service API only.', {
       hint: `Scope "${scope.name}" uses the storefront search API. Configure a scope with LB_API=catalog-service.`,
     });

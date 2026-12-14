@@ -21,6 +21,10 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbCategories: ['catalog-service'],
   LbListingScan: ['catalog-service'],
   LbListingScanStorefront: ['search'],
+  // Commerce Optimizer has no snapshot yet (ADR-0013, to-verify): its documents select a subset of what Catalog Service
+  // documents, so they are checked against that schema as a proxy until a snapshot of the real one exists.
+  LbProductSearchOptimizer: ['catalog-service'],
+  LbProductProbeOptimizer: ['catalog-service'],
 };
 
 describe('GraphQL documents', () => {

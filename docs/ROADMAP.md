@@ -12,16 +12,47 @@
 
 ## Phases
 
-| Phase | Content | Status |
-|---|---|---|
-| 0 | Foundation docs, ADRs, spike checklist (`spikes/livesearch-api`) | in progress: spike needs a sandbox |
-| 1 | Core + stdio MVP: 8 read-only storefront tools, prompts, resource, CLI, plugin, tests, evals, CI, release pipeline (off) | built; release pending |
-| 2 | `livesearch-bridge serve` on Node/Docker for teams: SQLite storage, device tokens, encrypted credentials, pass-through mode (each user brings a key) | planned |
-| 3 | Cloudflare Worker: D1, OAuth 2.1, rate limits and budgets that fit the Free plan | planned |
-| 4 | Opt-in `admin` group: Commerce Services credential (JWT), facet configuration, search analytics (popular and zero-result queries), synonyms and rules **read**, environment checks | planned, after spike item 8 |
-| 5 | Admin UI and team management for `serve` and the Worker | planned |
-| 6 | Opt-in writes: synonyms and merchandising rules through an approval pipeline (preview, diff, human approval, audit log) | planned |
-| 7 | Hardening and launch: client matrix, docs site, MCP Registry listing, 1.0 | planned |
+| Phase | Theme | What you can do afterwards | Release | Status |
+|---|---|---|---|---|
+| 0 | Foundation | Docs, ADRs, storefront spike, schema snapshot; admin spike (P0-04) still open | — | storefront done |
+| 1 | Core + stdio MVP | `npx livesearch-bridge` with 8 read-only storefront tools, prompts, resource, CLI, plugin, evals, CI | 0.1 | built; release pending |
+| 2 | Storefront breadth and agent quality | Categories by name, suggestions, configurable selections, search quality checks, listing scans, facet diagnosis, customer-group comparison, storefront links, cache, completion; Commerce Optimizer and recommendations spikes | 0.2 | planned |
+| 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | planned |
+| 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | planned |
+| 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | planned |
+| 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | planned |
+| 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance, sync status | 0.7 | planned, after P0-04 |
+| 8 | Opt-in writes | Synonym and rule changes with preview, diff, human approval, audit and undo | 0.8 | planned |
+| 9 | Power features | MCP Tasks, MCP Apps charts, scheduled search quality monitors, telemetry, keychain, import/export, quotas, schema drift watch | 0.9 | planned |
+| 10 | Hardening and launch | Final threat-model review, independent review, benchmarks, docs site, support policy, MCP Registry | **1.0** | planned |
+
+```mermaid
+flowchart LR
+  P1[1 Core + stdio] --> P2[2 Storefront breadth]
+  P2 --> P3[3 serve]
+  P3 --> P4[4 Worker]
+  P3 --> P5[5 Identity + panel]
+  P5 --> P6[6 OAuth]
+  P2 --> P7[7 Admin read]
+  P04[P0-04 admin spike] --> P7
+  P7 --> P8[8 Writes]
+  P5 -. approval page .-> P8
+  P2 --> P9[9 Power features]
+  P3 --> P9
+  P8 --> P10[10 Hardening + 1.0]
+  P9 --> P10
+  P6 --> P10
+```
+
+**Parallelism.** Phase 7 needs only phase 2 and the admin spike, so it runs beside phases 3 to 6 (decided
+2026-12-14, pending decision 1). Phase 8 works on stdio with client elicitation; its approval page for clients without elicitation needs
+phase 5. Phase 9 items depend on different phases and can land as their dependency does.
+
+**Every phase ends the same way:** consistency pass, hostile coverage for every new tool, router and LLM evals, live
+verification on the sandbox, RESEARCH.md tags updated, LESSONS-LEARNED.md updated, a release.
+
+Tasks for every phase are in [tasks/README.md](tasks/README.md); owner decisions in
+[pending-decisions/phase-2-plus.md](pending-decisions/phase-2-plus.md).
 
 Non-goals: feed ingestion or catalog export (ADR-0012), storefront rendering, analytics beyond what the services
 expose, and any tool that runs arbitrary GraphQL (ADR-0007).
@@ -39,3 +70,5 @@ Named here so the core is designed for them; not created until their phase: `pac
 | 2026-12-10 | Read-only v1; writes as an opt-in later phase | ADR-0010 |
 | 2026-12-10 | Feed ingestion is a non-goal | ADR-0012 |
 | 2026-12-10 | Names: `livesearch-bridge`, `LB_`/`lb_`, `io.github.mhidalgo-lab/livesearch-bridge` | ADR-0002 |
+| 2026-12-12 | Phases re-planned (2 to 10): storefront breadth first; identity and OAuth split; admin read is now phase 7 and writes phase 8 (ADR-0006 and ADR-0010 say 4 and 6) | this file, tasks/ |
+| 2026-12-14 | Seven phase 2–10 decisions taken: admin read in parallel, spikes before Commerce Optimizer and recommendations, monitors with webhook (ADR needed), full panel, cache on, writes for synonyms then rules | pending-decisions/phase-2-plus.md |

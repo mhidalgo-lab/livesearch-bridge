@@ -113,6 +113,7 @@ export class FakeLiveSearch {
         return json(this.#search(body.operationName, vars, storeMatches ? group : undefined));
       case 'LbSearchSuggestions':
       case 'LbSearchSuggestionsStorefront':
+      case 'LbCheckSearchQuery':
         return json(this.#suggestions(body.operationName, vars, storeMatches ? group : undefined));
       case 'LbProductsBySku':
         return json(this.#products(vars, storeMatches ? group : undefined));
@@ -304,7 +305,11 @@ export class FakeLiveSearch {
    */
   #suggestions(op: string, vars: Record<string, unknown>, group: string | undefined) {
     const res = this.#search(
-      op === 'LbSearchSuggestions' ? 'LbProductSearch' : 'LbProductSearchStorefront',
+      op === 'LbSearchSuggestions'
+        ? 'LbProductSearch'
+        : op === 'LbCheckSearchQuery'
+          ? 'LbProductProbe'
+          : 'LbProductSearchStorefront',
       vars,
       group,
     ) as { data?: { productSearch: Record<string, unknown> } };

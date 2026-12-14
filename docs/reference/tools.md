@@ -16,6 +16,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 9 |
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
 | [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
+| [`check_search_queries`](#check_search_queries) | search | 20 |
 
 ## whoami
 
@@ -143,4 +144,15 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `limit` | integer |  | Products to show (1-8). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## check_search_queries
+
+**Check search queries.** Audit up to 20 phrases against expectations: hit count, zero-hit phrases, rank of expected products (max_rank), min_results, suggestions for empty phrases; pass or fail per phrase, for one store view and customer group. Use search_products to browse one list and diagnose_product_visibility to explain a missing SKU. Not paged. Cold call: up to 20 Live Search requests; phrases beyond the budget are reported as not run.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `queries` | array | yes | Queries to check, 1-20, each with a phrase and optional expectations. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |

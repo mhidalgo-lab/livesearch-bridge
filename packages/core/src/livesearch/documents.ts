@@ -293,6 +293,24 @@ query LbSearchSuggestionsStorefront($phrase: String!, $page_size: Int, $context:
   }
 }`);
 
+/** One query of a search quality check: the count, the SKUs in rank order and the suggestions. Both APIs. */
+export const CHECK_SEARCH_QUERY: GraphQLDocument<ProductSearchData, ProductSearchVariables> = defineDocument<
+  ProductSearchData,
+  ProductSearchVariables
+>(
+  `
+query LbCheckSearchQuery($phrase: String!, $filter: [SearchClauseInput!], $current_page: Int, $page_size: Int, $context: QueryContextInput) {
+  productSearch(phrase: $phrase, filter: $filter, current_page: $current_page, page_size: $page_size, context: $context) {
+    total_count
+    suggestions
+    items {
+      product { sku }
+    }
+  }
+}`,
+  { cache: 'search' },
+);
+
 export interface ProductsBySkuData {
   readonly products?: readonly (ProductViewData | null)[] | null;
 }

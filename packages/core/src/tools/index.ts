@@ -7,6 +7,7 @@ import { listSearchAttributes } from './catalog/list-search-attributes.ts';
 import { whoami } from './core/whoami.ts';
 import { compareSearchScopes } from './diagnostics/compare-search-scopes.ts';
 import { diagnoseProductVisibility } from './diagnostics/diagnose-product-visibility.ts';
+import { checkSearchQueries } from './search/check-search-queries.ts';
 import { getFacets } from './search/get-facets.ts';
 import { getSearchSuggestions } from './search/get-search-suggestions.ts';
 import { searchProducts } from './search/search-products.ts';
@@ -23,4 +24,5 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   diagnoseProductVisibility,
   compareSearchScopes,
   getSearchSuggestions,
+  checkSearchQueries,
 ] as unknown as ToolDefinition[]);

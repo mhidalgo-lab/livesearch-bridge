@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+// Forward-only schema migrations in the SQLite dialect that D1 also accepts. Each migration is applied in one
+// `batch` together with its version row, so a crash leaves the database at a whole version. Never edit a released
+// migration: add a new one.
+import type { SqlDriver, SqlStatement } from './types.ts';
+
+export interface Migration {
+  readonly version: number;
+  readonly name: string;
+  readonly statements: readonly string[];
+}
+
+export const MIGRATIONS: readonly Migration[] = Object.freeze([
+  {
+    version: 1,
+    name: 'configuration',
+    statements: [
+      `CREATE TABLE schema_version (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at INTEGER NOT NULL
+      )`,
+      `CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )`,
+      `CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        email TEXT UNIQUE,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),
+        disabled_at INTEGER,
+        created_at INTEGER NOT NULL
+      )`,
+      `CREATE TABLE identities (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        provider TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (provider, subject)
+      )`,
+      `CREATE INDEX identities_user ON identities (user_id)`,
+      `CREATE TABLE credentials (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL CHECK (kind IN ('storefront-key')),
+        sealed TEXT NOT NULL,
+        hint TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('unknown', 'ok', 'failed')),
+        status_code TEXT,
+        checked_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`,
+      `CREATE TABLE scopes (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        config TEXT NOT NULL,
+        credential_id TEXT REFERENCES credentials (id) ON DELETE RESTRICT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX scopes_credential ON scopes (credential_id)`,
+      `CREATE TABLE workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        mode TEXT NOT NULL CHECK (mode IN ('stored', 'pass-through')),
+        groups TEXT NOT NULL,
+        tools TEXT,
+        call_budget INTEGER NOT NULL,
+        daily_quota INTEGER,
+        default_scope TEXT,
+        disabled_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`,
+      `CREATE TABLE workspace_scopes (
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        scope_id TEXT NOT NULL REFERENCES scopes (id) ON DELETE CASCADE,
+        PRIMARY KEY (workspace_id, scope_id)
+      )`,
+      `CREATE INDEX workspace_scopes_scope ON workspace_scopes (scope_id)`,
+    ],
+  },
+  {
+    version: 2,
+    name: 'access',
+    statements: [
+      `CREATE TABLE grants (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        scopes TEXT,
+        groups TEXT,
+        tools TEXT,
+        call_budget INTEGER,
+        created_at INTEGER NOT NULL,
+        UNIQUE (workspace_id, user_id)
+      )`,
+      `CREATE INDEX grants_user ON grants (user_id)`,
+      `CREATE TABLE device_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER
+      )`,
+      `CREATE UNIQUE INDEX device_tokens_prefix ON device_tokens (prefix)`,
+      `CREATE INDEX device_tokens_user ON device_tokens (user_id)`,
+    ],
+  },
+  {
+    version: 3,
+    name: 'audit-and-usage',
+    statements: [
+      // No foreign keys: audit rows outlive the users, tokens and workspaces they mention.
+      `CREATE TABLE audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        request_id TEXT NOT NULL,
+        user_id TEXT,
+        token_id TEXT,
+        workspace_id TEXT,
+        scopes TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('tool', 'admin', 'auth')),
+        name TEXT NOT NULL,
+        target TEXT,
+        arg_names TEXT NOT NULL,
+        upstream_requests INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        key_fingerprint TEXT
+      )`,
+      `CREATE INDEX audit_at ON audit (at)`,
+      `CREATE INDEX audit_workspace ON audit (workspace_id, id)`,
+      `CREATE INDEX audit_user ON audit (user_id, id)`,
+      `CREATE TABLE usage (
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        upstream_requests INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (workspace_id, day)
+      )`,
+    ],
+  },
+]);
+
+export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
+
+export interface MigrateOptions {
+  /** Stop after this version (tests). Default: the latest. */
+  readonly target?: number;
+  readonly now?: () => number;
+}
+
+/** The version recorded in the database; 0 for a database without the version table. */
+export async function currentVersion(driver: SqlDriver): Promise<number> {
+  const table = await driver.all<{ name: string }>({
+    sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'",
+  });
+  if (table.length === 0) return 0;
+  const rows = await driver.all<{ v: number | null }>({
+    sql: 'SELECT MAX(version) AS v FROM schema_version',
+  });
+  return rows[0]?.v ?? 0;
+}
+
+/** Applies every pending migration, each in one batch with its version row; returns the resulting version. */
+export async function migrate(driver: SqlDriver, options: MigrateOptions = {}): Promise<number> {
+  const target = options.target ?? LATEST_VERSION;
+  const now = options.now ?? Date.now;
+  let version = await currentVersion(driver);
+  if (version > LATEST_VERSION) {
+    throw new Error(
+      `database schema version ${version} is newer than this build knows (${LATEST_VERSION}); upgrade livesearch-bridge`,
+    );
+  }
+  for (const m of MIGRATIONS) {
+    if (m.version <= version || m.version > target) continue;
+    const statements: SqlStatement[] = [
+      ...m.statements.map((sql): SqlStatement => ({ sql })),
+      {
+        sql: 'INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)',
+        params: [m.version, m.name, now()],
+      },
+    ];
+    try {
+      await driver.batch(statements);
+    } catch (error) {
+      // A concurrent process may have applied it first; the batch then rolled back whole.
+      if ((await currentVersion(driver)) >= m.version) {
+        version = m.version;
+        continue;
+      }
+      throw error;
+    }
+    version = m.version;
+  }
+  return version;
+}

@@ -18,6 +18,12 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
    This run attaches npm's own tarball (checked against its integrity) to the GitHub Release, and `registry`
    publishes `server.json` to the MCP Registry, signed in with GitHub OIDC. If a step fails, run it again the same
    way.
+5. The `image` job (after `publish`, same environment) runs once the version is live on npm: it builds
+   `docker/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/mhidalgo-lab/livesearch-bridge` with an
+   SBOM and max-mode provenance, signs the digest with cosign (keyless, GitHub OIDC) and attests it. Tags come from
+   `scripts/docker-tags.ts`: `X.Y.Z` always, `X.Y` and `latest` only when no higher release exists, so an old line's
+   patch never moves them backwards; prereleases get their exact tag only. Rerunning is safe: the same tags are
+   pushed again. See `docs/guide/docker.md` for how users verify it.
 
 ## One-time setup
 
@@ -25,6 +31,8 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
 - GitHub: environment `release` (required reviewers), then the variable `LB_RELEASE_ENABLED=true` (only after the
   spike: pending decision 3). The `live` environment (secrets `LB_LIVE_ENVIRONMENT_ID`, `LB_LIVE_API_KEY`) waits for a
   dedicated demo sandbox; never put a client's sandbox there (pending decision 1).
+- GHCR: after the first push, make the package public (Packages → livesearch-bridge → Package settings) and link it
+  to the repository so `GITHUB_TOKEN` keeps write access.
 - Before releasing, review merged contributions for private terms: CI does not run the denylist (pending decision 6).
 
 ## Checks you can run locally
@@ -33,4 +41,6 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
 node scripts/release.ts sync-version --check
 GH_TOKEN=$(gh auth token) node scripts/release.ts plan   # without a token GitHub may rate-limit the check
 pnpm build && pnpm check:package && pnpm smoke:stdio
+docker build -f docker/Dockerfile -t livesearch-bridge . && docker run --rm --read-only livesearch-bridge version
+echo -e 'v0.2.0\nv0.3.0' | node scripts/docker-tags.ts 0.2.1   # the tags a release would get
 ```

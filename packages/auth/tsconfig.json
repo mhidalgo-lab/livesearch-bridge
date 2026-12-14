@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [],
+    "lib": ["es2023", "webworker"],
+    "resolveJsonModule": true
+  },
+  "include": ["src", "test"]
+}

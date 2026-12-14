@@ -3,6 +3,7 @@ import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
 import { ConfigError, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
+import { healthcheck } from './healthcheck.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
 
@@ -19,6 +20,7 @@ Usage:
   livesearch-bridge doctor               Check client config files, the plugin version and the connection (read-only)
   livesearch-bridge config snippet <client>
                                          Print a client configuration (${CLIENTS.join(', ')})
+  livesearch-bridge healthcheck          Exit 0 if a local serve answers /healthz (the container HEALTHCHECK; reads LB_SERVE_PORT only)
   livesearch-bridge version              Print the version
   livesearch-bridge help                 This text
 
@@ -66,6 +68,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
           io.out,
         );
       }
+      case 'healthcheck':
+        return await healthcheck(io);
       case 'stdio': {
         const config = loadConfig(io.env);
         startStdio(config);

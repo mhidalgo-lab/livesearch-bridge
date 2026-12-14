@@ -17,3 +17,5 @@ See ADR-0001 for when an ADR is needed.
 | [0011](0011-multi-scope-config.md) | Multi-scope configuration |
 | [0012](0012-feed-ingestion-non-goal.md) | Feed ingestion is a non-goal |
 | [0013](0013-commerce-optimizer-api-kind.md) | Commerce Optimizer as a third API kind |
+| [0014](0014-access-model.md) | Access model for the team server |
+| [0015](0015-team-server.md) | Team server: storage, sealed keys, device tokens, HTTP surface |

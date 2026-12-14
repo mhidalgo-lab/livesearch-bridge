@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: Apache-2.0
+// The storage contract of the team server (ADR-0015). Web runtime only (ADR-0004): the SQLite adapter (Node) and the
+// D1 adapter (phase 4) supply a `SqlDriver`; everything else is shared. Times are epoch milliseconds (UTC).
+
+/** A value a driver can bind or return. Booleans are stored as 0/1, JSON as text. */
+export type SqlValue = string | number | null | Uint8Array;
+
+export interface SqlStatement {
+  readonly sql: string;
+  readonly params?: readonly SqlValue[];
+}
+
+export interface RunResult {
+  readonly changes: number;
+  readonly lastRowId: number | null;
+}
+
+/**
+ * The few operations every SQLite host offers. Async, because D1 is. `batch` runs every statement in one
+ * transaction (all or nothing), which is the only transaction primitive D1 has, so the storage code relies on
+ * nothing else.
+ */
+export interface SqlDriver {
+  all<T = Record<string, SqlValue>>(statement: SqlStatement): Promise<T[]>;
+  run(statement: SqlStatement): Promise<RunResult>;
+  batch(statements: readonly SqlStatement[]): Promise<RunResult[]>;
+  close(): Promise<void>;
+}
+
+export type Role = 'owner' | 'admin' | 'member';
+export const ROLES: readonly Role[] = Object.freeze(['owner', 'admin', 'member']);
+
+export interface UserRow {
+  readonly id: string;
+  /** Unique, lower case; optional until phase 5 sign-in. */
+  readonly email: string | null;
+  readonly name: string;
+  readonly role: Role;
+  readonly disabledAt: number | null;
+  readonly createdAt: number;
+}
+
+/** A sign-in subject (phase 5). Created by phase 5; the table exists from phase 3 so migrations stay linear. */
+export interface IdentityRow {
+  readonly id: string;
+  readonly userId: string;
+  readonly provider: string;
+  readonly subject: string;
+  readonly createdAt: number;
+}
+
+export type CredentialKind = 'storefront-key';
+export type CredentialStatus = 'unknown' | 'ok' | 'failed';
+
+export interface CredentialRow {
+  readonly id: string;
+  /** Unique label, our own text (same pattern as scope names). */
+  readonly name: string;
+  readonly kind: CredentialKind;
+  /** Sealed secret (`v1.{kid}.{nonce}.{ciphertext}`), see packages/auth seal.ts. Never logged or returned by the API. */
+  readonly sealed: string;
+  /** The last four characters (`Secret.hint()`), for lists. */
+  readonly hint: string;
+  readonly status: CredentialStatus;
+  /** Our own explanation code for the last check (e.g. `LB_UPSTREAM_AUTH`), never upstream text. */
+  readonly statusCode: string | null;
+  readonly checkedAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface ScopeRow {
+  readonly id: string;
+  /** Unique; `isScopeName` pattern from core. */
+  readonly name: string;
+  /**
+   * The scope without its key or credential id, as JSON: a core `RawScope` minus `apiKey` (ADR-0011, ADR-0013).
+   * Validated with core's scope rules when written.
+   */
+  readonly config: string;
+  /** The credential holding its key; null for scopes that need none (public Commerce Optimizer views). */
+  readonly credentialId: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export type WorkspaceMode = 'stored' | 'pass-through';
+
+export interface WorkspaceRow {
+  readonly id: string;
+  /** Unique, URL-safe (`/mcp/{name}`): the scope-name pattern. */
+  readonly name: string;
+  readonly mode: WorkspaceMode;
+  /** Tool groups served (core `ToolGroup` names). */
+  readonly groups: readonly string[];
+  /** Optional allow-list of tool names; null = every tool of the groups. */
+  readonly tools: readonly string[] | null;
+  readonly callBudget: number;
+  /** Upstream requests per UTC day for the whole workspace; null = no quota. */
+  readonly dailyQuota: number | null;
+  /** Default scope name; null = first scope by name. Ignored in pass-through mode. */
+  readonly defaultScope: string | null;
+  readonly disabledAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface GrantRow {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly userId: string;
+  /** Narrowing (ADR-0014); null = as the workspace. Scope names. */
+  readonly scopes: readonly string[] | null;
+  readonly groups: readonly string[] | null;
+  readonly tools: readonly string[] | null;
+  readonly callBudget: number | null;
+  readonly createdAt: number;
+}
+
+export interface DeviceTokenRow {
+  readonly id: string;
+  readonly userId: string;
+  readonly name: string;
+  /** Public, unique, 8 base32 characters. */
+  readonly prefix: string;
+  /** SHA-256 of the whole token, lower-case hex. */
+  readonly hash: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly lastUsedAt: number | null;
+  readonly revokedAt: number | null;
+}
+
+export type AuditAction = 'tool' | 'admin' | 'auth';
+
+export interface AuditRow {
+  readonly id: number;
+  readonly at: number;
+  readonly requestId: string;
+  readonly userId: string | null;
+  readonly tokenId: string | null;
+  readonly workspaceId: string | null;
+  /** Scope names the call could touch, our own labels. */
+  readonly scopes: readonly string[];
+  readonly action: AuditAction;
+  /** Tool name, or admin action such as `credential.create`. */
+  readonly name: string;
+  /** Id of the record an admin action changed. */
+  readonly target: string | null;
+  /** Argument (or body field) names only, never values (P3-08). */
+  readonly argNames: readonly string[];
+  readonly upstreamRequests: number;
+  readonly durationMs: number;
+  /** `ok` or an `LB_*` code. */
+  readonly outcome: string;
+  /** First 8 hex characters of a pass-through key fingerprint; null otherwise. */
+  readonly keyFingerprint: string | null;
+}
+
+export type NewAuditRow = Omit<AuditRow, 'id'>;
+
+export interface AuditQuery {
+  readonly userId?: string;
+  readonly workspaceId?: string;
+  readonly action?: AuditAction;
+  readonly since?: number;
+  readonly until?: number;
+  /** Rows with id below this (paging backwards); newest first. */
+  readonly beforeId?: number;
+  /** Default 100, at most 1000. */
+  readonly limit?: number;
+}
+
+/** Everything the access resolver needs, loaded in one round trip (ADR-0014). */
+export interface AccessRows {
+  readonly user: UserRow;
+  readonly workspace: WorkspaceRow;
+  readonly grant: GrantRow;
+  /** The workspace's scopes (all of them; the resolver narrows). */
+  readonly scopes: readonly ScopeRow[];
+  /** Credentials of those scopes, by id. */
+  readonly credentials: readonly CredentialRow[];
+}
+
+export interface DailyUsage {
+  readonly workspaceId: string;
+  /** `YYYY-MM-DD`, UTC. */
+  readonly day: string;
+  readonly calls: number;
+  readonly upstreamRequests: number;
+}
+
+/** A change and the audit row that records it, written together (ADR-0015: the audit row goes first). */
+export interface Audited {
+  readonly audit: NewAuditRow;
+}
+
+/**
+ * The team server's storage. Every method is one round trip unless it says otherwise. Writes that change
+ * configuration take the audit row and write both in one batch. Not found reads return `undefined`; unique
+ * violations throw `StorageConflictError`.
+ */
+export interface Storage {
+  /** Applies pending migrations (forward only) and returns the schema version. */
+  migrate(): Promise<number>;
+  schemaVersion(): Promise<number>;
+  /** Cheap liveness query for `/readyz`. */
+  ping(): Promise<void>;
+  close(): Promise<void>;
+
+  getSetting(key: string): Promise<string | undefined>;
+  setSetting(key: string, value: string): Promise<void>;
+
+  // users
+  createUser(user: UserRow, a: Audited): Promise<void>;
+  updateUser(
+    id: string,
+    patch: Partial<Pick<UserRow, 'name' | 'email' | 'role' | 'disabledAt'>>,
+    a: Audited,
+  ): Promise<void>;
+  deleteUser(id: string, a: Audited): Promise<void>;
+  getUser(id: string): Promise<UserRow | undefined>;
+  listUsers(): Promise<UserRow[]>;
+  /** Enabled (not disabled) owners, for the last-owner guard. */
+  countOwners(): Promise<number>;
+
+  // credentials
+  createCredential(row: CredentialRow, a: Audited): Promise<void>;
+  /** Replaces the sealed value and hint (a new key), resets the status. */
+  updateCredentialSecret(id: string, sealed: string, hint: string, now: number, a: Audited): Promise<void>;
+  setCredentialStatus(id: string, status: CredentialStatus, code: string | null, at: number): Promise<void>;
+  deleteCredential(id: string, a: Audited): Promise<void>;
+  getCredential(id: string): Promise<CredentialRow | undefined>;
+  getCredentialByName(name: string): Promise<CredentialRow | undefined>;
+  listCredentials(): Promise<CredentialRow[]>;
+  /** A page of sealed values for rotation, ordered by id, after `afterId`. */
+  listSealedPage(afterId: string | null, limit: number): Promise<Array<Pick<CredentialRow, 'id' | 'sealed'>>>;
+  /** Re-sealed values in one batch; each row only if its sealed value is still `previous` (no lost update). */
+  resealCredentials(rows: ReadonlyArray<{ id: string; previous: string; sealed: string }>): Promise<number>;
+
+  // scopes
+  createScope(row: ScopeRow, a: Audited): Promise<void>;
+  updateScope(
+    id: string,
+    patch: Partial<Pick<ScopeRow, 'config' | 'credentialId'>>,
+    now: number,
+    a: Audited,
+  ): Promise<void>;
+  deleteScope(id: string, a: Audited): Promise<void>;
+  getScope(id: string): Promise<ScopeRow | undefined>;
+  getScopeByName(name: string): Promise<ScopeRow | undefined>;
+  listScopes(): Promise<ScopeRow[]>;
+
+  // workspaces
+  createWorkspace(row: WorkspaceRow, scopeIds: readonly string[], a: Audited): Promise<void>;
+  updateWorkspace(
+    id: string,
+    patch: Partial<
+      Pick<
+        WorkspaceRow,
+        'mode' | 'groups' | 'tools' | 'callBudget' | 'dailyQuota' | 'defaultScope' | 'disabledAt'
+      >
+    >,
+    now: number,
+    a: Audited,
+  ): Promise<void>;
+  setWorkspaceScopes(id: string, scopeIds: readonly string[], now: number, a: Audited): Promise<void>;
+  deleteWorkspace(id: string, a: Audited): Promise<void>;
+  getWorkspace(id: string): Promise<WorkspaceRow | undefined>;
+  getWorkspaceByName(name: string): Promise<WorkspaceRow | undefined>;
+  listWorkspaces(): Promise<WorkspaceRow[]>;
+  workspaceScopeIds(id: string): Promise<string[]>;
+
+  // grants
+  createGrant(row: GrantRow, a: Audited): Promise<void>;
+  updateGrant(
+    id: string,
+    patch: Partial<Pick<GrantRow, 'scopes' | 'groups' | 'tools' | 'callBudget'>>,
+    a: Audited,
+  ): Promise<void>;
+  deleteGrant(id: string, a: Audited): Promise<void>;
+  getGrant(id: string): Promise<GrantRow | undefined>;
+  listGrants(filter?: { workspaceId?: string; userId?: string }): Promise<GrantRow[]>;
+
+  /** One round trip (ADR-0014). Undefined when the user, workspace or grant is missing. Disabled rows are returned
+   * as they are: the resolver decides. */
+  loadAccess(userId: string, workspaceName: string): Promise<AccessRows | undefined>;
+
+  // device tokens
+  createToken(row: DeviceTokenRow, a: Audited): Promise<void>;
+  /** The token and its user in one query; undefined if the prefix is unknown. */
+  findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;
+  /** Sets last-used only if it is older than `minIntervalMs` (at most one write a minute per token). */
+  touchToken(id: string, now: number, minIntervalMs: number): Promise<void>;
+  revokeToken(id: string, now: number, a: Audited): Promise<void>;
+  /** Revokes every live token of the user; returns how many. */
+  revokeAllTokens(userId: string, now: number, a: Audited): Promise<number>;
+  listTokens(userId?: string): Promise<DeviceTokenRow[]>;
+  countLiveTokens(userId: string, now: number): Promise<number>;
+
+  // audit
+  appendAudit(row: NewAuditRow): Promise<void>;
+  queryAudit(query: AuditQuery): Promise<AuditRow[]>;
+  /** Deletes rows older than `before`; returns how many. */
+  purgeAudit(before: number): Promise<number>;
+
+  // usage (daily quota)
+  /** Adds to today's counters and returns the new totals. */
+  addUsage(workspaceId: string, day: string, calls: number, upstreamRequests: number): Promise<DailyUsage>;
+  getUsage(workspaceId: string, day: string): Promise<DailyUsage>;
+}
+
+export class StorageConflictError extends Error {
+  override readonly name = 'StorageConflictError';
+}
+
+export class StorageNotFoundError extends Error {
+  override readonly name = 'StorageNotFoundError';
+}

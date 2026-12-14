@@ -2,7 +2,7 @@
 // `livesearch-bridge doctor`, local part: which MCP client configuration files mention this server, and whether the
 // Claude Code plugin matches the running package version. Read-only. The files may hold API keys: this module reports
 // names and whether a setting is present, never a value (not even a prefix), and never the raw text of a file.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,7 +15,9 @@ export interface Fs {
 export const nodeFs: Fs = {
   readText(path) {
     try {
-      if (!existsSync(path) || statSync(path).size > 1_000_000) return undefined;
+      // Regular files only: a FIFO or device at a candidate path would block the read forever.
+      const st = statSync(path);
+      if (!st.isFile() || st.size > 1_000_000) return undefined;
       return readFileSync(path, 'utf8');
     } catch {
       return undefined;
@@ -35,10 +37,19 @@ export interface Env {
   readonly home: string;
   readonly platform: NodeJS.Platform;
   readonly appData?: string | undefined;
+  /** The working directory with symlinks resolved, when it differs. */
+  readonly realCwd?: string | undefined;
 }
 
 export function nodeEnv(env: Readonly<Record<string, string | undefined>>): Env {
-  return { cwd: process.cwd(), home: homedir(), platform: process.platform, appData: env['APPDATA'] };
+  const cwd = process.cwd();
+  let realCwd: string | undefined;
+  try {
+    realCwd = realpathSync(cwd);
+  } catch {
+    realCwd = undefined;
+  }
+  return { cwd, home: homedir(), platform: process.platform, appData: env['APPDATA'], realCwd };
 }
 
 /** A place a client keeps MCP servers: the file, the client's name and where the servers sit in the JSON. */
@@ -84,7 +95,8 @@ export function pinnedVersion(args: readonly unknown[]): string | undefined {
   for (const a of args) {
     if (typeof a !== 'string') continue;
     const m = /^livesearch-bridge@(.+)$/.exec(a);
-    if (m) return m[1];
+    // Client files may come from a cloned repository: only a plain version or tag is echoed back.
+    if (m) return /^[0-9A-Za-z.+-]{1,32}$/.test(m[1] ?? '') ? m[1] : 'unrecognised';
   }
   return undefined;
 }
@@ -93,12 +105,55 @@ export interface EntryReport {
   readonly name: string;
   readonly problems: string[];
   readonly pinned: string | undefined;
-  readonly environmentId: 'set' | 'not set';
-  readonly apiKey: 'set' | 'not set';
+  readonly environmentId: Presence;
+  readonly apiKey: Presence;
 }
+
+type Presence = 'set' | 'not set' | 'set as a ${…} reference (check the variable exists for the client)';
 
 function nonEmpty(v: unknown): boolean {
   return typeof v === 'string' && v.trim() !== '';
+}
+
+function presence(v: unknown): Presence {
+  if (!nonEmpty(v)) return 'not set';
+  return /^\$\{[^}]+\}$/.test(String(v).trim())
+    ? 'set as a ${…} reference (check the variable exists for the client)'
+    : 'set';
+}
+
+/** Text from a client file or a directory listing, safe to print: no control characters, bounded. */
+function printable(text: string, max = 40): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, '?').slice(0, max);
+}
+
+/** JSON as clients write it: a UTF-8 byte order mark, comments and trailing commas are allowed (VS Code, JSONC). */
+export function parseJsonc(text: string): unknown {
+  let out = '';
+  let inString = false;
+  const src = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i] as string;
+    if (inString) {
+      out += ch;
+      if (ch === '\\') {
+        out += src[i + 1] ?? '';
+        i++;
+      } else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+      out += '\n';
+    } else if (ch === '/' && src[i + 1] === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i++;
+    } else out += ch;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
 /** Does this server entry run livesearch-bridge? By name, or by what it launches. */
@@ -137,8 +192,8 @@ export function inspectEntry(name: string, entry: Record<string, unknown>): Entr
     }
   }
   const hasConfigFile = nonEmpty(env['LB_CONFIG']);
-  const environmentId = nonEmpty(env['LB_ENVIRONMENT_ID']) ? 'set' : 'not set';
-  const apiKey = nonEmpty(env['LB_API_KEY']) ? 'set' : 'not set';
+  const environmentId = presence(env['LB_ENVIRONMENT_ID']);
+  const apiKey = presence(env['LB_API_KEY']);
   if (!hasConfigFile) {
     if (environmentId === 'not set')
       problems.push('LB_ENVIRONMENT_ID is not set (the server will start in setup mode)');
@@ -183,13 +238,14 @@ function findInstalledPlugins(fs: Fs, home: string): Array<{ dir: string; versio
 export function versionNote(label: string, found: string, running: string): string | undefined {
   return found === running
     ? undefined
-    : `${label} is ${found}, this package is ${running}: update whichever is older so they match`;
+    : `${label} is ${printable(found, 32)}, this package is ${running}: update whichever is older so they match`;
 }
 
 export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalReport {
   const lines: string[] = ['MCP client configuration (read-only; values are never shown):'];
   let warnings = 0;
   let entries = 0;
+  let skipped = 0;
   const warn = (line: string): void => {
     warnings++;
     lines.push(`    warning: ${line}`);
@@ -199,16 +255,21 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
     if (text === undefined) continue;
     let doc: unknown;
     try {
-      doc = JSON.parse(text);
+      doc = parseJsonc(text);
     } catch {
-      // VS Code and others allow comments; do not guess, just say it was not read.
+      skipped++;
       lines.push(`  ${c.client}: ${c.path}: not valid JSON, skipped`);
       continue;
     }
     const sets: Array<[string, unknown]> = isRecord(doc) ? [['', doc[c.key]]] : [];
     if (c.projectScoped && isRecord(doc) && isRecord(doc['projects'])) {
-      const project = doc['projects'][env.cwd];
-      if (isRecord(project)) sets.push([' (this project)', project[c.key]]);
+      // Claude Code keys projects by path; on Windows with forward slashes, and symlinks may differ.
+      const projects = doc['projects'];
+      const keys = [env.cwd, env.cwd.replaceAll('\\', '/'), env.realCwd].filter(
+        (k): k is string => typeof k === 'string',
+      );
+      const project = keys.map((k) => projects[k]).find(isRecord);
+      if (project !== undefined) sets.push([' (this project)', project[c.key]]);
     }
     const mine = sets.flatMap(([suffix, servers]) =>
       isRecord(servers)
@@ -225,7 +286,7 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
       entries++;
       const r = inspectEntry(name, entry);
       lines.push(
-        `  ${c.client}: ${c.path}: entry "${name.slice(0, 40)}": LB_ENVIRONMENT_ID ${r.environmentId}, LB_API_KEY ${r.apiKey}${r.pinned === undefined ? ', version not pinned' : `, pinned to ${r.pinned}`}`,
+        `  ${c.client}: ${c.path}: entry "${printable(name)}": LB_ENVIRONMENT_ID ${r.environmentId}, LB_API_KEY ${r.apiKey}${r.pinned === undefined ? ', version not pinned' : `, pinned to ${r.pinned}`}`,
       );
       for (const p of r.problems) warn(p);
       if (r.pinned !== undefined) {
@@ -234,7 +295,11 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
       }
     }
   }
-  if (entries === 0) {
+  if (entries === 0 && skipped > 0) {
+    lines.push(
+      `  No ${PACKAGE} entry found, but ${skipped} file(s) could not be read (see above): check them by hand;`,
+    );
+  } else if (entries === 0) {
     lines.push(
       `  No ${PACKAGE} entry found in the client files doctor knows. If you configure it elsewhere, ignore this;`,
     );
@@ -253,7 +318,7 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
   }
   for (const p of plugins) {
     const note = versionNote('the Claude Code plugin', p.version, packageVersion);
-    lines.push(`Claude Code plugin: version ${p.version} at ${p.dir}`);
+    lines.push(`Claude Code plugin: version ${printable(p.version, 32)} at ${printable(p.dir, 300)}`);
     if (note !== undefined) warn(note);
   }
   return { lines, warnings };

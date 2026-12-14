@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { checkLocal, type Env, type Fs, inspectEntry, pinnedVersion } from '../src/doctor-clients.ts';
+import {
+  checkLocal,
+  type Env,
+  type Fs,
+  inspectEntry,
+  parseJsonc,
+  pinnedVersion,
+} from '../src/doctor-clients.ts';
 import { main } from '../src/main.ts';
 
 const SECRET = 'lb-test-secret-key-9999';
@@ -30,6 +37,43 @@ const entry = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('doctor: client configuration files', () => {
+  it('reads files with a byte order mark, comments and trailing commas', () => {
+    expect(parseJsonc('\uFEFF{ // c\n "a": "x // not a comment", /* b */ "b": [1, 2,], }')).toEqual({
+      a: 'x // not a comment',
+      b: [1, 2],
+    });
+    const fs = fakeFs({
+      '/work/shop/.vscode/mcp.json': `\uFEFF{\n  // ours\n  "servers": { "livesearch": ${JSON.stringify(entry())}, },\n}`,
+    });
+    expect(checkLocal(fs, ENV, '0.1.0').lines.join('\n')).toContain('entry "livesearch"');
+  });
+
+  it('says when unreadable files may hide an entry', () => {
+    const fs = fakeFs({ '/work/shop/.mcp.json': '{ not json' });
+    const text = checkLocal(fs, ENV, '0.1.0').lines.join('\n');
+    expect(text).toMatch(/could not be read/);
+    expect(text).not.toMatch(/ignore this/);
+  });
+
+  it('never echoes control characters or odd pinned versions from a client file', () => {
+    const fs = fakeFs({
+      '/work/shop/.mcp.json': JSON.stringify({
+        mcpServers: { 'live\u001b[2Jsearch': entry({ args: ['livesearch-bridge@\u001b[2Jx'] }) },
+      }),
+    });
+    const text = checkLocal(fs, ENV, '0.1.0').lines.join('\n');
+    expect(text).not.toContain('\u001b');
+    expect(text).toContain('pinned to unrecognised');
+  });
+
+  it('marks ${VAR} references as references', () => {
+    const r = inspectEntry(
+      'livesearch',
+      entry({ env: { LB_ENVIRONMENT_ID: 'x', LB_API_KEY: '${LB_API_KEY}' } }),
+    );
+    expect(r.apiKey).toMatch(/reference/);
+  });
+
   it('reports entries without ever printing a value', () => {
     const fs = fakeFs({
       '/work/shop/.mcp.json': JSON.stringify({ mcpServers: { livesearch: entry() } }),

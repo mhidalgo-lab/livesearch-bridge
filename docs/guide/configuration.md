@@ -15,6 +15,9 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_STORE_CODE` | `main_website_store` | Store **group** code (not the store view code). |
 | `LB_STORE_VIEW_CODE` | `default` | Store view code. |
 | `LB_CUSTOMER_GROUP` | `0` | Customer group id (hashed for you) or a 40-character SHA-1 hex. `0` is not-logged-in. |
+| `LB_CUSTOMER_GROUP_NAMES` | | Display names for customer groups, `0=Guest,2=Wholesale` (group id or sha1 hash, then a name). See [Customer group names](#customer-group-names). |
+| `LB_STOREFRONT_URL` | | Base URL of the storefront (`https://shop.example.com`). Turns on [storefront links](#storefront-links). |
+| `LB_STOREFRONT_PRODUCT_PATH` / `LB_STOREFRONT_SEARCH_PATH` / `LB_STOREFRONT_CATEGORY_PATH` | `{url_key}.html` / `catalogsearch/result/?q={phrase}` / `{category_path}.html` | Link path patterns, relative to the storefront URL. Need `LB_STOREFRONT_URL`. |
 | `LB_TOOLS` | all | Comma-separated tool names to offer. |
 | `LB_GROUPS` | `core,search,catalog,diagnostics` | Comma-separated tool groups to offer. |
 | `LB_CALL_BUDGET` | `20` | Most Live Search requests one tool call may make (max 100). Tools that need more are hidden. |
@@ -49,10 +52,75 @@ callBudget: 20
 ```
 
 Scope keys: `environmentId`, `apiKey`, `environment`, `api`, `websiteCode`, `storeCode`, `storeViewCode`,
-`customerGroup`. Top-level keys: `defaults`, `scopes`, `defaultScope`, `tools`, `groups`, `callBudget`.
+`customerGroup`, `customerGroupNames`, `storefrontUrl`, `storefrontProductPath`, `storefrontSearchPath`,
+`storefrontCategoryPath`. Any scope key may also sit in `defaults`. Top-level keys: `defaults`, `scopes`, `defaultScope`, `tools`, `groups`, `callBudget`.
 
 Tools take `scope: "wholesale"` to use a named scope and `customer_group: "2"` to override the group for one call.
-`compare_search_scopes` compares two or three of them.
+`compare_search_scopes` compares two or three of them, or two or three customer groups of one scope
+(`customer_groups: ["0", "2"]`, optionally with `scope`; give either `compare` or `customer_groups`, not both).
+`get_product` also takes `customer_groups` (two or three) and returns price and availability per group, one request
+per group.
+
+## Customer group names
+
+Live Search knows customer groups by number (or by the SHA-1 hash of the number). Names make comparisons readable:
+
+```sh
+LB_CUSTOMER_GROUP_NAMES="0=Guest,1=General,2=Wholesale"
+```
+
+```yaml
+defaults:
+  customerGroupNames: { 0: Guest, 2: Wholesale }   # a scope's own names are added to these and win on a clash
+scopes:
+  b2b:
+    customerGroup: 2
+    customerGroupNames: { 2: Trade }
+```
+
+A key is a numeric group id or a 40-character SHA-1 hash (a name given for an id also applies to that id's hash). A name
+is 1-40 characters: letters, digits, spaces and `. _ - & ( ) ' / +`, starting with a letter or digit; control
+characters and markup characters are refused at startup. At most 50 names per scope. Output shows `Wholesale (group 2)`
+when a name is known and `group 2` otherwise; a hash is never shown alone (`hash da4b923…`). `whoami` lists the name of
+each scope's group. Names are your configuration, not catalog data.
+
+## Storefront links
+
+With a storefront URL set for a scope, results carry links so people can check what the tool saw. Without one there are
+no links. Links are text we build; the server never opens them.
+
+```sh
+LB_STOREFRONT_URL=https://shop.example.com
+```
+
+```yaml
+scopes:
+  french:
+    storeViewCode: fr
+    storefrontUrl: https://shop.example.com/fr
+    storefrontSearchPath: "recherche?q={phrase}"
+```
+
+- **URL**: absolute `https` (plain `http` only for `localhost`, `127.0.0.1`, `[::1]`), no user name or password, no
+  query or fragment. A trailing slash is dropped.
+- **Patterns**, relative to the URL (no leading `/`, no `//`, no `..`; letters, digits and `. _ ~ - / ? = & % { }`):
+
+  | Link | Placeholders | Default | Common alternatives |
+  |---|---|---|---|
+  | product page | `{url_key}`, `{sku}` (one at least) | `{url_key}.html` | `{url_key}` (no suffix), `products/{url_key}/{sku}` |
+  | search results | `{phrase}` (required) | `catalogsearch/result/?q={phrase}` | `search?q={phrase}` |
+  | category page | `{category_path}` (required) | `{category_path}.html` | `{category_path}` (no suffix), `c/{category_path}` |
+
+  The defaults are those of a standard commerce storefront; headless storefronts usually differ, so check one real
+  page before you rely on a link. `whoami` shows the patterns in use.
+- **Values** are URL-encoded (per path segment for `{url_key}` and `{category_path}`), so a value cannot add a host,
+  markup or a line break. A product URL from Live Search is used as it is only when it is on the configured storefront's
+  origin; otherwise the link is built from the product's URL key, or left out.
+- **Where links appear**: `search_products` (search page, category page, a link per row), `get_product` and
+  `diagnose_product_visibility` (product page, plus search and category pages in the diagnosis), in
+  `structuredContent` as `links` (and `storefrontUrl` per search row). The text of a result mentions only the search page
+  link (made from your phrase) and a category page link made from the category path you passed. Links built from
+  catalog text (product pages, a category path resolved from a name) stay in structured content.
 
 ## Client snippets
 

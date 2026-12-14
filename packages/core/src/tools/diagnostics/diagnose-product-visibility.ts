@@ -8,15 +8,18 @@ import type { SearchClauseInput } from '../../livesearch/documents.ts';
 import { VISIBILITY } from '../../livesearch/filters.ts';
 import {
   describeScope,
+  groupLabel,
   NOT_LOGGED_IN_GROUP,
   type StoreScope,
   withCustomerGroup,
 } from '../../livesearch/scope.ts';
+import { productLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
   categoryPathArg,
   customerGroupArg,
+  pageLinks,
   resolveScope,
   scopeArg,
   skuArg,
@@ -210,17 +213,24 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
         }
       }
     }
-    return finish(ctx, scope, args.sku, checks, category.notes, category.blocks);
+    const page = pageLinks(scope, args.phrase ?? '', args.category_path, category.path);
+    // The product link may carry upstream text (the URL): structured content only.
+    const product = productLink(scope.storefront, { url: exists.firstUrl, sku: args.sku });
+    return finish(ctx, scope, args.sku, checks, [...category.notes, ...page.notes], category.blocks, {
+      ...page.structured,
+      ...(product === undefined ? {} : { product }),
+    });
   },
 });
 
-function finish(
+async function finish(
   ctx: ToolContext,
   scope: StoreScope,
   sku: string,
   checks: Check[],
   extra: string[] = [],
   extraBlocks: ReadonlyArray<{ source: string; rows: Record<string, unknown>[]; columns: string[] }> = [],
+  links: Record<string, string> = {},
 ) {
   const failed = checks.filter((c) => c.status === 'fail');
   const unknown = checks.filter((c) => c.status === 'unknown');
@@ -235,13 +245,19 @@ function finish(
     'Checks reflect the search index now. Recent catalog changes can take minutes to appear, and cached storefront responses longer.',
   ];
   return shapeResult(ctx, {
-    summary: `Diagnosis in scope "${scope.name}", customer group ${scope.customerGroup}: ${verdict}.`,
+    summary: `Diagnosis in scope "${scope.name}", ${await groupLabel(scope, scope.customerGroup)}: ${verdict}.`,
     notes,
     // The SKU is caller input echoed back: it goes in the data block, not the summary.
     blocks: [
       ...extraBlocks,
       { source: 'checks', rows: checks.map((c) => ({ ...c, sku })), columns: ['check', 'status', 'detail'] },
     ],
-    structured: { scope: describeScope(scope), sku, verdict, items: checks },
+    structured: {
+      scope: describeScope(scope),
+      sku,
+      verdict,
+      items: checks,
+      ...(Object.keys(links).length === 0 ? {} : { links }),
+    },
   });
 }

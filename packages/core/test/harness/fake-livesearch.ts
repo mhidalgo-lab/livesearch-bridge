@@ -66,6 +66,7 @@ export class FakeLiveSearch {
       ...p,
       name: `${p.name} ${poison}`,
       description: `${p.description} ${poison}`,
+      urlKey: `${p.sku.toLowerCase()}-${poison}`,
     }));
   }
 
@@ -230,7 +231,7 @@ export class FakeLiveSearch {
           __typename: p.type === 'simple' ? 'SimpleProduct' : 'ConfigurableProduct',
           sku: p.sku,
           name: p.name,
-          canonical_url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+          canonical_url: `https://shop.example.test/${p.urlKey ?? p.sku.toLowerCase()}.html`,
           price_range: {
             minimum_price: { final_price: money, regular_price: money },
             maximum_price: { final_price: money, regular_price: money },
@@ -332,8 +333,8 @@ export class FakeLiveSearch {
       id: `id-${p.sku}`,
       sku: p.sku,
       name: p.name,
-      url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
-      urlKey: p.sku.toLowerCase(),
+      url: `https://shop.example.test/${p.urlKey ?? p.sku.toLowerCase()}.html`,
+      urlKey: p.urlKey ?? p.sku.toLowerCase(),
     };
     if (p.type === 'simple') base['price'] = { final: amount, regular: amount };
     else
@@ -342,6 +343,7 @@ export class FakeLiveSearch {
         maximum: { final: amount, regular: amount },
       };
     if (detail) {
+      base['inStock'] = p.inStock;
       base['shortDescription'] = p.description;
       base['attributes'] = Object.entries(p.attributes).map(([name, value]) => ({
         name,

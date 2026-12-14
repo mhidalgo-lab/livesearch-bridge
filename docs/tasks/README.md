@@ -23,8 +23,8 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-05: Tool: check_search_queries](phase-2/P2-05-tool-check-search-queries.md) | todo |
 | [P2-06: Tool: scan_listing_quality](phase-2/P2-06-tool-scan-listing-quality.md) | todo |
 | [P2-07: Tool: diagnose_facet](phase-2/P2-07-tool-diagnose-facet.md) | todo |
-| [P2-08: Compare customer groups](phase-2/P2-08-compare-customer-groups.md) | todo |
-| [P2-09: Storefront deep links](phase-2/P2-09-storefront-deep-links.md) | todo |
+| [P2-08: Compare customer groups](phase-2/P2-08-compare-customer-groups.md) | done |
+| [P2-09: Storefront deep links](phase-2/P2-09-storefront-deep-links.md) | done |
 | [P2-10: Spike: Commerce Optimizer catalog views](phase-2/P2-10-spike-commerce-optimizer-catalog-views.md) | doing |
 | [P2-11: Commerce Optimizer scopes](phase-2/P2-11-commerce-optimizer-scopes.md) | todo |
 | [P2-12: Spike: product recommendations](phase-2/P2-12-spike-product-recommendations.md) | doing |

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { checkAttributes, toClauses, toSort } from '../../livesearch/filters.ts';
 import { facetRows, productRow } from '../../livesearch/normalize.ts';
 import { describeScope, scopeFingerprint } from '../../livesearch/scope.ts';
+import { itemLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { bindingHash, decodeCursor, encodeCursor } from '../../paging.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
@@ -13,6 +14,7 @@ import {
   filtersArg,
   formatArg,
   limitArg,
+  pageLinks,
   phraseArg,
   resolveScope,
   scopeArg,
@@ -87,6 +89,9 @@ export const searchProducts: ToolDefinition = defineTool({
     const items = (result?.items ?? []).map((item, i) =>
       productRow(item, (page - 1) * size + i + 1, withView),
     );
+    const rowLinks = (result?.items ?? []).map((item) => itemLink(scope.storefront, item));
+    const links = pageLinks(scope, args.phrase, args.category_path, category.path);
+    notes.push(...links.notes);
     const total = typeof result?.total_count === 'number' ? result.total_count : undefined;
     const totalPages = result?.page_info?.total_pages ?? undefined;
     const more =
@@ -137,7 +142,8 @@ export const searchProducts: ToolDefinition = defineTool({
         scope: describeScope(scope),
         ...(total === undefined ? {} : { totalCount: total }),
         page,
-        items,
+        items: scope.storefront === undefined ? items : items.map((r, i) => withLink(r, rowLinks[i])),
+        ...(Object.keys(links.structured).length === 0 ? {} : { links: links.structured }),
         ...(facets ? { facets: facets.rows } : {}),
         ...(nextCursor === undefined ? {} : { nextCursor }),
         ...(warnings.length > 0 ? { warnings } : {}),
@@ -145,3 +151,7 @@ export const searchProducts: ToolDefinition = defineTool({
     });
   },
 });
+
+/** A row with its storefront link (structured content only: the link may carry upstream text). */
+const withLink = <T extends object>(row: T, link: string | undefined): T & { storefrontUrl?: string } =>
+  link === undefined ? row : { ...row, storefrontUrl: link };

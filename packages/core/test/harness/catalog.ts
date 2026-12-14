@@ -8,6 +8,8 @@ export interface FakeProduct {
   readonly description: string;
   readonly visibility: 'Catalog' | 'Search' | 'Catalog, Search' | 'Not Visible Individually';
   readonly inStock: boolean;
+  /** URL key; default: the lower-case SKU. */
+  readonly urlKey?: string;
   readonly categories: readonly string[];
   /** Price per customer group id; a group without an entry uses "0". */
   readonly prices: Readonly<Record<string, number>>;

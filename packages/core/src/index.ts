@@ -20,6 +20,7 @@ export * as documents from './livesearch/documents.ts';
 export * from './livesearch/endpoints.ts';
 export { SYSTEM_FILTER_ATTRIBUTES, SYSTEM_SORT_ATTRIBUTES } from './livesearch/filters.ts';
 export * from './livesearch/scope.ts';
+export * from './livesearch/storefront.ts';
 export {
   createLogger,
   type Logger,

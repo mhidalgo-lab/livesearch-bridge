@@ -111,3 +111,117 @@ defaultScope: guest
     expect(c.kind === 'ready' && c.defaultScope).toBe('wholesale');
   });
 });
+
+describe('customer group names', () => {
+  it('reads LB_CUSTOMER_GROUP_NAMES for the default scope', () => {
+    const c = loadConfig({ ...BASE, LB_CUSTOMER_GROUP_NAMES: '0=Guest, 2=Wholesale' });
+    if (c.kind !== 'ready') throw new Error('expected ready');
+    expect(c.scopes[0]?.customerGroupNames).toEqual({ '0': 'Guest', '2': 'Wholesale' });
+  });
+
+  it('refuses bad names with our message', () => {
+    for (const bad of ['2', 'x=Guest', '2=<b>', `2=${'a'.repeat(41)}`, '2=a\u0007b', '2=A,2=B']) {
+      expect(() => loadConfig({ ...BASE, LB_CUSTOMER_GROUP_NAMES: bad }), bad).toThrow(
+        /LB_CUSTOMER_GROUP_NAMES/,
+      );
+    }
+  });
+
+  it('merges YAML defaults and scope names, scope winning', () => {
+    const f = parseConfigFile(
+      `
+defaults:
+  environmentId: lb-test-0000-env
+  customerGroupNames: { 0: Guest, 2: Wholesale }
+scopes:
+  a: {}
+  b:
+    customerGroupNames: { 2: Trade }
+`,
+      {},
+    );
+    expect(f.scopes[0]?.customerGroupNames).toEqual({ '0': 'Guest', '2': 'Wholesale' });
+    expect(f.scopes[1]?.customerGroupNames).toEqual({ '0': 'Guest', '2': 'Trade' });
+  });
+
+  it('refuses a non-string name in YAML', () => {
+    expect(() =>
+      parseConfigFile(
+        'scopes:\n  a:\n    environmentId: lb-test-0000-env\n    customerGroupNames: { 2: [x] }\n',
+        {},
+      ),
+    ).toThrow(/must be a string/);
+  });
+});
+
+describe('storefront links', () => {
+  it('reads LB_STOREFRONT_URL and patterns, normalising the slash', () => {
+    const c = loadConfig({
+      ...BASE,
+      LB_STOREFRONT_URL: 'https://shop.example.test/',
+      LB_STOREFRONT_SEARCH_PATH: 'search?q={phrase}',
+    });
+    if (c.kind !== 'ready') throw new Error('expected ready');
+    expect(c.scopes[0]?.storefront).toEqual({
+      url: 'https://shop.example.test',
+      searchPath: 'search?q={phrase}',
+    });
+  });
+
+  it('has no storefront by default', () => {
+    const c = loadConfig(BASE);
+    expect(c.kind === 'ready' && c.scopes[0]?.storefront).toBeUndefined();
+  });
+
+  it('allows http for loopback only and refuses credentials, query and fragment', () => {
+    expect(loadConfig({ ...BASE, LB_STOREFRONT_URL: 'http://localhost:3000' }).kind).toBe('ready');
+    for (const bad of [
+      'http://shop.example.test',
+      'https://u:p@shop.example.test',
+      'https://shop.example.test/?x=1',
+      'https://shop.example.test/#top',
+      'shop.example.test',
+    ]) {
+      expect(() => loadConfig({ ...BASE, LB_STOREFRONT_URL: bad }), bad).toThrow(/storefront URL/);
+    }
+  });
+
+  it('validates patterns and wants the URL for them', () => {
+    const url = 'https://shop.example.test';
+    expect(() =>
+      loadConfig({ ...BASE, LB_STOREFRONT_URL: url, LB_STOREFRONT_SEARCH_PATH: 'search' }),
+    ).toThrow(/\{phrase\}/);
+    expect(() =>
+      loadConfig({ ...BASE, LB_STOREFRONT_URL: url, LB_STOREFRONT_CATEGORY_PATH: '/c/{category_path}' }),
+    ).toThrow(/relative/);
+    expect(() => loadConfig({ ...BASE, LB_STOREFRONT_SEARCH_PATH: 'search?q={phrase}' })).toThrow(
+      /LB_STOREFRONT_URL/,
+    );
+  });
+
+  it('reads per-scope storefronts from YAML, with default patterns', () => {
+    const f = parseConfigFile(
+      `
+defaults:
+  environmentId: lb-test-0000-env
+  storefrontSearchPath: "search?q={phrase}"
+scopes:
+  a:
+    storefrontUrl: https://a.example.test/
+  b: {}
+`,
+      {},
+    );
+    expect(f.scopes[0]?.storefront).toEqual({
+      url: 'https://a.example.test',
+      searchPath: 'search?q={phrase}',
+    });
+    expect(f.scopes[1]?.storefront).toBeUndefined();
+    expect(() =>
+      parseConfigFile(
+        'scopes:\n  a:\n    environmentId: lb-test-0000-env\n    storefrontUrl: http://x.test\n',
+        {},
+      ),
+    ).toThrow(/https/);
+  });
+});

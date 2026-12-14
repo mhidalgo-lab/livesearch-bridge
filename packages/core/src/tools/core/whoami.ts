@@ -2,7 +2,18 @@
 import { z } from 'zod';
 import { isLbError } from '../../errors.ts';
 import { endpointFor } from '../../livesearch/endpoints.ts';
-import { customerGroupHash, describeScope } from '../../livesearch/scope.ts';
+import {
+  customerGroupHash,
+  describeScope,
+  groupLabel,
+  groupName,
+  type StoreScope,
+} from '../../livesearch/scope.ts';
+import {
+  DEFAULT_CATEGORY_PATH,
+  DEFAULT_PRODUCT_PATH,
+  DEFAULT_SEARCH_PATH,
+} from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { VERSION } from '../../version.ts';
@@ -27,7 +38,11 @@ export const whoami: ToolDefinition = defineTool({
     const scope = ctx.scopes.get(args.scope);
     const config = {
       ...describeScope(scope),
+      ...((await groupName(scope, scope.customerGroup)) === undefined
+        ? {}
+        : { customerGroupName: (await groupName(scope, scope.customerGroup)) as string }),
       customerGroupHash: await customerGroupHash(scope.customerGroup),
+      ...storefrontSettings(scope),
       endpoint: ctx.endpointOverride ?? endpointFor(scope.api, scope.environment),
     };
     const notes: string[] = [];
@@ -46,17 +61,21 @@ export const whoami: ToolDefinition = defineTool({
         if (isLbError(error) && error.hint) notes.push(error.hint);
       }
     }
-    const scopes = ctx.scopes.names().map((name) => {
-      const s = ctx.scopes.get(name);
-      return {
-        name,
-        environment: s.environment,
-        api: s.api,
-        storeViewCode: s.storeViewCode,
-        customerGroup: s.customerGroup,
-        default: name === ctx.scopes.defaultName,
-      };
-    });
+    const scopes = await Promise.all(
+      ctx.scopes.names().map(async (name) => {
+        const s = ctx.scopes.get(name);
+        return {
+          name,
+          environment: s.environment,
+          api: s.api,
+          storeViewCode: s.storeViewCode,
+          customerGroup: s.customerGroup,
+          customerGroupLabel: await groupLabel(s, s.customerGroup),
+          ...(s.storefront === undefined ? {} : { storefront: s.storefront.url }),
+          default: name === ctx.scopes.defaultName,
+        };
+      }),
+    );
     const rows = Object.entries(config).map(([setting, value]) => ({ setting, value }));
     return shapeResult(ctx, {
       summary: `livesearch-bridge ${VERSION}: scope "${scope.name}" (${scope.environment}, ${scope.api}); connection check ${String(check['status'])}.`,
@@ -67,7 +86,15 @@ export const whoami: ToolDefinition = defineTool({
         {
           source: 'scopes',
           rows: scopes,
-          columns: ['name', 'environment', 'api', 'storeViewCode', 'customerGroup', 'default'],
+          columns: [
+            'name',
+            'environment',
+            'api',
+            'storeViewCode',
+            'customerGroupLabel',
+            'storefront',
+            'default',
+          ],
         },
       ],
       structured: {
@@ -81,3 +108,15 @@ export const whoami: ToolDefinition = defineTool({
     });
   },
 });
+
+/** Storefront link settings of a scope (our configuration; shown so a wrong URL or pattern is easy to spot). */
+function storefrontSettings(scope: StoreScope): Record<string, string> {
+  const sf = scope.storefront;
+  if (sf === undefined) return {};
+  return {
+    storefrontUrl: sf.url,
+    storefrontProductPath: sf.productPath ?? DEFAULT_PRODUCT_PATH,
+    storefrontSearchPath: sf.searchPath ?? DEFAULT_SEARCH_PATH,
+    storefrontCategoryPath: sf.categoryPath ?? DEFAULT_CATEGORY_PATH,
+  };
+}

@@ -160,6 +160,15 @@
     {
       "q": "Does the wholesale customer group see extra categories in the menu tree?",
       "tool": "list_categories"
+    },
+    {
+      "q": "Compare the price of SKU TENT-2P for guests and for the wholesale customer group",
+      "tool": "get_product",
+      "also": ["compare_search_scopes"]
+    },
+    {
+      "q": "Which products does customer group 0 see for 'tent' compared with group 2, in the same store view?",
+      "tool": "compare_search_scopes"
     }
   ]
 }

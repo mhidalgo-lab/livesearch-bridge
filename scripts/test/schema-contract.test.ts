@@ -10,6 +10,8 @@ import { loadSchema, type SchemaName } from '../schema-fixtures.ts';
 const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbProductSearch: ['catalog-service'],
   LbProductSearchStorefront: ['search'],
+  LbSearchSuggestions: ['catalog-service'],
+  LbSearchSuggestionsStorefront: ['search'],
   LbProductsBySku: ['catalog-service'],
   LbProductProbe: ['catalog-service', 'search'],
   LbAttributeMetadata: ['catalog-service', 'search'],

@@ -8,6 +8,7 @@ import { whoami } from './core/whoami.ts';
 import { compareSearchScopes } from './diagnostics/compare-search-scopes.ts';
 import { diagnoseProductVisibility } from './diagnostics/diagnose-product-visibility.ts';
 import { getFacets } from './search/get-facets.ts';
+import { getSearchSuggestions } from './search/get-search-suggestions.ts';
 import { searchProducts } from './search/search-products.ts';
 
 /** Every tool this release ships, in catalogue order. */
@@ -21,4 +22,5 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   getProductVariants,
   diagnoseProductVisibility,
   compareSearchScopes,
+  getSearchSuggestions,
 ] as unknown as ToolDefinition[]);

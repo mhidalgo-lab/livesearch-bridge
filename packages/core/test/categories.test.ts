@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { ResponseCache, systemClock } from '../src/index.ts';
 import { resolveInTree } from '../src/livesearch/categories.ts';
-import { FakeLiveSearch, largeCategoryTree } from './harness/index.ts';
+import { FakeLiveSearch, largeCategoryTree, testScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
 const cache = () => new ResponseCache({ maxEntries: 100, maxBytes: 64 * 1024 * 1024, clock: systemClock });
@@ -76,10 +76,15 @@ describe('list_categories', () => {
     expect(r.text).toMatch(/Partial: the category tree has more than 50000 categories; 100 were left out/);
   });
 
-  it('refuses a storefront-API scope', async () => {
-    const t = await connect();
-    const r = await t.call('list_categories', { scope: 'storefront' });
-    expect(r.text).toMatch(/^LB_(INPUT_INVALID|SCOPE_UNKNOWN)/);
+  it('refuses a search-API scope, where category paths are used as given', async () => {
+    const t = await connect(new FakeLiveSearch(), { scopes: [testScope({ api: 'search' })] });
+    const r = await t.call('list_categories', {});
+    expect(r.text).toMatch(/^LB_INPUT_INVALID: The category tree is served by the catalog-service API only/);
+    const byPath = await t.call('search_products', { category_path: 'camping/tents' });
+    expect(byPath.isError).toBe(false);
+    expect(t.fake.requests.some((q) => q.operationName === 'LbCategories')).toBe(false);
+    const byName = await t.call('search_products', { category_path: 'Camp Kitchen' });
+    expect(byName.text).toMatch(/^LB_INPUT_INVALID: Category names can only be resolved/);
   });
 });
 

@@ -2,11 +2,13 @@
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { buildMcpServer, CORE_TOOLS, type ResponseCache, type ToolContext } from '../src/index.ts';
-import { FakeLiveSearch, testContext } from './harness/index.ts';
+import { FakeLiveSearch, type TestContextOptions, testContext } from './harness/index.ts';
 
 export interface ConnectOptions {
   /** Shared by every call of this connection, like a host's; default: no cache. */
   readonly responseCache?: ResponseCache;
+  /** Scopes instead of the default and wholesale test scopes. */
+  readonly scopes?: TestContextOptions['scopes'];
 }
 
 export interface Connected {
@@ -34,6 +36,7 @@ export async function connect(
     contextFor: () => {
       const ctx = testContext({
         fetch: fake.fetch,
+        ...(options.scopes ? { scopes: options.scopes } : {}),
         ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
       });
       contexts.push(ctx);

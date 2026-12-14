@@ -111,6 +111,9 @@ export class FakeLiveSearch {
       case 'LbProductSearchStorefront':
       case 'LbProductProbe':
         return json(this.#search(body.operationName, vars, storeMatches ? group : undefined));
+      case 'LbSearchSuggestions':
+      case 'LbSearchSuggestionsStorefront':
+        return json(this.#suggestions(body.operationName, vars, storeMatches ? group : undefined));
       case 'LbProductsBySku':
         return json(this.#products(vars, storeMatches ? group : undefined));
       case 'LbVariants':
@@ -294,6 +297,34 @@ export class FakeLiveSearch {
     };
   }
 
+  /**
+   * The search popover: the first products for a partial phrase, plus `suggestions` (names of matching products) and
+   * `related_terms` (other words from those names), all derived from the catalog. Whether the real service answers
+   * for so short a phrase is to-verify (docs/RESEARCH.md).
+   */
+  #suggestions(op: string, vars: Record<string, unknown>, group: string | undefined) {
+    const res = this.#search(
+      op === 'LbSearchSuggestions' ? 'LbProductSearch' : 'LbProductSearchStorefront',
+      vars,
+      group,
+    ) as { data?: { productSearch: Record<string, unknown> } };
+    const search = res.data?.productSearch;
+    if (!search) return res;
+    const phrase = String(vars['phrase'] ?? '')
+      .toLowerCase()
+      .trim();
+    const matching = (group === undefined ? [] : this.catalog.filter((p) => this.#visible(p, group))).filter(
+      (p) => p.visibility.includes('Search') && p.name.toLowerCase().includes(phrase),
+    );
+    const suggestions = [...new Set(matching.map((p) => p.name.toLowerCase()))].slice(0, 5);
+    const related = [
+      ...new Set(
+        matching.flatMap((p) => p.name.toLowerCase().split(/\s+/)).filter((w) => !phrase.includes(w)),
+      ),
+    ].slice(0, 5);
+    return { ...res, data: { productSearch: { ...search, suggestions, related_terms: related } } };
+  }
+
   #view(p: FakeProduct, money: { value: number; currency: string } | null, detail: boolean) {
     const amount = { amount: money };
     const base: Record<string, unknown> = {
@@ -374,7 +405,8 @@ export class FakeLiveSearch {
   #variants(vars: Record<string, unknown>) {
     const p = this.catalog.find((x) => x.sku === vars['sku']);
     const optionIds = (vars['optionIds'] ?? []) as string[];
-    const all = (p?.options ?? []).flatMap((o) => o.values);
+    // Variants are listed per value of the first option (size); refineProduct models combinations.
+    const all = p?.options?.[0]?.values ?? [];
     const chosen = optionIds.length ? all.filter((v) => optionIds.includes(v.id)) : all;
     const size = Number(vars['pageSize'] ?? 25);
     const start = vars['cursor'] === undefined ? 0 : Number(vars['cursor']);
@@ -398,25 +430,80 @@ export class FakeLiveSearch {
     };
   }
 
+  /**
+   * `refineProduct`: a partial selection answers the configurable parent with the options still to choose (values with
+   * their own stock); a complete selection answers the child with its price and stock; a selection naming no known
+   * option value, or two values of one option, answers null. A child is sellable unless the catalog marks the
+   * product out of stock (every size L child of the synthetic jacket).
+   */
   #refine(vars: Record<string, unknown>) {
     const p = this.catalog.find((x) => x.sku === vars['sku']);
     const ids = (vars['optionIds'] ?? []) as string[];
-    const v = (p?.options ?? []).flatMap((o) => o.values).find((x) => ids.includes(x.id));
-    if (!p || !v) return { data: { refineProduct: null } };
+    const options = p?.options ?? [];
+    const chosen = options.map((o) => o.values.filter((x) => ids.includes(x.id)));
+    const known = options.flatMap((o) => o.values).map((x) => x.id);
+    if (
+      !p ||
+      options.length === 0 ||
+      ids.some((id) => !known.includes(id)) ||
+      chosen.some((c) => c.length > 1)
+    )
+      return { data: { refineProduct: null } };
+    const price = p.prices['0'];
+    const money = price === undefined ? null : { value: price, currency: 'USD' };
+    if (chosen.every((c) => c.length === 1)) {
+      const picked = chosen.flat();
+      const sku = `${p.sku}-${picked.map((v) => v.title.toUpperCase()).join('-')}`;
+      const sellable = p.inStock && !picked.some((v) => OUT_OF_STOCK_VALUES.includes(v.id));
+      return {
+        data: {
+          refineProduct: {
+            __typename: 'SimpleProductView',
+            id: `id-${sku}`,
+            sku,
+            name: `${p.name} ${picked.map((v) => v.title).join(' ')}`,
+            inStock: sellable,
+            addToCartAllowed: sellable,
+            lowStock: false,
+            attributes: [],
+            price: { final: { amount: money }, regular: { amount: money } },
+          },
+        },
+      };
+    }
     return {
       data: {
         refineProduct: {
-          __typename: 'SimpleProductView',
-          id: `id-${v.sku}`,
-          sku: v.sku,
-          name: `${p.name} ${v.title}`,
+          __typename: 'ComplexProductView',
+          id: `id-${p.sku}`,
+          sku: p.sku,
+          name: p.name,
+          inStock: p.inStock,
+          addToCartAllowed: p.inStock,
+          lowStock: false,
           attributes: [],
-          price: { final: { amount: { value: p.prices['0'], currency: 'USD' } } },
+          priceRange: {
+            minimum: { final: { amount: money }, regular: { amount: money } },
+            maximum: { final: { amount: money }, regular: { amount: money } },
+          },
+          options: options.map((o) => ({
+            id: o.id,
+            title: o.title,
+            required: true,
+            values: o.values.map((v) => ({
+              id: v.id,
+              title: v.title,
+              inStock: !OUT_OF_STOCK_VALUES.includes(v.id),
+            })),
+          })),
         },
       },
     };
   }
 }
+
+/** Option values whose children are out of stock (size L of the synthetic jacket). */
+const OUT_OF_STOCK_VALUES = ['opt-size-l'];
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

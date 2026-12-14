@@ -79,6 +79,10 @@ export interface ProductViewOption {
 
 export interface ProductViewData {
   readonly __typename?: string;
+  /** Interface fields: whether the view is sellable now (refineProduct reads them). */
+  readonly inStock?: boolean | null;
+  readonly addToCartAllowed?: boolean | null;
+  readonly lowStock?: boolean | null;
   readonly id?: string | null;
   readonly sku?: string | null;
   readonly name?: string | null;
@@ -134,6 +138,8 @@ export interface ProductSearchResponse {
   } | null;
   readonly items?: readonly (ProductSearchItem | null)[] | null;
   readonly facets?: readonly (Aggregation | null)[] | null;
+  readonly suggestions?: readonly (string | null)[] | null;
+  readonly related_terms?: readonly (string | null)[] | null;
 }
 
 /** The search itself; the customer group `context` is added by the caller from the scope. */
@@ -234,6 +240,58 @@ query LbProductSearchStorefront($phrase: String!, $filter: [SearchClauseInput!],
 }`,
     { cache: 'search' },
   );
+
+// ---- search suggestions ----------------------------------------------------------------------------------------------
+
+/** What the search popover shows for a partial phrase: suggestions, related terms and the first few products. */
+export const SEARCH_SUGGESTIONS_CATALOG: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
+  defineDocument<ProductSearchData, ProductSearchVariables>(`
+query LbSearchSuggestions($phrase: String!, $page_size: Int, $context: QueryContextInput) {
+  productSearch(phrase: $phrase, page_size: $page_size, context: $context) {
+    total_count
+    suggestions
+    related_terms
+    items {
+      product {
+        __typename sku name canonical_url
+        price_range {
+          minimum_price { regular_price { value currency } final_price { value currency } }
+          maximum_price { regular_price { value currency } final_price { value currency } }
+        }
+      }
+      productView {
+        __typename id sku name url urlKey
+        ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
+        ... on ComplexProductView {
+          priceRange {
+            minimum { final { amount { value currency } } regular { amount { value currency } } }
+            maximum { final { amount { value currency } } regular { amount { value currency } } }
+          }
+        }
+      }
+    }
+  }
+}`);
+
+/** The same for the Live Search storefront endpoint: no `productView`. */
+export const SEARCH_SUGGESTIONS_STOREFRONT: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
+  defineDocument<ProductSearchData, ProductSearchVariables>(`
+query LbSearchSuggestionsStorefront($phrase: String!, $page_size: Int, $context: QueryContextInput) {
+  productSearch(phrase: $phrase, page_size: $page_size, context: $context) {
+    total_count
+    suggestions
+    related_terms
+    items {
+      product {
+        __typename sku name canonical_url
+        price_range {
+          minimum_price { regular_price { value currency } final_price { value currency } }
+          maximum_price { regular_price { value currency } final_price { value currency } }
+        }
+      }
+    }
+  }
+}`);
 
 export interface ProductsBySkuData {
   readonly products?: readonly (ProductViewData | null)[] | null;
@@ -337,7 +395,7 @@ export const REFINE_PRODUCT: GraphQLDocument<RefineProductData, RefineProductVar
   `
 query LbRefineProduct($sku: String!, $optionIds: [String!]!) {
   refineProduct(sku: $sku, optionIds: $optionIds) {
-    __typename id sku name url urlKey
+    __typename id sku name url urlKey inStock addToCartAllowed lowStock
     attributes { name label value }
     ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
     ... on ComplexProductView {
@@ -345,7 +403,7 @@ query LbRefineProduct($sku: String!, $optionIds: [String!]!) {
         minimum { final { amount { value currency } } regular { amount { value currency } } }
         maximum { final { amount { value currency } } regular { amount { value currency } } }
       }
-      options { id title required values { id title } }
+      options { id title required values { id title inStock } }
     }
   }
 }`,

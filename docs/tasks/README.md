@@ -18,8 +18,8 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P1-07: Spike follow-ups (storefront)](phase-1/P1-07-spike-follow-ups.md) | todo |
 | [P2-01: Tool: list_categories](phase-2/P2-01-tool-list-categories.md) | done |
 | [P2-02: Category names wherever a category path is taken](phase-2/P2-02-category-names-wherever-a-category-path-is-taken.md) | done |
-| [P2-03: Tool: get_search_suggestions](phase-2/P2-03-tool-get-search-suggestions.md) | todo |
-| [P2-04: Resolve a configurable selection in get_product_variants](phase-2/P2-04-resolve-a-configurable-selection-in-get-product.md) | todo |
+| [P2-03: Tool: get_search_suggestions](phase-2/P2-03-tool-get-search-suggestions.md) | doing |
+| [P2-04: Resolve a configurable selection in get_product_variants](phase-2/P2-04-resolve-a-configurable-selection-in-get-product.md) | done |
 | [P2-05: Tool: check_search_queries](phase-2/P2-05-tool-check-search-queries.md) | todo |
 | [P2-06: Tool: scan_listing_quality](phase-2/P2-06-tool-scan-listing-quality.md) | todo |
 | [P2-07: Tool: diagnose_facet](phase-2/P2-07-tool-diagnose-facet.md) | todo |

@@ -6,6 +6,7 @@ import { liveSettings } from '../../live/env.ts';
 import { readonlyFetch } from '../../live/readonly-fetch.ts';
 import { endpointFor } from '../../packages/core/src/index.ts';
 import { findHits, loadTerms } from '../check-denylist.ts';
+import { dockerTags } from '../docker-tags.ts';
 import { route } from '../evals/router.ts';
 import { decide, type ReleaseState } from '../release-plan.ts';
 
@@ -125,5 +126,30 @@ describe('release plan', () => {
 
   it('treats a check that could not run as not done', () => {
     expect(decide({ ...done, githubRelease: undefined })).toBe('publish');
+  });
+});
+
+describe('docker-tags', () => {
+  it('tags the highest release with X.Y.Z, X.Y and latest', () => {
+    expect(dockerTags('0.3.0', ['v0.1.0', 'v0.2.0'])).toEqual(['0.3.0', '0.3', 'latest']);
+    expect(dockerTags('0.1.0', [])).toEqual(['0.1.0', '0.1', 'latest']);
+    expect(dockerTags('0.3.0', ['0.3.0', '0.2.0'])).toEqual(['0.3.0', '0.3', 'latest']);
+  });
+  it('never moves latest or X.Y backwards', () => {
+    expect(dockerTags('0.2.1', ['0.2.0', '0.3.0'])).toEqual(['0.2.1', '0.2']);
+    expect(dockerTags('0.2.1', ['0.2.2', '0.3.0'])).toEqual(['0.2.1']);
+    expect(dockerTags('1.0.0', ['0.9.9', '1.0.1'])).toEqual(['1.0.0']);
+    expect(dockerTags('0.9.0', ['0.10.0'])).toEqual(['0.9.0', '0.9']);
+  });
+  it('compares numerically, not as text', () => {
+    expect(dockerTags('0.10.0', ['0.9.0', '0.2.0'])).toEqual(['0.10.0', '0.10', 'latest']);
+  });
+  it('gives a prerelease only its exact tag and ignores prereleases when ranking', () => {
+    expect(dockerTags('1.0.0-rc.1', ['0.9.0'])).toEqual(['1.0.0-rc.1']);
+    expect(dockerTags('0.9.1', ['0.9.0', '1.0.0-rc.1'])).toEqual(['0.9.1', '0.9', 'latest']);
+  });
+  it('refuses a malformed version', () => {
+    expect(() => dockerTags('latest', [])).toThrow();
+    expect(() => dockerTags('1.0.0; rm -rf /', [])).toThrow();
   });
 });

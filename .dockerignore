@@ -1,0 +1,18 @@
+# Keep the build context small and free of local state and secrets.
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/*.tgz
+.git
+.claude
+.denylist.local
+.env
+.env.*
+livesearch-bridge.yaml
+live/results
+spikes
+docs
+eval-report*
+.idea
+.vscode

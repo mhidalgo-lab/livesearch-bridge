@@ -379,7 +379,11 @@ async function attemptOnce(
         localDetails: true,
       });
     }
-    log.info('upstream network error', { attempt, error: cause });
+    // The error name only: a runtime's message can quote a header value, and so the key (THREAT_MODEL T2).
+    log.info('upstream network error', {
+      attempt,
+      error: cause instanceof Error ? cause.name : typeof cause,
+    });
     return {
       kind: 'retry',
       error: new LbError(ErrorCode.UpstreamUnavailable, 'Could not reach Live Search.', {

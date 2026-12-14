@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
 import {
   availablePrompts,
   CORE_TOOLS,
   cleanCompletion,
   completeFrom,
-  defineTool,
   MAX_COMPLETIONS,
   PROMPT_MANIFEST,
   RESOURCE_MAX_ROWS,
   ResponseCache,
   systemClock,
-  type ToolDefinition,
 } from '../src/index.ts';
 import { FakeLiveSearch, largeCategoryTree, testScope } from './harness/index.ts';
 import { connect } from './helpers.ts';

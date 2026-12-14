@@ -8,7 +8,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | Variable | Default | Meaning |
 |---|---|---|
 | `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts in setup mode with only `whoami`. |
-| `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`). Never logged or shown; `whoami` shows the last 4 characters. |
+| `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts in setup mode with one tool that says what is missing. |
 | `LB_ENVIRONMENT` | `production` | `production` or `sandbox`. Must match the key. |
 | `LB_API` | `catalog-service` | `catalog-service` (all tools), `search` (Live Search GraphQL; no variants) or `optimizer` (Commerce Optimizer catalog view; see [below](#commerce-optimizer-catalog-views)). |
 | `LB_WEBSITE_CODE` | `base` | Website code. |
@@ -27,8 +27,8 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_LIMITS_RESPONSE_BYTES` | 4 MiB | Largest upstream response read. |
 | `LB_LIMITS_TIMEOUT_MS` | `20000` | Per-request timeout. |
 | `LB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (stderr). |
-| `LB_CACHE` | `on` | `off` turns the response cache off. When on, attribute metadata and the category tree are reused for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; a result says in `_meta` when it used the cache and how old the entry was. |
-| `LB_CONFIG` | | Path to a YAML file (below). |
+| `LB_CACHE` | `on` | `off` (any letter case) turns the response cache off. When on, attribute metadata and the category tree are reused for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; a result says in `_meta` when it used the cache and how old the entry was. |
+| `LB_CONFIG` | | Path to a YAML file (below). With it, `LB_CUSTOMER_GROUP_NAMES`, `LB_STOREFRONT_*` and `LB_OPTIMIZER_*` are refused: set those per scope in the file. Responses with warnings are never cached. |
 | `LB_SCOPE` | | With `LB_CONFIG`: which scope is the default. |
 
 `LB_TEST_ENDPOINT` exists for this project's tests and only accepts a loopback URL.

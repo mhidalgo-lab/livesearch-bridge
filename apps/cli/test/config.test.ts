@@ -359,3 +359,30 @@ scopes:
     ).toThrow(/only apply with api: optimizer/);
   });
 });
+
+describe('phase 2 review fixes', () => {
+  const base = { LB_ENVIRONMENT_ID: 'env-00000001' };
+  it('refuses an API key with spaces or control characters, without echoing it', () => {
+    expect(() => loadConfig({ ...base, LB_API_KEY: 'has space inside' })).toThrow(
+      /LB_API_KEY does not look like/,
+    );
+    try {
+      loadConfig({ ...base, LB_API_KEY: 'abc\u0001defgh' });
+    } catch (e) {
+      expect(String(e)).not.toContain('abc');
+    }
+  });
+  it('accepts LB_CACHE in any case', () => {
+    const c = loadConfig({ ...base, LB_API_KEY: 'k-12345678', LB_CACHE: 'OFF' });
+    expect(c.kind === 'ready' && c.cache).toBe(false);
+  });
+  it('refuses env scope settings that a config file would ignore', () => {
+    const file = 'scopes:\n  a:\n    environmentId: e\n    apiKey: ${LB_API_KEY}\n';
+    expect(() =>
+      loadConfig(
+        { LB_CONFIG: 'x.yaml', LB_API_KEY: 'k-12345678', LB_STOREFRONT_URL: 'https://shop.example.test' },
+        () => file,
+      ),
+    ).toThrow(/LB_STOREFRONT_URL does not apply with LB_CONFIG/);
+  });
+});

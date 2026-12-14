@@ -374,6 +374,18 @@ function str(obj: Record<string, unknown>, key: string, where: string): string |
   return v;
 }
 
+/** What a storefront API key looks like: visible ASCII, no spaces. Anything else would only fail later, in a header. */
+const API_KEY_RE = /^[\x21-\x7e]{8,512}$/;
+
+/** A key as a `Secret`, or a configuration error that names the setting, never the value. */
+function apiKeySecret(value: string, setting: string): Secret {
+  if (!API_KEY_RE.test(value))
+    throw new ConfigError(
+      `${setting} does not look like an API key: 8 to 512 visible ASCII characters, no spaces.`,
+    );
+  return new Secret(value);
+}
+
 /** `${NAME}` resolved from the environment. A literal key in the file is refused: files get copied and committed. */
 function secretRef(value: string | undefined, env: Env, where: string): Secret | undefined {
   if (value === undefined) return undefined;
@@ -386,7 +398,7 @@ function secretRef(value: string | undefined, env: Env, where: string): Secret |
   const resolved = env[m[1]];
   if (resolved === undefined || resolved === '')
     throw new ConfigError(`${where}.apiKey refers to ${m[1]}, which is not set.`);
-  return new Secret(resolved);
+  return apiKeySecret(resolved.trim(), `${where}.apiKey (${m[1]})`);
 }
 
 export function parseConfigFile(
@@ -598,6 +610,20 @@ function optimizerFromEnv(
 
 // ---- Entry point ---------------------------------------------------------------------------------------------------
 
+/** Settings for the single env-mode scope that a configuration file has its own fields for. */
+const ENV_SCOPE_ONLY = [
+  'LB_CUSTOMER_GROUP_NAMES',
+  'LB_STOREFRONT_URL',
+  'LB_STOREFRONT_PRODUCT_PATH',
+  'LB_STOREFRONT_SEARCH_PATH',
+  'LB_STOREFRONT_CATEGORY_PATH',
+  'LB_OPTIMIZER_TENANT_ID',
+  'LB_OPTIMIZER_VIEW_ID',
+  'LB_OPTIMIZER_REGION',
+  'LB_OPTIMIZER_PRICE_BOOK_ID',
+  'LB_OPTIMIZER_POLICIES',
+] as const;
+
 export function loadConfig(
   env: Env,
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
@@ -611,7 +637,8 @@ export function loadConfig(
   );
   const endpointOverride = endpointOverrideFrom(env);
   const concurrency = int('LB_CONCURRENCY', env['LB_CONCURRENCY'], 5, 25);
-  const cache = oneOf('LB_CACHE', env['LB_CACHE'], ['on', 'off'] as const, 'on') === 'on';
+  const cache =
+    oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on';
   const path = env['LB_CONFIG'];
   if (path !== undefined && path !== '') {
     let text: string;
@@ -620,6 +647,13 @@ export function loadConfig(
     } catch {
       throw new ConfigError(`LB_CONFIG points at a file that cannot be read.`);
     }
+    // Scope settings from the environment do not apply to a file's scopes; refuse the ones a user would expect to
+    // override something, instead of ignoring them silently.
+    const envOnly = ENV_SCOPE_ONLY.filter((k) => isSet(env[k]));
+    if (envOnly.length > 0)
+      throw new ConfigError(
+        `${envOnly.join(', ')} ${envOnly.length === 1 ? 'does' : 'do'} not apply with LB_CONFIG: set the matching field in the file's scopes (or defaults) instead.`,
+      );
     const file = parseConfigFile(text, env);
     const defaultScope = env['LB_SCOPE'] && env['LB_SCOPE'] !== '' ? env['LB_SCOPE'] : file.defaultScope;
     if (!file.scopes.some((s) => s.name === defaultScope))
@@ -689,7 +723,7 @@ export function loadConfig(
       customerGroup: env['LB_CUSTOMER_GROUP'] || SCOPE_DEFAULTS.customerGroup,
       ...(names === undefined ? {} : { customerGroupNames: names }),
       ...(storefront === undefined ? {} : { storefront }),
-      apiKey: new Secret((apiKey ?? '').trim()),
+      apiKey: apiKeySecret((apiKey ?? '').trim(), 'LB_API_KEY'),
     },
     'Configuration',
   );

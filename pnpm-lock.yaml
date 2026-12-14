@@ -276,6 +276,34 @@ importers:
         specifier: 0.23.8
         version: 0.23.8(typescript@7.0.2)
 
+  packages/http-app:
+    dependencies:
+      '@livesearch-bridge/auth':
+        specifier: workspace:*
+        version: link:../auth
+      '@livesearch-bridge/core':
+        specifier: workspace:*
+        version: link:../core
+      '@livesearch-bridge/storage':
+        specifier: workspace:*
+        version: link:../storage
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      hono:
+        specifier: 5.0.1
+        version: 5.0.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(typescript@7.0.2)
+
   packages/storage:
     devDependencies:
       tsdown:
@@ -871,6 +899,10 @@ packages:
   graphql@17.1.0:
     resolution: {integrity: sha512-JKCOa7rSQNrket/JFhuua86hljUO+IIpyUHfKxlKD6FEfbrLX8jc1FDrA0KPKI+s8OspBCF/5npYccAICHXPpQ==}
     engines: {node: ^22.0.0 || ^24.0.0 || >=26.0.0}
+
+  hono@5.0.1:
+    resolution: {integrity: sha512-siurwv4W+0FS3eK2HSrvq01HB3HPC4dQCKtjiKVArZfCFgZldKjAqjrSJwjGTFY3oDjOrholT29hcV/VzMiiWw==}
+    engines: {node: '>=22.12.0'}
 
   hookable@6.1.2:
     resolution: {integrity: sha512-+abwxtiEA52GCVIsQqut3S/uKTbUwYIp4Pe/vv+6py5XiXBCqMZHg6pA6Y5qhgLSEys0/cYuPbO0z1QFj5ZCmg==}
@@ -1767,6 +1799,8 @@ snapshots:
       resolve-pkg-maps: 1.0.0
 
   graphql@17.1.0: {}
+
+  hono@5.0.1: {}
 
   hookable@6.1.2: {}
 

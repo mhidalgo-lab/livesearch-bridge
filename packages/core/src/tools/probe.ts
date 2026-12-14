@@ -8,6 +8,8 @@ export interface ProbeResult {
   readonly total: number | undefined;
   readonly skus: readonly string[];
   readonly firstPrice: string | undefined;
+  /** The first item's `canonical_url`: upstream text, only ever used through `productLink`. */
+  readonly firstUrl?: string;
 }
 
 /** The cheapest search: counts and SKUs only (one request). */
@@ -33,5 +35,8 @@ export async function probe(
       typeof price?.value === 'number'
         ? `${price.value}${price.currency ? ` ${price.currency}` : ''}`
         : undefined,
+    ...(typeof items[0]?.product?.canonical_url === 'string'
+      ? { firstUrl: items[0].product.canonical_url }
+      : {}),
   };
 }

@@ -12,11 +12,16 @@ import {
   DEFAULT_LIMITS,
   ENVIRONMENT_TYPES,
   type EnvironmentType,
+  groupNameProblems,
   HARD_LIMITS,
   isLoopbackEndpoint,
   type Limits,
   NOT_LOGGED_IN_GROUP,
+  parseGroupNames,
+  parseStorefrontUrl,
+  patternProblem,
   Secret,
+  type Storefront,
   type StoreScope,
   scopeProblems,
   TOOL_GROUPS,
@@ -42,6 +47,11 @@ export const ENV_KEYS = [
   'LB_STORE_CODE',
   'LB_STORE_VIEW_CODE',
   'LB_CUSTOMER_GROUP',
+  'LB_CUSTOMER_GROUP_NAMES',
+  'LB_STOREFRONT_URL',
+  'LB_STOREFRONT_PRODUCT_PATH',
+  'LB_STOREFRONT_SEARCH_PATH',
+  'LB_STOREFRONT_CATEGORY_PATH',
   'LB_TOOLS',
   'LB_GROUPS',
   'LB_CALL_BUDGET',
@@ -177,6 +187,66 @@ function finishScope(raw: Omit<StoreScope, 'credentialId'>, where: string): Stor
   return { ...raw, credentialId: `scope:${raw.name}` };
 }
 
+/** `0=Guest,2=Wholesale` (env) or a mapping (YAML) to validated display names. */
+function groupNames(raw: unknown, where: string): Record<string, string> | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw === 'string') {
+    try {
+      return parseGroupNames(raw);
+    } catch (e) {
+      throw new ConfigError(`${where}: ${e instanceof Error ? e.message : 'invalid customer group names'}.`);
+    }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw))
+    throw new ConfigError(`${where} must be a mapping of customer group id to name.`);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== 'string')
+      throw new ConfigError(`${where}: the name of group ${k.slice(0, 12)} must be a string.`);
+    out[k] = v.trim();
+  }
+  const problems = groupNameProblems(out);
+  if (problems.length > 0) throw new ConfigError(`${where}: ${problems.join('; ')}.`);
+  return out;
+}
+
+/** The storefront of a scope, from the base URL and optional path patterns. Absent URL: no storefront. */
+function storefrontFrom(
+  raw: {
+    url?: string | undefined;
+    product?: string | undefined;
+    search?: string | undefined;
+    category?: string | undefined;
+  },
+  where: string,
+  urlName: string,
+  strict = false,
+): Storefront | undefined {
+  const given = (v: string | undefined) => v !== undefined && v.trim() !== '';
+  if (raw.url === undefined || raw.url.trim() === '') {
+    // Patterns without a URL: an error in environment mode; in a file, patterns from `defaults` may sit unused.
+    if (strict && (given(raw.product) || given(raw.search) || given(raw.category)))
+      throw new ConfigError(`${where}: storefront paths need ${urlName} to be set.`);
+    return undefined;
+  }
+  const parsed = parseStorefrontUrl(raw.url);
+  if ('problem' in parsed) throw new ConfigError(`${where}: ${parsed.problem}.`);
+  const sf: { url: string; productPath?: string; searchPath?: string; categoryPath?: string } = {
+    url: parsed.url,
+  };
+  for (const [kind, value, key] of [
+    ['product', raw.product, 'productPath'],
+    ['search', raw.search, 'searchPath'],
+    ['category', raw.category, 'categoryPath'],
+  ] as const) {
+    if (value === undefined || value.trim() === '') continue;
+    const problem = patternProblem(kind, value.trim());
+    if (problem !== undefined) throw new ConfigError(`${where}: ${problem}.`);
+    sf[key] = value.trim();
+  }
+  return sf;
+}
+
 function groupsFrom(env: Env): ToolGroup[] {
   const names = list(env['LB_GROUPS']);
   if (names === undefined) return [...DEFAULT_GROUPS];
@@ -211,6 +281,11 @@ const SCOPE_KEYS = [
   'storeCode',
   'storeViewCode',
   'customerGroup',
+  'customerGroupNames',
+  'storefrontUrl',
+  'storefrontProductPath',
+  'storefrontSearchPath',
+  'storefrontCategoryPath',
 ];
 const ENV_REF_RE = /^\$\{([A-Z][A-Z0-9_]{0,63})\}$/;
 
@@ -283,6 +358,20 @@ export function parseConfigFile(
     if (environmentId === undefined)
       throw new ConfigError(`${where}: environmentId is required (in the scope or in defaults).`);
     const apiKey = secretRef(pick('apiKey'), env, where);
+    const names = {
+      ...groupNames(defaults['customerGroupNames'], 'defaults.customerGroupNames'),
+      ...groupNames(s['customerGroupNames'], `${where}.customerGroupNames`),
+    };
+    const storefront = storefrontFrom(
+      {
+        url: pick('storefrontUrl'),
+        product: pick('storefrontProductPath'),
+        search: pick('storefrontSearchPath'),
+        category: pick('storefrontCategoryPath'),
+      },
+      where,
+      'storefrontUrl',
+    );
     scopes.push(
       finishScope(
         {
@@ -299,6 +388,8 @@ export function parseConfigFile(
           storeCode: pick('storeCode') ?? SCOPE_DEFAULTS.storeCode,
           storeViewCode: pick('storeViewCode') ?? SCOPE_DEFAULTS.storeViewCode,
           customerGroup: pick('customerGroup') ?? SCOPE_DEFAULTS.customerGroup,
+          ...(Object.keys(names).length === 0 ? {} : { customerGroupNames: names }),
+          ...(storefront === undefined ? {} : { storefront }),
           ...(apiKey === undefined ? {} : { apiKey }),
         },
         where,
@@ -386,6 +477,18 @@ export function loadConfig(
   if (environmentId === undefined || environmentId.trim() === '' || missing.length > 0) {
     return { kind: 'setup', missing, logLevel };
   }
+  const names = groupNames(env['LB_CUSTOMER_GROUP_NAMES'], 'LB_CUSTOMER_GROUP_NAMES');
+  const storefront = storefrontFrom(
+    {
+      url: env['LB_STOREFRONT_URL'],
+      product: env['LB_STOREFRONT_PRODUCT_PATH'],
+      search: env['LB_STOREFRONT_SEARCH_PATH'],
+      category: env['LB_STOREFRONT_CATEGORY_PATH'],
+    },
+    'Configuration',
+    'LB_STOREFRONT_URL',
+    true,
+  );
   const scope = finishScope(
     {
       name: 'default',
@@ -401,6 +504,8 @@ export function loadConfig(
       storeCode: env['LB_STORE_CODE'] || SCOPE_DEFAULTS.storeCode,
       storeViewCode: env['LB_STORE_VIEW_CODE'] || SCOPE_DEFAULTS.storeViewCode,
       customerGroup: env['LB_CUSTOMER_GROUP'] || SCOPE_DEFAULTS.customerGroup,
+      ...(names === undefined ? {} : { customerGroupNames: names }),
+      ...(storefront === undefined ? {} : { storefront }),
       apiKey: new Secret((apiKey ?? '').trim()),
     },
     'Configuration',

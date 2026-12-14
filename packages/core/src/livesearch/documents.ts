@@ -388,7 +388,7 @@ export const PRODUCTS_BY_SKU: GraphQLDocument<ProductsBySkuData, ProductsBySkuVa
   `
 query LbProductsBySku($skus: [String]) {
   products(skus: $skus) {
-    __typename id sku name url urlKey shortDescription
+    __typename id sku name url urlKey inStock shortDescription
     attributes { name label value }
     images { url label roles }
     ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
@@ -415,7 +415,7 @@ query LbProductProbe($phrase: String!, $filter: [SearchClauseInput!], $sort: [Pr
     total_count
     items {
       product {
-        sku
+        sku canonical_url
         price_range { minimum_price { final_price { value currency } } }
       }
     }

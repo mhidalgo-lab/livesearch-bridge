@@ -5,6 +5,7 @@
 import { ErrorCode, LbError } from '../errors.ts';
 import type { Secret } from '../secret.ts';
 import type { ApiKind, EnvironmentType } from './endpoints.ts';
+import { type Storefront, storefrontProblems } from './storefront.ts';
 
 export interface StoreScope {
   /** Configured name ("default" in env mode). Our own label, safe to show. */
@@ -19,6 +20,13 @@ export interface StoreScope {
   readonly storeViewCode: string;
   /** A numeric customer group id (hashed on the wire) or an already hashed 40-character hex value. */
   readonly customerGroup: string;
+  /**
+   * Operator-chosen display names for customer groups, keyed by numeric id or sha1 hash. Our own configuration (not
+   * upstream text), validated by `groupNameProblems`.
+   */
+  readonly customerGroupNames?: Readonly<Record<string, string>>;
+  /** The scope's public storefront, for deep links (P2-09). Absent: no links. */
+  readonly storefront?: Storefront;
   /** The public storefront API key (`X-Api-Key`). Treated as a secret all the same: never logged, never echoed. */
   readonly apiKey?: Secret;
   /** Stable id for limiter scoping (never the key). */
@@ -58,7 +66,76 @@ export function scopeProblems(scope: Omit<StoreScope, 'credentialId'>): string[]
   if (!isCustomerGroup(scope.customerGroup)) {
     problems.push('customer group must be a numeric group id or a 40-character lowercase sha1 hex value');
   }
+  problems.push(...groupNameProblems(scope.customerGroupNames));
+  if (scope.storefront !== undefined) problems.push(...storefrontProblems(scope.storefront));
   return problems;
+}
+
+export const MAX_GROUP_NAMES = 50;
+/** Letters, digits, spaces and a few separators: short and printable, nothing that reads as markup or a control. */
+const GROUP_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.&()'/+-]{0,39}$/u;
+
+/** Problems with configured customer group names, in our words. */
+export function groupNameProblems(names: Readonly<Record<string, string>> | undefined): string[] {
+  if (names === undefined) return [];
+  const problems: string[] = [];
+  const entries = Object.entries(names);
+  if (entries.length > MAX_GROUP_NAMES)
+    problems.push(`at most ${MAX_GROUP_NAMES} customer group names may be configured`);
+  for (const [key, name] of entries.slice(0, MAX_GROUP_NAMES)) {
+    if (!isCustomerGroup(key))
+      problems.push('a customer group name needs a numeric group id or a sha1 hash as its key');
+    if (!GROUP_NAME_RE.test(name))
+      problems.push(
+        "a customer group name must be 1-40 characters: letters, digits, spaces and . _ - & ( ) ' / +, starting with a letter or digit",
+      );
+  }
+  return [...new Set(problems)];
+}
+
+/** Parses `0=Guest,2=Wholesale` (LB_CUSTOMER_GROUP_NAMES). Throws an Error with our message on bad input. */
+export function parseGroupNames(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of text.split(',')) {
+    if (part.trim() === '') continue;
+    const at = part.indexOf('=');
+    if (at < 0) throw new Error('each entry must look like 2=Wholesale');
+    const key = part.slice(0, at).trim();
+    if (Object.hasOwn(out, key)) throw new Error(`group ${key.slice(0, 12)} is named twice`);
+    out[key] = part.slice(at + 1).trim();
+  }
+  const problems = groupNameProblems(out);
+  if (problems.length > 0) throw new Error(problems.join('; '));
+  return out;
+}
+
+/** The configured name of a group, if any (matched by id or by hash). */
+export async function groupName(
+  scope: Pick<StoreScope, 'customerGroupNames'>,
+  group: string,
+): Promise<string | undefined> {
+  const names = scope.customerGroupNames ?? {};
+  if (Object.hasOwn(names, group)) return names[group];
+  if (Object.keys(names).length === 0) return undefined;
+  const wanted = await customerGroupHash(group);
+  for (const [key, value] of Object.entries(names)) {
+    if ((await customerGroupHash(key)) === wanted) return value;
+  }
+  return undefined;
+}
+
+/**
+ * How a customer group reads in output: "Wholesale (group 2)" when named, "group 2" otherwise; a bare hash is
+ * shortened and marked ("hash 1a2b3c4…") so a hash never stands alone. A name configured by id also matches the
+ * id's hash, and the other way round.
+ */
+export async function groupLabel(
+  scope: Pick<StoreScope, 'customerGroupNames'>,
+  group: string,
+): Promise<string> {
+  const name = await groupName(scope, group);
+  const shown = GROUP_HASH_RE.test(group) ? `hash ${group.slice(0, 7)}…` : `group ${group}`;
+  return name === undefined ? shown : `${name} (${shown})`;
 }
 
 /**

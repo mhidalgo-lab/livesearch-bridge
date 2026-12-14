@@ -13,7 +13,7 @@ use and run one minimal search.
 | `LB_UPSTREAM_FORBIDDEN` | Production key used with `LB_ENVIRONMENT=sandbox` or the reverse | Match `LB_ENVIRONMENT` to the key |
 | Searches return 0 products but the store has some | Wrong store codes: `LB_STORE_CODE` must be the **store group** code; `LB_STORE_VIEW_CODE` the view code | Check the codes in *Stores › All Stores* |
 | Items listed "without productView data" | View data not indexed for this store view, or wrong store view code | Check the store view code; check the catalog sync |
-| A product shows for guests but not for a B2B buyer (or the reverse) | Customer-group permissions, shared catalogs or prices not exported for the group | `compare_search_scopes`, `get_product` with `customer_group` |
+| A product shows for guests but not for a B2B buyer (or the reverse) | Customer-group permissions, shared catalogs or prices not exported for the group | `compare_search_scopes` or `get_product` with `customer_groups: ["0", "2"]` (one row per group; set `LB_CUSTOMER_GROUP_NAMES` to see names) |
 | A product is in search but not on its category page | Visibility lacks *Catalog*, or the category path is wrong | `diagnose_product_visibility` with `category_path` |
 | Recent catalog changes are not visible | Export/sync still running, or a cached response (responses carry no cache headers, so a client cannot tell or bypass it) | Wait and retry; check the sync status in the commerce admin |
 | `LB_AMBIGUOUS: The category matches N categories` | `category_path` is a name that several categories share | Pass one of the candidate paths, or run `list_categories` with `contains` |
@@ -25,3 +25,12 @@ use and run one minimal search.
 Logs go to stderr (`LB_LOG_LEVEL=debug` for more). They never contain the key. When you report an issue, include the
 `whoami` output, which shows the codes but only the last 4 characters of the key, and remove anything you do not
 want to share.
+
+## Storefront links
+
+| Symptom | Likely cause | Check |
+|---|---|---|
+| No links in results | No storefront configured for the scope | Set `LB_STOREFRONT_URL` (or `storefrontUrl` in the YAML scope); `whoami` shows it |
+| A link opens a 404 page | The storefront uses other URL patterns, or the product's URL key differs from the one in the index | Set `LB_STOREFRONT_PRODUCT_PATH`, `LB_STOREFRONT_SEARCH_PATH` or `LB_STOREFRONT_CATEGORY_PATH` (`whoami` shows the patterns in use) |
+| A product has no link, though others do | The product has no URL key and its URL is not on the configured storefront | Compare the `url` column with the configured storefront URL |
+| The category page link is not in the text | It is built from a category path that came from the catalog, so it is only in `structuredContent.links` | Pass the category URL path yourself as `category_path`, or read `links` from the structured result |

@@ -11,7 +11,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`get_facets`](#get_facets) | search | 3 |
 | [`list_search_attributes`](#list_search_attributes) | catalog | 1 |
 | [`list_categories`](#list_categories) | catalog | 1 |
-| [`get_product`](#get_product) | catalog | 1 |
+| [`get_product`](#get_product) | catalog | 3 |
 | [`get_product_variants`](#get_product_variants) | catalog | 1 |
 | [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 9 |
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
@@ -87,13 +87,14 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_product
 
-**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price for the customer group, URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
+**Get product.** Read the details of one product by SKU as the catalog service holds it for a scope, even when searches do not return it: name, type, price for the customer group (or per group with customer_groups), URL, attributes, images and configurable options. Use diagnose_product_visibility to see whether shoppers can find it, and get_product_variants for a configurable product's variants. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `sku` | string | yes | Product SKU, exactly as in the catalog. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `customer_groups` | array |  | Two or three customer groups to compare for one scope (numeric ids such as ["0","2"] or sha1 hashes). Use instead of customer_group. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## get_product_variants
@@ -124,7 +125,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## compare_search_scopes
 
-**Compare search across scopes.** Run the same search in two or three scopes or customer groups and compare them side by side: which SKUs appear where, and at which position. Use it for "why does a B2B buyer see different results than a guest" or store view differences. Use search_products for one scope with full product details. Not paged.
+**Compare search across scopes.** Run the same search in two or three scopes (compare) or customer groups of one scope (customer_groups) and compare them side by side: which SKUs appear where, and at which position. Use it for "why does a B2B buyer see different results than a guest" or store view differences. Use search_products for one scope with full product details. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -132,7 +133,9 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `category_path` | string |  | Category URL path (e.g. camping/tents) or category name (e.g. Tents); a name is resolved to its path through the category tree. Not a category id. |
 | `filters` | array |  | Attribute filters, ANDed. |
 | `sort` | array |  | Sort order. Default: relevance. relevance only ranks when there is a phrase; position only orders within a category (category_path). |
-| `compare` | array | yes | Two or three scope / customer group combinations to compare. |
+| `compare` | array |  | Two or three scope / customer group combinations to compare. Give exactly one of compare or customer_groups. |
+| `customer_groups` | array |  | Two or three customer groups to compare for one scope (numeric ids such as ["0","2"] or sha1 hashes). Use instead of customer_group. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `limit` | integer |  | Rows per page (1-50). |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 

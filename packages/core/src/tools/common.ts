@@ -3,9 +3,16 @@
 // tools import these instead of declaring their own, and a test refuses argument names outside this list.
 import { z } from 'zod';
 import type { ToolContext } from '../context.ts';
+import { ErrorCode, LbError } from '../errors.ts';
 import { categoryResolutionOutput, resolveCategoryPath } from '../livesearch/categories.ts';
 import { type FilterArg, filterSchema, sortSchema } from '../livesearch/filters.ts';
-import { isCustomerGroup, type StoreScope, withCustomerGroup } from '../livesearch/scope.ts';
+import {
+  customerGroupHash,
+  isCustomerGroup,
+  type StoreScope,
+  withCustomerGroup,
+} from '../livesearch/scope.ts';
+import { categoryLink, searchLink } from '../livesearch/storefront.ts';
 
 export const scopeArg: z.ZodOptional<z.ZodString> = z
   .string()
@@ -21,6 +28,15 @@ export const customerGroupArg: z.ZodOptional<z.ZodString> = z
   .optional()
   .describe(
     "Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's.",
+  );
+
+export const customerGroupsArg: z.ZodOptional<z.ZodArray<z.ZodString>> = z
+  .array(z.string().refine(isCustomerGroup, 'a numeric customer group id or its sha1 hex hash'))
+  .min(2)
+  .max(3)
+  .optional()
+  .describe(
+    'Two or three customer groups to compare for one scope (numeric ids such as ["0","2"] or sha1 hashes). Use instead of customer_group.',
   );
 
 export const phraseArg: z.ZodDefault<z.ZodString> = z
@@ -106,6 +122,7 @@ export const ARGUMENT_VOCABULARY: readonly string[] = Object.freeze([
   'value',
   'pages',
   'queries',
+  'customer_groups',
 ]);
 
 /** The scope a call runs in: the named (or default) scope with an optional customer group override. */
@@ -140,4 +157,58 @@ export async function withCategoryFilter(
     path: resolved.path,
     ...out,
   };
+}
+
+/**
+ * One scope per customer group for `customer_groups` (2-3 groups, one scope). Refuses `customer_group` alongside and
+ * the same group twice (an id and its own hash are the same group).
+ */
+export async function resolveGroupScopes(
+  ctx: ToolContext,
+  input: { scope?: string | undefined; customer_group?: string | undefined },
+  groups: readonly string[],
+): Promise<StoreScope[]> {
+  if (input.customer_group !== undefined) {
+    throw new LbError(ErrorCode.InputInvalid, 'Use customer_group or customer_groups, not both.', {
+      hint: 'Pass customer_groups alone to compare groups, or customer_group for one group.',
+    });
+  }
+  const base = ctx.scopes.get(input.scope);
+  const hashes = await Promise.all(groups.map((g) => customerGroupHash(g)));
+  if (new Set(hashes).size !== groups.length) {
+    throw new LbError(ErrorCode.InputInvalid, 'customer_groups names the same customer group twice.', {
+      hint: 'Give two or three different customer groups.',
+    });
+  }
+  return groups.map((g) => withCustomerGroup(base, g));
+}
+
+/**
+ * Storefront page links for a phrase and a category (P2-09), only when the scope has a storefront. `structured` holds
+ * every link. `notes` holds only links made of caller input and configuration: the search page for the phrase, and
+ * the category page when the category path is exactly what the caller gave. A path resolved from the category tree is
+ * catalog text, so its link stays in structured content (T13).
+ */
+export function pageLinks(
+  scope: StoreScope,
+  phrase: string,
+  categoryInput: string | undefined,
+  categoryResolved: string | undefined,
+): { structured: Record<string, string>; notes: string[] } {
+  const sf = scope.storefront;
+  const structured: Record<string, string> = {};
+  const notes: string[] = [];
+  if (sf === undefined) return { structured, notes };
+  const search = searchLink(sf, phrase);
+  if (search !== undefined) {
+    structured['search'] = search;
+    notes.push(`Storefront search page: ${search}`);
+  }
+  const category = categoryLink(sf, categoryResolved);
+  if (category !== undefined) {
+    structured['category'] = category;
+    if (categoryResolved === categoryInput) notes.push(`Storefront category page: ${category}`);
+    else notes.push('The storefront category page link is in structuredContent.links.');
+  }
+  return { structured, notes };
 }

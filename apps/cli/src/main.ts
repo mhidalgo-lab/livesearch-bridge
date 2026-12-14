@@ -4,6 +4,8 @@ import { ConfigError, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
 import { healthcheck } from './healthcheck.ts';
+import { startServe } from './serve.ts';
+import { loadServeConfig } from './serve-config.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
 
@@ -17,6 +19,7 @@ const USAGE = `livesearch-bridge ${VERSION} — unofficial MCP server for Adobe 
 
 Usage:
   livesearch-bridge [stdio]              Serve MCP over stdio (default)
+  livesearch-bridge serve                Run the team server over HTTP (LB_MASTER_KEY, LB_DB_PATH, LB_SERVE_HOST, LB_SERVE_PORT; see docs/guide/configuration.md)
   livesearch-bridge doctor               Check client config files, the plugin version and the connection (read-only)
   livesearch-bridge config snippet <client>
                                          Print a client configuration (${CLIENTS.join(', ')})
@@ -67,6 +70,11 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
           { fetch: outboundFetch, logger: createLogger({ level: 'error' }) },
           io.out,
         );
+      }
+      case 'serve': {
+        const config = loadServeConfig(io.env);
+        await startServe(config);
+        return 'serving';
       }
       case 'healthcheck':
         return await healthcheck(io);

@@ -13,7 +13,7 @@ A small, signed image for self-hosting.
 ## Acceptance
 
 - [x] Non-root, read-only root filesystem, distroless base (`docker/Dockerfile`), `healthcheck` subcommand as the image HEALTHCHECK
-- [ ] Smoke test in CI: start `serve` read-only and wait for the container to be healthy (needs P3-06; TODO marked in `ci.yml`)
+- [x] Smoke test in CI: start `serve` read-only and wait for the container to be healthy (`ci.yml`, `docker` job; first real run on the pull request)
 - [x] SBOM and provenance; image signed (cosign keyless); `latest` never moves backwards (`scripts/docker-tags.ts`)
 - [x] Published from the release workflow (`image` job; first real run happens with the next release)
 - [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

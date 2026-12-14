@@ -9,9 +9,12 @@ export default defineConfig({
   dts: false,
   clean: true,
   // The workspace packages are private: bundle them from their sources. Third-party packages stay dependencies.
-  alias: {
-    '@livesearch-bridge/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
-  },
+  alias: Object.fromEntries(
+    ['core', 'storage', 'storage-sqlite', 'auth', 'http-app'].map((name) => [
+      `@livesearch-bridge/${name}`,
+      fileURLToPath(new URL(`../../packages/${name}/src/index.ts`, import.meta.url)),
+    ]),
+  ),
   deps: { alwaysBundle: [/^@livesearch-bridge\//] },
   outputOptions: { inlineDynamicImports: true },
 });

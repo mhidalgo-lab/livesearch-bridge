@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// The team server's Hono app (ADR-0015). Web runtime only: the host supplies storage, the upstream fetch, the clock and
+// the client address. Middleware order: request id, client address, access log, Host, Origin, body cap, then bearer
+// authentication on `/mcp/*` and `/admin/*`.
+import { authenticate, unknownKids } from '@livesearch-bridge/auth';
+import { LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
+import { LATEST_VERSION } from '@livesearch-bridge/storage';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
+import type { AppDeps } from './deps.ts';
+import { MAX_BODY_BYTES } from './deps.ts';
+import type { AppEnv } from './env.ts';
+import { httpError } from './http.ts';
+import { mcpRoutes } from './mcp.ts';
+
+/** How long a key check result is reused by `/readyz`. */
+const KEY_CHECK_TTL_MS = 60_000;
+const MAX_LOGGED_PATH = 200;
+
+export function createApp(deps: AppDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  const allowedHosts = new Set(deps.allowedHosts.map((h) => h.toLowerCase()));
+  const allowedOrigins = new Set(deps.allowedOrigins);
+  const shared = {
+    pool: new LimiterPool(deps.concurrency),
+    responseCache: deps.cache
+      ? new ResponseCache({
+          maxEntries: 500,
+          // Estimated heap (four times the wire size), as on stdio.
+          maxBytes: 128 * 1024 * 1024,
+          clock: deps.clock,
+        })
+      : undefined,
+  };
+
+  // 1. Request id, on every response (also errors and refusals).
+  app.use('*', async (c, next) => {
+    const id = uuidV4(deps.random);
+    c.set('requestId', id);
+    c.header('X-Request-Id', id);
+    await next();
+    try {
+      c.res.headers.set('X-Request-Id', id);
+    } catch {
+      c.res = new Response(c.res.body, c.res);
+      c.res.headers.set('X-Request-Id', id);
+    }
+  });
+
+  // 2. Client address: the last forwarded hop behind a trusted proxy, else the peer address from the host platform.
+  app.use('*', async (c, next) => {
+    let address: string | undefined;
+    if (deps.trustProxy) {
+      const hops = c.req.header('x-forwarded-for')?.split(',');
+      address = hops?.[hops.length - 1]?.trim() || undefined;
+    }
+    address ??= deps.clientAddress?.(c);
+    c.set('clientAddress', address ?? 'unknown');
+    await next();
+  });
+
+  // 3. Access log: one line per request, after the answer. Method, path without query, status, duration, request id.
+  app.use('*', async (c, next) => {
+    const started = deps.clock.now();
+    await next();
+    deps.logger.info('request', {
+      method: c.req.method,
+      path: new URL(c.req.url).pathname.slice(0, MAX_LOGGED_PATH),
+      status: c.res.status,
+      ms: Math.max(0, deps.clock.now() - started),
+      requestId: c.get('requestId'),
+    });
+  });
+
+  // 4. Host (DNS rebinding) and Origin (browsers) checks. `/healthz` answers to any Host so a container healthcheck
+  // keeps working behind a public name.
+  app.use('*', async (c, next) => {
+    if (c.req.path !== '/healthz') {
+      const host = c.req.header('host')?.toLowerCase();
+      if (host === undefined || !allowedHosts.has(host)) {
+        return httpError(c, 403, 'forbidden', 'This host name is not allowed.');
+      }
+    }
+    const origin = c.req.header('origin');
+    if (origin !== undefined && !allowedOrigins.has(origin)) {
+      return httpError(c, 403, 'forbidden', 'This origin is not allowed.');
+    }
+    await next();
+  });
+
+  // 5. Body cap: Content-Length is checked, and a body without one is counted while it is read.
+  app.use(
+    '*',
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) =>
+        httpError(c as never, 413, 'payload_too_large', 'The request body is larger than 1 MiB.'),
+    }),
+  );
+
+  // 6. Bearer authentication. The token is verified first; the failure throttle is consulted only when verification
+  // fails, so a flood of bad guesses never blocks a valid token (ADR-0015).
+  app.use('/mcp/*', bearerAuth(deps));
+  app.use('/admin/*', bearerAuth(deps));
+
+  app.get('/healthz', (c) => c.json({ status: 'ok' }));
+
+  let keyCheck: { at: number; ok: boolean } | undefined;
+  app.get('/readyz', async (c) => {
+    const unavailable = (reason: string) => c.json({ status: 'unavailable', reason }, 503);
+    try {
+      await deps.storage.ping();
+      if ((await deps.storage.schemaVersion()) !== LATEST_VERSION) return unavailable('schema');
+      const now = deps.clock.now();
+      if (keyCheck === undefined || now - keyCheck.at >= KEY_CHECK_TTL_MS) {
+        const check = await unknownKids(deps.storage, deps.ring);
+        keyCheck = { at: now, ok: check.unknownKids.length === 0 };
+      }
+      return keyCheck.ok ? c.json({ status: 'ok' }) : unavailable('keys');
+    } catch {
+      return unavailable('storage');
+    }
+  });
+
+  app.route('/mcp', mcpRoutes(deps, shared));
+
+  // Mount point for the admin REST API (P3-09), behind the same bearer authentication as `/mcp/*`.
+  if (deps.adminRoutes !== undefined) app.route('/admin/v1', deps.adminRoutes);
+
+  app.notFound((c) => httpError(c, 404, 'LB_NOT_FOUND', 'Not found.'));
+  app.onError((error, c) => {
+    if (error instanceof HTTPException) return error.getResponse();
+    deps.logger.error('unhandled error', {
+      requestId: c.get('requestId'),
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return httpError(c, 500, 'LB_INTERNAL', `Internal error. Reference: ${c.get('requestId')}.`);
+  });
+  return app;
+}
+
+function bearerAuth(deps: AppDeps): import('hono').MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const now = deps.clock.now();
+    const result = await authenticate(deps.storage, c.req.header('authorization'), now);
+    if (result.ok) {
+      c.set('principal', { user: result.user, token: result.token });
+      return next();
+    }
+    // One generic answer for every reason (missing, malformed, unknown, expired, revoked, disabled).
+    const client = c.get('clientAddress');
+    deps.throttle.record(client, now);
+    const wait = deps.throttle.isThrottled(client, now);
+    if (wait > 0) {
+      return httpError(c, 429, 'rate_limited', 'Too many failed attempts. Try again later.', {
+        'Retry-After': String(wait),
+      });
+    }
+    return httpError(c, 401, 'unauthorized', 'Authentication required.', { 'WWW-Authenticate': 'Bearer' });
+  };
+}

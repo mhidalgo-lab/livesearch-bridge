@@ -7,11 +7,9 @@
 import { readFileSync } from 'node:fs';
 import {
   API_KINDS,
-  type ApiKind,
   DEFAULT_GROUPS,
   DEFAULT_LIMITS,
   ENVIRONMENT_TYPES,
-  type EnvironmentType,
   groupNameProblems,
   HARD_LIMITS,
   isApiKey,

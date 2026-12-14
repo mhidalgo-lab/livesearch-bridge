@@ -20,7 +20,12 @@ For a sandbox data space, set `LB_ENVIRONMENT=sandbox`.
 LB_ENVIRONMENT_ID=<id> LB_API_KEY=<key> npx -y livesearch-bridge doctor
 ```
 
-`doctor` prints the scope it would use (never the key) and runs one minimal search.
+`doctor` first lists the MCP client configuration files it knows (Claude Code `.mcp.json` and `~/.claude.json`,
+Claude Desktop, Cursor, VS Code), says whether each has a livesearch-bridge entry, whether its command looks right
+and whether `LB_ENVIRONMENT_ID` and `LB_API_KEY` are set (only "set" or "not set", never a value), and compares a
+pinned `livesearch-bridge@x.y.z` and any installed Claude Code plugin with the running version. Then it prints the
+scope it would use (never the key) and runs one minimal search. Warnings do not change the exit code; a failed
+connection check does.
 
 ## 3. Add it to your client
 

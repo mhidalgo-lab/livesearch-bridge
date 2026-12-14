@@ -15,6 +15,7 @@ claude mcp add livesearch \
 ```
 
 `npx -y livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a configuration block;
-`npx -y livesearch-bridge doctor` checks the settings.
+`npx -y livesearch-bridge doctor` checks the settings, the MCP client config files it knows (read-only; it reports
+whether keys are set, never their values) and the plugin version against the package version.
 
 Documentation, tools and configuration: https://github.com/mhidalgo-lab/livesearch-bridge

@@ -17,6 +17,8 @@ description: How to answer questions about an Adobe Live Search storefront catal
 | "What sizes/colours does X come in?" | `get_product` then `get_product_variants` |
 | "Why doesn't X show up?" | `diagnose_product_visibility` |
 | "Why does a wholesale buyer see different results?" | `compare_search_scopes` |
+| "Do these queries return what we expect?" | `check_search_queries` (if the server has it; `/ls-audit`) |
+| "Why is this facet or filter value missing or wrong?" | `diagnose_facet` (if the server has it; `/ls-facet`) |
 
 ## Debugging ladders
 
@@ -43,3 +45,20 @@ description: How to answer questions about an Adobe Live Search storefront catal
 - Start with `whoami` when results look empty or wrong: a wrong store view code or environment type explains a lot.
 - Report the scope and customer group with every finding.
 - Keep requests small: use `limit`, and page with `cursor` only when asked.
+
+## Several servers
+
+More than one livesearch-bridge server can be connected at once (for example one per store, or the plugin plus a
+server added by hand). Their tools then appear under different server names, such as `livesearch` and
+`livesearch-staging`.
+
+1. Never mix servers within one answer. Pick one and say which.
+2. Choose by what the user said: a server name or a store, environment or customer group they mentioned. If you
+   cannot tell from the names, call `whoami` on each and match the data space, store view and environment it shows.
+3. If it is still ambiguous (two servers fit, or none obviously does), ask the user which one to use before
+   searching. Do not guess, and do not run the same question on every server unless they ask for a comparison.
+4. A server that only offers `whoami` and reports `LB_CONFIG_MISSING` is not configured: do not choose it. Tell the
+   user which settings it lists as missing.
+
+Optional tools (`check_search_queries`, `diagnose_facet`) exist only in newer server versions: check the tool list, and say
+that the server version does not have the tool instead of failing.

@@ -2,6 +2,7 @@
 import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
 import { ConfigError, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
+import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
 
@@ -15,7 +16,7 @@ const USAGE = `livesearch-bridge ${VERSION} — unofficial MCP server for Adobe 
 
 Usage:
   livesearch-bridge [stdio]              Serve MCP over stdio (default)
-  livesearch-bridge doctor               Check the configuration and connection (read-only)
+  livesearch-bridge doctor               Check client config files, the plugin version and the connection (read-only)
   livesearch-bridge config snippet <client>
                                          Print a client configuration (${CLIENTS.join(', ')})
   livesearch-bridge version              Print the version
@@ -49,6 +50,9 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
         return 0;
       }
       case 'doctor': {
+        const local = checkLocal(nodeFs, nodeEnv(io.env), VERSION);
+        for (const line of local.lines) io.out(line);
+        io.out('');
         const config = loadConfig(io.env);
         if (config.kind === 'setup') {
           io.err(

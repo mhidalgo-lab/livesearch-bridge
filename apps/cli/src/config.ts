@@ -84,6 +84,8 @@ export interface ServerConfig {
 /** No data space configured: the server starts and its only tool explains what to set. */
 export interface SetupConfig {
   readonly kind: 'setup';
+  /** Names of the settings that are missing, for the setup message (never values). */
+  readonly missing: readonly string[];
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
 }
 
@@ -369,8 +371,16 @@ export function loadConfig(
     };
   }
   const environmentId = env['LB_ENVIRONMENT_ID'];
-  if (environmentId === undefined || environmentId.trim() === '') return { kind: 'setup', logLevel };
   const apiKey = env['LB_API_KEY'];
+  // A plugin or client that substitutes unset settings leaves them empty: treat that as not configured, so the
+  // setup tool explains what is missing instead of every tool failing upstream.
+  const missing = [
+    ...(environmentId === undefined || environmentId.trim() === '' ? ['LB_ENVIRONMENT_ID'] : []),
+    ...(apiKey === undefined || apiKey.trim() === '' ? ['LB_API_KEY'] : []),
+  ];
+  if (environmentId === undefined || environmentId.trim() === '' || missing.length > 0) {
+    return { kind: 'setup', missing, logLevel };
+  }
   const scope = finishScope(
     {
       name: 'default',
@@ -386,7 +396,7 @@ export function loadConfig(
       storeCode: env['LB_STORE_CODE'] || SCOPE_DEFAULTS.storeCode,
       storeViewCode: env['LB_STORE_VIEW_CODE'] || SCOPE_DEFAULTS.storeViewCode,
       customerGroup: env['LB_CUSTOMER_GROUP'] || SCOPE_DEFAULTS.customerGroup,
-      ...(apiKey === undefined || apiKey === '' ? {} : { apiKey: new Secret(apiKey.trim()) }),
+      apiKey: new Secret((apiKey ?? '').trim()),
     },
     'Configuration',
   );

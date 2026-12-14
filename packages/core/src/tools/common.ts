@@ -63,6 +63,15 @@ export const skuArg: z.ZodString = z
 export const limitArg = (max = 100, def = 20): z.ZodDefault<z.ZodNumber> =>
   z.number().int().min(1).max(max).default(def).describe(`Rows per page (1-${max}).`);
 
+export const pagesArg = (max = 5, def = 1): z.ZodDefault<z.ZodNumber> =>
+  z
+    .number()
+    .int()
+    .min(1)
+    .max(max)
+    .default(def)
+    .describe(`Pages of results to read (1-${max}); each page is one Live Search request.`);
+
 export const cursorArg: z.ZodOptional<z.ZodString> = z
   .string()
   .max(1024)
@@ -93,6 +102,7 @@ export const ARGUMENT_VOCABULARY: readonly string[] = Object.freeze([
   'compare',
   'parent_path',
   'depth',
+  'pages',
 ]);
 
 /** The scope a call runs in: the named (or default) scope with an optional customer group override. */

@@ -21,7 +21,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-03: Tool: get_search_suggestions](phase-2/P2-03-tool-get-search-suggestions.md) | doing |
 | [P2-04: Resolve a configurable selection in get_product_variants](phase-2/P2-04-resolve-a-configurable-selection-in-get-product.md) | done |
 | [P2-05: Tool: check_search_queries](phase-2/P2-05-tool-check-search-queries.md) | todo |
-| [P2-06: Tool: scan_listing_quality](phase-2/P2-06-tool-scan-listing-quality.md) | todo |
+| [P2-06: Tool: scan_listing_quality](phase-2/P2-06-tool-scan-listing-quality.md) | done |
 | [P2-07: Tool: diagnose_facet](phase-2/P2-07-tool-diagnose-facet.md) | todo |
 | [P2-08: Compare customer groups](phase-2/P2-08-compare-customer-groups.md) | todo |
 | [P2-09: Storefront deep links](phase-2/P2-09-storefront-deep-links.md) | todo |

@@ -110,6 +110,8 @@ export class FakeLiveSearch {
       case 'LbProductSearch':
       case 'LbProductSearchStorefront':
       case 'LbProductProbe':
+      case 'LbListingScan':
+      case 'LbListingScanStorefront':
         return json(this.#search(body.operationName, vars, storeMatches ? group : undefined));
       case 'LbSearchSuggestions':
       case 'LbSearchSuggestionsStorefront':
@@ -220,7 +222,8 @@ export class FakeLiveSearch {
     if (sort?.attribute === 'name')
       hits = [...hits].sort((a, b) => a.name.localeCompare(b.name) * (sort.direction === 'DESC' ? -1 : 1));
     const slice = hits.slice((page - 1) * pageSize, page * pageSize);
-    const withView = op === 'LbProductSearch';
+    const listing = op === 'LbListingScan' || op === 'LbListingScanStorefront';
+    const withView = op === 'LbProductSearch' || op === 'LbListingScan';
     const completion: unknown[] = [];
     const items = slice.map((p, i) => {
       const price = p.prices[group ?? '0'] ?? p.prices['0'];
@@ -230,14 +233,17 @@ export class FakeLiveSearch {
           __typename: p.type === 'simple' ? 'SimpleProduct' : 'ConfigurableProduct',
           sku: p.sku,
           name: p.name,
-          canonical_url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+          canonical_url: p.noUrl ? null : `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+          ...(listing
+            ? { image: { url: p.noImage ? null : `https://media.example.test/${p.sku}.jpg` } }
+            : {}),
           price_range: {
             minimum_price: { final_price: money, regular_price: money },
             maximum_price: { final_price: money, regular_price: money },
           },
         },
       };
-      if (op !== 'LbProductProbe')
+      if (op !== 'LbProductProbe' && !listing)
         item['highlights'] = phrase ? [{ attribute: 'name', value: p.name, matched_words: [phrase] }] : [];
       if (withView) {
         if (p.viewMissing) {
@@ -247,7 +253,7 @@ export class FakeLiveSearch {
             path: ['productSearch', 'items', i, 'productView', 'id'],
           });
         } else {
-          item['productView'] = this.#view(p, money, false);
+          item['productView'] = this.#view(p, money, false, listing);
         }
       }
       return item;
@@ -325,16 +331,21 @@ export class FakeLiveSearch {
     return { ...res, data: { productSearch: { ...search, suggestions, related_terms: related } } };
   }
 
-  #view(p: FakeProduct, money: { value: number; currency: string } | null, detail: boolean) {
+  #view(p: FakeProduct, money: { value: number; currency: string } | null, detail: boolean, listing = false) {
     const amount = { amount: money };
     const base: Record<string, unknown> = {
       __typename: p.type === 'simple' ? 'SimpleProductView' : 'ComplexProductView',
       id: `id-${p.sku}`,
       sku: p.sku,
       name: p.name,
-      url: `https://shop.example.test/${p.sku.toLowerCase()}.html`,
+      url: p.noUrl ? null : `https://shop.example.test/${p.sku.toLowerCase()}.html`,
       urlKey: p.sku.toLowerCase(),
     };
+    if (listing) {
+      base['inStock'] = p.inStock;
+      base['visibility'] = p.visibility;
+      base['images'] = p.noImage ? [] : [{ url: `https://media.example.test/${p.sku}.jpg` }];
+    }
     if (p.type === 'simple') base['price'] = { final: amount, regular: amount };
     else
       base['priceRange'] = {

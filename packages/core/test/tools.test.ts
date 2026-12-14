@@ -305,3 +305,99 @@ describe('get_search_suggestions', () => {
     expect(r.text).toMatch(/No suggestions or related terms/);
   });
 });
+
+describe('scan_listing_quality', () => {
+  type F = { kind: string; status: string; count: number; unchecked: number; examples: string[] };
+  const findings = (r: { structured: Record<string, unknown> | undefined }) =>
+    Object.fromEntries(((r.structured?.['findings'] ?? []) as F[]).map((f) => [f.kind, f]));
+
+  it('finds each seeded defect in a category listing, with counts and examples', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake);
+    const r = await t.call('scan_listing_quality', { category_path: 'camping/lighting' });
+    expect(r.isError).toBe(false);
+    const f = findings(r);
+    expect(r.structured?.['scanned']).toBe(7);
+    expect(f['no_view_data']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-NOVIEW'] });
+    expect(f['no_price']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-NOPRICE'] });
+    expect(f['out_of_stock_top']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-OOS'] });
+    expect(f['no_image']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-NOIMG'] });
+    expect(f['no_url']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-NOURL'] });
+    expect(f['wrong_context']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-SEARCHONLY'] });
+    // The product without view data could not be checked for stock or visibility: it is not counted as fine.
+    expect(f['wrong_context']?.unchecked).toBe(1);
+    expect(f['out_of_stock_top']?.unchecked).toBe(1);
+    expect(r.text).toMatch(/^Scanned 7 product\(s\) over 1 page\(s\)/);
+    expect(r.text).toMatch(/diagnose_product_visibility/);
+    expect(r.text).toContain('<untrusted-data');
+    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbCategories', 'LbListingScan']);
+  });
+
+  it('keeps SKUs out of the summary and notes', async () => {
+    const t = await connect();
+    const r = await t.call('scan_listing_quality', { category_path: 'camping/lighting' });
+    const head = r.text.split('<untrusted-data')[0] ?? '';
+    expect(head).not.toMatch(/GLOW-/);
+  });
+
+  it('reports a clean listing as none, and the wrong context for a phrase as such', async () => {
+    const t = await connect();
+    const r = await t.call('scan_listing_quality', { category_path: 'camping/tents' });
+    const f = findings(r);
+    expect(f['no_price']?.status).toBe('none');
+    expect(f['no_image']?.status).toBe('none');
+    // TENT-4P is out of stock at position 2.
+    expect(f['out_of_stock_top']).toMatchObject({ status: 'found', examples: ['TENT-4P'] });
+    const phrase = await t.call('scan_listing_quality', { phrase: 'glow' });
+    expect(findings(phrase)['wrong_context']?.count).toBe(0);
+  });
+
+  it('reads several pages and stays within the declared cost', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake);
+    const r = await t.call('scan_listing_quality', { category_path: 'Lighting', pages: 5, limit: 1 });
+    expect(r.structured?.['pagesRead']).toBe(5);
+    expect(r.structured?.['scanned']).toBe(5);
+    expect(r.text).toMatch(/Only the first 5 of 7/);
+    const ops = fake.requests.map((q) => q.operationName);
+    expect(ops.filter((o) => o === 'LbListingScan')).toHaveLength(5);
+    expect(ops).toContain('LbCategories');
+    expect(ops.length).toBeLessThanOrEqual(6);
+  });
+
+  it('stops at the last page', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake);
+    const r = await t.call('scan_listing_quality', { category_path: 'camping/lighting', pages: 5, limit: 4 });
+    expect(r.structured?.['pagesRead']).toBe(2);
+    expect(fake.requests).toHaveLength(3);
+  });
+
+  it('reports what the storefront endpoint does not return as unknown, not fine', async () => {
+    const fake = new FakeLiveSearch();
+    const t = await connect(fake, { scopes: [testScope({ api: 'search' })] });
+    const r = await t.call('scan_listing_quality', { category_path: 'camping/lighting' });
+    const f = findings(r);
+    expect(f['no_view_data']?.status).toBe('unknown');
+    expect(f['out_of_stock_top']?.status).toBe('unknown');
+    expect(f['wrong_context']?.status).toBe('unknown');
+    expect(f['no_price']).toMatchObject({ status: 'found', examples: ['GLOW-NOPRICE'] });
+    expect(f['no_image']).toMatchObject({ status: 'found', examples: ['GLOW-NOIMG'] });
+    expect(f['no_url']).toMatchObject({ status: 'found', examples: ['GLOW-NOURL'] });
+    expect(r.text).toMatch(/reported as unknown/);
+    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbListingScanStorefront']);
+  });
+
+  it('says so when nothing comes back', async () => {
+    const t = await connect();
+    const r = await t.call('scan_listing_quality', { phrase: 'zzz' });
+    expect(r.text).toMatch(/nothing was checked/);
+    expect(findings(r)['no_price']?.status).toBe('none');
+  });
+
+  it('refuses pages beyond 5', async () => {
+    const t = await connect();
+    const r = await t.call('scan_listing_quality', { pages: 6 });
+    expect(r.isError).toBe(true);
+  });
+});

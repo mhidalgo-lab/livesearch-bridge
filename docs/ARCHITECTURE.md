@@ -6,9 +6,9 @@
 |---|---|---|---|
 | A. stdio, environment | `npx livesearch-bridge` started by the MCP client | `LB_*` variables of the client config | 1 |
 | B. stdio, YAML | same, with `LB_CONFIG=path.yaml` | YAML with named scopes; keys as `${ENV}` references | 1 |
-| C. serve | `livesearch-bridge serve` (Node, Docker) for a team | encrypted in SQLite; users sign in with device tokens | 2 |
-| D. Worker | Cloudflare Worker | encrypted in D1; OAuth 2.1 | 3 |
-| E. pass-through | C or D without stored credentials | each request brings its own storefront key | 2–3 |
+| C. serve | `livesearch-bridge serve` (Node, Docker) for a team | encrypted in SQLite; users sign in with device tokens | 3 |
+| D. Worker | Cloudflare Worker | encrypted in D1; device tokens, OAuth 2.1 from phase 6 | 4 |
+| E. pass-through | C or D without stored credentials | each request brings its own storefront key | 3–4 |
 
 ## Request flow (one tool call)
 

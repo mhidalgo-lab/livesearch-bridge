@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: Apache-2.0
+// Moving a `serve` database to a Worker (ADR-0016, P4-08). `exportBundle` reads a local database and seals it under a
+// fresh transfer key; `importBundle` opens a bundle on an EMPTY database, validates all of it, re-seals each credential
+// under the host's first master key and writes everything in one batch. Credentials are plain only inside the sealed
+// bundle and in memory here. Nothing in this file logs or returns a key, and error messages never echo bundle values.
+import {
+  generateTransferKey,
+  type KeyRing,
+  MAX_TRANSFER_CIPHERTEXT,
+  open,
+  openTransfer,
+  SealError,
+  seal,
+  sealTransfer,
+  type TransferBundle,
+  TransferError,
+} from '@livesearch-bridge/auth';
+import { type Clock, type Random, Secret, scopeProblems, uuidV4 } from '@livesearch-bridge/core';
+import {
+  type CredentialRow,
+  type DeviceTokenRow,
+  type GrantRow,
+  type ImportInput,
+  type NewAuditRow,
+  type ScopeRow,
+  type Storage,
+  StorageConflictError,
+  type UserRow,
+  type WorkspaceRow,
+} from '@livesearch-bridge/storage';
+import { z } from 'zod';
+import { AdminError, fromZod, invalid } from './errors.ts';
+import * as S from './schemas.ts';
+
+/** Format version of the plaintext inside the sealed bundle (the envelope has its own, bound as associated data). */
+export const PAYLOAD_VERSION = 1;
+/**
+ * Most statements one import may write. D1 counts every statement of a batch against the 1 000 queries an invocation of
+ * the Free plan may make; the rest is headroom for the claim, the audit rows and the migration check.
+ */
+export const MAX_IMPORT_STATEMENTS = 900;
+
+const ID = S.idParam;
+const ms = z.number().int().min(0).max(9_007_199_254_740_991);
+const msOrNull = ms.nullable();
+
+const userRow = z.strictObject({
+  id: ID,
+  email: S.email.nullable(),
+  name: S.displayName,
+  role: S.roleSchema,
+  disabledAt: msOrNull,
+  createdAt: ms,
+});
+const credentialRow = z.strictObject({
+  id: ID,
+  name: S.slugName,
+  kind: z.literal('storefront-key'),
+  /** The plain storefront key: present only inside the sealed bundle. */
+  key: S.keyText,
+  createdAt: ms,
+  updatedAt: ms,
+});
+const scopeRow = z.strictObject({
+  id: ID,
+  name: S.slugName,
+  config: S.scopeConfig,
+  credentialId: ID.nullable(),
+  createdAt: ms,
+  updatedAt: ms,
+});
+const workspaceRow = z.strictObject({
+  id: ID,
+  name: S.slugName,
+  mode: S.workspaceFields.mode,
+  groups: S.workspaceFields.groups,
+  tools: S.workspaceFields.tools,
+  callBudget: S.workspaceFields.callBudget,
+  dailyQuota: S.workspaceFields.dailyQuota,
+  defaultScope: S.workspaceFields.defaultScope,
+  disabledAt: msOrNull,
+  createdAt: ms,
+  updatedAt: ms,
+  scopeIds: z.array(ID).max(100),
+});
+const grantRow = z.strictObject({
+  id: ID,
+  workspaceId: ID,
+  userId: ID,
+  scopes: S.grantNarrowing.scopes,
+  groups: S.grantNarrowing.groups,
+  tools: S.grantNarrowing.tools,
+  callBudget: S.grantNarrowing.callBudget,
+  createdAt: ms,
+});
+const tokenRow = z.strictObject({
+  id: ID,
+  userId: ID,
+  name: S.displayName,
+  scope: S.tokenScope,
+  prefix: z.string().regex(/^[a-z2-7]{8}$/),
+  /** SHA-256 of the whole token, lower-case hex. The token itself is never in a bundle. */
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  createdAt: ms,
+  expiresAt: ms,
+  lastUsedAt: msOrNull,
+  revokedAt: msOrNull,
+});
+
+export const transferPayload = z.strictObject({
+  payloadVersion: z.literal(PAYLOAD_VERSION),
+  exportedAt: ms,
+  users: z.array(userRow).min(1).max(300),
+  credentials: z.array(credentialRow).max(300),
+  scopes: z.array(scopeRow).max(300),
+  workspaces: z.array(workspaceRow).max(100),
+  grants: z.array(grantRow).max(600),
+  tokens: z.array(tokenRow).max(600),
+});
+export type TransferPayload = z.infer<typeof transferPayload>;
+
+const statementCount = (p: TransferPayload): number =>
+  p.users.length +
+  p.credentials.length * 2 + // the row and its audit row
+  p.scopes.length +
+  p.workspaces.length +
+  p.workspaces.reduce((n, w) => n + w.scopeIds.length, 0) +
+  p.grants.length +
+  p.tokens.length +
+  3;
+
+/** Cross-record rules (unique values, references, an enabled owner). Returns our own sentence or undefined. */
+function consistencyProblem(p: TransferPayload): string | undefined {
+  const dup = (values: readonly (string | null)[]): boolean => {
+    const seen = new Set<string>();
+    for (const v of values) {
+      if (v === null) continue;
+      if (seen.has(v)) return true;
+      seen.add(v);
+    }
+    return false;
+  };
+  const checks: Array<[string, readonly (string | null)[]]> = [
+    ['user ids', p.users.map((x) => x.id)],
+    ['user emails', p.users.map((x) => x.email)],
+    ['credential ids', p.credentials.map((x) => x.id)],
+    ['credential names', p.credentials.map((x) => x.name)],
+    ['scope ids', p.scopes.map((x) => x.id)],
+    ['scope names', p.scopes.map((x) => x.name)],
+    ['workspace ids', p.workspaces.map((x) => x.id)],
+    ['workspace names', p.workspaces.map((x) => x.name)],
+    ['grant ids', p.grants.map((x) => x.id)],
+    ['token ids', p.tokens.map((x) => x.id)],
+    ['token prefixes', p.tokens.map((x) => x.prefix)],
+    ['token hashes', p.tokens.map((x) => x.hash)],
+    ['grants (one per user and workspace)', p.grants.map((x) => `${x.workspaceId}/${x.userId}`)],
+  ];
+  for (const [what, values] of checks) if (dup(values)) return `The bundle repeats ${what}.`;
+  const users = new Map(p.users.map((u) => [u.id, u]));
+  const credentials = new Set(p.credentials.map((c) => c.id));
+  const scopes = new Set(p.scopes.map((s) => s.id));
+  const workspaces = new Set(p.workspaces.map((w) => w.id));
+  if (p.scopes.some((s) => s.credentialId !== null && !credentials.has(s.credentialId))) {
+    return 'A scope names a credential that is not in the bundle.';
+  }
+  if (p.workspaces.some((w) => w.scopeIds.some((id) => !scopes.has(id)))) {
+    return 'A workspace names a scope that is not in the bundle.';
+  }
+  if (p.grants.some((g) => !workspaces.has(g.workspaceId) || !users.has(g.userId))) {
+    return 'A grant names a workspace or a user that is not in the bundle.';
+  }
+  for (const t of p.tokens) {
+    const owner = users.get(t.userId);
+    if (owner === undefined) return 'A token names a user that is not in the bundle.';
+    if (t.scope === 'admin' && owner.role === 'member') return 'An admin token belongs to a member.';
+  }
+  if (!p.users.some((u) => u.role === 'owner' && u.disabledAt === null)) {
+    return 'The bundle has no enabled owner, so nobody could administer the new server.';
+  }
+  for (const s of p.scopes) {
+    const problems = scopeProblems({ name: s.name, ...s.config } as never);
+    if (problems.length > 0) return 'A scope configuration is not valid.';
+  }
+  const n = statementCount(p);
+  if (n > MAX_IMPORT_STATEMENTS) {
+    return `The bundle is too large for one import (${n} writes; the limit is ${MAX_IMPORT_STATEMENTS}).`;
+  }
+  return undefined;
+}
+
+/** A refused import: `status` and a sentence of ours. */
+export class TransferImportError extends AdminError {}
+
+// ---- export ----------------------------------------------------------------------------------------------------
+
+export class ExportError extends Error {
+  override readonly name = 'ExportError';
+}
+
+export interface ExportResult {
+  readonly bundle: TransferBundle;
+  /** Shown or written once by the caller; never stored next to the bundle. */
+  readonly transferKey: string;
+  readonly counts: {
+    users: number;
+    credentials: number;
+    scopes: number;
+    workspaces: number;
+    grants: number;
+    tokens: number;
+  };
+}
+
+/**
+ * Reads every row a move needs from a local database, opens the credentials with the local key ring and seals the lot
+ * under a fresh transfer key. Revoked and expired device tokens are left out; the audit log is not exported.
+ */
+export async function exportBundle(
+  deps: { readonly storage: Storage; readonly ring: KeyRing; readonly clock: Clock },
+  options: { readonly transferKey?: string } = {},
+): Promise<ExportResult> {
+  const { storage, ring } = deps;
+  const now = deps.clock.now();
+  const [users, credentials, scopes, workspaces, grants, tokens] = await Promise.all([
+    storage.listUsers(),
+    storage.listCredentials(),
+    storage.listScopes(),
+    storage.listWorkspaces(),
+    storage.listGrants(),
+    storage.listTokens(),
+  ]);
+  const plainCredentials: TransferPayload['credentials'] = [];
+  for (const c of credentials) {
+    try {
+      const key = await open(ring, 'storefront-key', c.id, c.sealed);
+      plainCredentials.push({
+        id: c.id,
+        name: c.name,
+        kind: c.kind,
+        key: key.reveal(),
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+      });
+    } catch (error) {
+      if (error instanceof SealError) {
+        throw new ExportError(
+          `Credential "${c.name}" cannot be opened with the configured master keys (${error.code}). Fix LB_MASTER_KEY (all keys, old ones too) and try again.`,
+        );
+      }
+      throw error;
+    }
+  }
+  const candidate = {
+    payloadVersion: PAYLOAD_VERSION,
+    exportedAt: now,
+    users: users.map((u) => ({
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      disabledAt: u.disabledAt,
+      createdAt: u.createdAt,
+    })),
+    credentials: plainCredentials,
+    scopes: scopes.map((s) => ({
+      id: s.id,
+      name: s.name,
+      config: JSON.parse(s.config) as unknown,
+      credentialId: s.credentialId,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+    })),
+    workspaces: await Promise.all(
+      workspaces.map(async (w) => ({
+        id: w.id,
+        name: w.name,
+        mode: w.mode,
+        groups: [...w.groups],
+        tools: w.tools === null ? null : [...w.tools],
+        callBudget: w.callBudget,
+        dailyQuota: w.dailyQuota,
+        defaultScope: w.defaultScope,
+        disabledAt: w.disabledAt,
+        createdAt: w.createdAt,
+        updatedAt: w.updatedAt,
+        scopeIds: await storage.workspaceScopeIds(w.id),
+      })),
+    ),
+    grants: grants.map((g) => ({
+      id: g.id,
+      workspaceId: g.workspaceId,
+      userId: g.userId,
+      scopes: g.scopes === null ? null : [...g.scopes],
+      groups: g.groups === null ? null : [...g.groups],
+      tools: g.tools === null ? null : [...g.tools],
+      callBudget: g.callBudget,
+      createdAt: g.createdAt,
+    })),
+    tokens: tokens
+      .filter((t) => t.revokedAt === null && t.expiresAt > now)
+      .map((t) => ({
+        id: t.id,
+        userId: t.userId,
+        name: t.name,
+        scope: t.scope,
+        prefix: t.prefix,
+        hash: t.hash,
+        createdAt: t.createdAt,
+        expiresAt: t.expiresAt,
+        lastUsedAt: t.lastUsedAt,
+        revokedAt: t.revokedAt,
+      })),
+  };
+  // The same schema and rules the importer applies, so a database the Worker would refuse is refused here, early.
+  const parsed = transferPayload.safeParse(candidate);
+  if (!parsed.success) {
+    throw new ExportError(`This database cannot be exported: ${fromZod(parsed.error, 'data').message}`);
+  }
+  const problem = consistencyProblem(parsed.data);
+  if (problem !== undefined) throw new ExportError(`This database cannot be exported: ${problem}`);
+  const transferKey = options.transferKey ?? generateTransferKey();
+  const bundle = await sealTransfer(JSON.stringify(parsed.data), transferKey);
+  if (bundle.ciphertext.length > MAX_TRANSFER_CIPHERTEXT) {
+    throw new ExportError('This database is too large for one bundle.');
+  }
+  return {
+    bundle,
+    transferKey,
+    counts: {
+      users: parsed.data.users.length,
+      credentials: parsed.data.credentials.length,
+      scopes: parsed.data.scopes.length,
+      workspaces: parsed.data.workspaces.length,
+      grants: parsed.data.grants.length,
+      tokens: parsed.data.tokens.length,
+    },
+  };
+}
+
+// ---- import ----------------------------------------------------------------------------------------------------
+
+export interface ImportDeps {
+  readonly storage: Pick<Storage, 'importAll'>;
+  /** The host's key ring: credentials are sealed under its first key. */
+  readonly ring: KeyRing;
+  readonly clock: Clock;
+  readonly random: Random;
+}
+
+export type ImportResult = z.infer<typeof S.bootstrapImportResult>;
+
+/**
+ * Opens `bundle` with `transferKey` and writes it to an empty database in one batch. Throws `AdminError` (400 for a
+ * bundle or key that is wrong, 409 when the database already has users). Device tokens keep their hash, so they work.
+ */
+export async function importBundle(
+  deps: ImportDeps,
+  bundle: unknown,
+  transferKey: string,
+): Promise<ImportResult> {
+  let text: string;
+  try {
+    text = await openTransfer(bundle, transferKey);
+  } catch (error) {
+    if (error instanceof TransferError) throw invalid(error.message);
+    throw error;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw invalid('The bundle does not hold valid data.');
+  }
+  const parsed = transferPayload.safeParse(raw);
+  if (!parsed.success) throw fromZod(parsed.error, 'bundle');
+  const p = parsed.data;
+  const problem = consistencyProblem(p);
+  if (problem !== undefined) throw invalid(problem);
+
+  const now = deps.clock.now();
+  const requestId = uuidV4(deps.random);
+  const claim = uuidV4(deps.random);
+  const credentials: CredentialRow[] = [];
+  for (const c of p.credentials) {
+    credentials.push({
+      id: c.id,
+      name: c.name,
+      kind: c.kind,
+      // Bound to the record id exactly like a credential created through the admin API.
+      sealed: await seal(deps.ring, 'storefront-key', c.id, c.key),
+      hint: new Secret(c.key).hint(),
+      // The new host has not checked the key yet.
+      status: 'unknown',
+      statusCode: null,
+      checkedAt: null,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    });
+  }
+  const users: UserRow[] = p.users;
+  const scopes: ScopeRow[] = p.scopes.map((s) => ({
+    id: s.id,
+    name: s.name,
+    config: JSON.stringify(s.config),
+    credentialId: s.credentialId,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  }));
+  const workspaces = p.workspaces.map(({ scopeIds, ...row }) => ({ row: row as WorkspaceRow, scopeIds }));
+  const grants: GrantRow[] = p.grants;
+  const tokens: DeviceTokenRow[] = p.tokens;
+  const audited = (name: string, target: string | null): NewAuditRow => ({
+    at: now,
+    requestId,
+    userId: null,
+    tokenId: null,
+    workspaceId: null,
+    scopes: [],
+    action: 'admin',
+    name,
+    target,
+    argNames: [],
+    upstreamRequests: 0,
+    durationMs: 0,
+    outcome: 'ok',
+    keyFingerprint: null,
+  });
+  const input: ImportInput = {
+    claim,
+    users,
+    credentials,
+    scopes,
+    workspaces,
+    grants,
+    tokens,
+    audits: [audited('database.import', null), ...credentials.map((c) => audited('credential.create', c.id))],
+  };
+  try {
+    await deps.storage.importAll(input);
+  } catch (error) {
+    if (error instanceof StorageConflictError) {
+      throw new TransferImportError(409, 'LB_ADMIN_CONFLICT', 'This server is already initialised.');
+    }
+    throw error;
+  }
+  return {
+    imported: {
+      users: users.length,
+      credentials: credentials.length,
+      scopes: scopes.length,
+      workspaces: workspaces.length,
+      grants: grants.length,
+      tokens: tokens.length,
+    },
+    sealedUnder: deps.ring.sealingKid,
+  };
+}

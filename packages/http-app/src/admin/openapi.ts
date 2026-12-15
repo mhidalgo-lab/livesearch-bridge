@@ -23,7 +23,12 @@ export interface RouteDoc {
   /** Not behind a device token: the route has its own credential (the bootstrap secret). */
   readonly public?: boolean;
   /** Request headers the route reads. */
-  readonly headerParams?: readonly { readonly name: string; readonly description: string }[];
+  readonly headerParams?: readonly {
+    readonly name: string;
+    readonly description: string;
+    /** Default true. */
+    readonly required?: boolean;
+  }[];
 }
 
 type Json = Record<string, unknown>;
@@ -63,7 +68,7 @@ export function buildOpenApi(routes: readonly RouteDoc[]): Json {
       ...(r.headerParams ?? []).map((h) => ({
         name: h.name,
         in: 'header',
-        required: true,
+        required: h.required ?? true,
         description: h.description,
         schema: { type: 'string' },
       })),

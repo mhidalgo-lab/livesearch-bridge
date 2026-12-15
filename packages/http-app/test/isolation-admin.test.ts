@@ -407,13 +407,15 @@ describe('P3-14 admin API: admins and owners', () => {
 
 describe('P3-14 admin API: the bootstrap route (ADR-0016)', () => {
   const SECRET = `bootstrap-${crypto.randomUUID()}-${crypto.randomUUID()}`;
-  const call = (world: World, headers: Record<string, string>, token?: string) =>
+  // The import variant (P4-08) is another body of the same route; it must be as closed as the owner variant.
+  const call = (world: World, headers: Record<string, string>, token?: string, body: unknown = undefined) =>
     world.h.request('/admin/v1/bootstrap', {
       method: 'POST',
       ...(token === undefined ? {} : { token }),
       headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify({ owner: { name: 'Second Owner' } }),
+      body: JSON.stringify(body ?? { owner: { name: 'Second Owner' } }),
     });
+  const importBody = { import: { format: 'livesearch-bridge-transfer', version: 1 } };
 
   it('is registered only when the host passes a secret, and not behind the token middleware', async () => {
     const without = await makeHarness({ admin: true });
@@ -447,6 +449,9 @@ describe('P3-14 admin API: the bootstrap route (ADR-0016)', () => {
       for (const token of callers) {
         for (const headers of [{}, { 'lb-bootstrap-secret': SECRET }, { 'lb-bootstrap-secret': 'wrong' }]) {
           expect((await call(world, headers, token)).status).toBe(409);
+          expect(
+            (await call(world, { ...headers, 'lb-transfer-key': 'x'.repeat(43) }, token, importBody)).status,
+          ).toBe(409);
         }
       }
       expect([

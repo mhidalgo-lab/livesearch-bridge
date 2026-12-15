@@ -222,6 +222,23 @@ export interface BootstrapInput {
 }
 
 /**
+ * A moved database (ADR-0016): everything `admin export` carries, written in one batch only if no user exists. Rows
+ * are inserted in dependency order; a duplicate id, name or token prefix inside the input rolls the whole batch back
+ * (`StorageConflictError`).
+ */
+export interface ImportInput {
+  /** A random id that marks this attempt's claim on the empty database inside the batch. */
+  readonly claim: string;
+  readonly users: readonly UserRow[];
+  readonly credentials: readonly CredentialRow[];
+  readonly scopes: readonly ScopeRow[];
+  readonly workspaces: ReadonlyArray<{ readonly row: WorkspaceRow; readonly scopeIds: readonly string[] }>;
+  readonly grants: readonly GrantRow[];
+  readonly tokens: readonly DeviceTokenRow[];
+  readonly audits: readonly NewAuditRow[];
+}
+
+/**
  * The team server's storage. Every method is one round trip unless it says otherwise. Writes that change
  * configuration take the audit row and write both in one batch. Not found reads return `undefined`; unique
  * violations throw `StorageConflictError`.
@@ -329,6 +346,11 @@ export interface Storage {
 
   /** The first owner of a new database, atomically. Throws `StorageConflictError` if any user exists. */
   bootstrap(input: BootstrapInput): Promise<void>;
+  /**
+   * A whole moved database in one batch (one transaction, so all or nothing), only while no user exists. Throws
+   * `StorageConflictError` if any user exists or a unique value repeats.
+   */
+  importAll(input: ImportInput): Promise<void>;
 
   // device tokens
   createToken(row: DeviceTokenRow, a: Audited): Promise<void>;

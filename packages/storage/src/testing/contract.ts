@@ -892,6 +892,76 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await auditCount(s)).toBe(1);
       });
 
+      test('importAll writes a whole database in one batch, once, and leaves no claim behind', async (s) => {
+        const input = {
+          claim: 'claim-1',
+          users: [user('o1', { role: 'owner' }), user('u2')],
+          credentials: [credential('c1')],
+          scopes: [scope('s1', { credentialId: 'c1' }), scope('s2')],
+          workspaces: [
+            { row: workspace('w1'), scopeIds: ['s1', 's2', 's1'] },
+            { row: workspace('w2'), scopeIds: [] },
+          ],
+          grants: [grant('g1', 'w1', 'o1'), grant('g2', 'w1', 'u2', { scopes: ['scope-s1'] })],
+          tokens: [
+            token('t1', 'o1', { scope: 'admin', lastUsedAt: T0 + 5 }),
+            token('t2', 'u2', { prefix: 'PREFIXT2' }),
+          ],
+          audits: [audit('database.import').audit],
+        };
+        await s.importAll(input);
+        expect((await s.listUsers()).map((u) => u.id).sort()).toEqual(['o1', 'u2']);
+        expect((await s.getCredential('c1'))?.sealed).toBe('v1.k1.n-c1.c-c1');
+        expect((await s.workspaceScopeIds('w1')).sort()).toEqual(['s1', 's2']);
+        expect(await s.workspaceScopeIds('w2')).toEqual([]);
+        expect((await s.listGrants()).map((g) => g.id).sort()).toEqual(['g1', 'g2']);
+        expect((await s.getGrant('g2'))?.scopes).toEqual(['scope-s1']);
+        expect((await s.getToken('t1'))?.lastUsedAt).toBe(T0 + 5);
+        expect((await s.findTokenByPrefix('PREFIXT2'))?.user.id).toBe('u2');
+        expect(await auditCount(s)).toBe(1);
+        expect(await s.getSetting('bootstrap')).toBeUndefined();
+        await expect(s.importAll({ ...input, claim: 'claim-2' })).rejects.toBeInstanceOf(
+          StorageConflictError,
+        );
+        expect(await auditCount(s)).toBe(1);
+      });
+
+      test('importAll writes nothing when a user exists or a value repeats inside', async (s) => {
+        const empty = {
+          claim: 'c',
+          users: [user('o1', { role: 'owner' })],
+          credentials: [],
+          scopes: [],
+          workspaces: [],
+          grants: [],
+          tokens: [],
+          audits: [audit('database.import').audit],
+        };
+        await s.createUser(user('u0'), audit('a'));
+        await expect(s.importAll(empty)).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getUser('o1')).toBeUndefined();
+        expect(await auditCount(s)).toBe(1);
+      });
+
+      test('importAll rolls everything back on a conflict inside the input', async (s) => {
+        await expect(
+          s.importAll({
+            claim: 'c',
+            users: [user('o1', { role: 'owner' })],
+            credentials: [credential('c1'), credential('c2', { name: 'cred-c1' })],
+            scopes: [],
+            workspaces: [],
+            grants: [],
+            tokens: [],
+            audits: [audit('database.import').audit],
+          }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.listUsers()).toEqual([]);
+        expect(await s.listCredentials()).toEqual([]);
+        expect(await auditCount(s)).toBe(0);
+        expect(await s.getSetting('bootstrap')).toBeUndefined();
+      });
+
       test('deleting a scope clears the default scope that named it', async (s) => {
         await s.createScope(scope('s1'), audit('a'));
         await s.createScope(scope('s2', { name: 'other' }), audit('a'));

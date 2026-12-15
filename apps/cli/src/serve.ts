@@ -154,6 +154,9 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         host: config.host,
       });
     }
+    if (config.masterKeyFileOpen) {
+      logger.warn('LB_MASTER_KEY_FILE is readable by group or other users; restrict it with chmod 600');
+    }
     if (config.endpointOverride !== undefined) {
       logger.warn(
         'LB_TEST_ENDPOINT is set: every upstream request goes to a local test endpoint, not to Adobe',

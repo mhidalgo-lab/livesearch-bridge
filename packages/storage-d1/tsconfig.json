@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node", "@cloudflare/workers-types"],
+    "lib": ["es2023"],
+    "resolveJsonModule": true,
+    "customConditions": [],
+    "paths": {
+      "@livesearch-bridge/storage": ["../storage/src/index.ts"],
+      "@livesearch-bridge/storage/testing": ["../storage/src/testing/contract.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

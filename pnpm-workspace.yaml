@@ -14,4 +14,6 @@ strictDepBuilds: true
 allowBuilds:
   lefthook: true
   esbuild: true
+  # Cloudflare workerd (Miniflare, Wrangler): the install script selects the platform binary.
+  workerd: true
 strictPeerDependencies: true

@@ -310,6 +310,25 @@ describe('buildScopes', () => {
     expect(JSON.stringify(set.get('s_b'))).not.toContain('key-for-b-0002');
   });
 
+  it('drops a Commerce scope that has no credential instead of calling upstream keyless', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const sealed = await seal(ring, 'storefront-key', 'cr_s_a', 'real-key-000001');
+    const rows = (scopes: ScopeRow[]) => ({
+      user,
+      workspace: workspace({ defaultScope: 's_keyless' }),
+      grant: grant(),
+      scopes,
+      credentials: [credRow('cr_s_a', sealed)],
+    });
+    const r = resolveAccess(rows([scopeRow('s_a', 'cr_s_a'), scopeRow('s_keyless', null)]), deps);
+    if (!r.ok) throw new Error('expected access');
+    const set = await buildScopes(r.access, ring);
+    expect(set.names()).toEqual(['s_a']);
+    const only = resolveAccess(rows([scopeRow('s_keyless', null)]), deps);
+    if (!only.ok) throw new Error('expected access');
+    await expect(buildScopes(only.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
+  });
+
   it('ignores an apiKey smuggled into the stored config', async () => {
     const ring = await KeyRing.fromKeys([rawKey()]);
     const sealed = await seal(ring, 'storefront-key', 'cr_s_a', 'real-key-000001');

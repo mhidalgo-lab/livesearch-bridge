@@ -55,6 +55,7 @@ export interface HarnessOptions {
   readonly bootstrapSecret?: string;
   readonly anyHost?: boolean;
   readonly cache?: boolean;
+  readonly cacheMaxBytes?: number;
   readonly allowedOrigins?: readonly string[];
   readonly trustProxy?: boolean;
   readonly hardCallBudget?: number;
@@ -145,6 +146,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     ...(options.requestBudget === undefined ? {} : { requestBudget: options.requestBudget }),
     concurrency: 5,
     cache: options.cache ?? false,
+    ...(options.cacheMaxBytes === undefined ? {} : { cacheMaxBytes: options.cacheMaxBytes }),
     allowedHosts: [HOST],
     allowedOrigins: options.allowedOrigins ?? [],
     trustProxy: options.trustProxy ?? false,

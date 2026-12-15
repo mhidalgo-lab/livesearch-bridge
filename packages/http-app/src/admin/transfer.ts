@@ -6,12 +6,14 @@
 import {
   generateTransferKey,
   type KeyRing,
+  MAX_LIVE_TOKENS_PER_USER,
   MAX_TRANSFER_CIPHERTEXT,
   open,
   openTransfer,
   SealError,
   seal,
   sealTransfer,
+  TOKEN_MAX_EXPIRY_DAYS,
   type TransferBundle,
   TransferError,
 } from '@livesearch-bridge/auth';
@@ -40,6 +42,7 @@ export const PAYLOAD_VERSION = 1;
  */
 export const MAX_IMPORT_STATEMENTS = 900;
 
+const DAY_MS = 86_400_000;
 const ID = S.idParam;
 const ms = z.number().int().min(0).max(9_007_199_254_740_991);
 const msOrNull = ms.nullable();
@@ -169,10 +172,19 @@ function consistencyProblem(p: TransferPayload): string | undefined {
   if (p.grants.some((g) => !workspaces.has(g.workspaceId) || !users.has(g.userId))) {
     return 'A grant names a workspace or a user that is not in the bundle.';
   }
-  for (const t of p.tokens) {
+  const live = new Map<string, number>();
+  for (const [i, t] of p.tokens.entries()) {
     const owner = users.get(t.userId);
     if (owner === undefined) return 'A token names a user that is not in the bundle.';
     if (t.scope === 'admin' && owner.role === 'member') return 'An admin token belongs to a member.';
+    // The admin API's invariants (token creation): a lifetime of at most a year, and at most 20 live tokens a user.
+    if (t.expiresAt > t.createdAt + TOKEN_MAX_EXPIRY_DAYS * DAY_MS) {
+      return `tokens[${i}]: expiresAt is more than ${TOKEN_MAX_EXPIRY_DAYS} days after createdAt.`;
+    }
+    if (t.revokedAt === null && t.expiresAt > p.exportedAt) live.set(t.userId, (live.get(t.userId) ?? 0) + 1);
+  }
+  if ([...live.values()].some((n) => n > MAX_LIVE_TOKENS_PER_USER)) {
+    return `tokens: a user holds more than ${MAX_LIVE_TOKENS_PER_USER} live tokens.`;
   }
   if (!p.users.some((u) => u.role === 'owner' && u.disabledAt === null)) {
     return 'The bundle has no enabled owner, so nobody could administer the new server.';
@@ -180,6 +192,46 @@ function consistencyProblem(p: TransferPayload): string | undefined {
   for (const s of p.scopes) {
     const problems = scopeProblems({ name: s.name, ...s.config } as never);
     if (problems.length > 0) return 'A scope configuration is not valid.';
+  }
+  // Scopes and credentials, as the admin scope routes apply it: a Commerce Optimizer scope has no credential, every
+  // other scope needs one (and it must exist, checked above).
+  for (const [i, s] of p.scopes.entries()) {
+    if (s.config.api === 'optimizer' && s.credentialId !== null) {
+      return `scopes[${i}]: a Commerce Optimizer scope takes no credentialId.`;
+    }
+    if (s.config.api !== 'optimizer' && s.credentialId === null) {
+      return `scopes[${i}]: credentialId is required for this kind of scope.`;
+    }
+  }
+  const scopeNameOf = new Map(p.scopes.map((s) => [s.id, s.name]));
+  const scopeNamesByWorkspace = new Map(
+    p.workspaces.map((w) => [w.id, new Set(w.scopeIds.map((id) => scopeNameOf.get(id) as string))]),
+  );
+  for (const [i, w] of p.workspaces.entries()) {
+    const names = scopeNamesByWorkspace.get(w.id) as Set<string>;
+    if (w.mode === 'pass-through' && (w.scopeIds.length > 0 || w.defaultScope !== null)) {
+      return `workspaces[${i}]: a pass-through workspace has no scopeIds and no defaultScope.`;
+    }
+    if (w.defaultScope !== null && !names.has(w.defaultScope)) {
+      return `workspaces[${i}]: defaultScope must be the name of one of its scopes.`;
+    }
+  }
+  const workspaceById = new Map(p.workspaces.map((w) => [w.id, w]));
+  for (const [i, g] of p.grants.entries()) {
+    const w = workspaceById.get(g.workspaceId) as (typeof p.workspaces)[number];
+    const names = scopeNamesByWorkspace.get(w.id) as Set<string>;
+    if (g.scopes !== null) {
+      if (w.mode === 'pass-through') return `grants[${i}]: a pass-through workspace has no scopes to narrow.`;
+      if (g.scopes.some((n) => !names.has(n))) return `grants[${i}]: scopes must lie within the workspace.`;
+    }
+    if (g.groups?.some((x) => !w.groups.includes(x)))
+      return `grants[${i}]: groups must lie within the workspace.`;
+    if (g.tools !== null && w.tools !== null && g.tools.some((t) => !w.tools?.includes(t))) {
+      return `grants[${i}]: tools must lie within the workspace.`;
+    }
+    if (g.callBudget !== null && g.callBudget > w.callBudget) {
+      return `grants[${i}]: callBudget is higher than the workspace's.`;
+    }
   }
   const n = statementCount(p);
   if (n > MAX_IMPORT_STATEMENTS) {

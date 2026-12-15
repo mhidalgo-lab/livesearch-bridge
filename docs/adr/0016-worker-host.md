@@ -44,10 +44,21 @@ out of it. The Worker uses no `nodejs_compat` flag.
   names a key id no configured key has (as `serve` does), and builds the app. Concurrent requests wait on the same
   boot promise (single flight).
 - A failed boot answers `503 {"error":{"code":"unavailable"}}` with `Retry-After`, logs the reason (never key material)
-  and is retried after a backoff (1 s, doubling, at most 60 s) instead of on every request.
+  and is retried after a backoff (1 s, doubling, at most 60 s) instead of on every request. A boot that has not
+  finished after 10 s counts as failed (a stuck D1 call must not hold every request for good); a boot that finishes
+  late is kept, so the next call finds it ready. The scheduled handler retries the boot once, skipping the backoff
+  (the next cron run is a period away); a boot already in flight is joined, not repeated.
 - The booted app lives in isolate scope: that is shared services (pools, caches, the key ring), not request state, so
   hard rule 3 holds. Changing a secret or a variable deploys a new version and so new isolates.
-- The client address is `CF-Connecting-IP`. `LB_TRUST_PROXY` does not exist on the Worker.
+- The client address is `CF-Connecting-IP`. `LB_TRUST_PROXY` does not exist on the Worker. A value that is not an IP
+  address (also on `serve`, where the peer address always is one) is counted as `unknown`, never by its text, so a
+  caller cannot mint throttle keys.
+- `/readyz` reuses its whole result for 5 s per isolate (concurrent probes share one check), so a flood of probes
+  costs one set of D1 queries per interval. Unknown-token floods are not cached; put a WAF or rate rule in front
+  (THREAT_MODEL T35).
+- Wrangler `vars` may be JSON numbers or booleans: they are written as text (`String()`), so `"LB_CALL_BUDGET": 7`
+  works. An array or an object fails the boot naming the setting. A setting that takes words (`LB_CACHE` is `on` or
+  `off`) refuses `false`, naming itself.
 
 ### Configuration of the Worker
 
@@ -61,10 +72,11 @@ Limiting), `RATE_LIMITER` (Durable Object namespace, used only when `LB_RATE_LIM
 | `LB_PLAN` | var | `free`; `free` or `paid` (presets below) |
 | `LB_ALLOWED_HOSTS` | var | unset: any host Cloudflare routes to the Worker. Cloudflare delivers only the hostnames the Worker is bound to, so DNS rebinding does not apply; set it to refuse the `workers.dev` name once a custom domain is used. |
 | `LB_ALLOWED_ORIGINS` | var | none |
-| `LB_AUDIT_RETENTION_DAYS` | var | `90` |
+| `LB_AUDIT_RETENTION_DAYS` | var | `90` (see "Audit growth" under scheduled jobs; the Free preset keeps 90, because the plan's 100 000 rows written a day bound it first) |
 | `LB_RATE_LIMITER` | var | `binding`; or `durable-object` |
 | `LB_RATE_LIMIT_PER_MINUTE`, `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | var | as on `serve`; used by the Durable Object limiter. The binding's limits live in `wrangler.jsonc`, and `cf:setup` writes the same numbers there. |
 | `LB_CALL_BUDGET`, `LB_CONCURRENCY`, `LB_CACHE`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | var | as on `serve`, but never above the plan preset |
+| `LB_CACHE_MAX_BYTES` | var | the preset's cache size (below); may only lower it, at least 1 MiB |
 
 Unknown `LB_*` variables fail the boot, as on `serve`.
 
@@ -72,7 +84,9 @@ Unknown `LB_*` variables fail the boot, as on `serve`.
 
 A Worker has no local database file, so `admin init` cannot run against it. Instead:
 
-- `POST /admin/v1/bootstrap` exists only when `LB_BOOTSTRAP_SECRET` is set (at least 32 characters). It needs header
+- `POST /admin/v1/bootstrap` exists only when `LB_BOOTSTRAP_SECRET` is set (at least 43 characters: 256 bits as
+  base64url, and it must be generated, for example `openssl rand -base64url 32` or 32 random bytes encoded as
+  base64url; the comparison runs before the throttle, so the length is the defence against guessing). It needs header
   `LB-Bootstrap-Secret` equal to the secret (compared in constant time) and works only while the database has no
   users; afterwards it answers `409` whatever the secret. Failures count against the authentication failure throttle.
 - The body is either `{"owner":{"name":…,"email":…}}`, which does what `admin init` does (one atomic batch: owner,
@@ -91,6 +105,11 @@ A Worker has no local database file, so `admin init` cannot run against it. Inst
 | Call budget ceiling | 20 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
+| Response cache size (estimated heap; `LB_CACHE_MAX_BYTES` may lower it) | 16 MiB | 32 MiB |
+
+The response cache is isolate-wide and its size is a dependency the host passes in (`AppDeps.cacheMaxBytes`; `serve`
+keeps its 128 MiB). A Worker isolate has 128 MB in all, shared by every request it serves at once, so the cache gets
+an eighth (Free) or a quarter (Paid) of it. A cached entry larger than a quarter of the cache is not stored.
 
 The ceiling per HTTP request is not 50 (Free) or 10 000 (Paid), the external subrequest limits, because the server
 also writes to D1, and D1's own per-invocation limit (50 on Free, 1 000 on Paid) is the one that binds. The platform
@@ -177,8 +196,9 @@ overshoots: `takeUsage` is still one statement per attempt, and a call's attempt
 
 ### Scheduled jobs (P4-07)
 
-One cron trigger (every 6 hours) runs the audit purge (rows older than `LB_AUDIT_RETENTION_DAYS`, at most 10 batches
-of 1 000 per run) and the master-key re-seal (at most 100 records per run, while any record is sealed under a key
+One cron trigger (hourly: still one trigger, the account's count is unchanged) runs the audit purge (rows older than
+`LB_AUDIT_RETENTION_DAYS`, deleted in chunks of 1 000 until none are left or the run's budget of 20 chunks, hence 20
+queries, and 20 s is spent) and the master-key re-seal (at most 100 records per run, while any record is sealed under a key
 other than the first). Each job that did something, or failed, writes one audit row with action `admin`, name
 `job.audit-purge` or `job.rotate-keys`, no user, and its outcome.
 
@@ -190,14 +210,34 @@ other than the first). Each job that did something, or failed, writes one audit 
   retentionDays=90`, `resealed=100 conflicts=0 failed=0 remaining=150`). The CLI's `audit purge` and `rotate-keys` write
   theirs inside the batch of the change; a job that dies between the change and its row leaves a change without a row,
   which the next run's counts make visible (`remaining`).
+- Audit growth. One token at 120 calls a minute writes about 172 000 audit rows a day. The old purge (10 x 1 000 every
+  6 hours, 40 000 a day) could not keep up. The hourly run removes up to 480 000 rows a day, more than one busy token
+  writes. The budget of 20 purge queries is chosen for the Free plan's 50 D1 queries per invocation: boot (migration
+  check, one key check page), the re-seal (one page, one batch, the final count) and the two job rows take well under
+  30 more. A run that stops with rows left reports `partial` with `more=possible`: that is the signal to lower the
+  retention or the call rate. D1 on Free stores 5 GB per account (10 GB per database at most; Paid is billed per GB-month),
+  an audit row is a few hundred bytes with its indexes, and 90 days of 30 000 calls a day is a few GB at most, so
+  storage is not the first limit on Free. The first limit is 100 000 D1 rows written a day: each call writes an audit
+  row, a usage counter and a token's last-used time, and every purged row is a row written too, so about 25 000 calls
+  a day is the Free ceiling; a shorter default retention would not change that, so the default stays 90 days. (The
+  "500 MB per database" figure of an older plan page does not match the current documentation checked for this ADR;
+  check `wrangler d1 info` for the size.) Cutting `LB_AUDIT_RETENTION_DAYS` is the lever for storage.
 - A run that found nothing to do writes no row, so an idle server's audit log does not grow. A record that can never be
   opened (malformed, unknown key) makes every run a `partial` one, by design: that is the alarm.
-- The handler boots through the same single-flight booter as `fetch`. If boot fails no job runs; the failure is logged
+- The handler boots through the same single-flight booter as `fetch`, but retries a failed boot once, skipping the
+  backoff. If boot still fails no job runs; the failure is logged
   and one `error` row per job (`target` `failed=boot`) is written where the database still answers.
 - The handler hands the whole run to `ctx.waitUntil` and awaits it; each job catches its own failure, so one job failing
   does not stop the other and the run never rejects.
-- Both jobs make a bounded number of D1 queries (the purge at most 10 deletes, the re-seal one page, one batch and two
-  reads), well inside the subrequest limits of the Free plan.
+- Both jobs make a bounded number of D1 queries (the purge at most 20 deletes, the re-seal one page, one batch and two
+  reads), inside the 50 queries of an invocation on the Free plan with margin.
+- Key rotation on Workers. Put the new key first in `LB_MASTER_KEY` (`new,old`), deploy, wait for the old versions to
+  drain (an isolate of the old version still seals new credentials under the old key), let the cron re-seal until
+  `job.rotate-keys` reports `remaining=0`, and only then remove the old key in another deploy. Removing it earlier
+  makes the boot refuse to serve, because a stored secret names a key no configured key has.
+- An audit write failure does not fail the tool call: the result is still returned and the failure is logged
+  (`audit write failed`, the error class only). On a Worker the D1 per-invocation budget makes a failed write more
+  likely if the arithmetic above is ever exceeded, so a gap in the audit log is a signal to re-check it.
 
 ### Moving from `serve` to a Worker (P4-08)
 
@@ -213,7 +253,10 @@ other than the first). Each job that did something, or failed, writes one audit 
   ciphertext}` (base64url). The associated data is `livesearch-bridge-transfer:v1`. The plaintext holds `payloadVersion`
   1 and the rows; each credential carries its key, and its status is reset to `unknown` on import. Revoked and expired
   tokens are left out. The import is refused above 900 writes (D1 Free allows 1 000 statements an invocation), validates
-  everything before writing, and records `database.import` plus one `credential.create` row per credential.
+  everything before writing (the admin API's invariants too: token lifetime at most 365 days, at most 20 live tokens
+  per user, an `admin` token only for an owner or admin, a `defaultScope` among the workspace's scopes, no scopes on a
+  pass-through workspace, an optimizer scope without a credential and every other scope with one, grants within
+  their workspace; errors name fields, never values), and records `database.import` plus one `credential.create` row per credential.
 - `pnpm cf:setup --for-import` deploys an empty Worker for it; `admin import --local` does the same into an empty local
   database.
 
@@ -232,6 +275,9 @@ The scheduled handler is tested by triggering the platform's scheduled event.
   entry differ.
 - The binding limiter is approximate; teams that need exact shared limits pay for Durable Object requests.
 - The Free plan cannot run the most expensive composite calls in one batch; the error says why.
+- A refused attempt costs no upstream request and is not counted: the audit row and the day's total count only the
+  attempts the request ceiling, the credential rate limit and the quota admitted (`ToolContext.admittedRequests`). The
+  per-call budget still counts an attempt when it is made, as before.
 - The Free ceiling (30) is lower than the platform's 50 external subrequests because D1 queries share the invocation's
   budget of 50; a Worker that moves its audit trail elsewhere could raise it.
 - A Worker's audit log starts on the day of the move.

@@ -165,7 +165,7 @@ export async function startWorker(
     logLines,
     async scheduled() {
       const worker = await mf.getWorker();
-      return worker.scheduled({ scheduledTime: new Date(), cron: '0 */6 * * *' });
+      return worker.scheduled({ scheduledTime: new Date(), cron: '0 * * * *' });
     },
     vars: all,
     request,

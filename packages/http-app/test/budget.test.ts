@@ -114,6 +114,40 @@ describe('request ceiling', () => {
     expect(again[0]?.isError).not.toBe(true);
   });
 
+  it('counts only admitted attempts in the audit rows and the day total, not those the ceiling refused', async () => {
+    h = await makeHarness({ requestBudget: 5 });
+    const token = await h.addUser('u1');
+    await h.addWorkspace('main', 'u1');
+    const out = await results(
+      await post(
+        token,
+        Array.from({ length: 8 }, (_, i) => search(i + 1)),
+      ),
+    );
+    expect(out.filter((r) => r.isError === true)).toHaveLength(3);
+    const rows = await h.storage.queryAudit({ action: 'tool', limit: 50 });
+    expect(rows).toHaveLength(8);
+    expect(rows.reduce((n, r) => n + r.upstreamRequests, 0)).toBe(5);
+    expect(rows.filter((r) => r.upstreamRequests === 0)).toHaveLength(3);
+    const day = new Date(h.clock.now()).toISOString().slice(0, 10);
+    expect((await h.storage.getUsage('ws_main', day)).upstreamRequests).toBe(5);
+  });
+
+  it('counts only admitted attempts when a daily quota refuses some', async () => {
+    h = await makeHarness();
+    const token = await h.addUser('u1');
+    await h.addWorkspace('main', 'u1', { dailyQuota: 2 });
+    const out = await results(
+      await post(
+        token,
+        Array.from({ length: 4 }, (_, i) => search(i + 1)),
+      ),
+    );
+    expect(out.filter((r) => r.isError === true)).toHaveLength(2);
+    const rows = await h.storage.queryAudit({ action: 'tool', limit: 50 });
+    expect(rows.reduce((n, r) => n + r.upstreamRequests, 0)).toBe(2);
+  });
+
   it('has no ceiling on serve: a batch is limited by the call budgets only', async () => {
     h = await makeHarness();
     const token = await h.addUser('u1');
@@ -183,5 +217,27 @@ describe('database queries of one request', () => {
     expect(out).toHaveLength(10);
     await expect.poll(() => h.queries() - before).toBeLessThanOrEqual(50);
     expect(h.fake.requests.length).toBeLessThanOrEqual(30);
+  });
+});
+
+describe('response cache size (set by the host)', () => {
+  const repeat = async (): Promise<number> => {
+    const token = await h.addUser('u1');
+    await h.addWorkspace('main', 'u1');
+    const client = await h.connect('main', token);
+    const before = h.fake.requests.length;
+    for (let i = 0; i < 2; i++)
+      await client.callTool({ name: 'search_products', arguments: { phrase: 'tent' } });
+    return h.fake.requests.length - before;
+  };
+
+  it('caches with the default size', async () => {
+    h = await makeHarness({ cache: true });
+    expect(await repeat()).toBe(1);
+  });
+
+  it('a host that passes a tiny size gets no caching of large responses', async () => {
+    h = await makeHarness({ cache: true, cacheMaxBytes: 16 });
+    expect(await repeat()).toBe(2);
   });
 });

@@ -10,7 +10,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { bootstrapRoute } from './admin/bootstrap.ts';
 import type { AppDeps } from './deps.ts';
-import { MAX_BODY_BYTES } from './deps.ts';
+import { DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
 import { httpError } from './http.ts';
 import { clientKey } from './ip.ts';
@@ -19,6 +19,8 @@ import { mcpRoutes } from './mcp.ts';
 
 /** How long a key check result is reused by `/readyz`. */
 const KEY_CHECK_TTL_MS = 60_000;
+/** How long the whole `/readyz` result is reused. */
+const READY_TTL_MS = 5_000;
 const MAX_LOGGED_PATH = 200;
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -31,7 +33,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       ? new ResponseCache({
           maxEntries: 500,
           // Estimated heap (four times the wire size), as on stdio.
-          maxBytes: 128 * 1024 * 1024,
+          maxBytes: deps.cacheMaxBytes ?? DEFAULT_CACHE_MAX_BYTES,
           clock: deps.clock,
         })
       : undefined,
@@ -60,7 +62,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   });
 
   // 2. Client address: the last forwarded hop behind a trusted proxy (when it is an IP address; anything else is
-  // ignored), else the peer address from the host platform. IPv6 clients count by their /64 (see `clientKey`).
+  // ignored), else the peer address from the host platform (also only when it is an IP address, else `unknown`). IPv6 clients count by their /64 (see `clientKey`).
   app.use('*', async (c, next) => {
     let address: string | undefined;
     if (deps.trustProxy) {
@@ -70,7 +72,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }
     if (address === undefined) {
       const peer = deps.clientAddress?.(c);
-      address = peer === undefined ? undefined : (clientKey(peer) ?? peer);
+      // Never the raw text: a header that is not an IP address would be a free key to mint (and to store).
+      address = peer === undefined ? undefined : clientKey(peer);
     }
     c.set('clientAddress', address ?? 'unknown');
     await next();
@@ -128,20 +131,30 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
+  // `/readyz` is unauthenticated, and each answer costs database queries, so the whole result is reused for a few
+  // seconds per process (concurrent requests share one check): a flood of probes costs one check per interval.
   let keyCheck: { at: number; ok: boolean } | undefined;
-  app.get('/readyz', async (c) => {
-    const unavailable = (reason: string) => c.json({ status: 'unavailable', reason }, 503);
+  let readiness: { at: number; result: Promise<string | undefined> } | undefined;
+  const checkReady = async (): Promise<string | undefined> => {
     try {
       await deps.storage.ping();
-      if ((await deps.storage.schemaVersion()) !== LATEST_VERSION) return unavailable('schema');
+      if ((await deps.storage.schemaVersion()) !== LATEST_VERSION) return 'schema';
       const now = deps.clock.now();
       if (keyCheck === undefined || now - keyCheck.at >= KEY_CHECK_TTL_MS) {
         keyCheck = { at: now, ok: await storedKeysOpen(deps.storage, deps.ring) };
       }
-      return keyCheck.ok ? c.json({ status: 'ok' }) : unavailable('keys');
+      return keyCheck.ok ? undefined : 'keys';
     } catch {
-      return unavailable('storage');
+      return 'storage';
     }
+  };
+  app.get('/readyz', async (c) => {
+    const now = deps.clock.now();
+    if (readiness === undefined || now - readiness.at >= READY_TTL_MS || now < readiness.at) {
+      readiness = { at: now, result: checkReady() };
+    }
+    const reason = await readiness.result;
+    return reason === undefined ? c.json({ status: 'ok' }) : c.json({ status: 'unavailable', reason }, 503);
   });
 
   app.route('/mcp', mcpRoutes(deps, shared));

@@ -31,6 +31,7 @@ export const WORKER_ENV_KEYS = [
   'LB_CALL_BUDGET',
   'LB_CONCURRENCY',
   'LB_CACHE',
+  'LB_CACHE_MAX_BYTES',
   'LB_LOG_LEVEL',
   'LB_LIMITS_DEFAULT_ROWS',
   'LB_LIMITS_MAX_ROWS',
@@ -38,7 +39,8 @@ export const WORKER_ENV_KEYS = [
   'LB_LIMITS_TIMEOUT_MS',
 ] as const;
 
-export const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
+/** 256 bits as base64url (43 characters): the bootstrap route compares before it throttles, so guesses are not rate limited. */
+export const MIN_BOOTSTRAP_SECRET_LENGTH = 43;
 
 export interface WorkerConfig {
   readonly plan: PlanPreset;
@@ -59,6 +61,8 @@ export interface WorkerConfig {
   readonly limits: Limits;
   readonly concurrency: number;
   readonly cache: boolean;
+  /** Most estimated heap bytes of the response cache: the plan preset, or `LB_CACHE_MAX_BYTES` when lower. */
+  readonly cacheMaxBytes: number;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
 }
 
@@ -79,11 +83,19 @@ function masterKeysFrom(env: Env): Uint8Array[] {
   }
 }
 
-/** Reads the string settings of a Worker environment (bindings are objects and are not settings). */
+/**
+ * Reads the settings of a Worker environment (bindings are objects and are not settings). Wrangler `vars` may be JSON
+ * numbers and booleans as well as strings: those are written as text (`String()`). An array or an object is a mistake
+ * that must not become "unset": it fails, naming the setting (never its value).
+ */
 export function settingsOf(env: object): Env {
   const out: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (key.startsWith('LB_')) out[key] = typeof value === 'string' ? value : undefined;
+    if (!key.startsWith('LB_')) continue;
+    if (value === undefined || value === null) out[key] = undefined;
+    else if (typeof value === 'string') out[key] = value;
+    else if (typeof value === 'number' || typeof value === 'boolean') out[key] = String(value);
+    else throw new ConfigError(`${key} must be a string, a number or a boolean, not an array or an object.`);
   }
   return out;
 }
@@ -150,6 +162,13 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       env['LB_CONCURRENCY'],
       Math.min(5, plan.concurrency),
       plan.concurrency,
+    ),
+    cacheMaxBytes: int(
+      'LB_CACHE_MAX_BYTES',
+      env['LB_CACHE_MAX_BYTES'],
+      plan.cacheMaxBytes,
+      plan.cacheMaxBytes,
+      1_048_576,
     ),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),

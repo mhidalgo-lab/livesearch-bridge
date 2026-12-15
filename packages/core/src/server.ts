@@ -180,7 +180,7 @@ export function buildMcpServer({
               status,
               errorCode,
               durationMs: Math.max(0, ctx.clock.now() - started),
-              upstreamRequests: ctx.budget.used,
+              upstreamRequests: ctx.admittedRequests?.() ?? ctx.budget.used,
             });
           } catch {
             // An observer never changes a tool result.

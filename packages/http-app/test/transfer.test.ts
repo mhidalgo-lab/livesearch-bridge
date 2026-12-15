@@ -358,11 +358,155 @@ describe('import validation of the opened data', () => {
   });
 
   it('refuses a bundle with more writes than one batch may hold', async () => {
-    const tokens = Array.from({ length: 600 }, (_, i) => token(`t${i}`, 'o1', i + 1));
     const users = [user('o1'), ...Array.from({ length: 299 }, (_, i) => user(`u${i}`, { role: 'member' }))];
+    const tokens = Array.from({ length: 600 }, (_, i) => token(`t${i}`, users[i % 300]?.id as string, i + 1));
     expect(users.length + tokens.length).toBeGreaterThan(MAX_IMPORT_STATEMENTS - 3);
     const { res, text } = await attempt(payload({ users, tokens }));
     expect(res.status).toBe(400);
     expect(text).toContain('too large');
+  });
+
+  describe('the admin API invariants', () => {
+    const DAY = 86_400_000;
+    const cred = {
+      id: 'c1',
+      name: 'north-key',
+      kind: 'storefront-key',
+      key: `lb-test-key-${crypto.randomUUID()}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const scope = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+      id,
+      name,
+      credentialId: 'c1',
+      createdAt: now,
+      updatedAt: now,
+      config: { api: 'catalog-service', environmentId: 'lb-test-0000-env' },
+      ...over,
+    });
+    const workspace = (over: Record<string, unknown> = {}) => ({
+      id: 'w1',
+      name: 'team',
+      mode: 'stored',
+      groups: ['core', 'search'],
+      tools: null,
+      callBudget: 20,
+      dailyQuota: null,
+      defaultScope: null,
+      disabledAt: null,
+      createdAt: now,
+      updatedAt: now,
+      scopeIds: ['s1'],
+      ...over,
+    });
+    const grant = (over: Record<string, unknown> = {}) => ({
+      id: 'g1',
+      workspaceId: 'w1',
+      userId: 'o1',
+      scopes: null,
+      groups: null,
+      tools: null,
+      callBudget: null,
+      createdAt: now,
+      ...over,
+    });
+    const world = (over: Record<string, unknown> = {}) =>
+      payload({ credentials: [cred], scopes: [scope('s1', 'north')], workspaces: [workspace()], ...over });
+
+    it('accepts a consistent world', async () => {
+      const { res } = await attempt(world({ grants: [grant({ scopes: ['north'], groups: ['core'] })] }));
+      expect(res.status).toBe(201);
+    });
+
+    it.each([
+      [
+        'a token that lives more than 365 days',
+        payload({ tokens: [token('t1', 'o1', 1, { expiresAt: now + 366 * DAY })] }),
+        /tokens\[0\]: expiresAt/,
+      ],
+      [
+        'more than 20 live tokens for a user',
+        payload({ tokens: Array.from({ length: 21 }, (_, i) => token(`t${i}`, 'o1', i + 1)) }),
+        /live tokens/,
+      ],
+      [
+        'an admin token of a member',
+        payload({
+          users: [user('o1'), user('m1', { role: 'member' })],
+          tokens: [token('t1', 'm1', 1, { scope: 'admin' })],
+        }),
+        /admin token/,
+      ],
+      [
+        'a defaultScope that is not a scope of the workspace',
+        world({ workspaces: [workspace({ defaultScope: 'elsewhere' })] }),
+        /workspaces\[0\]: defaultScope/,
+      ],
+      [
+        'scopeIds on a pass-through workspace',
+        world({ workspaces: [workspace({ mode: 'pass-through' })] }),
+        /pass-through workspace has no scopeIds/,
+      ],
+      [
+        'a defaultScope on a pass-through workspace',
+        world({ workspaces: [workspace({ mode: 'pass-through', scopeIds: [], defaultScope: 'north' })] }),
+        /pass-through workspace has no scopeIds/,
+      ],
+      [
+        'an optimizer scope that has a credential',
+        world({
+          scopes: [
+            scope('s1', 'north', {
+              config: { api: 'optimizer', tenantId: 'tenant-1', viewId: 'lb-test-view' },
+            }),
+          ],
+        }),
+        /scopes\[0\]: a Commerce Optimizer scope takes no credentialId/,
+      ],
+      [
+        'a catalog scope without a credential',
+        world({ scopes: [scope('s1', 'north', { credentialId: null })] }),
+        /scopes\[0\]: credentialId is required/,
+      ],
+      [
+        'a grant with a scope outside the workspace',
+        world({ grants: [grant({ scopes: ['other-scope'] })] }),
+        /grants\[0\]: scopes/,
+      ],
+      [
+        'a grant with a group outside the workspace',
+        world({ grants: [grant({ groups: ['diagnostics'] })] }),
+        /grants\[0\]: groups/,
+      ],
+      [
+        'a grant with a tool outside the workspace',
+        world({
+          workspaces: [workspace({ tools: ['whoami'] })],
+          grants: [grant({ tools: ['get_product'] })],
+        }),
+        /grants\[0\]: tools/,
+      ],
+      [
+        'a grant with a higher budget than the workspace',
+        world({ grants: [grant({ callBudget: 21 })] }),
+        /grants\[0\]: callBudget/,
+      ],
+      [
+        'a scope narrowing on a pass-through workspace',
+        world({
+          workspaces: [workspace({ mode: 'pass-through', scopeIds: [] })],
+          grants: [grant({ scopes: ['north'] })],
+        }),
+        /pass-through workspace has no scopes to narrow/,
+      ],
+    ])('refuses %s, naming the field and no value', async (_label, body, message) => {
+      const { dst, res, text } = await attempt(body);
+      expect(res.status).toBe(400);
+      expect(text).toMatch(message);
+      for (const value of [cred.key, 'other-scope', 'elsewhere', 'tenant-1'])
+        expect(text).not.toContain(value);
+      expect(await dst.storage.listUsers()).toEqual([]);
+    });
   });
 });

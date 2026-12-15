@@ -201,6 +201,18 @@ describe('client address', () => {
     expect(codes.filter((c) => c === 429)).toHaveLength(3);
   });
 
+  it('counts a peer address that is not an IP address as "unknown", never by its text', async () => {
+    let n = 0;
+    h = await makeHarness({
+      throttle: memoryFailureThrottle(new FailureThrottle({ limit: 2 })),
+      // A different junk value for every request: were it used as the key, nobody would ever be throttled.
+      clientAddress: () => `junk-${n++}`,
+    });
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push(await attempt(h, '10.9.9.9'));
+    expect(codes.filter((c) => c === 429)).toHaveLength(3);
+  });
+
   it('throttles an IPv6 client by its /64, not by address', async () => {
     h = await makeHarness({
       trustProxy: true,

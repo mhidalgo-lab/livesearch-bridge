@@ -8,7 +8,6 @@ import {
   createBudget,
   isScopeName,
   type LimiterPool,
-  type LimiterSource,
   newRequestId,
   type ResponseCache,
   ScopeSet,
@@ -24,7 +23,7 @@ import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
 import { httpError } from './http.ts';
 import { parsePassThrough } from './passthrough.ts';
-import { createRequestBudget, tenantLimiters } from './tenant.ts';
+import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from './tenant.ts';
 
 export interface SharedMcpServices {
   readonly pool: LimiterPool;
@@ -41,7 +40,7 @@ interface RequestState {
   /** Scope names the call could touch (our own labels). */
   readonly scopeNames: readonly string[];
   readonly keyFingerprint: string | null;
-  readonly limiters: LimiterSource;
+  readonly limiters: CountingLimiterSource;
   /** Tool name to the declared argument names the caller sent (values are never read here). */
   readonly argNames: ReadonlyMap<string, readonly string[]>;
   readonly usedToday: number;
@@ -85,29 +84,37 @@ function declaredNames(tool: ToolDefinition | undefined, names: readonly string[
 export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
-  const contextFor = (state: RequestState): ToolContext => ({
-    requestId: newRequestId(deps.random),
-    clock: deps.clock,
-    random: deps.random,
-    logger: deps.logger.child({ httpRequestId: state.requestId, workspace: state.access.workspace.name }),
-    budget: createBudget(state.access.callBudget),
-    limits: { ...deps.limits, callBudget: state.access.callBudget },
-    scopes: state.scopes,
-    services: {
-      fetch: deps.fetch,
-      limiters: state.limiters,
-      ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
-    },
-    grantedTools: [],
-    hiddenByBudget: state.access.hiddenByBudget,
-    tenant: {
-      workspace: state.access.workspace.name,
-      callBudget: state.access.callBudget,
-      dailyQuota: state.access.dailyQuota,
-      usedToday: state.usedToday,
-    },
-    ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
-  });
+  const contextFor = (state: RequestState): ToolContext => {
+    // Attempts admitted by the limiters, per call: what billing and the audit row count (an attempt the request
+    // ceiling, the rate limit or the quota refused spent the call's budget but never reached upstream).
+    let admitted = 0;
+    return {
+      requestId: newRequestId(deps.random),
+      clock: deps.clock,
+      random: deps.random,
+      logger: deps.logger.child({ httpRequestId: state.requestId, workspace: state.access.workspace.name }),
+      budget: createBudget(state.access.callBudget),
+      limits: { ...deps.limits, callBudget: state.access.callBudget },
+      scopes: state.scopes,
+      services: {
+        fetch: deps.fetch,
+        limiters: state.limiters.forCall(() => {
+          admitted++;
+        }),
+        ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
+      },
+      grantedTools: [],
+      hiddenByBudget: state.access.hiddenByBudget,
+      tenant: {
+        workspace: state.access.workspace.name,
+        callBudget: state.access.callBudget,
+        dailyQuota: state.access.dailyQuota,
+        usedToday: state.usedToday,
+      },
+      ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
+      admittedRequests: () => admitted,
+    };
+  };
 
   /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
   const observe = (state: RequestState, event: ToolCallEvent): void => {

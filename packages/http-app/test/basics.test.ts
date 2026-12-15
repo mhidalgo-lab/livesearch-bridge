@@ -35,6 +35,19 @@ describe('health', () => {
     expect(await ready.json()).toEqual({ status: 'ok' });
   });
 
+  it('reuses the whole /readyz result for a few seconds, so a flood costs one check', async () => {
+    const before = h.queries();
+    for (let i = 0; i < 20; i++) expect((await h.request('/readyz')).status).toBe(200);
+    const first = h.queries() - before;
+    expect(first).toBeGreaterThan(0);
+    for (let i = 0; i < 50; i++) await h.request('/readyz');
+    expect(h.queries() - before).toBe(first);
+    // After the interval it checks again.
+    h.clock.advance(6_000);
+    await h.request('/readyz');
+    expect(h.queries() - before).toBeGreaterThan(first);
+  });
+
   it('/healthz ignores the Host check, /readyz does not', async () => {
     expect((await h.request('/healthz', { host: 'elsewhere.example' })).status).toBe(200);
     expect((await h.request('/readyz', { host: 'elsewhere.example' })).status).toBe(403);

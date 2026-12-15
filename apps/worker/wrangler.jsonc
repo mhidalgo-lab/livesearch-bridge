@@ -27,8 +27,8 @@
       "binding": "DB"
     }
   ],
-  // One cron trigger runs both scheduled jobs (audit purge, master-key re-seal; ADR-0016, P4-07).
-  "triggers": { "crons": ["0 */6 * * *"] },
+  // One cron trigger (hourly) runs both scheduled jobs (audit purge, master-key re-seal; ADR-0016, P4-07).
+  "triggers": { "crons": ["0 * * * *"] },
   // Plain variables (not secret). Defaults are the Free plan preset; see docs/adr/0016-worker-host.md for the table.
   "vars": {
     "LB_PLAN": "free"

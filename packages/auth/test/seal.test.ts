@@ -263,6 +263,9 @@ describe('rotation', () => {
     for (let i = 0; i < 7; i++) store.rows.set(`c${i}`, await seal(old, 'storefront-key', `c${i}`, 'x'));
     const first = await rotate(store, ring, { batchSize: 3, limit: 4 });
     expect(first).toMatchObject({ resealed: 4, conflicts: 0, failed: 0, remaining: 3 });
+    // Rows past the limit are in no count: the counts add up.
+    expect(first.checked).toBe(first.resealed + first.skipped + first.conflicts + first.failed);
+    expect(first.checked).toBe(4);
     const second = await rotate(store, ring, { batchSize: 3, limit: 4 });
     expect(second).toMatchObject({ resealed: 3, remaining: 0 });
     expect(await rotate(store, ring, { limit: 4 })).toMatchObject({ resealed: 0, remaining: 0 });

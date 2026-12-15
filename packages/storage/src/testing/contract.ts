@@ -1003,6 +1003,12 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.queryAudit({ limit: 1000 })).toHaveLength(0);
       });
 
+      test('a chunk bound of zero deletes nothing', async (s) => {
+        for (let n = 1; n <= 5; n++) await s.appendAudit(newAuditRow(n));
+        expect(await s.purgeAudit(T0 + 100, undefined, { chunk: 2, maxChunks: 0 })).toBe(0);
+        expect(await s.queryAudit({ limit: 1000 })).toHaveLength(5);
+      });
+
       test('the audit action index exists', async (s, d) => {
         const idx = await d.all<{ name: string }>({
           sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'audit_action'",

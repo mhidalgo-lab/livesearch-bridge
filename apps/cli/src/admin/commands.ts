@@ -153,6 +153,7 @@ function tokenLines(t: Record<string, unknown>): string[] {
     'id',
     'userId',
     'name',
+    'scope',
     'prefix',
     'createdAt',
     'expiresAt',
@@ -246,6 +247,7 @@ const COMMANDS: Record<string, Command> = {
           'id',
           'prefix',
           'name',
+          'scope',
           'expiresAt',
           'lastUsedAt',
           'revokedAt',
@@ -255,15 +257,20 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   'tokens create': {
-    flags: ['name', 'days'],
-    usage: 'tokens create <user|me> --name <name> [--days 1-365]',
+    flags: ['name', 'days', 'scope'],
+    usage:
+      'tokens create <user|me> --name <name> [--days 1-365] [--scope mcp|admin]   (admin: owners and admins only)',
     async run(p, ctx) {
       const user = await findUser(ctx, oneArg(p, 'user'));
       const name = str(p, 'name');
       if (name === undefined) throw new UsageError('--name is required.');
       const days = intFlag(p, 'days', 1, 365);
+      const scope = str(p, 'scope');
+      if (scope !== undefined && scope !== 'mcp' && scope !== 'admin')
+        throw new UsageError('--scope must be mcp (for agent configurations) or admin.');
       const data = (await call(ctx.client, 'POST', `/users/${user.id}/tokens`, {
         name,
+        ...(scope === undefined ? {} : { scope }),
         ...(days === undefined ? {} : { expiresInDays: days }),
       })) as Record<string, unknown>;
       ctx.out.result(data, () => tokenLines(data));
@@ -643,8 +650,8 @@ const COMMANDS: Record<string, Command> = {
       const days = intFlag(p, 'older-than-days', 1, 3650);
       if (days === undefined) throw new UsageError('--older-than-days is required.');
       const now = Date.now();
-      const purged = await ctx.local.storage.purgeAudit(now - days * 86_400_000);
-      await ctx.local.storage.appendAudit({
+      // The audit row goes in the same batch as the first chunk of deletes; it is newer than the cutoff, so it stays.
+      const purged = await ctx.local.storage.purgeAudit(now - days * 86_400_000, {
         at: now,
         requestId: crypto.randomUUID(),
         userId: ctx.operator.id,

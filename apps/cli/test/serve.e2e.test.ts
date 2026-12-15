@@ -67,7 +67,7 @@ async function freePort(): Promise<number> {
 }
 
 /** A database with one user, one device token and one stored workspace; sealed with `key`. */
-async function seed(path: string, key: Buffer): Promise<string> {
+async function seed(path: string, key: Buffer): Promise<{ token: string; adminToken: string }> {
   const driver = openSqlite(path);
   const storage = createSqlStorage(driver);
   await storage.migrate();
@@ -83,8 +83,29 @@ async function seed(path: string, key: Buffer): Promise<string> {
       id: 't1',
       userId: 'u1',
       name: 'e2e',
+      scope: 'mcp',
       prefix: gen.prefix,
       hash: gen.hash,
+      createdAt: now,
+      expiresAt: tokenExpiry(now),
+      lastUsedAt: null,
+      revokedAt: null,
+    },
+    audit(),
+  );
+  await storage.createUser(
+    { id: 'adm', email: null, name: 'Admin', role: 'admin', disabledAt: null, createdAt: now },
+    audit(),
+  );
+  const adminGen = await generateToken();
+  await storage.createToken(
+    {
+      id: 't2',
+      userId: 'adm',
+      name: 'e2e admin',
+      scope: 'admin',
+      prefix: adminGen.prefix,
+      hash: adminGen.hash,
       createdAt: now,
       expiresAt: tokenExpiry(now),
       lastUsedAt: null,
@@ -155,7 +176,7 @@ async function seed(path: string, key: Buffer): Promise<string> {
     audit(),
   );
   await storage.close();
-  return gen.token;
+  return { token: gen.token, adminToken: adminGen.token };
 }
 
 interface Running {
@@ -206,7 +227,7 @@ async function waitHealthy(port: number, running: Running): Promise<void> {
 describe('serve', () => {
   it('serves /healthz and one MCP tool over HTTP with a device token, then shuts down on SIGTERM', async () => {
     const db = join(dir, 'ok.db');
-    const token = await seed(db, MASTER);
+    const { token, adminToken } = await seed(db, MASTER);
     const port = await freePort();
     const running = run({
       LB_MASTER_KEY: MASTER.toString('base64'),
@@ -224,13 +245,30 @@ describe('serve', () => {
       // Unknown host name: refused.
       expect(await statusWithHost(port, 'evil.example')).toBe(403);
 
-      // The admin API is mounted: a member reads /me but cannot list users.
-      const auth = { authorization: `Bearer ${token}` };
+      // The admin API is mounted and needs an admin-scope token; an mcp token (agent configurations) does not reach it.
+      const auth = { authorization: `Bearer ${adminToken}` };
       const me = await fetch(`http://127.0.0.1:${port}/admin/v1/me`, { headers: auth });
       expect(me.status).toBe(200);
-      expect(await me.text()).not.toContain(token);
-      expect((await fetch(`http://127.0.0.1:${port}/admin/v1/users`, { headers: auth })).status).toBe(403);
+      expect(await me.text()).not.toContain(adminToken);
+      expect((await fetch(`http://127.0.0.1:${port}/admin/v1/users`, { headers: auth })).status).toBe(200);
+      expect(
+        (
+          await fetch(`http://127.0.0.1:${port}/admin/v1/me`, {
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).status,
+      ).toBe(401);
       expect((await fetch(`http://127.0.0.1:${port}/admin/v1/me`)).status).toBe(401);
+      // ... and an admin token does not open an MCP workspace.
+      expect(
+        (
+          await fetch(`http://127.0.0.1:${port}/mcp/main`, {
+            method: 'POST',
+            body: '{}',
+            headers: { authorization: `Bearer ${adminToken}` },
+          })
+        ).status,
+      ).toBe(401);
 
       const client = new Client({ name: 'e2e', version: '0.0.0' });
       await client.connect(

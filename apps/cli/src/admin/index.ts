@@ -12,13 +12,15 @@ import {
   VERSION,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import type {
-  Audited,
-  DeviceTokenRow,
-  GrantRow,
-  NewAuditRow,
-  UserRow,
-  WorkspaceRow,
+import { parseOwnerInput } from '@livesearch-bridge/http-app';
+import {
+  type DeviceTokenRow,
+  type GrantRow,
+  type NewAuditRow,
+  StorageConflictError,
+  type TokenScope,
+  type UserRow,
+  type WorkspaceRow,
 } from '@livesearch-bridge/storage';
 import type { Io } from '../main.ts';
 import { checkFlags, intFlag, parseAll, str, UsageError } from './args.ts';
@@ -47,7 +49,8 @@ ${commandUsage()}
 Global flags:
   --json            Print the API's JSON (for scripts)
   --as <id|email>   Local target: the owner or admin who acts (default: the only owner)
-  --server <url>    Remote target: a team server, with the admin token in LB_ADMIN_TOKEN
+  --server <url>    Remote target: a team server, with an ADMIN-scope device token in LB_ADMIN_TOKEN
+                    ('admin init' prints one; a token of scope mcp is refused by the admin API)
 
 Target: by default the database in LB_DB_PATH, opened with the master key from LB_MASTER_KEY_FILE (or LB_MASTER_KEY).
 Secrets are never taken from arguments: a storefront key comes from a hidden prompt or from stdin with --key-stdin.`;
@@ -112,7 +115,7 @@ async function run(
     const token = io.env['LB_ADMIN_TOKEN'];
     if (token === undefined || token === '') {
       throw new UsageError(
-        'Set LB_ADMIN_TOKEN to an admin device token for --server. A token is never taken from an argument.',
+        'Set LB_ADMIN_TOKEN to a device token of scope admin for --server (`admin init` prints one; or `admin tokens create me --name cli --scope admin`). A token is never taken from an argument.',
       );
     }
     const ctx: Ctx = {
@@ -159,39 +162,44 @@ function report(error: unknown, io: Io, json: boolean): number {
   return 1;
 }
 
-/** First run on a new database: migrate, the first owner, a workspace, the owner's grant and a device token. */
+/**
+ * First run on a new database: migrate, the first owner, a workspace, the owner's grant and TWO device tokens, in one
+ * atomic batch: an admin token (for this CLI against a server, and the admin API) and an mcp token (for an agent
+ * configuration). Both are printed once.
+ */
 async function init(
   args: ReturnType<typeof parseAll>,
   io: Io,
   out: ReturnType<typeof printer>,
   warn: (t: string) => void,
 ): Promise<number> {
+  const input = parseOwnerInput({
+    name: str(args, 'name'),
+    email: str(args, 'email'),
+    workspace: str(args, 'workspace'),
+  });
+  if (!input.ok) throw new UsageError(input.message);
   const local = await openLocal(io.env, warn);
   try {
     const { storage } = local;
-    if ((await storage.listUsers()).length > 0) {
-      throw new UsageError(
-        'This database already has users, so init does nothing. Use the other admin commands.',
-      );
-    }
+    const alreadyInitialised = new UsageError(
+      'This database already has users, so init does nothing. Use the other admin commands.',
+    );
+    if ((await storage.listUsers()).length > 0) throw alreadyInitialised;
     const now = Date.now();
     const id = (): string => uuidV4(webCryptoRandom);
     const requestId = id();
-    const email = str(args, 'email')?.trim().toLowerCase();
     const owner: UserRow = {
       id: id(),
-      email: email === undefined || email === '' ? null : email,
-      name: str(args, 'name')?.trim() || 'Owner',
+      email: input.value.email,
+      name: input.value.name,
       role: 'owner',
       disabledAt: null,
       createdAt: now,
     };
-    const wsName = str(args, 'workspace') ?? 'default';
-    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(wsName))
-      throw new UsageError('--workspace must be lowercase letters, digits, - or _.');
     const workspace: WorkspaceRow = {
       id: id(),
-      name: wsName,
+      name: input.value.workspace,
       mode: 'stored',
       groups: [...DEFAULT_GROUPS],
       tools: null,
@@ -212,57 +220,90 @@ async function init(
       callBudget: null,
       createdAt: now,
     };
-    const generated = await generateToken((n) => webCryptoRandom.bytes(n));
-    const token: DeviceTokenRow = {
-      id: id(),
-      userId: owner.id,
-      name: 'init',
-      prefix: generated.prefix,
-      hash: generated.hash,
-      createdAt: now,
-      expiresAt: now + 90 * 86_400_000,
-      lastUsedAt: null,
-      revokedAt: null,
-    };
-    const audited = (name: string, target: string, extra: Partial<NewAuditRow> = {}): Audited => ({
-      audit: {
-        at: now,
-        requestId,
+    const makeToken = async (name: string, scope: TokenScope) => {
+      const generated = await generateToken((n) => webCryptoRandom.bytes(n));
+      const row: DeviceTokenRow = {
+        id: id(),
         userId: owner.id,
-        tokenId: null,
-        workspaceId: null,
-        scopes: [],
-        action: 'admin',
         name,
-        target,
-        argNames: [],
-        upstreamRequests: 0,
-        durationMs: 0,
-        outcome: 'ok',
-        keyFingerprint: null,
-        ...extra,
-      },
+        scope,
+        prefix: generated.prefix,
+        hash: generated.hash,
+        createdAt: now,
+        expiresAt: now + 90 * 86_400_000,
+        lastUsedAt: null,
+        revokedAt: null,
+      };
+      return { row, token: generated.token };
+    };
+    const adminToken = await makeToken('init admin', 'admin');
+    const mcpToken = await makeToken('init mcp', 'mcp');
+    const audited = (name: string, target: string, extra: Partial<NewAuditRow> = {}): NewAuditRow => ({
+      at: now,
+      requestId,
+      userId: owner.id,
+      tokenId: null,
+      workspaceId: null,
+      scopes: [],
+      action: 'admin',
+      name,
+      target,
+      argNames: [],
+      upstreamRequests: 0,
+      durationMs: 0,
+      outcome: 'ok',
+      keyFingerprint: null,
+      ...extra,
     });
-    await storage.createUser(owner, audited('user.create', owner.id));
-    await storage.createWorkspace(
-      workspace,
-      [],
-      audited('workspace.create', workspace.id, { workspaceId: workspace.id }),
-    );
-    await storage.createGrant(grant, audited('grant.create', grant.id, { workspaceId: workspace.id }));
-    await storage.createToken(token, audited('token.create', token.id));
+    try {
+      await storage.bootstrap({
+        user: owner,
+        workspace,
+        grant,
+        tokens: [adminToken.row, mcpToken.row],
+        audits: [
+          audited('user.create', owner.id),
+          audited('workspace.create', workspace.id, { workspaceId: workspace.id }),
+          audited('grant.create', grant.id, { workspaceId: workspace.id }),
+          audited('token.create', adminToken.row.id),
+          audited('token.create', mcpToken.row.id),
+        ],
+      });
+    } catch (error) {
+      // Someone initialised the database between the check and the write: nothing was written.
+      if (error instanceof StorageConflictError) throw alreadyInitialised;
+      throw error;
+    }
     const result = {
       user: { id: owner.id, name: owner.name, email: owner.email, role: owner.role },
       workspace: { id: workspace.id, name: workspace.name },
-      token: { id: token.id, prefix: token.prefix, expiresAt: token.expiresAt, token: generated.token },
+      adminToken: {
+        id: adminToken.row.id,
+        prefix: adminToken.row.prefix,
+        scope: 'admin',
+        expiresAt: adminToken.row.expiresAt,
+        token: adminToken.token,
+      },
+      mcpToken: {
+        id: mcpToken.row.id,
+        prefix: mcpToken.row.prefix,
+        scope: 'mcp',
+        expiresAt: mcpToken.row.expiresAt,
+        token: mcpToken.token,
+      },
     };
     out.result(result, () => [
       `Initialised ${plain(local.path)}.`,
-      `Owner:     ${owner.name} (${owner.id})`,
+      `Owner:     ${plain(owner.name)} (${owner.id})`,
       `Workspace: ${workspace.name} (served at /mcp/${workspace.name}; it has no scopes yet)`,
       '',
-      'Device token for the owner (shown once; store it now, it cannot be read again):',
-      generated.token,
+      'Two device tokens for the owner. Each is shown once; store both now, they cannot be read again.',
+      '',
+      'ADMIN token (scope admin: the admin API and `admin --server`, set it as LB_ADMIN_TOKEN; never put it in an agent configuration):',
+      adminToken.token,
+      '',
+      'MCP token (scope mcp: for the MCP client configuration of this owner):',
+      mcpToken.token,
       '',
       'Next: add a credential and a scope, attach it to the workspace:',
       '  livesearch-bridge admin credentials create --name <name> --key-stdin',
@@ -281,7 +322,7 @@ export async function rotateKeysCommand(argv: readonly string[], io: Io): Promis
   try {
     if (argv.includes('--help')) {
       io.out(
-        'Usage: livesearch-bridge rotate-keys [--batch-size N] [--json]\nPut the new master key FIRST in LB_MASTER_KEY (or the key file), keep the old one after it, run this, then drop the old key.',
+        'Usage: livesearch-bridge rotate-keys [--batch-size N] [--json]\nPut the new master key FIRST in LB_MASTER_KEY (or the key file), keep the old one after it, run this, restart every running server with the new key first, run this once more, and only then drop the old key.',
       );
       return 0;
     }
@@ -294,34 +335,44 @@ export async function rotateKeysCommand(argv: readonly string[], io: Io): Promis
     const batchSize = intFlag(parsed, 'batch-size', 1, 1000);
     const local = await openLocal(io.env, (t) => io.err(t));
     try {
-      const result = await rotate(local.storage, local.ring, batchSize === undefined ? {} : { batchSize });
-      await local.storage.appendAudit({
-        at: Date.now(),
-        requestId: crypto.randomUUID(),
-        userId: null,
-        tokenId: 'local-cli',
-        workspaceId: null,
-        scopes: [],
-        action: 'admin',
-        name: 'keys.rotate',
-        target: null,
-        argNames: batchSize === undefined ? [] : ['batch-size'],
-        upstreamRequests: 0,
-        durationMs: 0,
-        outcome: result.failed > 0 ? 'LB_INTERNAL' : 'ok',
-        keyFingerprint: null,
+      // One audit row per batch of re-seals, written in that batch (ADR-0015); the final scan reads the database.
+      const result = await rotate(local.storage, local.ring, {
+        ...(batchSize === undefined ? {} : { batchSize }),
+        audit: {
+          at: Date.now(),
+          requestId: crypto.randomUUID(),
+          userId: null,
+          tokenId: 'local-cli',
+          workspaceId: null,
+          scopes: [],
+          action: 'admin',
+          name: 'keys.rotate',
+          target: null,
+          argNames: batchSize === undefined ? [] : ['batch-size'],
+          upstreamRequests: 0,
+          durationMs: 0,
+          outcome: 'ok',
+          keyFingerprint: null,
+        },
       });
       printer(io, json).result(result, () => [
-        `Checked ${result.checked}, re-sealed ${result.resealed}, already current ${result.skipped}, failed ${result.failed}.`,
-        ...(result.failed > 0
+        `Checked ${result.checked}, re-sealed ${result.resealed}, already current ${result.skipped}, changed meanwhile ${result.conflicts}, failed ${result.failed}.`,
+        ...(result.remaining === 0
           ? [
-              'Some keys could not be opened with the configured master keys; they were left untouched. Keep the old key until they are fixed.',
+              'Every stored key is sealed under the first master key.',
+              'Before dropping the old key: restart every running server with the new key first (a server still on the old key seals new credentials with it), then run rotate-keys once more; drop the old key only when that run also reports every key sealed under the first master key.',
             ]
-          : result.resealed + result.skipped === result.checked
-            ? ['Every stored key is sealed under the first master key; the old key can be dropped.']
-            : []),
+          : [
+              `${result.remaining} stored key${result.remaining === 1 ? ' is' : 's are'} still not sealed under the first master key${
+                result.failed > 0
+                  ? ' (some could not be opened with the configured master keys and were left untouched)'
+                  : result.conflicts > 0
+                    ? ' (some changed while this ran: run it again)'
+                    : ''
+              }. Keep the old key.`,
+            ]),
       ]);
-      return result.failed > 0 ? 1 : 0;
+      return result.remaining > 0 ? 1 : 0;
     } finally {
       await local.close();
     }

@@ -88,6 +88,12 @@ export const whoami: ToolDefinition = defineTool({
       }),
     );
     const tenant = ctx.tenant;
+    const hidden = ctx.hiddenByBudget ?? [];
+    if (hidden.length > 0) {
+      notes.push(
+        `Not offered because one call may spend at most ${ctx.budget.limit} upstream requests (their declared cost is higher): ${hidden.join(', ')}. The operator can raise the call budget (LB_CALL_BUDGET, or the workspace setting) up to what the server or plan allows.`,
+      );
+    }
     const rows = [
       ...Object.entries(config),
       ...(tenant === undefined
@@ -98,6 +104,7 @@ export const whoami: ToolDefinition = defineTool({
             ['dailyQuota', tenant.dailyQuota === null ? 'none' : String(tenant.dailyQuota)],
             ['usedToday', String(tenant.usedToday)],
           ]),
+      ...(hidden.length === 0 ? [] : [['hiddenByBudget', hidden.join(', ')]]),
     ].map(([setting, value]) => ({ setting, value }));
     return shapeResult(ctx, {
       summary: `livesearch-bridge ${VERSION}: scope "${scope.name}" (${scope.environment}, ${scope.api}); connection check ${String(check['status'])}.`,
@@ -127,6 +134,7 @@ export const whoami: ToolDefinition = defineTool({
         check,
         tools: ctx.grantedTools,
         callBudget: ctx.budget.limit,
+        hiddenByBudget: hidden,
         ...(tenant === undefined ? {} : { workspace: tenant }),
       },
     });

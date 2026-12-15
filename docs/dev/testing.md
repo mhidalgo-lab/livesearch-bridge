@@ -12,9 +12,14 @@
 | Storage contract on D1: the same suite against Miniflare's D1, plus driver limits and one-query access | `packages/storage-d1/test` | `pnpm test` |
 | Bootstrap route (secret, 409, throttle, atomicity) | `packages/http-app/test/bootstrap.test.ts` | `pnpm test` |
 | Worker: config and plan presets, boot (single flight, backoff, unknown key ids) in Node over a Miniflare D1 | `apps/worker/test/{config,boot}.test.ts` | `pnpm test` |
+| Worker limiters with fake bindings, token-bucket arithmetic, and the Durable Object class over a real SQLite (`node:sqlite`, with `cloudflare:workers` aliased to a stand-in) | `apps/worker/test/{limiters,rate-limiter-do}.test.ts` | `pnpm test` |
+| Worker rate limiting through the bundle in Miniflare: Rate Limiting bindings and the SQLite Durable Object (429 and `Retry-After`, exact and atomic accounting, failure throttle, a valid token never throttled) | `apps/worker/test/ratelimit.e2e.test.ts` | `pnpm build && pnpm test` |
+| Limiter latency on a deployed Worker (binding vs Durable Object; manual, P4-10) | `scripts/worker-limiter-latency.ts` | see Worker tests |
 | Worker bundle in Miniflare (workerd, no `nodejs_compat`), D1, upstream routed to the fake: health, boot failures, bootstrap, admin API, MCP | `apps/worker/test/worker.e2e.test.ts` | `pnpm test` |
 | The isolation matrix, the admin API matrix and the pass-through cases (P3-14) against the same Worker bundle, every case | `apps/worker/test/{isolation,isolation-admin,passthrough}.worker.test.ts` | `pnpm test` |
 | Scheduled jobs (audit purge, master-key re-seal) triggered through the platform's scheduled event | `apps/worker/test/scheduled.test.ts` | `pnpm test` |
+| Per-request ceiling, tools hidden by the budget, D1 queries of one request (counted) | `packages/http-app/test/budget.test.ts`, `apps/worker/test/plan.test.ts` (presets, the arithmetic of ADR-0016, a counting D1 binding), `apps/cli/test/config.test.ts` | `pnpm test` |
+| CPU per tool call and cold start against a baseline | `scripts/bench-cpu.ts`, rule in `scripts/bench/compare.ts` (unit tests in `scripts/test/bench.test.ts`) | `pnpm build && pnpm bench:cpu` (CI `check` job, Node 24) |
 | Repository scripts | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
@@ -64,6 +69,37 @@ app, advancing a clock, replacing a storage method) stays in the Node-only files
 Time: the in-process matrix takes about ten seconds in all; the Worker project (all seven files, run in parallel) takes about 100 seconds of wall time on a
 laptop with the three files running in parallel (most of it the 141-cell access matrix, whose cells each make several MCP
 round trips through workerd). If it grows, split `define...` into more files rather than sampling cells.
+
+The bundle is built from source (the `alias` block of `wrangler.jsonc`), so no `pnpm build` is needed first. The harness declares the four Rate Limiting namespaces of `wrangler.jsonc` and the SQLite Durable Object
+(`StartOptions.rateLimits` lowers a limit so a test reaches it quickly). Miniflare cannot move time, so the Durable
+Object's alarm is tested in Node (`rate-limiter-do.test.ts`, fake timers over a real SQLite), and the Rate Limiting
+binding's regional behaviour is not testable locally at all: only the count per period is.
+
+To measure the limiter on a deployed Worker (P4-10): deploy with `LB_RATE_LIMITER=binding`, mint an `mcp` device token,
+then run `LB_TOKEN=<token> node scripts/worker-limiter-latency.ts --url https://<worker> --label binding`; redeploy
+with `LB_RATE_LIMITER=durable-object` and run it again with `--label durable-object`. It times `/healthz` (no limiter)
+against `tools/list` (one limiter check) and prints p50 and p95 and their difference. Keep the token out of shell history.
+
+## CPU benchmark
+
+`pnpm bench:cpu` (needs `pnpm build` first; `--update` rewrites `scripts/bench/baseline.json`, `--runs N` sets the rounds)
+measures three things and compares them with the committed baseline. The CPU part is **Node, not workerd**: the whole
+app (bearer authentication, access, the MCP handler, the tool, the audit write) runs in process against the fake Live
+Search and in-memory SQLite, and `process.cpuUsage()` is read around each HTTP request after a warm-up. That is a
+regression meter and a rough guide against the Free plan's 10 ms, not a prediction: V8 is the same engine but not the
+same runtime, the figure includes the fake's own work and SQLite instead of D1 round trips, and workerd's accounting
+cannot be reproduced locally. Cold start and bundle size are measured on the real bundle: the script builds it with
+`wrangler deploy --dry-run` (as the Worker tests do), starts it in Miniflare (workerd) five times on an empty D1
+database and five times on a migrated one, and times the first request (wall clock, so it includes Miniflare's own
+overhead); the bundle is measured raw and gzipped (Free allows 3 MiB compressed).
+
+The output lists every tool's median CPU and its share of Free's 10 ms. CI runners are noisy and differ in speed, so
+the rule (`scripts/bench/compare.ts`) is built to flag only clear regressions: every figure is a median of several
+rounds; CPU and cold-start figures are scaled by a calibration workload (hashing and JSON) measured in the same run;
+and the margins are wide: a tool fails above `1.75 x baseline x scale + 1.5 ms`, a cold start above
+`2 x baseline x scale + 400 ms`, the compressed bundle above `1.2 x baseline + 20 KiB`. A case missing from the
+baseline is reported, not failed. Update the baseline in the same change that deliberately makes something more
+expensive, and say why in the commit.
 
 ## Isolation matrix
 

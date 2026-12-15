@@ -22,6 +22,12 @@ export interface AppDeps {
   readonly tools: readonly ToolDefinition[];
   /** Per-call limits; `limits.callBudget` is also the server's hard cap on a workspace or grant budget. */
   readonly limits: Limits;
+  /**
+   * Most upstream requests one HTTP request may make in total, shared by every call of a JSON-RPC batch (ADR-0016:
+   * the Workers plans count subrequests and D1 queries per invocation, not per tool call). Unset: no such limit
+   * (`serve`). Tools whose declared cost exceeds it are hidden, like those above the call budget.
+   */
+  readonly requestBudget?: number;
   /** Upstream requests in flight per credential. */
   readonly concurrency: number;
   /** Response cache on or off (`LB_CACHE`). */

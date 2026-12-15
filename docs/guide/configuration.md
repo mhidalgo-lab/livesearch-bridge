@@ -198,6 +198,28 @@ counted in the database, and enforced atomically). When the quota is used up a t
 `whoami` shows the workspace, the effective call budget, the quota and today's use, the environment id and store codes,
 but not the storefront key's hint.
 
+**Tools the budget hides.** A tool whose declared cost (the most upstream requests one call can make) is above the
+effective call budget is not offered. `whoami` lists those tools by name (`hiddenByBudget`, and a note), on stdio and on
+the team server alike, so a missing tool has a stated reason. The effective budget is the smallest of the workspace
+budget, the grant budget and the server's `LB_CALL_BUDGET`, and on a Cloudflare Worker also of what one HTTP request may
+spend (below).
+
+**On a Cloudflare Worker** (`LB_PLAN`, ADR-0016; the Cloudflare guide of P4-10 will absorb this). `LB_PLAN=free` (the
+default) or `paid` sets the ceilings of every per-call setting; a larger value fails the boot instead of being clamped.
+
+| | `free` | `paid` |
+|---|---|---|
+| Upstream requests per HTTP request, shared by all the calls of a JSON-RPC batch | 30 | 900 |
+| `LB_CALL_BUDGET` ceiling (the default is the ceiling) | 20 | 100 |
+| `LB_CONCURRENCY` ceiling (default 5, or the ceiling if lower) | 4 | 6 |
+| `LB_LIMITS_TIMEOUT_MS` ceiling | 15000 | 20000 |
+
+The first row is lower than the platform's external subrequest limit because the server also writes to D1 and D1 allows
+50 queries per invocation on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
+the limit fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request; send big checks
+(`check_search_queries` with many phrases) one per request on Free. Every tool fits the Free preset, so none is hidden
+on a default Free Worker.
+
 **Audit.** One row per tool call: time, request id, user, token, workspace, scope names, tool, the names of the
 arguments that were given (never values), upstream requests, duration and outcome. See ADR-0015.
 

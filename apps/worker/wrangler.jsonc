@@ -19,12 +19,12 @@
   },
   "workers_dev": true,
   "observability": { "enabled": true },
+  // No database id on purpose: the Deploy to Cloudflare button (and `wrangler deploy`) then provisions a D1 database
+  // by itself. `pnpm cf:setup` instead finds or creates the database by name and writes its id into the gitignored
+  // `wrangler.local.jsonc`, generated from this file. Never commit an account-specific id.
   "d1_databases": [
     {
-      "binding": "DB",
-      "database_name": "livesearch-bridge",
-      // Placeholder: `cf:setup` (P4-05) creates the database and writes its id. Never commit a real id.
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "binding": "DB"
     }
   ],
   // One cron trigger runs both scheduled jobs (audit purge, master-key re-seal; ADR-0016, P4-07).
@@ -32,9 +32,26 @@
   // Plain variables (not secret). Defaults are the Free plan preset; see docs/adr/0016-worker-host.md for the table.
   "vars": {
     "LB_PLAN": "free"
-  }
+  },
+  // Rate limiting (P4-04, ADR-0016). Each Rate Limiting binding counts per Cloudflare location, so limits are
+  // approximate across the fleet. `namespace_id` is an integer unique within YOUR account (any Worker that shares an id
+  // shares its counters): the values below are placeholders, change them if they collide with another Worker of yours.
+  // The numbers are per `period` (60 s) and match the `serve` defaults; they are NOT read from LB_RATE_LIMIT_PER_MINUTE.
+  "ratelimits": [
+    { "name": "RATE_LIMIT_TOKEN", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RATE_LIMIT_USER", "namespace_id": "1002", "simple": { "limit": 240, "period": 60 } },
+    { "name": "RATE_LIMIT_CREDENTIAL", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } },
+    // Failed authentications per client address.
+    { "name": "AUTH_FAILURES", "namespace_id": "1004", "simple": { "limit": 20, "period": 60 } }
+  ],
+  // The opt-in exact limiter (LB_RATE_LIMITER=durable-object). SQLite-backed Durable Objects are available on the Free
+  // plan (key-value-backed ones are not), hence `new_sqlite_classes`. The class is exported from src/index.ts. With the
+  // default limiter the object is never called and costs nothing.
+  "durable_objects": {
+    "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimiterDO" }]
+  },
+  "migrations": [{ "tag": "v1-rate-limiter", "new_sqlite_classes": ["RateLimiterDO"] }]
   // Secrets, set with `wrangler secret put`:
   //   LB_MASTER_KEY        required (comma-separated; the first key seals)
   //   LB_BOOTSTRAP_SECRET  only while creating the first owner (P4-05)
-  // Rate limiting and Durable Object bindings arrive with P4-04.
 }

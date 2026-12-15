@@ -17,7 +17,8 @@ Platform facts this ADR relies on (Cloudflare docs, December 2026; checked again
 |---|---|---|
 | CPU time per invocation | 10 ms | 30 s by default, configurable up to 5 min |
 | External subrequests (`fetch`) per invocation | 50 | 10 000 by default |
-| Subrequests to Cloudflare services (D1, Durable Objects) per invocation | 1 000 | as configured |
+| Subrequests to Cloudflare services (Durable Objects, KV, R2) per invocation | 1 000 | as configured |
+| D1 queries per invocation (a `batch` counts as one) | 50 | 1 000 |
 | Simultaneous open connections per invocation | 6 | 6 |
 | Cron triggers per account | 5 | 250 |
 
@@ -86,30 +87,93 @@ A Worker has no local database file, so `admin init` cannot run against it. Inst
 
 | Setting | `free` | `paid` |
 |---|---|---|
-| Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 40 | 1 000 |
+| Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 30 | 900 |
 | Call budget ceiling | 20 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
 
-- A tool whose declared cost exceeds the workspace's effective call budget is hidden, as it is everywhere
-  (ADR-0009); `whoami` lists the tools hidden by the budget or the plan, by name.
+The ceiling per HTTP request is not 50 (Free) or 10 000 (Paid), the external subrequest limits, because the server
+also writes to D1, and D1's own per-invocation limit (50 on Free, 1 000 on Paid) is the one that binds. The platform
+documents the two limits on different pages; the subrequest page's "1 000 subrequests to Cloudflare services" does not
+cover D1 queries. The arithmetic, for one HTTP request, one line per D1 query:
+
+| D1 queries | How many |
+|---|---|
+| Token lookup (token and user in one query), last-used update | 2 |
+| Access lookup (user, workspace, grant, scopes and credentials in one query) | 1 |
+| `whoami` reading today's usage (only when the request carries a `whoami` call) | 1 |
+| Audit row and daily counters of a finished call, written as one D1 batch | 1 per call, at most 10 calls (`MAX_BATCH_MESSAGES`) |
+| Daily quota, one atomic `takeUsage` per upstream attempt (a workspace that has a quota) | 1 per attempt |
+| The first refusal by the quota reads the day's total once; later attempts of the request fail from memory | 1 |
+
+Worst case on Free: 3 + 1 + 10 + 30 + 1 = **45** of 50, and at most 30 of 50 external subrequests (retries are
+attempts, so they count). On Paid: 3 + 1 + 10 + 900 + 1 = 915 of 1 000. `worstCaseD1Queries` in `apps/worker/src/plan.ts`
+computes it and a test keeps the preset honest, so changing a number or adding a query to the path of a request fails
+a test instead of a request in production. A workspace without a quota does not count attempts one by one: the finished
+call adds its attempts to the day in the same batch as its audit row, so its attempts cost no D1 query.
+
+Before this change the audit row and the counters were two queries per call and every attempt wrote its usage even
+without a quota, which would have made 10 calls of 4 attempts (the first draft's ceiling of 40) cost 3 + 1 + 20 + 40 = 64 queries: over
+the limit while staying under 50 external requests. Two changes brought it down: `Storage.recordToolCall` (the audit row and the counters in
+one batch) and counting attempts at the end of the call when there is no quota. The daily quota stays atomic and never
+overshoots: `takeUsage` is still one statement per attempt, and a call's attempts are not counted a second time.
+
+- A tool whose declared cost exceeds the effective call budget is hidden, as it is everywhere (ADR-0009); the
+  effective budget is the smallest of the workspace budget, the grant budget, the server's `LB_CALL_BUDGET` and, on a
+  Worker, the per-HTTP-request ceiling, so a tool that could never finish is not offered either. `whoami` lists the
+  tools hidden this way by name (`hiddenByBudget` in its structured result, and a note), on `serve`, on stdio and on a
+  Worker alike: the list comes from the same registry selection that hides them.
 - The per-HTTP-request ceiling is a second budget around the per-call ones, because the platform counts subrequests
-  per invocation, not per tool call. When it runs out, the remaining calls of the batch fail with `LB_BUDGET_EXHAUSTED`.
-- Composite tools (`check_search_queries`, `scan_listing_quality`, `diagnose_facet`, `diagnose_product_visibility`)
-  stay within the Free preset; their CPU per call is measured by P4-09.
+  and D1 queries per invocation, not per tool call. It is taken before the rate limit and the quota are asked, so an
+  attempt it refuses costs no D1 query. When it runs out, the remaining calls of the batch fail with
+  `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. `serve` has no such ceiling.
+- Composite tools stay within the Free preset by their declared cost: `check_search_queries` 20, `diagnose_product_visibility`
+  9, `scan_listing_quality` and `diagnose_facet` 6, all at most the call budget of 20 and the ceiling of 30, so none is
+  hidden on Free. Two `check_search_queries` calls in one batch do not both fit the ceiling; the second reports its
+  phrases as not run. A test asserts that every tool's cost fits the Free preset. Their CPU is measured by P4-09
+  (`pnpm bench:cpu`): in Node, against the fake, `check_search_queries` with 20 phrases takes roughly two thirds to 85% of
+  Free's 10 ms; the figure on workerd is checked on a staging Worker (P4-10), and a lower cap is the remedy if it
+  exceeds the limit.
 
 ### Rate limiting on Workers (P4-04)
 
-- `RateLimiter.take`/`takeAll` may return a promise; the Node limiter stays synchronous.
-- Default (`binding`): the Rate Limiting binding, one binding per key class with the per-minute numbers in
-  `wrangler.jsonc`. One unit is one `limit()` call, so a call of cost `n` makes `n` calls. The binding cannot refund,
-  so `takeAll` is not all-or-nothing here; it is per location and approximate. Documented as such.
-- Opt-in (`durable-object`): an exact token-bucket limiter in a SQLite-backed Durable Object. The token and user
-  buckets of one user live in one object (named by the user id), so `takeAll` is atomic there; credential buckets live
-  in one object per credential. Costs one Durable Object request per check; P4-04 measures the added latency on a
-  staging Worker.
-- The authentication failure throttle uses the `AUTH_FAILURES` binding keyed by client address (20 per 60 s): a
-  failure calls `limit()`, and a refused `limit()` answers `429`. A valid token is still verified first.
+- `RateLimiter.take`/`takeAll` may return a promise; the Node limiter stays synchronous. `apps/worker/src/limiters.ts`
+  builds both limiters from the environment. A limiter never throws: when it cannot decide (a binding error, a
+  Durable Object error or a 2 s timeout) it answers "ok" and logs the error name. A binding the chosen mode needs but
+  the deployment lacks fails the boot (`ConfigError` naming it), so a missing binding is never silent "unlimited".
+- Default (`binding`): the Rate Limiting bindings `RATE_LIMIT_TOKEN`, `RATE_LIMIT_USER` and `RATE_LIMIT_CREDENTIAL`, one
+  per key class, with the per-minute numbers in `wrangler.jsonc` (120, 240, 600; the serve defaults). The key passed to
+  `limit()` is the full bucket key. One unit is one `limit()` call, so a call of cost `n` makes `n` calls (in
+  parallel). The binding cannot refund, so `takeAll` is not all-or-nothing: it goes key by key and stops at the first
+  refusal, and units taken from earlier keys stay taken. Counts are per Cloudflare location and eventually
+  consistent, so the limits are approximate across the fleet. `Retry-After` on a refusal is the binding period (60 s),
+  since the binding does not say when it will admit again. `LB_RATE_LIMIT_PER_MINUTE` and
+  `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` do not apply here (the limits are in the Wrangler file; boot logs a warning if
+  they are set).
+- Opt-in (`durable-object`): an exact token-bucket limiter in a SQLite-backed Durable Object class `RateLimiterDO`,
+  exported from the Worker, binding `RATE_LIMITER`, migration `new_sqlite_classes` (SQLite-backed objects are
+  available on the Free plan). One RPC `take(keys, cost, perMinute)` is one synchronous SQL transaction, so the take
+  over all keys is atomic and calls do not interleave. The object's own clock is used. Limits come with each call, from
+  `LB_RATE_LIMIT_PER_MINUTE` (token; user is twice that) and `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE`, so nothing about
+  limits is stored. Object names: every key of one call goes to one object, `u:{userId}` when the call names a
+  `user:{id}` or `credential:user:{id}` bucket (so the token and user buckets of one user, and the pass-through
+  buckets, share an object), else `c:{credentialId}` for `credential:{id}` (one object per stored credential). Every
+  `takeAll` the app makes (`[token, user]`, `[credential]`, `[credential, credential:user]`) therefore hits one
+  object. Consequence: a pass-through key's bucket is per user (two users who paste the same key get one bucket each),
+  which is what a per-user cap on caller-chosen keys wants.
+- Bounded storage: a bucket idle for 60 s is full again and equals no bucket. A write arms one alarm (61 s later) that
+  deletes rows idle for 60 s and re-arms itself while rows remain, so an idle object empties and then costs nothing.
+  Rows per object are bounded by the credential and user limits, since minting a bucket costs a unit.
+- Cost and latency: one Durable Object request per check (a tool call can cost several: the request, plus one per
+  upstream attempt for the credential bucket). Requests to a Durable Object count against the plan's quotas (Free:
+  100 000 requests and 100 000 SQL rows written per day for the account; an allowed check writes one row per bucket,
+  so a token-and-user check writes two, which makes about 50 000 checks a day the Free ceiling). Prefer the default
+  limiter on Free unless exact shared limits matter more than that headroom. The added latency is not claimed here: `scripts/worker-limiter-latency.ts`
+  measures the added median and p95 on a deployed Worker (P4-10).
+- The authentication failure throttle uses the `AUTH_FAILURES` binding (20 per 60 s) keyed by client address in both
+  modes: a failure calls `limit()`, and a refused `limit()` answers `429` with `Retry-After: 60`. A valid token is
+  still verified first and never counted. The 21st failure inside a window is the first refused, one later than the
+  in-memory throttle (which refuses the 20th).
 
 ### Scheduled jobs (P4-07)
 
@@ -145,6 +209,13 @@ other than the first). Each job that did something, or failed, writes one audit 
 - `POST /admin/v1/bootstrap` with `{"import": <bundle>}` and header `LB-Transfer-Key` on an empty database opens the
   bundle and writes everything in one batch, re-sealing each credential under the Worker's first master key. Device
   tokens keep working. `livesearch-bridge admin import --url … --bundle … --key-file …` is the client for it.
+- Format (P4-08): a JSON envelope `{format: "livesearch-bridge-transfer", version: 1, alg: "AES-256-GCM", nonce,
+  ciphertext}` (base64url). The associated data is `livesearch-bridge-transfer:v1`. The plaintext holds `payloadVersion`
+  1 and the rows; each credential carries its key, and its status is reset to `unknown` on import. Revoked and expired
+  tokens are left out. The import is refused above 900 writes (D1 Free allows 1 000 statements an invocation), validates
+  everything before writing, and records `database.import` plus one `credential.create` row per credential.
+- `pnpm cf:setup --for-import` deploys an empty Worker for it; `admin import --local` does the same into an empty local
+  database.
 
 ### Tests (P4-06)
 
@@ -161,4 +232,6 @@ The scheduled handler is tested by triggering the platform's scheduled event.
   entry differ.
 - The binding limiter is approximate; teams that need exact shared limits pay for Durable Object requests.
 - The Free plan cannot run the most expensive composite calls in one batch; the error says why.
+- The Free ceiling (30) is lower than the platform's 50 external subrequests because D1 queries share the invocation's
+  budget of 50; a Worker that moves its audit trail elsewhere could raise it.
 - A Worker's audit log starts on the day of the move.

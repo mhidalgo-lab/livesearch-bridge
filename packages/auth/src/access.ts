@@ -40,6 +40,8 @@ export interface EffectiveAccess {
   /** The tools this caller is offered (final selection: groups, names, cost within budget). */
   readonly tools: readonly ToolDefinition[];
   readonly toolNames: readonly string[];
+  /** Granted tools the effective call budget hides (declared cost above it), sorted by name. */
+  readonly hiddenByBudget: readonly string[];
   readonly callBudget: number;
   readonly dailyQuota: number | null;
   readonly resolvedAt: number;
@@ -50,7 +52,10 @@ export type AccessResult = { readonly ok: true; readonly access: EffectiveAccess
 export interface AccessDeps {
   readonly now: number;
   readonly tools: readonly ToolDefinition[];
-  /** The server's hard per-call limit (ADR-0009). */
+  /**
+   * The server's hard per-call limit (ADR-0009). A host that also caps what one HTTP request may spend (Workers,
+   * ADR-0016) passes the smaller of the two, so tools that could never finish are hidden, not offered.
+   */
   readonly hardCallBudget: number;
 }
 
@@ -104,8 +109,11 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
   let allowed: string[] | undefined;
   if (workspace.tools !== null) allowed = intersect(workspace.tools, grant.tools);
   else if (grant.tools !== null) allowed = [...grant.tools];
-  const tools = registryFor(deps.tools).select({ groups, maxCost: budget, ...(allowed ? { allowed } : {}) });
+  const registry = registryFor(deps.tools);
+  const selection = { groups, ...(allowed ? { allowed } : {}) };
+  const tools = registry.select({ ...selection, maxCost: budget });
   if (tools.length === 0) return DENIED;
+  const hiddenByBudget = registry.hiddenByBudget({ ...selection, maxCost: budget }).map((t) => t.name);
 
   let scopes: GrantedScope[] = [];
   let defaultScope: string | null = null;
@@ -140,6 +148,7 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
       groups: Object.freeze(groups),
       tools: Object.freeze(tools),
       toolNames: Object.freeze(tools.map((t) => t.name)),
+      hiddenByBudget: Object.freeze(hiddenByBudget),
       callBudget: budget,
       dailyQuota: workspace.dailyQuota,
       resolvedAt: deps.now,

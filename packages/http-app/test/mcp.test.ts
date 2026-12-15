@@ -85,7 +85,7 @@ describe('tool calls end to end', () => {
   it('survives an audit write failure', async () => {
     await h.addWorkspace('main', 'u1');
     const client = await h.connect('main', token);
-    h.storage.appendAudit = async () => {
+    h.storage.recordToolCall = async () => {
       throw new Error('disk full');
     };
     const result = await client.callTool({ name: 'search_products', arguments: { phrase: 'tent' } });

@@ -7,6 +7,8 @@ import { createD1Driver } from '@livesearch-bridge/storage-d1';
 import { type BootEnv, type BootOptions, createBooter } from './boot.ts';
 
 export { PLAN_PRESETS } from './plan.ts';
+// The Durable Object class of the opt-in exact limiter (P4-04); the migration in wrangler.jsonc names it.
+export { RateLimiterDO } from './rate-limiter-do.ts';
 
 export interface WorkerOptions extends BootOptions {
   /** Test hook: the clock of the boot backoff. */

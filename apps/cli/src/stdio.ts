@@ -52,8 +52,7 @@ export function setupToolFor(missing: readonly string[] = []): ToolDefinition {
 
 export const setupTool: ToolDefinition = setupToolFor();
 
-/** The tools this configuration serves; an unknown name in LB_TOOLS fails startup and lists the valid ones. */
-export function selectTools(config: ServerConfig): ToolDefinition[] {
+function checkedRegistry(config: ServerConfig): ToolRegistry {
   const registry = new ToolRegistry();
   for (const tool of CORE_TOOLS) registry.register(tool);
   const valid = registry.list().map((t) => t.name);
@@ -63,11 +62,24 @@ export function selectTools(config: ServerConfig): ToolDefinition[] {
       `Unknown tool${unknown.length === 1 ? '' : 's'} in LB_TOOLS: ${unknown.join(', ')}. Valid tools: ${valid.join(', ')}.`,
     );
   }
-  return registry.select({
-    groups: config.groups,
-    maxCost: config.limits.callBudget,
-    ...(config.tools === undefined ? {} : { allowed: config.tools }),
-  });
+  return registry;
+}
+
+const selectionOf = (config: ServerConfig) => ({
+  groups: config.groups,
+  ...(config.tools === undefined ? {} : { allowed: config.tools }),
+});
+
+/** The tools this configuration serves; an unknown name in LB_TOOLS fails startup and lists the valid ones. */
+export function selectTools(config: ServerConfig): ToolDefinition[] {
+  return checkedRegistry(config).select({ ...selectionOf(config), maxCost: config.limits.callBudget });
+}
+
+/** Tools the configuration selects that the call budget hides (their declared cost is above it), by name. */
+export function hiddenTools(config: ServerConfig): string[] {
+  return checkedRegistry(config)
+    .hiddenByBudget({ ...selectionOf(config), maxCost: config.limits.callBudget })
+    .map((t) => t.name);
 }
 
 export interface Services {
@@ -78,6 +90,7 @@ export interface Services {
 /** A context factory: shared services for the process, a fresh budget and request id per call. */
 export function contextFactory(config: ServerConfig, services: Services): () => ToolContext {
   const scopes = new ScopeSet(config.scopes, config.defaultScope);
+  const hiddenByBudget = Object.freeze(hiddenTools(config));
   const shared = {
     fetch: services.fetch,
     limiters: new LimiterPool(config.concurrency),
@@ -102,6 +115,7 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
     scopes,
     services: shared,
     grantedTools: [],
+    hiddenByBudget,
     ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
   });
 }

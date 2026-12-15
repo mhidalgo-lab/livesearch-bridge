@@ -28,11 +28,19 @@ afterAll(() => mf.dispose());
 const freshDb = async (): Promise<D1DatabaseLike> =>
   (await mf.getD1Database(`DB${n++}`)) as unknown as D1DatabaseLike;
 const silent = silentLogger;
+/** Bindings that always allow; the limiters have their own tests. */
+const allow = { limit: async () => ({ success: true }) };
+const bindings = {
+  RATE_LIMIT_TOKEN: allow,
+  RATE_LIMIT_USER: allow,
+  RATE_LIMIT_CREDENTIAL: allow,
+  AUTH_FAILURES: allow,
+};
 
 describe('boot', () => {
   it('migrates an empty database and serves readyz', async () => {
     const DB = await freshDb();
-    const { app } = await boot({ DB, LB_MASTER_KEY: randomKey() } as never);
+    const { app } = await boot({ DB, ...bindings, LB_MASTER_KEY: randomKey() } as never);
     const res = await app.fetch(new Request('http://x.test/readyz'));
     expect(res.status).toBe(200);
   });
@@ -76,19 +84,39 @@ describe('boot', () => {
       },
     );
     const key = randomKey();
-    await expect(boot({ DB, LB_MASTER_KEY: key } as never)).rejects.toThrow(/none of the configured keys/);
-    await expect(boot({ DB, LB_MASTER_KEY: key } as never)).rejects.not.toThrow(key);
+    await expect(boot({ DB, ...bindings, LB_MASTER_KEY: key } as never)).rejects.toThrow(
+      /none of the configured keys/,
+    );
+    await expect(boot({ DB, ...bindings, LB_MASTER_KEY: key } as never)).rejects.not.toThrow(key);
   });
 
   it('needs the D1 binding', async () => {
     await expect(boot({ LB_MASTER_KEY: randomKey() } as never)).rejects.toThrow(/binding DB/);
   });
 
-  it('keeps durable-object limiting for P4-04', async () => {
+  it('boots in durable-object mode with the namespace, and without the Rate Limiting bindings it needs only AUTH_FAILURES', async () => {
     const DB = await freshDb();
+    const env = {
+      DB,
+      AUTH_FAILURES: allow,
+      RATE_LIMITER: { getByName: () => ({ take: async () => ({ ok: true }) }) },
+      LB_MASTER_KEY: randomKey(),
+      LB_RATE_LIMITER: 'durable-object',
+    };
+    await expect(boot(env as never)).resolves.toBeDefined();
+  });
+
+  it('refuses to boot without the binding its limiter mode needs (never silently unlimited)', async () => {
+    const DB = await freshDb();
+    const key = randomKey();
+    await expect(boot({ DB, AUTH_FAILURES: allow, LB_MASTER_KEY: key } as never)).rejects.toThrow(
+      /RATE_LIMIT_TOKEN/,
+    );
     await expect(
-      boot({ DB, LB_MASTER_KEY: randomKey(), LB_RATE_LIMITER: 'durable-object' } as never),
-    ).rejects.toThrow(/not available/);
+      boot({ DB, AUTH_FAILURES: allow, LB_MASTER_KEY: key, LB_RATE_LIMITER: 'durable-object' } as never),
+    ).rejects.toThrow(/RATE_LIMITER/);
+    const { AUTH_FAILURES: _omit, ...rest } = bindings;
+    await expect(boot({ DB, ...rest, LB_MASTER_KEY: key } as never)).rejects.toThrow(/AUTH_FAILURES/);
   });
 });
 
@@ -103,7 +131,9 @@ describe('createBooter', () => {
       },
       batch: (s) => DB.batch(s),
     };
-    const get = createBooter({ DB: counting, LB_MASTER_KEY: randomKey() } as never, { log: silent });
+    const get = createBooter({ DB: counting, ...bindings, LB_MASTER_KEY: randomKey() } as never, {
+      log: silent,
+    });
     const states = await Promise.all([get(), get(), get(), get()]);
     expect(new Set(states.map((s) => (s.kind === 'ready' ? s.booted : null))).size).toBe(1);
     const after = prepares;

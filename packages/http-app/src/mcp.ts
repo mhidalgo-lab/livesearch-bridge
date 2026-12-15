@@ -24,7 +24,7 @@ import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
 import { httpError } from './http.ts';
 import { parsePassThrough } from './passthrough.ts';
-import { tenantLimiters } from './tenant.ts';
+import { createRequestBudget, tenantLimiters } from './tenant.ts';
 
 export interface SharedMcpServices {
   readonly pool: LimiterPool;
@@ -99,6 +99,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
       ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
     },
     grantedTools: [],
+    hiddenByBudget: state.access.hiddenByBudget,
     tenant: {
       workspace: state.access.workspace.name,
       callBudget: state.access.callBudget,
@@ -113,23 +114,33 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
     const tool = state.access.tools.find((t) => t.name === event.tool);
     const write = async (): Promise<void> => {
       try {
-        await deps.storage.appendAudit({
-          at: deps.clock.now(),
-          requestId: state.requestId,
-          userId: state.userId,
-          tokenId: state.tokenId,
-          workspaceId: state.access.workspace.id,
-          scopes: state.scopeNames,
-          action: 'tool',
-          name: event.tool,
-          target: null,
-          argNames: declaredNames(tool, state.argNames.get(event.tool) ?? []),
-          upstreamRequests: event.upstreamRequests,
-          durationMs: event.durationMs,
-          outcome: event.status === 'ok' ? 'ok' : (event.errorCode ?? 'LB_INTERNAL'),
-          keyFingerprint: state.keyFingerprint,
-        });
-        await deps.storage.addUsage(state.access.workspace.id, utcDay(deps.clock.now()), 1, 0);
+        const at = deps.clock.now();
+        // One database query for the audit row and the day's counters (one D1 batch). With a quota the attempts were
+        // counted one by one when they were admitted; without one they are counted here, once per call.
+        await deps.storage.recordToolCall(
+          {
+            at,
+            requestId: state.requestId,
+            userId: state.userId,
+            tokenId: state.tokenId,
+            workspaceId: state.access.workspace.id,
+            scopes: state.scopeNames,
+            action: 'tool',
+            name: event.tool,
+            target: null,
+            argNames: declaredNames(tool, state.argNames.get(event.tool) ?? []),
+            upstreamRequests: event.upstreamRequests,
+            durationMs: event.durationMs,
+            outcome: event.status === 'ok' ? 'ok' : (event.errorCode ?? 'LB_INTERNAL'),
+            keyFingerprint: state.keyFingerprint,
+          },
+          {
+            workspaceId: state.access.workspace.id,
+            day: utcDay(at),
+            calls: 1,
+            upstreamRequests: state.access.dailyQuota === null ? event.upstreamRequests : 0,
+          },
+        );
       } catch (error) {
         deps.logger.error('audit write failed', {
           requestId: state.requestId,
@@ -204,7 +215,8 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
       ? resolveAccess(await deps.storage.loadAccess(user.id, name), {
           now,
           tools: deps.tools,
-          hardCallBudget: deps.limits.callBudget,
+          // Tools whose declared cost is above what one HTTP request may spend could never finish: hidden, not offered.
+          hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
         })
       : ({ ok: false } as const);
     if (!resolved.ok) return httpError(c, 404, 'LB_NOT_FOUND', 'Workspace not found.');
@@ -260,6 +272,9 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
         storage: deps.storage,
         clock: deps.clock,
         workspace: access.workspace,
+        ...(deps.requestBudget === undefined
+          ? {}
+          : { requestBudget: createRequestBudget(deps.requestBudget) }),
         ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : {}),
       }),
       argNames,

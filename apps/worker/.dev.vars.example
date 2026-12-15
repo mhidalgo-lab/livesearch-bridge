@@ -1,0 +1,6 @@
+# Secrets of the Worker. The Deploy to Cloudflare button asks for these names; `pnpm cf:setup` generates them for you.
+# LB_MASTER_KEY seals every stored storefront key. Generate one with: openssl rand -base64 32
+# Keep a copy: Cloudflare cannot show a secret again, and without it the stored keys cannot be opened.
+LB_MASTER_KEY=
+# Only while creating the first owner (at least 32 characters). Delete it afterwards.
+LB_BOOTSTRAP_SECRET=

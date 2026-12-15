@@ -25,7 +25,9 @@
     "docs:admin-api": "node --conditions=source scripts/admin-openapi.ts",
     "eval:router": "node scripts/evals/run-router.ts",
     "eval:llm": "node scripts/eval-llm.ts",
+    "bench:cpu": "node --conditions=source scripts/bench-cpu.ts",
     "smoke:stdio": "node scripts/smoke-stdio.ts",
+    "cf:setup": "node scripts/cf-setup.ts",
     "check:self-hosting": "node scripts/check-self-hosting.ts",
     "schema:snapshot": "node scripts/livesearch-schema.ts"
   },

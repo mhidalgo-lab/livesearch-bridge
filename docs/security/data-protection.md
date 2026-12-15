@@ -45,6 +45,15 @@ and counters; confidential to the deployment, not secret).
   longer exist.
 - Every admin deletion writes its own audit row first, in the same transaction.
 
+## Moving a database (transfer bundle)
+
+`admin export` copies users (personal: name, email), credentials (secret: opened and sealed inside the bundle), scopes,
+workspaces, grants and device-token hashes into one encrypted file. It does not copy the audit log, usage counters or
+revoked and expired tokens. The bundle is a **backup-class artifact**: it holds every storefront key, protected by
+the transfer key alone. Keep the transfer key apart from the bundle, delete both after the import, and treat a bundle
+that was ever stored unencrypted next to its key as a copy of the plain keys. After an import the Worker's database
+holds the same classes of data as `serve` does, sealed under the Worker's master key.
+
 ## Backups
 
 - Back up with SQLite's online mechanisms, not by copying a live file: `sqlite3 db ".backup 'copy.db'"` or

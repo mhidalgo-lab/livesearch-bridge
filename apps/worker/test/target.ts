@@ -45,7 +45,17 @@ export function workerTarget(): WorkerTarget {
         LB_CALL_BUDGET: String(options.hardCallBudget ?? 20),
         ...(options.bootstrapSecret === undefined ? {} : { LB_BOOTSTRAP_SECRET: options.bootstrapSecret }),
       },
-      { rewriteKeys: true, distinctClients: true },
+      {
+        rewriteKeys: true,
+        distinctClients: true,
+        // The four Rate Limiting namespaces are declared (as in wrangler.jsonc) but set far above what the suites send.
+        rateLimits: {
+          RATE_LIMIT_TOKEN: 1_000_000,
+          RATE_LIMIT_USER: 1_000_000,
+          RATE_LIMIT_CREDENTIAL: 1_000_000,
+          AUTH_FAILURES: 1_000_000,
+        },
+      },
     );
     await w.storage.migrate();
     return w;

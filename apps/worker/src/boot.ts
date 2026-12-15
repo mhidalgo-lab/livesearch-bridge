@@ -19,10 +19,10 @@ import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
 import { createD1Driver, type D1DatabaseLike } from '@livesearch-bridge/storage-d1';
 import type { Hono } from 'hono';
 import { ConfigError, loadWorkerConfig, settingsOf, type WorkerConfig } from './config.ts';
-import { createLimiters } from './limiters.ts';
+import { createLimiters, type LimiterBindings } from './limiters.ts';
 
-/** What the Worker needs from its environment: the D1 binding, plus the `LB_*` settings read by `settingsOf`. */
-export interface BootEnv {
+/** What the Worker needs from its environment: the D1 binding, the limiter bindings, plus the `LB_*` settings read by `settingsOf`. */
+export interface BootEnv extends LimiterBindings {
   readonly DB?: D1DatabaseLike | undefined;
 }
 
@@ -41,14 +41,14 @@ export interface BootOptions {
   readonly clock?: Clock;
 }
 
+const env_has = (settings: Record<string, string | undefined>, name: string): boolean =>
+  settings[name] !== undefined;
+
 /** Builds the app for one environment. Throws `ConfigError` (own text, no key material) or a storage error. */
 export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Booted> {
   const config = loadWorkerConfig(settingsOf(env));
   const logger = createLogger({ level: config.logLevel });
   if (env.DB === undefined) throw new ConfigError('The D1 binding DB is missing.');
-  if (config.rateLimiter === 'durable-object') {
-    throw new ConfigError('LB_RATE_LIMITER=durable-object is not available in this version.');
-  }
   const storage = createSqlStorage(createD1Driver(env.DB));
   await storage.migrate();
   const ring = await KeyRing.fromKeys([...config.masterKeys]);
@@ -60,9 +60,18 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   }
   if (check.malformed > 0) logger.warn('stored secrets in an unknown format', { count: check.malformed });
 
+  if (
+    config.rateLimiter === 'binding' &&
+    (env_has(settingsOf(env), 'LB_RATE_LIMIT_PER_MINUTE') ||
+      env_has(settingsOf(env), 'LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE'))
+  ) {
+    logger.warn(
+      'LB_RATE_LIMIT_PER_MINUTE and LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE apply only to LB_RATE_LIMITER=durable-object; the binding limits are set in wrangler.jsonc',
+    );
+  }
   const fetch = options.fetch ?? outboundFetch;
   const clock = options.clock ?? systemClock;
-  const { rateLimiter, throttle } = createLimiters(config);
+  const { rateLimiter, throttle } = createLimiters(config, env, logger);
   const app = createApp({
     storage,
     ring,
@@ -72,6 +81,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     logger,
     tools: CORE_TOOLS,
     limits: config.limits,
+    requestBudget: config.plan.upstreamRequestsPerHttpRequest,
     concurrency: config.concurrency,
     cache: config.cache,
     allowedHosts: config.allowedHosts ?? [],

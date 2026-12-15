@@ -43,6 +43,8 @@ export async function removeBundle(): Promise<void> {
 export { randomKey, randomSecret };
 
 export interface StartOptions {
+  /** Lowers a Rate Limiting binding's limit so a test reaches it quickly. */
+  readonly rateLimits?: Partial<Record<keyof typeof DEFAULT_RATE_LIMITS, number>>;
   /**
    * Send the fake its own key whatever key the Worker used upstream (the stored keys of the isolation world are
    * synthetic strings). Every key the Worker sent is still recorded in `upstreamKeys`.
@@ -84,6 +86,14 @@ export interface WorkerHarness {
   close(): Promise<void>;
 }
 
+/** The Rate Limiting bindings of `wrangler.jsonc`; a test overrides the limits it wants to reach quickly. */
+export const DEFAULT_RATE_LIMITS = {
+  RATE_LIMIT_TOKEN: 120,
+  RATE_LIMIT_USER: 240,
+  RATE_LIMIT_CREDENTIAL: 600,
+  AUTH_FAILURES: 20,
+} as const;
+
 export async function startWorker(
   vars: Record<string, string> = {},
   options: StartOptions = {},
@@ -101,6 +111,14 @@ export async function startWorker(
       // No compatibility flags: the Worker must run without `nodejs_compat`.
       compatibilityDate: COMPATIBILITY_DATE,
       d1Databases: { DB: crypto.randomUUID() },
+      // The bindings of wrangler.jsonc: four Rate Limiting namespaces and the SQLite-backed Durable Object.
+      ratelimits: Object.fromEntries(
+        Object.entries({ ...DEFAULT_RATE_LIMITS, ...options.rateLimits }).map(([name, limit], i) => [
+          name,
+          { namespace_id: String(1001 + i), simple: { limit, period: 60 as const } },
+        ]),
+      ),
+      durableObjects: { RATE_LIMITER: { className: 'RateLimiterDO', useSQLite: true } },
       bindings: all,
       // Every upstream request goes to the fake, whatever host the Worker asked for.
       outboundService: async (request: Request) => {

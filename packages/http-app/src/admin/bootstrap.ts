@@ -19,10 +19,11 @@ import type { z } from 'zod';
 import type { AppDeps } from '../deps.ts';
 import type { AppEnv } from '../env.ts';
 import { httpError } from '../http.ts';
-import { fromZod } from './errors.ts';
+import { AdminError, fromZod } from './errors.ts';
 import type { OwnerInput } from './input.ts';
 import type { RouteDoc } from './openapi.ts';
 import * as S from './schemas.ts';
+import { importBundle } from './transfer.ts';
 
 export type FirstOwnerResult = z.infer<typeof S.bootstrapResult>;
 
@@ -155,13 +156,20 @@ export const BOOTSTRAP_ROUTE_DOC: RouteDoc = {
   id: 'bootstrap',
   summary: 'Create the first owner of an empty database',
   description:
-    'Exists only on a host started with a bootstrap secret (the Worker), and works only while the database has no users (409 afterwards). It is not behind a device token: send the secret in header `LB-Bootstrap-Secret`. Wrong or missing secrets count against the authentication failure throttle. Does what `admin init` does in one atomic batch and returns the two device tokens once. The `{"import": ...}` body is reserved for moving a `serve` database (not available yet; 400).',
+    'Exists only on a host started with a bootstrap secret (the Worker), and works only while the database has no users (409 afterwards). It is not behind a device token: send the secret in header `LB-Bootstrap-Secret`. Wrong or missing secrets count against the authentication failure throttle. Does what `admin init` does in one atomic batch and returns the two device tokens once. With `{"import": <bundle>}` and header `LB-Transfer-Key` it instead moves a `serve` database (made by `livesearch-bridge admin export`): the bundle is opened, validated, its credentials re-sealed under the first master key and everything written in one batch, device tokens included. A wrong transfer key or an invalid bundle is a 400 that never repeats bundle content.',
   access: 'bootstrap secret (no device token)',
   status: 201,
   body: S.bootstrapBody,
-  response: S.bootstrapResult,
+  response: S.bootstrapResult.or(S.bootstrapImportResult),
   public: true,
-  headerParams: [{ name: 'LB-Bootstrap-Secret', description: 'The host secret LB_BOOTSTRAP_SECRET.' }],
+  headerParams: [
+    { name: 'LB-Bootstrap-Secret', description: 'The host secret LB_BOOTSTRAP_SECRET.' },
+    {
+      name: 'LB-Transfer-Key',
+      description: 'The transfer key of the bundle. Required with `{"import": ...}`, unused otherwise.',
+      required: false,
+    },
+  ],
 };
 
 /** `POST /` of the sub-app mounted at `/admin/v1/bootstrap`. */
@@ -193,8 +201,18 @@ export function bootstrapRoute(deps: AppDeps, secret: string): Hono<AppEnv> {
     const parsed = S.bootstrapBody.safeParse(body);
     if (!parsed.success) return httpError(c, 400, 'LB_INPUT_INVALID', fromZod(parsed.error, 'body').message);
     if ('import' in parsed.data) {
-      // Extension point (P4-08): an import opens a sealed bundle with `LB-Transfer-Key` and writes it in one batch.
-      return httpError(c, 400, 'LB_INPUT_INVALID', 'Importing a bundle is not available in this version.');
+      // A sealed bundle from `admin export`: opened with `LB-Transfer-Key`, written in one batch (P4-08).
+      const transferKey = c.req.header('lb-transfer-key') ?? '';
+      if (transferKey === '') {
+        return httpError(c, 400, 'LB_INPUT_INVALID', 'Importing a bundle needs the header LB-Transfer-Key.');
+      }
+      try {
+        return c.json(await importBundle(deps, parsed.data.import, transferKey), 201);
+      } catch (error) {
+        if (error instanceof AdminError)
+          return httpError(c, error.status as 400 | 409, error.code, error.message);
+        throw error;
+      }
     }
     const owner = parsed.data.owner;
     const input: OwnerInput = {

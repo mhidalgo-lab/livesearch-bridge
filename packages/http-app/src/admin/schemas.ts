@@ -33,7 +33,7 @@ export const slugName = z
   .max(32)
   .regex(/^[a-z][a-z0-9_-]*$/)
   .refine(isScopeName, 'must be lowercase letters, digits, - or _, starting with a letter');
-const email = z.string().trim().toLowerCase().max(254).regex(EMAIL, 'must look like name@example.com');
+export const email = z.string().trim().toLowerCase().max(254).regex(EMAIL, 'must look like name@example.com');
 export const roleSchema = z.enum(ROLES as unknown as [string, ...string[]]) as z.ZodType<
   'owner' | 'admin' | 'member'
 >;
@@ -78,7 +78,9 @@ export const userPatch = z
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
 
 // ---- tokens
-const tokenScope = z.enum(TOKEN_SCOPES as unknown as [string, ...string[]]) as z.ZodType<'mcp' | 'admin'>;
+export const tokenScope = z.enum(TOKEN_SCOPES as unknown as [string, ...string[]]) as z.ZodType<
+  'mcp' | 'admin'
+>;
 export const tokenView = z.object({
   id: z.string(),
   userId: z.string(),
@@ -122,7 +124,7 @@ export const credentialView = z.object({
 });
 export const credentialWithCheck = credentialView.extend({ check: checkResult.nullable() });
 
-const keyText = z.string().min(8).max(512).regex(KEY_TEXT, 'must be printable ASCII without spaces');
+export const keyText = z.string().min(8).max(512).regex(KEY_TEXT, 'must be printable ASCII without spaces');
 
 // ---- scopes
 const storefront = z.strictObject({
@@ -211,7 +213,7 @@ export const workspaceView = z.object({
   createdAt: z.number(),
   updatedAt: z.number(),
 });
-const workspaceFields = {
+export const workspaceFields = {
   mode: z.enum(['stored', 'pass-through']),
   groups: z.array(groupEnum).min(1).max(SERVABLE_GROUPS.length),
   tools: z.array(toolName).min(1).max(100).nullable(),
@@ -253,7 +255,7 @@ export const grantView = z.object({
   callBudget: z.number().nullable(),
   createdAt: z.number(),
 });
-const grantNarrowing = {
+export const grantNarrowing = {
   scopes: z.array(slugName).max(100).nullable(),
   groups: z.array(groupEnum).min(1).max(SERVABLE_GROUPS.length).nullable(),
   tools: z.array(toolName).min(1).max(100).nullable(),
@@ -333,7 +335,11 @@ export const bootstrapOwner = z.strictObject({
 });
 export const bootstrapBody = z.union([
   z.strictObject({ owner: bootstrapOwner }),
-  z.strictObject({ import: z.unknown() }).describe('A bundle from `admin export` (not available yet).'),
+  z
+    .strictObject({ import: z.unknown() })
+    .describe(
+      'A transfer bundle from `livesearch-bridge admin export`; send the transfer key in header `LB-Transfer-Key`.',
+    ),
 ]);
 const bootstrapToken = z.object({
   id: z.string(),
@@ -341,6 +347,19 @@ const bootstrapToken = z.object({
   scope: tokenScope,
   expiresAt: z.number(),
   token: z.string().describe('The device token. Shown once; it cannot be read again.'),
+});
+export const bootstrapImportResult = z.object({
+  imported: z.object({
+    users: z.number(),
+    credentials: z.number(),
+    scopes: z.number(),
+    workspaces: z.number(),
+    grants: z.number(),
+    tokens: z.number(),
+  }),
+  sealedUnder: z
+    .string()
+    .describe('Key id (8 hex characters) of the master key the credentials are sealed under.'),
 });
 export const bootstrapResult = z.object({
   user: z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), role: roleSchema }),

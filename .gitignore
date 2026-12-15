@@ -24,3 +24,5 @@ eval-report*.json
 *.db-shm
 *.db-journal
 .wrangler/
+wrangler.local.jsonc
+.dev.vars

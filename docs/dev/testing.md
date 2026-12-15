@@ -9,6 +9,10 @@
 | Team server over the real app: SQLite `:memory:`, the fake behind a loopback fetch, the SDK client, a controllable clock | `packages/http-app/test/{basics,mcp,passthrough,ratelimit}.test.ts` (harness in `harness.ts`) | `pnpm test` |
 | Isolation matrix (P3-14): users x workspaces x grants over every tool path and every admin route | `packages/http-app/test/isolation*.test.ts` | `pnpm test` |
 | Admin API and CLI against a real database file; `serve` as a child process | `apps/cli/test/admin*.test.ts`, `serve.e2e.test.ts` | `pnpm test` |
+| Storage contract on D1: the same suite against Miniflare's D1, plus driver limits and one-query access | `packages/storage-d1/test` | `pnpm test` |
+| Bootstrap route (secret, 409, throttle, atomicity) | `packages/http-app/test/bootstrap.test.ts` | `pnpm test` |
+| Worker: config and plan presets, boot (single flight, backoff, unknown key ids) in Node over a Miniflare D1 | `apps/worker/test/{config,boot}.test.ts` | `pnpm test` |
+| Worker bundle in Miniflare (workerd, no `nodejs_compat`), D1, upstream routed to the fake: health, boot failures, bootstrap, admin API, MCP | `apps/worker/test/worker.e2e.test.ts` | `pnpm test` |
 | Repository scripts | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
@@ -25,6 +29,16 @@ assert which operations ran.
 
 Keep fixtures synthetic: no real store names, codes, attributes or products.
 
+## Worker tests
+
+The Worker suites run from the repository's Vitest with Miniflare used directly (`new Miniflare(convertV4MiniflareOptions({...}))`;
+Miniflare 5 takes the new `workers: [...]` options natively, the converter keeps the single-worker form). We do not use
+`@cloudflare/vitest-pool-workers`, which needs another Vitest major. `apps/worker/test/harness.ts` builds the real bundle
+with the same `wrangler deploy --dry-run` as `pnpm build` (into a scratch directory, about two seconds), starts it with
+a D1 database, no compatibility flags, and an `outboundService` that hands every upstream request to `FakeLiveSearch`.
+The MCP SDK client talks to it through `mf.dispatchFetch`. The D1 contract run gives each test its own D1 binding of one
+Miniflare instance, so tests stay isolated without a restart per test.
+
 ## Isolation matrix
 
 `packages/http-app/test/isolation.test.ts` and `isolation-admin.test.ts` are generated, not listed. The world
@@ -34,7 +48,7 @@ disabled) and five grant shapes (none, full, narrowed scopes, tools, budget). Th
 computed from the shapes, by hand, not by calling the access resolver. Per cell the tests check the HTTP status,
 `tools/list`, what `whoami` reveals, that a scope outside the grant is refused with the text of a scope that does not
 exist, which upstream keys were sent, and that nothing leaks a key. The admin test takes the endpoint list from the route
-table (`adminOpenApi()`) and the routes the app registers; an endpoint without an entry in `SAMPLES`, or an access rule
+table (`adminOpenApi()`) and the routes the app registers; an endpoint without an entry in `SAMPLES` (routes with their own credential, today only `POST /bootstrap`, are listed apart and have their own tests),, or an access rule
 the matrix does not understand, fails the test until it is covered. When you add a tool, give it an argument sample in
 `TOOL_ARGS`; when you add an admin route, add its sample. Tests that expose a real bug stay, marked `it.fails` with a
 `// BUG:` comment, until the fix lands.

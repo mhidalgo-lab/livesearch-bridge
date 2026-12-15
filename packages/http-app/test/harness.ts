@@ -15,6 +15,8 @@ import {
   createSqlStorage,
   type NewAuditRow,
   type Role,
+  type SqlDriver,
+  type SqlStatement,
   type Storage,
   type WorkspaceRow,
 } from '@livesearch-bridge/storage';
@@ -72,6 +74,8 @@ export interface HarnessOptions {
   readonly allowedOrigins?: readonly string[];
   readonly trustProxy?: boolean;
   readonly hardCallBudget?: number;
+  /** Upstream requests one HTTP request may make (the Worker's plan ceiling). */
+  readonly requestBudget?: number;
   readonly adminRoutes?: Hono<AppEnv>;
   /** Mount the real admin API at `/admin/v1` (same storage, key ring and loopback upstream as the rest). */
   readonly admin?: boolean;
@@ -86,6 +90,8 @@ export interface Harness {
   /** Every upstream request's `X-Api-Key` header, in order. */
   readonly upstreamKeys: string[];
   readonly logLines: string[];
+  /** Database queries made so far (a batch counts as one, as on D1). */
+  queries(): number;
   readonly clock: { now(): number; advance(ms: number): void };
   setUpstreamKey(key: string | undefined): void;
   addUser(id: string, role?: Role, scope?: 'mcp' | 'admin'): Promise<string>;
@@ -102,7 +108,15 @@ export interface Harness {
 }
 
 export async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
-  const driver = openSqlite(':memory:');
+  const sqlite = openSqlite(':memory:');
+  let queryCount = 0;
+  // Counts what D1 would count: every statement is one query and a batch is one query.
+  const driver: SqlDriver = {
+    all: <T>(s: SqlStatement) => sqlite.all<T>(s).finally(() => queryCount++),
+    run: (s) => sqlite.run(s).finally(() => queryCount++),
+    batch: (s) => sqlite.batch(s).finally(() => queryCount++),
+    close: () => sqlite.close(),
+  };
   const storage = createSqlStorage(driver);
   await storage.migrate();
   const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
@@ -147,6 +161,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     logger,
     tools: CORE_TOOLS,
     limits: { ...DEFAULT_LIMITS, callBudget: options.hardCallBudget ?? 20 },
+    ...(options.requestBudget === undefined ? {} : { requestBudget: options.requestBudget }),
     concurrency: 5,
     cache: options.cache ?? false,
     allowedHosts: [HOST],
@@ -180,6 +195,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     fake,
     upstreamKeys,
     logLines,
+    queries: () => queryCount,
     clock,
     setUpstreamKey: (key) => {
       upstreamKey = key;

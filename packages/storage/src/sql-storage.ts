@@ -22,6 +22,7 @@ import type {
   SqlStatement,
   SqlValue,
   Storage,
+  ToolCallUsage,
   UserRow,
   WorkspaceRow,
 } from './types.ts';
@@ -255,6 +256,17 @@ function auditStatement(
   return {
     sql: `INSERT INTO audit (${columns}) SELECT ${marks(AUDIT_INSERT.length)} WHERE EXISTS (SELECT 1 FROM ${existsIn.table} WHERE id = ?)${and ? ` AND ${and.sql}` : ''}`,
     params: [...auditParams(a.audit), existsIn.id, ...(and?.params ?? [])],
+  };
+}
+
+/** Adds to a day's counters, creating the row on first use. */
+function usageUpsert(u: ToolCallUsage): SqlStatement {
+  return {
+    sql: `INSERT INTO usage (workspace_id, day, calls, upstream_requests) VALUES (?, ?, ?, ?)
+          ON CONFLICT (workspace_id, day) DO UPDATE SET
+            calls = calls + excluded.calls,
+            upstream_requests = upstream_requests + excluded.upstream_requests`,
+    params: [u.workspaceId, u.day, u.calls, u.upstreamRequests],
   };
 }
 
@@ -887,6 +899,9 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         params: [workspaceId, day, calls, upstreamRequests],
       });
       return { workspaceId, day, calls: num(r?.['calls']), upstreamRequests: num(r?.['upstream_requests']) };
+    },
+    async recordToolCall(row, usage) {
+      await batch([auditStatement({ audit: row }), usageUpsert(usage)]);
     },
     async takeUsage(workspaceId, day, n, quota): Promise<DailyUsage | undefined> {
       // One statement, so the check and the increment are atomic. The first-insert case is guarded by the SELECT's

@@ -965,6 +965,21 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(Math.max(...results.map((r) => r.calls))).toBe(50);
       });
 
+      test('recordToolCall writes the audit row and the counters in one batch, both or neither', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        const before = await auditCount(s);
+        const row = newAuditRow(1, { action: 'tool', name: 'whoami' });
+        await s.recordToolCall(row, { workspaceId: 'w1', day: '2026-01-01', calls: 1, upstreamRequests: 3 });
+        await s.recordToolCall(row, { workspaceId: 'w1', day: '2026-01-01', calls: 1, upstreamRequests: 0 });
+        expect(await auditCount(s)).toBe(before + 2);
+        expect(await s.getUsage('w1', '2026-01-01')).toMatchObject({ calls: 2, upstreamRequests: 3 });
+        // An unknown workspace rolls the audit row back with the counters.
+        await expect(
+          s.recordToolCall(row, { workspaceId: 'ghost', day: '2026-01-01', calls: 1, upstreamRequests: 1 }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await auditCount(s)).toBe(before + 2);
+      });
+
       test('takeUsage never overshoots the quota: 50 concurrent takes against 10 let exactly 10 through', async (s) => {
         await s.createWorkspace(workspace('w1'), [], audit('a'));
         const results = await Promise.all(

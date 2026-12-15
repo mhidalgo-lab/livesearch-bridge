@@ -78,6 +78,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     logger,
     tools: CORE_TOOLS,
     limits: config.limits,
+    requestBudget: config.plan.upstreamRequestsPerHttpRequest,
     concurrency: config.concurrency,
     cache: config.cache,
     allowedHosts: config.allowedHosts ?? [],

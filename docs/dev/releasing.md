@@ -26,7 +26,13 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
    `scripts/docker-tags.ts` from `npm view livesearch-bridge versions --json`: `X.Y.Z` always, `X.Y` and `latest` only
    when no higher version is published on npm (git tags are not consulted), so an old line's patch never moves them
    backwards; prereleases get their exact tag only. Rerunning is safe: the same tags are
-   pushed again. See `docs/guide/docker.md` for how users verify it.
+   pushed again, from a fresh build, so they may move to a new digest (each digest is signed and attested). The job
+   can reach only the hosts in its harden-runner allowlist; a new source in the Dockerfile goes there and in the
+   `docker` job of `ci.yml`. See `docs/guide/docker.md` for how users verify it.
+
+Approving the staged version while the first run is still going is fine: `image` picks it up, but the GitHub
+Release and the MCP Registry listing were skipped earlier in that run, so step 4 is still needed (rerunning
+`publish` also reruns `registry` and `image`).
 
 ## One-time setup
 

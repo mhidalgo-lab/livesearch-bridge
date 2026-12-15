@@ -155,10 +155,21 @@ export interface ToolContext {
   readonly services: SharedServices;
   /** Names of the tools this caller holds; a composite may only read through these (fails closed when empty). */
   readonly grantedTools: readonly string[];
+  /**
+   * Tools the caller holds by name and group but is not offered, because their declared cost exceeds the effective
+   * call budget (or what the plan allows in one request). Sorted by name; our own names, `whoami` lists them.
+   */
+  readonly hiddenByBudget?: readonly string[];
   /** Set by the team server only (absent on stdio). */
   readonly tenant?: TenantInfo;
   /** Test-only upstream override (loopback only, checked by the host). */
   readonly endpointOverride?: string;
+  /**
+   * Upstream attempts this call's limiters actually admitted (set by the team server). The budget counts an attempt
+   * before the limiters decide, so an attempt a ceiling, a rate limit or a quota refused is in `budget.used` but not
+   * here; billing and audit use this figure. Absent: every attempt the budget counted was admitted.
+   */
+  readonly admittedRequests?: () => number;
 }
 
 export function freezeContext(ctx: ToolContext): ToolContext {

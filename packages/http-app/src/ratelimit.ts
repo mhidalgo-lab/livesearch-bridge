@@ -6,14 +6,21 @@ export type RateDecision = { readonly ok: true } | { readonly ok: false; readonl
 
 /**
  * Takes `cost` units from the bucket named `key` at time `now` (epoch milliseconds). Keys are `token:{id}`,
- * `user:{id}` and `credential:{id}`. Never throws; an implementation that cannot decide answers `ok`.
+ * `user:{id}` and `credential:{id}`. Never throws; an implementation that cannot decide answers `ok`. May answer
+ * asynchronously (a Workers limiter asks a binding); callers await.
  */
 export interface RateLimiter {
-  take(key: string, cost: number, now: number): RateDecision;
+  take(key: string, cost: number, now: number): RateDecision | Promise<RateDecision>;
   /**
    * Takes `cost` units from every bucket in `keys`, or from none: when one refuses, nothing is debited and the
    * refusal is returned. Used so a refusal by the user bucket never leaves the token bucket charged.
    */
+  takeAll(keys: readonly string[], cost: number, now: number): RateDecision | Promise<RateDecision>;
+}
+
+/** The in-memory limiter answers synchronously (the Node host); it is still a `RateLimiter`. */
+export interface SyncRateLimiter extends RateLimiter {
+  take(key: string, cost: number, now: number): RateDecision;
   takeAll(keys: readonly string[], cost: number, now: number): RateDecision;
 }
 
@@ -44,7 +51,7 @@ function classOf(key: string): RateClass {
  * In-memory token buckets with bounded memory. A request is refused (with the seconds until it would fit) instead
  * of queued, so a flood costs one map lookup. State is per process: run one server process per database.
  */
-export function createTokenBucketLimiter(options: TokenBucketOptions): RateLimiter {
+export function createTokenBucketLimiter(options: TokenBucketOptions): SyncRateLimiter {
   const maxKeys = options.maxKeys ?? 10_000;
   for (const [name, n] of Object.entries(options.perMinute)) {
     if (!Number.isInteger(n) || n < 1)

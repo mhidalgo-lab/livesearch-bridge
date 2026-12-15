@@ -40,6 +40,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # CPU per tool call and cold start of the Worker against baselines (P4-09): medians, scaled by a calibration, with
+      # generous margins. One Node version is enough; a second adds noise, not information.
+      - name: CPU and cold-start benchmark
+        if: matrix.node == '24'
+        run: pnpm bench:cpu
       - run: pnpm smoke:stdio
       # The commands of docs/guide/self-hosting.md run against the built CLI (first run, backup, restore, key rotation).
       - run: pnpm check:self-hosting

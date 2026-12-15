@@ -2,7 +2,13 @@
 // Regression tests for the phase 3 hardening round: batch amplification, atomic quota, client address, whoami.
 import { FailureThrottle } from '@livesearch-bridge/auth';
 import { afterEach, describe, expect, it } from 'vitest';
-import { clientKey, createTokenBucketLimiter, MAX_BATCH_MESSAGES, tenantLimiters } from '../src/index.ts';
+import {
+  clientKey,
+  createTokenBucketLimiter,
+  MAX_BATCH_MESSAGES,
+  memoryFailureThrottle,
+  tenantLimiters,
+} from '../src/index.ts';
 import { type Harness, makeHarness, text } from './harness.ts';
 
 let h: Harness;
@@ -187,7 +193,7 @@ describe('client address', () => {
   it('ignores a forwarded hop that is not an IP and falls back to the peer', async () => {
     h = await makeHarness({
       trustProxy: true,
-      throttle: new FailureThrottle({ limit: 2 }),
+      throttle: memoryFailureThrottle(new FailureThrottle({ limit: 2 })),
       clientAddress: () => '10.0.0.1',
     });
     const codes: number[] = [];
@@ -195,10 +201,22 @@ describe('client address', () => {
     expect(codes.filter((c) => c === 429)).toHaveLength(3);
   });
 
+  it('counts a peer address that is not an IP address as "unknown", never by its text', async () => {
+    let n = 0;
+    h = await makeHarness({
+      throttle: memoryFailureThrottle(new FailureThrottle({ limit: 2 })),
+      // A different junk value for every request: were it used as the key, nobody would ever be throttled.
+      clientAddress: () => `junk-${n++}`,
+    });
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push(await attempt(h, '10.9.9.9'));
+    expect(codes.filter((c) => c === 429)).toHaveLength(3);
+  });
+
   it('throttles an IPv6 client by its /64, not by address', async () => {
     h = await makeHarness({
       trustProxy: true,
-      throttle: new FailureThrottle({ limit: 2 }),
+      throttle: memoryFailureThrottle(new FailureThrottle({ limit: 2 })),
       clientAddress: () => '10.0.0.1',
     });
     const codes: number[] = [];

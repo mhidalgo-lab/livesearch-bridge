@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FailureThrottle, KeyRing } from '@livesearch-bridge/auth';
+import type { KeyRing } from '@livesearch-bridge/auth';
 import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
 import type { Storage } from '@livesearch-bridge/storage';
 import type { Context, Hono } from 'hono';
 import type { AppEnv } from './env.ts';
 import type { RateLimiter } from './ratelimit.ts';
+import type { AuthFailureThrottle } from './throttle.ts';
 
 /** Everything `createApp` needs. The host (Node today, Workers in phase 4) supplies the platform pieces. */
 export interface AppDeps {
@@ -21,12 +22,25 @@ export interface AppDeps {
   readonly tools: readonly ToolDefinition[];
   /** Per-call limits; `limits.callBudget` is also the server's hard cap on a workspace or grant budget. */
   readonly limits: Limits;
+  /**
+   * Most upstream requests one HTTP request may make in total, shared by every call of a JSON-RPC batch (ADR-0016:
+   * the Workers plans count subrequests and D1 queries per invocation, not per tool call). Unset: no such limit
+   * (`serve`). Tools whose declared cost exceeds it are hidden, like those above the call budget.
+   */
+  readonly requestBudget?: number;
   /** Upstream requests in flight per credential. */
   readonly concurrency: number;
   /** Response cache on or off (`LB_CACHE`). */
   readonly cache: boolean;
+  /**
+   * Most estimated heap bytes the isolate-wide response cache may hold. The host sizes it for its own memory (a Worker
+   * isolate has 128 MB in all; ADR-0016). Default `DEFAULT_CACHE_MAX_BYTES`, the value for a Node process.
+   */
+  readonly cacheMaxBytes?: number;
   /** `Host` header values (lower case, with the port) the server answers to. */
   readonly allowedHosts: readonly string[];
+  /** Skip the `Host` check: the platform already delivers only the names the app is bound to (Workers). */
+  readonly anyHost?: boolean;
   /** `Origin` values accepted; a request with any other `Origin` is refused. Empty: no browser origin. */
   readonly allowedOrigins: readonly string[];
   /** Take the client address from the last `X-Forwarded-For` hop (only behind a proxy that sets it). */
@@ -34,13 +48,21 @@ export interface AppDeps {
   /** The peer address from the platform's connection (used unless `trustProxy` finds a forwarded hop). */
   readonly clientAddress?: (c: Context<AppEnv>) => string | undefined;
   readonly rateLimiter: RateLimiter;
-  readonly throttle: FailureThrottle;
+  readonly throttle: AuthFailureThrottle;
+  /**
+   * Mounts `POST /admin/v1/bootstrap` (ADR-0016) when set: at least 32 characters, compared in constant time against
+   * the `LB-Bootstrap-Secret` header. Unset (the default, and always on `serve`): the route does not exist.
+   */
+  readonly bootstrapSecret?: string;
   readonly version: string;
   /** Routes mounted at `/admin/v1` behind the same bearer authentication (P3-09). */
   readonly adminRoutes?: Hono<AppEnv>;
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }
+
+/** Response cache size when the host does not set one (a Node process). */
+export const DEFAULT_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 
 /** Largest request body the server reads (ADR-0015). */
 export const MAX_BODY_BYTES = 1_048_576;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { FailureThrottle } from '@livesearch-bridge/auth';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryFailureThrottle } from '../src/index.ts';
 import { type Harness, makeHarness } from './harness.ts';
 
 let h: Harness;
@@ -9,7 +10,7 @@ let token: string;
 beforeEach(async () => {
   h = await makeHarness({
     allowedOrigins: ['https://app.example'],
-    throttle: new FailureThrottle({ limit: 3 }),
+    throttle: memoryFailureThrottle(new FailureThrottle({ limit: 3 })),
   });
   token = await h.addUser('u1');
   await h.addWorkspace('main', 'u1');
@@ -32,6 +33,19 @@ describe('health', () => {
     const ready = await h.request('/readyz');
     expect(ready.status).toBe(200);
     expect(await ready.json()).toEqual({ status: 'ok' });
+  });
+
+  it('reuses the whole /readyz result for a few seconds, so a flood costs one check', async () => {
+    const before = h.queries();
+    for (let i = 0; i < 20; i++) expect((await h.request('/readyz')).status).toBe(200);
+    const first = h.queries() - before;
+    expect(first).toBeGreaterThan(0);
+    for (let i = 0; i < 50; i++) await h.request('/readyz');
+    expect(h.queries() - before).toBe(first);
+    // After the interval it checks again.
+    h.clock.advance(6_000);
+    await h.request('/readyz');
+    expect(h.queries() - before).toBeGreaterThan(first);
   });
 
   it('/healthz ignores the Host check, /readyz does not', async () => {
@@ -289,7 +303,7 @@ describe('client address', () => {
     for (const trust of [true, false]) {
       const hh = await makeHarness({
         trustProxy: trust,
-        throttle: new FailureThrottle({ limit: 2 }),
+        throttle: memoryFailureThrottle(new FailureThrottle({ limit: 2 })),
         clientAddress: () => '10.0.0.1',
       });
       let blocked = 0;

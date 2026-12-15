@@ -3,7 +3,7 @@
 // give any user any of five grant shapes on any workspace. Nothing here is a real key: every key is a synthetic string.
 import { generateToken, seal, tokenExpiry } from '@livesearch-bridge/auth';
 import type { GrantRow, Role, UserRow, WorkspaceRow } from '@livesearch-bridge/storage';
-import { FAKE_ENVIRONMENT_ID, FAKE_STORE, GROUPS, type Harness, noAudit } from './harness.ts';
+import { FAKE_ENVIRONMENT_ID, FAKE_STORE, GROUPS, noAudit, type TargetHarness } from './common.ts';
 
 /** Stored keys, one per credential. A leak of any of them anywhere is a failure. */
 export const KEYS = {
@@ -68,7 +68,7 @@ export const ALL_SCOPES = ['north-a', 'north-b', 'south-a', 'spare-d'] as const;
 export const MISSING_SCOPE = 'nowhere-z';
 
 export interface World {
-  readonly h: Harness;
+  readonly h: TargetHarness;
   /** `mcp` tokens, one per user. */
   readonly tokens: Map<string, string>;
   /** `admin` tokens, for the live owner and admin users only (members cannot hold one). */
@@ -85,7 +85,7 @@ const BASE_CONFIG = {
   ...FAKE_STORE,
 };
 
-export async function seedWorld(h: Harness): Promise<World> {
+export async function seedWorld(h: TargetHarness): Promise<World> {
   const now = h.clock.now();
   const { storage, ring } = h;
 

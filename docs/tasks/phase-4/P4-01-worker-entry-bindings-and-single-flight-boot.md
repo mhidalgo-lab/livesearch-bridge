@@ -1,7 +1,7 @@
 ---
 id: P4-01
 title: Worker entry, bindings and single-flight boot
-status: todo
+status: done
 depends: [P3-16]
 adr: ADR-0004
 ---
@@ -12,6 +12,6 @@ adr: ADR-0004
 
 ## Acceptance
 
-- [ ] Bindings for D1, secrets and rate limiting; boot once per isolate with failure backoff
-- [ ] No Node compatibility flag needed by core
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Bindings for D1 and secrets; boot once per isolate with failure backoff (the rate limiting bindings and the Durable Object arrive with P4-04, which replaces `apps/worker/src/limiters.ts`)
+- [x] No Node compatibility flag needed by core (`pnpm build` and the Miniflare tests run without `nodejs_compat`)
+- [x] Tests, docs and changeset (no changeset: the npm package's behaviour is unchanged) as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

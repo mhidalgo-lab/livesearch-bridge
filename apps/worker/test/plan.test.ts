@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan presets and the per-request budget (ADR-0016, P4-03): the arithmetic that keeps one HTTP request inside the
+// platform's per-invocation limits, and the behaviour at the ceiling, against a real D1 database (Miniflare) and the
+// fake Live Search. Boot runs in Node here; the built bundle in workerd is covered by worker.e2e.test.ts.
+import { CORE_TOOLS } from '@livesearch-bridge/core';
+import type { D1DatabaseLike, D1PreparedStatementLike } from '@livesearch-bridge/storage-d1';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  FAKE_API_KEY,
+  FAKE_ENVIRONMENT_ID,
+  FAKE_STORE,
+  FakeLiveSearch,
+} from '../../../packages/core/test/harness/index.ts';
+import { boot } from '../src/boot.ts';
+import { loadWorkerConfig } from '../src/config.ts';
+import { MAX_CALLS_PER_REQUEST, PLAN_PRESETS, worstCaseD1Queries } from '../src/plan.ts';
+import { randomKey, randomSecret } from './keys.ts';
+
+describe('presets', () => {
+  it.each(['free', 'paid'] as const)('%s: one request stays within D1 queries and subrequests', (name) => {
+    const plan = PLAN_PRESETS[name];
+    expect(worstCaseD1Queries(plan)).toBeLessThanOrEqual(plan.d1QueriesPerInvocation);
+    expect(plan.upstreamRequestsPerHttpRequest).toBeLessThanOrEqual(plan.subrequestsPerInvocation);
+    expect(plan.callBudget).toBeLessThanOrEqual(plan.upstreamRequestsPerHttpRequest);
+  });
+
+  it('free leaves a margin in the 50 D1 queries (the arithmetic of ADR-0016)', () => {
+    // token lookup + last-used + access (3), whoami usage (1), 10 calls, 30 attempts under a quota, 1 refusal read.
+    expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBe(3 + 1 + MAX_CALLS_PER_REQUEST + 30 + 1);
+    expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBeLessThanOrEqual(45);
+  });
+
+  it('every tool, composites included, fits the Free preset: none is hidden by it', () => {
+    const free = PLAN_PRESETS.free;
+    for (const tool of CORE_TOOLS) {
+      expect(tool.cost, tool.name).toBeLessThanOrEqual(
+        Math.min(free.callBudget, free.upstreamRequestsPerHttpRequest),
+      );
+    }
+    for (const name of [
+      'check_search_queries',
+      'scan_listing_quality',
+      'diagnose_facet',
+      'diagnose_product_visibility',
+    ]) {
+      expect(
+        CORE_TOOLS.find((t) => t.name === name),
+        name,
+      ).toBeDefined();
+    }
+  });
+
+  it('the configuration never exceeds the preset', () => {
+    const base = { LB_MASTER_KEY: randomKey() };
+    const free = loadWorkerConfig(base);
+    expect(free.limits.callBudget).toBe(20);
+    expect(free.plan.upstreamRequestsPerHttpRequest).toBe(30);
+    expect(() => loadWorkerConfig({ ...base, LB_CALL_BUDGET: '21' })).toThrow();
+    expect(() => loadWorkerConfig({ ...base, LB_CONCURRENCY: '5' })).toThrow();
+    expect(() => loadWorkerConfig({ ...base, LB_LIMITS_TIMEOUT_MS: '15001' })).toThrow();
+    const paid = loadWorkerConfig({ ...base, LB_PLAN: 'paid' });
+    expect(paid.limits.callBudget).toBe(100);
+    expect(paid.concurrency).toBe(5);
+    expect(() => loadWorkerConfig({ ...base, LB_PLAN: 'paid', LB_CALL_BUDGET: '101' })).toThrow();
+  });
+});
+
+type Counted = D1PreparedStatementLike & { raw: D1PreparedStatementLike };
+
+/** A D1 binding that counts queries the way D1 does: each statement is one, a batch is one. */
+function counting(db: D1DatabaseLike): { db: D1DatabaseLike; count(): number } {
+  let n = 0;
+  const wrap = (s: D1PreparedStatementLike): Counted => ({
+    raw: s,
+    bind: (...v) => wrap(s.bind(...v)),
+    run: <T>() => s.run<T>().finally(() => n++),
+  });
+  return {
+    db: {
+      prepare: (q) => wrap(db.prepare(q)),
+      batch: <T>(statements: D1PreparedStatementLike[]) =>
+        db.batch<T>(statements.map((s) => (s as Counted).raw)).finally(() => n++),
+    },
+    count: () => n,
+  };
+}
+
+/** Rate Limiting bindings that always admit: these tests are about budgets, not limits. */
+const open = { limit: async () => ({ success: true }) };
+const OPEN_LIMITS = {
+  RATE_LIMIT_TOKEN: open,
+  RATE_LIMIT_USER: open,
+  RATE_LIMIT_CREDENTIAL: open,
+  AUTH_FAILURES: open,
+};
+
+let mf: Miniflare;
+let dbs = 0;
+beforeAll(async () => {
+  mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: 'export default { fetch() { return new Response("ok"); } }',
+      compatibilityDate: '2026-12-01',
+      d1Databases: Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`DB${i}`, `lb-plan-${i}`])),
+    }),
+  );
+  await mf.ready;
+}, 60_000);
+afterAll(() => mf.dispose());
+
+interface ToolResult {
+  isError?: boolean;
+  content?: Array<{ text?: string }>;
+  structuredContent?: Record<string, unknown>;
+}
+
+async function world(vars: Record<string, string> = {}, quota?: number) {
+  const fake = new FakeLiveSearch();
+  const secret = randomSecret();
+  const d1 = counting((await mf.getD1Database(`DB${dbs++}`)) as unknown as D1DatabaseLike);
+  const { app } = await boot(
+    {
+      DB: d1.db,
+      LB_MASTER_KEY: randomKey(),
+      LB_BOOTSTRAP_SECRET: secret,
+      ...OPEN_LIMITS,
+      ...vars,
+    } as never,
+    { fetch: (url, init) => fake.fetch(url, init) },
+  );
+  const send = async (path: string, method: string, token: string | undefined, body?: unknown) => {
+    return app.fetch(
+      new Request(`http://worker.test${path}`, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    );
+  };
+  // The bootstrap secret travels in its own header.
+  const res = await app.fetch(
+    new Request('http://worker.test/admin/v1/bootstrap', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'lb-bootstrap-secret': secret },
+      body: JSON.stringify({ owner: { name: 'Owner' } }),
+    }),
+  );
+  const tokens = (await res.json()) as { adminToken: { token: string }; mcpToken: { token: string } };
+  const admin = tokens.adminToken.token;
+  const mcp = tokens.mcpToken.token;
+  const json = async <T>(path: string, method: string, body?: unknown): Promise<T> =>
+    (await (await send(path, method, admin, body)).json()) as T;
+  const credential = await json<{ id: string }>('/admin/v1/credentials', 'POST', {
+    name: 'north',
+    key: FAKE_API_KEY,
+  });
+  await json('/admin/v1/scopes', 'POST', {
+    name: 'north-scope',
+    credentialId: credential.id,
+    config: {
+      api: 'catalog-service',
+      environment: 'production',
+      environmentId: FAKE_ENVIRONMENT_ID,
+      ...FAKE_STORE,
+      customerGroup: '0',
+    },
+  });
+  const list = await json<{ items: Array<{ id: string; name: string }> }>('/admin/v1/workspaces', 'GET');
+  const workspace = list.items.find((w) => w.name === 'default') as { id: string };
+  await json(`/admin/v1/workspaces/${workspace.id}/scopes`, 'PUT', { scopes: ['north-scope'] });
+  if (quota !== undefined) await json(`/admin/v1/workspaces/${workspace.id}`, 'PATCH', { dailyQuota: quota });
+
+  const call = (id: number, name: string, args: Record<string, unknown> = {}) => ({
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+  const batch = async (messages: unknown[]): Promise<ToolResult[]> => {
+    const raw = await (await send('/mcp/default', 'POST', mcp, messages)).text();
+    const parsed: unknown =
+      raw.trimStart().startsWith('{') || raw.trimStart().startsWith('[')
+        ? JSON.parse(raw)
+        : raw
+            .split('\n')
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => JSON.parse(l.slice(5)) as unknown);
+    const list = (Array.isArray(parsed) ? parsed : [parsed]).flat() as Array<{
+      id: number;
+      result: ToolResult;
+    }>;
+    return list.sort((a, b) => a.id - b.id).map((m) => m.result);
+  };
+  return { fake, d1, batch, call, send, mcp };
+}
+
+describe('the Free preset in a request', () => {
+  it('ten calls that want more than the ceiling: the rest fail with a hint, and queries stay under 50', async () => {
+    const w = await world({ LB_PLAN: 'free' }, 1_000_000);
+    const before = w.d1.count();
+    const fakeBefore = w.fake.requests.length;
+    const out = await w.batch(
+      Array.from({ length: 10 }, (_, i) =>
+        w.call(i + 1, 'check_search_queries', {
+          queries: Array.from({ length: 5 }, (_, k) => ({ phrase: `tent ${k}` })),
+        }),
+      ),
+    );
+    const upstream = w.fake.requests.length - fakeBefore;
+    expect(upstream).toBe(30);
+    const failedText = out
+      .filter((r) => r.isError === true)
+      .map((r) => r.content?.[0]?.text ?? '')
+      .join('\n');
+    expect(out.some((r) => r.isError !== true)).toBe(true);
+    // Calls that ran out of requests either fail with the budget error or report their phrases as not run.
+    expect(failedText + JSON.stringify(out)).toMatch(/LB_BUDGET_EXHAUSTED|not_run|not run/);
+    await expect.poll(() => w.d1.count() - before).toBeLessThanOrEqual(50);
+    // 3 fixed + 10 calls + 30 attempts (a quota counts each) + at most one read of the total.
+    expect(w.d1.count() - before).toBeLessThanOrEqual(worstCaseD1Queries(PLAN_PRESETS.free));
+  });
+
+  it('without a quota the attempts cost no query at all', async () => {
+    const w = await world({ LB_PLAN: 'free' });
+    const before = w.d1.count();
+    await w.batch(Array.from({ length: 10 }, (_, i) => w.call(i + 1, 'search_products', { phrase: 'tent' })));
+    await expect.poll(() => w.d1.count() - before).toBe(3 + 10);
+  });
+
+  it('whoami on Free names no tool as hidden; with a smaller call budget it names the ones that no longer fit', async () => {
+    const free = await world({ LB_PLAN: 'free' });
+    const [who] = await free.batch([free.call(1, 'whoami', { probe: false })]);
+    expect(who?.structuredContent?.['hiddenByBudget']).toEqual([]);
+    expect(who?.structuredContent?.['callBudget']).toBe(20);
+
+    const small = await world({ LB_PLAN: 'free', LB_CALL_BUDGET: '5' });
+    const [few] = await small.batch([small.call(1, 'whoami', { probe: false })]);
+    const expected = CORE_TOOLS.filter((t) => t.cost > 5)
+      .map((t) => t.name)
+      .sort();
+    expect(few?.structuredContent?.['hiddenByBudget']).toEqual(expected);
+    expect(few?.content?.[0]?.text).toContain(expected[0] as string);
+  });
+});

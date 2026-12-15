@@ -20,6 +20,8 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C9 | Response cache key | Document name, credential id, key fingerprint, scope fingerprint, endpoint and variables joined; used as an in-memory map key, not hashed for security | | `packages/core/src/graphql/client.ts` (`cacheKey`) | n/a (memory only) |
 | C10 | Customer group hash | SHA-1 of the group id, because the Live Search header requires it. Not a security use | | `packages/core/src/livesearch/scope.ts` | n/a |
 | C11 | Image signing | Keyless cosign signature by digest from the release workflow (verify the exact identity, the workflow on `main`), SBOM and SLSA provenance. The runtime tree is installed from the pnpm lockfile. Build time, not runtime | GitHub OIDC | `release.yml`, [Docker guide](../guide/docker.md) | n/a |
+| C12 | Transfer bundle (ADR-0016) | AES-256-GCM, fresh 96-bit random nonce, associated data `livesearch-bridge-transfer:v1` (format and version); the plaintext is the exported data as JSON, including the opened storefront keys | A fresh random 32-byte **transfer key** per export (unpadded base64url, 43 characters), not derived from the master key | `packages/auth/src/transfer.ts`, `packages/http-app/src/admin/transfer.ts` | One use: written to a separate new file (mode 0600 where the platform has modes; on Windows only the folder's permissions protect it) or shown once on stderr; delete it and the bundle after the import |
+| C13 | Credentials after an import | C1 again: opened from the bundle, sealed under the target's first master key with associated data `lb:v1:storefront-key:{recordId}` | The target's master key | `transfer.ts` (`importBundle`) | As C1 |
 
 ## Random sources
 
@@ -37,6 +39,9 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | Storefront key (stored credential) | Sealed (C1) in `credentials.sealed`; `credentials.hint` holds its last four characters | Opened per request into a `Secret` (redacts itself in `toString`, JSON and inspect), kept only for that request's `ScopeSet` |
 | Storefront key (pass-through) | Nowhere | The `LB-Api-Key` header value, wrapped in `Secret`, for one request |
 | Device token | Only its SHA-256 and prefix (C6) | The verified request header, for the request |
+| Transfer key | In a 0600 file the operator chose, or shown once on stderr; never in the bundle, the database, a log or an argument | In memory during an export (generated) or an import (read from the file, a prompt or the `LB-Transfer-Key` header) |
+| Bootstrap secret (Worker) | A Worker secret; on the operator's machine only in the file they chose | The `LB-Bootstrap-Secret` header for the request; compared as a hash in constant time |
+| Opened storefront keys during a move | Plain only inside the sealed bundle | Export: all credentials at once; import: all credentials at once until the batch is written (a bundle holds at most a few hundred) |
 
 ## Rotation
 

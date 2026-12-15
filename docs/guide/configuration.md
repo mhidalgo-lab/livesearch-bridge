@@ -182,7 +182,7 @@ an unknown `LB_*` name stops the server from starting.
 | `LB_SERVE_ALLOWED_HOSTS` | `localhost`, `127.0.0.1`, `[::1]` with the port | `Host` header values accepted, lower case, with the port unless it is the default for the scheme. Anything else gets `403` (DNS rebinding). `/healthz` ignores this check. |
 | `LB_SERVE_ALLOWED_ORIGINS` | none | Browser origins accepted (`https://app.example`). A request with any other `Origin` header gets `403`. No CORS headers are ever sent. |
 | `LB_TRUST_PROXY` | `false` | `true`: the client address (for the failed-login throttle) is the last `X-Forwarded-For` hop, if that is a valid IP address (otherwise the connection address is used). IPv6 clients are counted by their /64. **Never set it without a proxy in front** that sets the header: a client could then choose its own address. |
-| `LB_AUDIT_RETENTION_DAYS` | `90` | Audit rows older than this are deleted at startup and every 6 hours. |
+| `LB_AUDIT_RETENTION_DAYS` | `90` | Audit rows older than this are deleted at startup and every 6 hours (on a Cloudflare Worker, every hour, until none are left or the run's budget is spent; see ADR-0016 for how this relates to D1's limits). |
 | `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per `tools/call` when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
 | `LB_CALL_BUDGET` | `100` | Server ceiling on the upstream requests of one tool call. It defaults to the core hard limit (100) and this variable can only lower it. A workspace (default 20) or grant can be set up to the ceiling and never above it. |
@@ -197,6 +197,37 @@ that the stored keys really open with the master keys (not only that their key i
 counted in the database, and enforced atomically). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`;
 `whoami` shows the workspace, the effective call budget, the quota and today's use, the environment id and store codes,
 but not the storefront key's hint.
+
+**Tools the budget hides.** A tool whose declared cost (the most upstream requests one call can make) is above the
+effective call budget is not offered. `whoami` lists those tools by name (`hiddenByBudget`, and a note), on stdio and on
+the team server alike, so a missing tool has a stated reason. The effective budget is the smallest of the workspace
+budget, the grant budget and the server's `LB_CALL_BUDGET`, and on a Cloudflare Worker also of what one HTTP request may
+spend (below).
+
+**On a Cloudflare Worker** (`LB_PLAN`, ADR-0016; the Cloudflare guide of P4-10 will absorb this). `LB_PLAN=free` (the
+default) or `paid` sets the ceilings of every per-call setting; a larger value fails the boot instead of being clamped.
+
+| | `free` | `paid` |
+|---|---|---|
+| Upstream requests per HTTP request, shared by all the calls of a JSON-RPC batch | 30 | 900 |
+| `LB_CALL_BUDGET` ceiling (the default is the ceiling) | 20 | 100 |
+| `LB_CONCURRENCY` ceiling (default 5, or the ceiling if lower) | 4 | 6 |
+| `LB_LIMITS_TIMEOUT_MS` ceiling | 15000 | 20000 |
+| Response cache size (`LB_CACHE_MAX_BYTES` may only lower it; at least 1 MiB) | 16 MiB | 32 MiB |
+
+The first row is lower than the platform's external subrequest limit because the server also writes to D1 and D1 allows
+50 queries per invocation on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
+the limit fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request; send big checks
+(`check_search_queries` with many phrases) one per request on Free. Every tool fits the Free preset, so none is hidden
+on a default Free Worker.
+
+The response cache lives for the life of a Worker isolate, which has 128 MB in all; that is why its size is a fraction
+of it and can be lowered with `LB_CACHE_MAX_BYTES` (a number of bytes). `serve` keeps 128 MiB. Values in Wrangler
+`vars` may be JSON numbers (`"LB_CALL_BUDGET": 7`) or strings; an array or an object fails the boot, naming the setting.
+`LB_BOOTSTRAP_SECRET` must be at least 43 characters and generated (256 bits as base64url); a shorter one fails the
+boot. The cron trigger runs hourly: it purges the audit log (until none is left or its budget is spent) and re-seals
+credentials after a master key rotation. To rotate the key on a Worker: put the new key first, deploy, wait for the
+old versions to drain, let the cron re-seal (`job.rotate-keys remaining=0`), and only then remove the old key.
 
 **Audit.** One row per tool call: time, request id, user, token, workspace, scope names, tool, the names of the
 arguments that were given (never values), upstream requests, duration and outcome. See ADR-0015.

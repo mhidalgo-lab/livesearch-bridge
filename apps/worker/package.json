@@ -1,0 +1,41 @@
+{
+  "name": "@livesearch-bridge/worker",
+  "version": "0.0.0",
+  "description": "Team server on Cloudflare Workers and D1 (ADR-0016). Deployed from the repository; never published.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:deps": "pnpm --filter \"@livesearch-bridge/worker^...\" run build",
+    "deploy:worker": "wrangler deploy --config wrangler.local.jsonc --keep-vars",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "cloudflare": {
+    "bindings": {
+      "LB_MASTER_KEY": {
+        "description": "Seals the stored storefront keys. Generate with: openssl rand -base64 32. Keep a copy; it cannot be read back."
+      },
+      "LB_BOOTSTRAP_SECRET": {
+        "description": "At least 32 characters, used once to create the first owner (see the Cloudflare guide), then deleted."
+      }
+    }
+  },
+  "livesearchBridge": {
+    "runtime": "web"
+  },
+  "dependencies": {
+    "@livesearch-bridge/auth": "workspace:*",
+    "@livesearch-bridge/core": "workspace:*",
+    "@livesearch-bridge/http-app": "workspace:*",
+    "@livesearch-bridge/storage": "workspace:*",
+    "@livesearch-bridge/storage-d1": "workspace:*",
+    "hono": "5.0.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261209.1",
+    "@types/node": "24.19.4",
+    "miniflare": "5.20261208.1",
+    "wrangler": "4.173.1"
+  }
+}

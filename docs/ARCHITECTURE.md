@@ -68,6 +68,33 @@ Isolation between users, workspaces, credentials and cache entries is tested as 
 (`packages/http-app/test/isolation*.test.ts`, [testing](dev/testing.md)); secrets, logs and stored data are inventoried in
 [docs/security/](security/README.md), and how to run the server in [self-hosting](guide/self-hosting.md).
 
+## The Worker host (mode D)
+
+The Worker serves the same Hono app as `serve`; only the driver, the limiter and the entry differ (ADR-0016).
+
+| Package | Runtime | Role |
+|---|---|---|
+| `packages/storage-d1` | web | `SqlDriver` over a D1 binding; `batch` is one D1 batch, which is one transaction |
+| `apps/worker` | web | `fetch` entry, `config.ts` (the `LB_*` table of ADR-0016), `plan.ts` (Free and Paid presets), `boot.ts`, `limiters.ts` (the one place the limiter and throttle are chosen), `rate-limiter-do.ts` (the exact limiter's Durable Object), `wrangler.jsonc`. Private, never published. |
+
+```
+Request ─▶ createWorker().fetch                               apps/worker/src/index.ts
+             │ createBooter: one boot per isolate (single flight); after a failure 503 + Retry-After,
+             │ retried after 1 s, 2 s ... at most 60 s
+             ▼
+           boot()                                             apps/worker/src/boot.ts
+             │ loadWorkerConfig → D1 driver → storage.migrate() (the shared runner) → KeyRing
+             │ unknownKids (refuse on a key id nobody configured) → createApp(...)
+             ▼
+           the same app as `serve`: client address = CF-Connecting-IP, any Host unless LB_ALLOWED_HOSTS,
+           POST /admin/v1/bootstrap only while LB_BOOTSTRAP_SECRET is set
+```
+
+The Worker bundle is built by `wrangler deploy --dry-run` (`pnpm build`) without `nodejs_compat`; the tests run that
+bundle in Miniflare ([testing](dev/testing.md)). Rate limits and the failure throttle use the Rate
+Limiting bindings (per location, approximate) or, opt in, a SQLite-backed Durable Object (exact; ADR-0016); caches,
+pools and the key ring stay per isolate.
+
 ## Core modules
 
 | Module | Responsibility |

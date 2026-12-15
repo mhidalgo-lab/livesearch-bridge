@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // `livesearch-bridge admin ...` and `livesearch-bridge rotate-keys` (P3-10, P3-03).
 import { readFileSync } from 'node:fs';
-import { generateToken, rotate } from '@livesearch-bridge/auth';
+import { rotate } from '@livesearch-bridge/auth';
 import {
   CORE_TOOLS,
   createLogger,
-  DEFAULT_GROUPS,
-  DEFAULT_LIMITS,
   type FetchLike,
-  uuidV4,
+  systemClock,
   VERSION,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import { parseOwnerInput } from '@livesearch-bridge/http-app';
-import {
-  type DeviceTokenRow,
-  type GrantRow,
-  type NewAuditRow,
-  StorageConflictError,
-  type TokenScope,
-  type UserRow,
-  type WorkspaceRow,
-} from '@livesearch-bridge/storage';
+import { AlreadyInitialisedError, createFirstOwner, parseOwnerInput } from '@livesearch-bridge/http-app';
 import type { Io } from '../main.ts';
 import { checkFlags, intFlag, parseAll, str, UsageError } from './args.ts';
 import { ApiError, localClient, remoteClient } from './client.ts';
@@ -29,6 +18,7 @@ import { type Command, type Ctx, commandUsage, lookup } from './commands.ts';
 import { LocalError, localApp, localOperator, openLocal } from './local.ts';
 import { plain, printer } from './output.ts';
 import { nodeSecretSource, type SecretSource } from './secret-input.ts';
+import { EXPORT_USAGE, exportCommand, IMPORT_USAGE, importCommand } from './transfer.ts';
 
 export interface AdminOptions {
   /** Used for credential checks on the local target (tests pass a loopback fetch). */
@@ -37,6 +27,12 @@ export interface AdminOptions {
   readonly remoteFetch?: typeof fetch;
   readonly secrets?: SecretSource;
   readonly readFile?: (path: string) => string;
+  /** Writes a new file with mode 0600 (export); tests may replace it. */
+  readonly writeNew?: (path: string, data: string) => Promise<void>;
+  /** Export: deletes a file written earlier in the same run; tests may replace it. */
+  readonly removeFile?: (path: string) => void;
+  /** Export: wording of the file-mode messages; defaults to the running platform. */
+  readonly platform?: string;
 }
 
 const USAGE = `livesearch-bridge ${VERSION} admin: manage the team server
@@ -44,6 +40,8 @@ const USAGE = `livesearch-bridge ${VERSION} admin: manage the team server
 Usage:
   livesearch-bridge admin init [--name <your name>] [--email <e>] [--workspace <name>]   (local database only)
 ${commandUsage()}
+${EXPORT_USAGE}
+${IMPORT_USAGE}
   livesearch-bridge rotate-keys [--batch-size N]   (local database only)
 
 Global flags:
@@ -82,6 +80,21 @@ export async function adminCommand(
       if (str(parsed, 'server') !== undefined)
         throw new UsageError('admin init works on the local database only.');
       return await init(parsed, io, out, warn);
+    }
+
+    // export / import (P4-08): moving a database to a Worker
+    if (parsed.positionals.length === 1 && ['export', 'import'].includes(parsed.positionals[0] as string)) {
+      const transfer = {
+        secrets,
+        readFile,
+        ...(options.remoteFetch === undefined ? {} : { remoteFetch: options.remoteFetch }),
+        ...(options.writeNew === undefined ? {} : { writeNew: options.writeNew }),
+        ...(options.removeFile === undefined ? {} : { removeFile: options.removeFile }),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
+      };
+      return parsed.positionals[0] === 'export'
+        ? await exportCommand(parsed, io, transfer, warn)
+        : await importCommand(parsed, io, transfer, warn);
     }
 
     const found = lookup(parsed.positionals);
@@ -186,112 +199,15 @@ async function init(
       'This database already has users, so init does nothing. Use the other admin commands.',
     );
     if ((await storage.listUsers()).length > 0) throw alreadyInitialised;
-    const now = Date.now();
-    const id = (): string => uuidV4(webCryptoRandom);
-    const requestId = id();
-    const owner: UserRow = {
-      id: id(),
-      email: input.value.email,
-      name: input.value.name,
-      role: 'owner',
-      disabledAt: null,
-      createdAt: now,
-    };
-    const workspace: WorkspaceRow = {
-      id: id(),
-      name: input.value.workspace,
-      mode: 'stored',
-      groups: [...DEFAULT_GROUPS],
-      tools: null,
-      callBudget: DEFAULT_LIMITS.callBudget,
-      dailyQuota: null,
-      defaultScope: null,
-      disabledAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const grant: GrantRow = {
-      id: id(),
-      workspaceId: workspace.id,
-      userId: owner.id,
-      scopes: null,
-      groups: null,
-      tools: null,
-      callBudget: null,
-      createdAt: now,
-    };
-    const makeToken = async (name: string, scope: TokenScope) => {
-      const generated = await generateToken((n) => webCryptoRandom.bytes(n));
-      const row: DeviceTokenRow = {
-        id: id(),
-        userId: owner.id,
-        name,
-        scope,
-        prefix: generated.prefix,
-        hash: generated.hash,
-        createdAt: now,
-        expiresAt: now + 90 * 86_400_000,
-        lastUsedAt: null,
-        revokedAt: null,
-      };
-      return { row, token: generated.token };
-    };
-    const adminToken = await makeToken('init admin', 'admin');
-    const mcpToken = await makeToken('init mcp', 'mcp');
-    const audited = (name: string, target: string, extra: Partial<NewAuditRow> = {}): NewAuditRow => ({
-      at: now,
-      requestId,
-      userId: owner.id,
-      tokenId: null,
-      workspaceId: null,
-      scopes: [],
-      action: 'admin',
-      name,
-      target,
-      argNames: [],
-      upstreamRequests: 0,
-      durationMs: 0,
-      outcome: 'ok',
-      keyFingerprint: null,
-      ...extra,
-    });
+    let result: Awaited<ReturnType<typeof createFirstOwner>>;
     try {
-      await storage.bootstrap({
-        user: owner,
-        workspace,
-        grant,
-        tokens: [adminToken.row, mcpToken.row],
-        audits: [
-          audited('user.create', owner.id),
-          audited('workspace.create', workspace.id, { workspaceId: workspace.id }),
-          audited('grant.create', grant.id, { workspaceId: workspace.id }),
-          audited('token.create', adminToken.row.id),
-          audited('token.create', mcpToken.row.id),
-        ],
-      });
+      // The same code as `POST /admin/v1/bootstrap` on a Worker: one atomic batch, nothing written on a lost race.
+      result = await createFirstOwner({ storage, clock: systemClock, random: webCryptoRandom }, input.value);
     } catch (error) {
-      // Someone initialised the database between the check and the write: nothing was written.
-      if (error instanceof StorageConflictError) throw alreadyInitialised;
+      if (error instanceof AlreadyInitialisedError) throw alreadyInitialised;
       throw error;
     }
-    const result = {
-      user: { id: owner.id, name: owner.name, email: owner.email, role: owner.role },
-      workspace: { id: workspace.id, name: workspace.name },
-      adminToken: {
-        id: adminToken.row.id,
-        prefix: adminToken.row.prefix,
-        scope: 'admin',
-        expiresAt: adminToken.row.expiresAt,
-        token: adminToken.token,
-      },
-      mcpToken: {
-        id: mcpToken.row.id,
-        prefix: mcpToken.row.prefix,
-        scope: 'mcp',
-        expiresAt: mcpToken.row.expiresAt,
-        token: mcpToken.token,
-      },
-    };
+    const { user: owner, workspace, adminToken, mcpToken } = result;
     out.result(result, () => [
       `Initialised ${plain(local.path)}.`,
       `Owner:     ${plain(owner.name)} (${owner.id})`,

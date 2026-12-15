@@ -20,6 +20,7 @@ import {
   adminRoutes,
   createApp,
   createTokenBucketLimiter,
+  memoryFailureThrottle,
   purgeExpiredAudit,
 } from '@livesearch-bridge/http-app';
 import { createSqlStorage } from '@livesearch-bridge/storage';
@@ -113,7 +114,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
           credential: config.credentialRateLimitPerMinute,
         },
       }),
-      throttle: new FailureThrottle(),
+      throttle: memoryFailureThrottle(new FailureThrottle()),
       version: VERSION,
       adminRoutes: admin,
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),

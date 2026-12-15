@@ -70,35 +70,27 @@ export function localClient(app: LocalApp): AdminClient {
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** `https://host[/base]`, or `http://` for loopback only: the admin token must not cross a network in clear text. */
-export function parseServer(text: string): string {
+export function parseServer(text: string, flag = '--server'): string {
   let url: URL;
   try {
     url = new URL(text);
   } catch {
-    throw new ApiError(
-      0,
-      'LB_INPUT_INVALID',
-      '--server must be a URL such as https://livesearch.example.com',
-    );
+    throw new ApiError(0, 'LB_INPUT_INVALID', `${flag} must be a URL such as https://livesearch.example.com`);
   }
   if (url.username !== '' || url.password !== '') {
     throw new ApiError(
       0,
       'LB_INPUT_INVALID',
-      '--server must not contain credentials; the admin token comes from LB_ADMIN_TOKEN.',
+      `${flag} must not contain credentials${flag === '--server' ? '; the admin token comes from LB_ADMIN_TOKEN' : ''}.`,
     );
   }
   if (url.search !== '' || url.hash !== '')
-    throw new ApiError(0, 'LB_INPUT_INVALID', '--server must not have a query or fragment.');
+    throw new ApiError(0, 'LB_INPUT_INVALID', `${flag} must not have a query or fragment.`);
   if (url.protocol === 'http:' && !LOOPBACK.has(url.hostname)) {
-    throw new ApiError(
-      0,
-      'LB_INPUT_INVALID',
-      '--server must use https (http is allowed for localhost only).',
-    );
+    throw new ApiError(0, 'LB_INPUT_INVALID', `${flag} must use https (http is allowed for localhost only).`);
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new ApiError(0, 'LB_INPUT_INVALID', '--server must use https.');
+    throw new ApiError(0, 'LB_INPUT_INVALID', `${flag} must use https.`);
   }
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }

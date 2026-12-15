@@ -892,6 +892,76 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await auditCount(s)).toBe(1);
       });
 
+      test('importAll writes a whole database in one batch, once, and leaves no claim behind', async (s) => {
+        const input = {
+          claim: 'claim-1',
+          users: [user('o1', { role: 'owner' }), user('u2')],
+          credentials: [credential('c1')],
+          scopes: [scope('s1', { credentialId: 'c1' }), scope('s2')],
+          workspaces: [
+            { row: workspace('w1'), scopeIds: ['s1', 's2', 's1'] },
+            { row: workspace('w2'), scopeIds: [] },
+          ],
+          grants: [grant('g1', 'w1', 'o1'), grant('g2', 'w1', 'u2', { scopes: ['scope-s1'] })],
+          tokens: [
+            token('t1', 'o1', { scope: 'admin', lastUsedAt: T0 + 5 }),
+            token('t2', 'u2', { prefix: 'PREFIXT2' }),
+          ],
+          audits: [audit('database.import').audit],
+        };
+        await s.importAll(input);
+        expect((await s.listUsers()).map((u) => u.id).sort()).toEqual(['o1', 'u2']);
+        expect((await s.getCredential('c1'))?.sealed).toBe('v1.k1.n-c1.c-c1');
+        expect((await s.workspaceScopeIds('w1')).sort()).toEqual(['s1', 's2']);
+        expect(await s.workspaceScopeIds('w2')).toEqual([]);
+        expect((await s.listGrants()).map((g) => g.id).sort()).toEqual(['g1', 'g2']);
+        expect((await s.getGrant('g2'))?.scopes).toEqual(['scope-s1']);
+        expect((await s.getToken('t1'))?.lastUsedAt).toBe(T0 + 5);
+        expect((await s.findTokenByPrefix('PREFIXT2'))?.user.id).toBe('u2');
+        expect(await auditCount(s)).toBe(1);
+        expect(await s.getSetting('bootstrap')).toBeUndefined();
+        await expect(s.importAll({ ...input, claim: 'claim-2' })).rejects.toBeInstanceOf(
+          StorageConflictError,
+        );
+        expect(await auditCount(s)).toBe(1);
+      });
+
+      test('importAll writes nothing when a user exists or a value repeats inside', async (s) => {
+        const empty = {
+          claim: 'c',
+          users: [user('o1', { role: 'owner' })],
+          credentials: [],
+          scopes: [],
+          workspaces: [],
+          grants: [],
+          tokens: [],
+          audits: [audit('database.import').audit],
+        };
+        await s.createUser(user('u0'), audit('a'));
+        await expect(s.importAll(empty)).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getUser('o1')).toBeUndefined();
+        expect(await auditCount(s)).toBe(1);
+      });
+
+      test('importAll rolls everything back on a conflict inside the input', async (s) => {
+        await expect(
+          s.importAll({
+            claim: 'c',
+            users: [user('o1', { role: 'owner' })],
+            credentials: [credential('c1'), credential('c2', { name: 'cred-c1' })],
+            scopes: [],
+            workspaces: [],
+            grants: [],
+            tokens: [],
+            audits: [audit('database.import').audit],
+          }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.listUsers()).toEqual([]);
+        expect(await s.listCredentials()).toEqual([]);
+        expect(await auditCount(s)).toBe(0);
+        expect(await s.getSetting('bootstrap')).toBeUndefined();
+      });
+
       test('deleting a scope clears the default scope that named it', async (s) => {
         await s.createScope(scope('s1'), audit('a'));
         await s.createScope(scope('s2', { name: 'other' }), audit('a'));
@@ -923,6 +993,20 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         const rows = await s.queryAudit({});
         expect(rows).toHaveLength(11);
         expect(rows.some((r) => r.name === 'audit.purge')).toBe(true);
+      });
+
+      test('purge honours a chunk size and a chunk bound, and the rest stays for the next call', async (s) => {
+        for (let n = 1; n <= 25; n++) await s.appendAudit(newAuditRow(n));
+        expect(await s.purgeAudit(T0 + 100, undefined, { chunk: 4, maxChunks: 3 })).toBe(12);
+        expect(await s.queryAudit({ limit: 1000 })).toHaveLength(13);
+        expect(await s.purgeAudit(T0 + 100, undefined, { chunk: 4, maxChunks: 10 })).toBe(13);
+        expect(await s.queryAudit({ limit: 1000 })).toHaveLength(0);
+      });
+
+      test('a chunk bound of zero deletes nothing', async (s) => {
+        for (let n = 1; n <= 5; n++) await s.appendAudit(newAuditRow(n));
+        expect(await s.purgeAudit(T0 + 100, undefined, { chunk: 2, maxChunks: 0 })).toBe(0);
+        expect(await s.queryAudit({ limit: 1000 })).toHaveLength(5);
       });
 
       test('the audit action index exists', async (s, d) => {
@@ -963,6 +1047,21 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.getUsage('w1', '2026-01-01')).toMatchObject({ calls: 50, upstreamRequests: 100 });
         expect(new Set(results.map((r) => r.calls)).size).toBe(50);
         expect(Math.max(...results.map((r) => r.calls))).toBe(50);
+      });
+
+      test('recordToolCall writes the audit row and the counters in one batch, both or neither', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        const before = await auditCount(s);
+        const row = newAuditRow(1, { action: 'tool', name: 'whoami' });
+        await s.recordToolCall(row, { workspaceId: 'w1', day: '2026-01-01', calls: 1, upstreamRequests: 3 });
+        await s.recordToolCall(row, { workspaceId: 'w1', day: '2026-01-01', calls: 1, upstreamRequests: 0 });
+        expect(await auditCount(s)).toBe(before + 2);
+        expect(await s.getUsage('w1', '2026-01-01')).toMatchObject({ calls: 2, upstreamRequests: 3 });
+        // An unknown workspace rolls the audit row back with the counters.
+        await expect(
+          s.recordToolCall(row, { workspaceId: 'ghost', day: '2026-01-01', calls: 1, upstreamRequests: 1 }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await auditCount(s)).toBe(before + 2);
       });
 
       test('takeUsage never overshoots the quota: 50 concurrent takes against 10 let exactly 10 through', async (s) => {

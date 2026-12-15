@@ -7,6 +7,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { MasterKeyError, parseMasterKeys } from '@livesearch-bridge/auth';
 import { HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
 import {
+  allowedHostsFrom,
+  allowedOriginsFrom,
   ConfigError,
   type Env,
   endpointOverrideFrom,
@@ -67,7 +69,6 @@ export interface ServeConfig {
 }
 
 const HOST_RE = /^[A-Za-z0-9.:[\]-]{1,255}$/;
-const ALLOWED_HOST_RE = /^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:[0-9]{1,5})?$/;
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1', '[::1]'];
 
 export function isLoopbackHost(host: string): boolean {
@@ -131,34 +132,7 @@ function hostNames(env: Env, port: number): { hosts: string[]; isDefault: boolea
   if (given === undefined) {
     return { hosts: [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`], isDefault: true };
   }
-  const hosts = given.map((h) => h.toLowerCase());
-  for (const h of hosts) {
-    if (!ALLOWED_HOST_RE.test(h) || h.length > 255) {
-      throw new ConfigError(
-        'LB_SERVE_ALLOWED_HOSTS entries must be host names or addresses, with the port when it is not the default (no wildcards, schemes or paths).',
-      );
-    }
-  }
-  return { hosts: [...new Set(hosts)], isDefault: false };
-}
-
-function origins(env: Env): string[] {
-  const given = list(env['LB_SERVE_ALLOWED_ORIGINS']) ?? [];
-  for (const o of given) {
-    let ok = false;
-    try {
-      const url = new URL(o);
-      ok = (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === o;
-    } catch {
-      ok = false;
-    }
-    if (!ok) {
-      throw new ConfigError(
-        'LB_SERVE_ALLOWED_ORIGINS entries must be origins such as https://app.example (scheme, host and optional port; no path, no trailing slash).',
-      );
-    }
-  }
-  return [...new Set(given)];
+  return { hosts: allowedHostsFrom('LB_SERVE_ALLOWED_HOSTS', given), isDefault: false };
 }
 
 /** The permission bits of a file, or `undefined` where they mean nothing (Windows) or cannot be read. */
@@ -199,7 +173,7 @@ export function loadServeConfig(
     masterKeys: masterKeys(env, readFile),
     allowedHosts: hosts,
     defaultHosts: isDefault,
-    allowedOrigins: origins(env),
+    allowedOrigins: allowedOriginsFrom('LB_SERVE_ALLOWED_ORIGINS', list(env['LB_SERVE_ALLOWED_ORIGINS'])),
     trustProxy: bool('LB_TRUST_PROXY', env['LB_TRUST_PROXY']),
     masterKeyFileOpen: mode !== undefined && (mode & 0o077) !== 0,
     auditRetentionDays: int('LB_AUDIT_RETENTION_DAYS', env['LB_AUDIT_RETENTION_DAYS'], 90, 3650),

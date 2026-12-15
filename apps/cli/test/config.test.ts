@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { CommerceScope } from '@livesearch-bridge/core';
+import { type CommerceScope, silentLogger } from '@livesearch-bridge/core';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig, parseConfigFile } from '../src/config.ts';
-import { selectTools } from '../src/stdio.ts';
+import { contextFactory, hiddenTools, selectTools } from '../src/stdio.ts';
 
 const BASE = { LB_ENVIRONMENT_ID: 'lb-test-0000-env', LB_API_KEY: 'lb-test-public-api-key-0001' };
 
@@ -73,6 +73,26 @@ describe('loadConfig (env)', () => {
     const c = loadConfig({ ...BASE, LB_CALL_BUDGET: '4' });
     if (c.kind !== 'ready') throw new Error('expected ready');
     expect(selectTools(c).map((t) => t.name)).not.toContain('diagnose_product_visibility');
+  });
+
+  it('names the tools the call budget hides, and hands the names to every call context (whoami)', () => {
+    const c = loadConfig({ ...BASE, LB_CALL_BUDGET: '4' });
+    if (c.kind !== 'ready') throw new Error('expected ready');
+    const hidden = hiddenTools(c);
+    expect(hidden).toContain('diagnose_product_visibility');
+    expect(hidden).toContain('check_search_queries');
+    expect(hidden).toEqual([...hidden].sort());
+    // Hidden and offered never overlap.
+    const offered = selectTools(c).map((t) => t.name);
+    expect(hidden.filter((n) => offered.includes(n))).toEqual([]);
+    const ctx = contextFactory(c, {
+      fetch: async () => new Response(null, { status: 503 }),
+      logger: silentLogger,
+    })();
+    expect(ctx.hiddenByBudget).toEqual(hidden);
+    const roomy = loadConfig(BASE);
+    if (roomy.kind !== 'ready') throw new Error('expected ready');
+    expect(hiddenTools(roomy)).toEqual([]);
   });
 });
 

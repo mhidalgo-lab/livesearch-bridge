@@ -1,5 +1,13 @@
 # livesearch-bridge
 
+## 0.3.0
+
+### Minor Changes
+
+- 92106a1: Add team server management: `livesearch-bridge admin` (init, users, tokens, credentials, scopes, workspaces, grants, audit) against a local database or a remote server, `livesearch-bridge rotate-keys`, and the `/admin/v1` REST API with an OpenAPI document. Device tokens carry a scope: `mcp` tokens (agent configurations) reach `/mcp` only, `admin` tokens (owners and admins; `LB_ADMIN_TOKEN`) reach `/admin` only, and `admin init` prints one of each. Only owners and admins create tokens, the last-owner guard is atomic, `rotate-keys` verifies with a full scan before saying the old key can go, and a Commerce scope must reference a credential. Storefront keys are checked with one minimal search when saved and on demand, and are only ever read from a hidden prompt or stdin.
+- 237beca: Add a signed multi-arch Docker image on GHCR (`ghcr.io/mhidalgo-lab/livesearch-bridge`) and a `healthcheck` command that the image uses as its HEALTHCHECK.
+- 1ea3cff: Add `livesearch-bridge serve`, the team server: Streamable HTTP MCP at `POST /mcp/{workspace}` (stateless, both protocol eras) behind device tokens, with per-workspace tools and budgets, per-token, per-user and per-credential rate limits, a daily upstream quota, an audit log (argument names only), pass-through workspaces (`LB-Api-Key` and scope headers), `/healthz` and `/readyz`. Configured with `LB_MASTER_KEY`, `LB_DB_PATH`, `LB_SERVE_*`, `LB_RATE_LIMIT_PER_MINUTE` and related variables (docs/guide/configuration.md). In a workspace, `whoami` also reports the workspace, effective call budget, daily quota and today's use. Hardening: rate limits are charged per `tools/call` and a JSON-RPC batch is capped at 10 messages; the daily quota is enforced atomically; `X-Forwarded-For` is used only when the last hop is an IP address, and IPv6 clients are counted by /64; responses carry `X-Content-Type-Options: nosniff` and `/mcp/*`, `/admin/*` answers `Cache-Control: no-store`; `/readyz` checks that stored keys open; the server call-budget ceiling (`LB_CALL_BUDGET`) defaults to 100 and can only be lowered; `whoami` on the team server no longer shows the key hint; `serve` warns about a master key file readable by group or other.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -46,7 +46,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P3-10: CLI management commands](phase-3/P3-10-cli-management-commands.md) | done |
 | [P3-11: Credential validation](phase-3/P3-11-credential-validation.md) | done |
 | [P3-12: Pass-through workspaces](phase-3/P3-12-pass-through-workspaces.md) | done |
-| [P3-13: Docker image](phase-3/P3-13-docker-image.md) | doing |
+| [P3-13: Docker image](phase-3/P3-13-docker-image.md) | done |
 | [P3-14: Authorization and isolation tests](phase-3/P3-14-authorization-and-isolation-tests.md) | done |
 | [P3-15: Security inventories and threat model](phase-3/P3-15-security-inventories-and-threat-model.md) | done |
 | [P3-16: Self-hosting docs, review and release 0.3.0](phase-3/P3-16-self-hosting-docs-review-and-release-0-3-0.md) | doing |

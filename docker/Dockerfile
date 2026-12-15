@@ -2,6 +2,8 @@
 # livesearch-bridge image (docs/guide/docker.md). Build from the repository root:
 #   docker build -f docker/Dockerfile -t livesearch-bridge .
 # Both base images are pinned by digest; Renovate keeps the digests and tags current.
+# CI and release builds may reach only the hosts allowlisted in the `docker` job (ci.yml) and the `image` job
+# (release.yml): docker.io and gcr.io for the base images, registry.npmjs.org for pnpm and packages. A new source goes in both.
 
 # ---- build: install from the lockfile, build, and deploy the CLI with only its production dependencies. The runtime
 # tree comes from pnpm-lock.yaml (every version and integrity hash pinned there), never from a fresh resolution. The CLI

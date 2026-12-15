@@ -110,6 +110,8 @@ export interface RotateOptions {
   readonly batchSize?: number;
   /** The kind the rows were sealed as (default `storefront-key`). */
   readonly kind?: string;
+  /** Stop re-sealing after this many rows (scheduled jobs); the rest is left for the next pass. Default: no bound. */
+  readonly limit?: number;
   /** Written as the first statement of every batch of re-seals (one row per batch, ADR-0015). */
   readonly audit?: NewAuditRow;
 }
@@ -144,12 +146,16 @@ export async function rotate(
   let conflicts = 0;
   let skipped = 0;
   let failed = 0;
+  const limit =
+    options.limit === undefined ? Number.POSITIVE_INFINITY : Math.max(0, Math.trunc(options.limit));
+  let attempted = 0;
   let after: string | null = null;
   for (;;) {
     const page = await storage.listSealedPage(after, batchSize);
     const updates: Array<{ id: string; previous: string; sealed: string }> = [];
     for (const row of page) {
       checked++;
+      if (attempted + updates.length >= limit) continue;
       try {
         if (!needsReseal(ring, row.sealed)) {
           skipped++;
@@ -170,8 +176,9 @@ export async function rotate(
       const written = await storage.resealCredentials(updates, options.audit);
       resealed += written;
       conflicts += updates.length - written;
+      attempted += updates.length;
     }
-    if (page.length < batchSize) break;
+    if (page.length < batchSize || attempted >= limit) break;
     after = (page[page.length - 1] as { id: string }).id;
   }
   // A full check against the CURRENT key only, so the claim "nothing needs the old key" is read, not inferred.

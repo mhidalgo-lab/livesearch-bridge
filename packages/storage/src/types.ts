@@ -348,9 +348,14 @@ export interface Storage {
   queryAudit(query: AuditQuery): Promise<AuditRow[]>;
   /**
    * Deletes rows older than `before` in chunks (never one long statement); returns how many. With `audit`, its row
-   * is written first, in the batch of the first chunk.
+   * is written first, in the batch of the first chunk. `options` bounds one call (scheduled jobs): rows per chunk
+   * (default 5000) and the most chunks to delete (default: all of them).
    */
-  purgeAudit(before: number, audit?: NewAuditRow): Promise<number>;
+  purgeAudit(
+    before: number,
+    audit?: NewAuditRow,
+    options?: { readonly chunk?: number; readonly maxChunks?: number },
+  ): Promise<number>;
 
   // usage (daily quota)
   /** Adds to today's counters and returns the new totals. */

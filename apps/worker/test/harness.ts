@@ -7,9 +7,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { KeyRing, parseMasterKeys } from '@livesearch-bridge/auth';
+import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
+import { createD1Driver } from '@livesearch-bridge/storage-d1';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
-import { FakeLiveSearch } from '../../../packages/core/test/harness/index.ts';
+import { FAKE_API_KEY, FakeLiveSearch } from '../../../packages/core/test/harness/index.ts';
 import { randomKey, randomSecret } from './keys.ts';
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,9 +42,27 @@ export async function removeBundle(): Promise<void> {
 
 export { randomKey, randomSecret };
 
+export interface StartOptions {
+  /**
+   * Send the fake its own key whatever key the Worker used upstream (the stored keys of the isolation world are
+   * synthetic strings). Every key the Worker sent is still recorded in `upstreamKeys`.
+   */
+  readonly rewriteKeys?: boolean;
+}
+
 export interface WorkerHarness {
   readonly mf: Miniflare;
   readonly fake: FakeLiveSearch;
+  /** The same D1 database as the Worker sees, through the shared storage (seed and inspect from the test). */
+  readonly storage: Storage;
+  /** A ring over the Worker's own master keys, for sealing values the Worker must open. */
+  readonly ring: KeyRing;
+  /** Every `X-Api-Key` an upstream request carried, in order. */
+  readonly upstreamKeys: string[];
+  /** Console lines the Worker wrote (the platform's own lines included). */
+  readonly logLines: string[];
+  /** Triggers the cron handler through the platform, as a cron trigger would. */
+  scheduled(): Promise<{ outcome: string }>;
   /** Variables and secrets this instance was started with. */
   readonly vars: Record<string, string>;
   request(path: string, init?: RequestInit & { token?: string }): Promise<Response>;
@@ -53,12 +74,17 @@ export interface WorkerHarness {
   close(): Promise<void>;
 }
 
-export async function startWorker(vars: Record<string, string> = {}): Promise<WorkerHarness> {
+export async function startWorker(
+  vars: Record<string, string> = {},
+  options: StartOptions = {},
+): Promise<WorkerHarness> {
   const { script, dir } = await bundle();
   const fake = new FakeLiveSearch();
   const all: Record<string, string> = { LB_MASTER_KEY: randomKey(), ...vars };
-  const mf = new Miniflare(
-    convertV4MiniflareOptions({
+  const upstreamKeys: string[] = [];
+  const logLines: string[] = [];
+  const mf = new Miniflare({
+    ...convertV4MiniflareOptions({
       modules: true,
       scriptPath: script,
       modulesRoot: dir,
@@ -67,15 +93,23 @@ export async function startWorker(vars: Record<string, string> = {}): Promise<Wo
       d1Databases: { DB: crypto.randomUUID() },
       bindings: all,
       // Every upstream request goes to the fake, whatever host the Worker asked for.
-      outboundService: async (request: Request) =>
-        fake.fetch(request.url, {
-          method: request.method,
-          headers: request.headers,
-          body: await request.text(),
-        }),
+      outboundService: async (request: Request) => {
+        const headers = new Headers(request.headers);
+        upstreamKeys.push(headers.get('x-api-key') ?? '');
+        if (options.rewriteKeys === true && headers.has('x-api-key')) headers.set('x-api-key', FAKE_API_KEY);
+        return fake.fetch(request.url, { method: request.method, headers, body: await request.text() });
+      },
     }),
-  );
+    // What the Worker writes to its console (the logger writes JSON lines there), kept instead of printed.
+    handleStructuredLogs: (entry) => {
+      logLines.push(entry.message);
+    },
+  });
   await mf.ready;
+  const storage = createSqlStorage(createD1Driver((await mf.getD1Database('DB')) as never));
+  // A deliberately invalid key (boot failure tests) has no ring; asking for one then is a test bug.
+  const ring = await (async () =>
+    KeyRing.fromKeys([...parseMasterKeys(all['LB_MASTER_KEY'] as string)]))().catch(() => undefined);
   const request: WorkerHarness['request'] = async (path, init = {}) => {
     const { token, ...rest } = init;
     const headers = new Headers(rest.headers);
@@ -89,6 +123,18 @@ export async function startWorker(vars: Record<string, string> = {}): Promise<Wo
   return {
     mf,
     fake,
+    storage,
+    get ring(): KeyRing {
+      if (ring === undefined)
+        throw new Error('The master key of this Worker is not valid, so it has no ring.');
+      return ring;
+    },
+    upstreamKeys,
+    logLines,
+    async scheduled() {
+      const worker = await mf.getWorker();
+      return worker.scheduled({ scheduledTime: new Date(), cron: '0 */6 * * *' });
+    },
     vars: all,
     request,
     async json(path, init) {

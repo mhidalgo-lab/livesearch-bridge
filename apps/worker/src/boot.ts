@@ -15,7 +15,7 @@ import {
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import { type AppEnv, adminRoutes, createApp } from '@livesearch-bridge/http-app';
-import { createSqlStorage } from '@livesearch-bridge/storage';
+import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
 import { createD1Driver, type D1DatabaseLike } from '@livesearch-bridge/storage-d1';
 import type { Hono } from 'hono';
 import { ConfigError, loadWorkerConfig, settingsOf, type WorkerConfig } from './config.ts';
@@ -28,6 +28,9 @@ export interface BootEnv {
 
 export interface Booted {
   readonly app: Hono<AppEnv>;
+  /** For the scheduled jobs (P4-07), which have no request. */
+  readonly storage: Storage;
+  readonly ring: KeyRing;
   readonly config: WorkerConfig;
   readonly logger: Logger;
 }
@@ -92,7 +95,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     ...(config.bootstrapSecret === undefined ? {} : { bootstrapSecret: config.bootstrapSecret }),
   });
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
-  return { app, config, logger };
+  return { app, storage, ring, config, logger };
 }
 
 export const BACKOFF_START_MS = 1_000;

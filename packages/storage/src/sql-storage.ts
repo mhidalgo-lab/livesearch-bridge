@@ -859,21 +859,24 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       });
       return rows.map(auditFrom);
     },
-    async purgeAudit(before, audit) {
+    async purgeAudit(before, audit, options = {}) {
+      const size = Math.max(1, Math.floor(options.chunk ?? PURGE_CHUNK));
+      const maxChunks = options.maxChunks === undefined ? Number.POSITIVE_INFINITY : options.maxChunks;
       const chunk: SqlStatement = {
         sql: 'DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? ORDER BY id LIMIT ?)',
-        params: [before, PURGE_CHUNK],
+        params: [before, size],
       };
       let total = 0;
       let first = true;
-      for (;;) {
+      for (let done = 0; done < Math.max(1, maxChunks); done++) {
         const results =
           first && audit !== undefined ? await batch([auditStatement({ audit }), chunk]) : [await run(chunk)];
         first = false;
         const n = (results[results.length - 1] as RunResult).changes;
         total += n;
-        if (n < PURGE_CHUNK) return total;
+        if (n < size) return total;
       }
+      return total;
     },
 
     // ---- usage

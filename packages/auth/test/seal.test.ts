@@ -253,4 +253,18 @@ describe('rotation', () => {
     await rotate(audited as never, ring, { batchSize: 2, audit: row });
     expect(seen).toEqual([row, row, row]);
   });
+
+  it('stops after `limit` re-seals and finishes on the next pass', async () => {
+    const k1 = rawKey();
+    const k2 = rawKey();
+    const ring = await ringOf(k2, k1);
+    const old = await ringOf(k1);
+    const store = new FakeCredentials();
+    for (let i = 0; i < 7; i++) store.rows.set(`c${i}`, await seal(old, 'storefront-key', `c${i}`, 'x'));
+    const first = await rotate(store, ring, { batchSize: 3, limit: 4 });
+    expect(first).toMatchObject({ resealed: 4, conflicts: 0, failed: 0, remaining: 3 });
+    const second = await rotate(store, ring, { batchSize: 3, limit: 4 });
+    expect(second).toMatchObject({ resealed: 3, remaining: 0 });
+    expect(await rotate(store, ring, { limit: 4 })).toMatchObject({ resealed: 0, remaining: 0 });
+  });
 });

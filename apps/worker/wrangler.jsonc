@@ -8,6 +8,15 @@
   "compatibility_date": "2026-12-01",
   // No "nodejs_compat": the Worker is web-runtime code only (ADR-0004), and `pnpm build` proves it bundles without it.
   "compatibility_flags": [],
+  // Bundle the workspace packages from source, so a build (and the tests, which bundle the same way) never depends on
+  // a stale or missing `dist` of a package.
+  "alias": {
+    "@livesearch-bridge/core": "../../packages/core/src/index.ts",
+    "@livesearch-bridge/storage": "../../packages/storage/src/index.ts",
+    "@livesearch-bridge/storage-d1": "../../packages/storage-d1/src/index.ts",
+    "@livesearch-bridge/auth": "../../packages/auth/src/index.ts",
+    "@livesearch-bridge/http-app": "../../packages/http-app/src/index.ts"
+  },
   "workers_dev": true,
   "observability": { "enabled": true },
   "d1_databases": [
@@ -18,6 +27,8 @@
       "database_id": "00000000-0000-0000-0000-000000000000"
     }
   ],
+  // One cron trigger runs both scheduled jobs (audit purge, master-key re-seal; ADR-0016, P4-07).
+  "triggers": { "crons": ["0 */6 * * *"] },
   // Plain variables (not secret). Defaults are the Free plan preset; see docs/adr/0016-worker-host.md for the table.
   "vars": {
     "LB_PLAN": "free"

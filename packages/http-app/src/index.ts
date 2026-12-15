@@ -19,6 +19,16 @@ export { type AppDeps, MAX_BODY_BYTES } from './deps.ts';
 export type { AppEnv, AppVariables, Principal } from './env.ts';
 export { httpError } from './http.ts';
 export { clientKey } from './ip.ts';
+export {
+  AUDIT_PURGE_JOB,
+  auditJobsNotRun,
+  type JobDeps,
+  type JobReport,
+  ROTATE_KEYS_JOB,
+  runAuditPurgeJob,
+  runRotateKeysJob,
+  runScheduledJobs,
+} from './jobs.ts';
 export { MAX_BATCH_MESSAGES } from './mcp.ts';
 export { PASS_THROUGH_HEADERS, type PassThroughResult, parsePassThrough } from './passthrough.ts';
 export {

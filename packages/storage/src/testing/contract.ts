@@ -925,6 +925,14 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(rows.some((r) => r.name === 'audit.purge')).toBe(true);
       });
 
+      test('purge honours a chunk size and a chunk bound, and the rest stays for the next call', async (s) => {
+        for (let n = 1; n <= 25; n++) await s.appendAudit(newAuditRow(n));
+        expect(await s.purgeAudit(T0 + 100, undefined, { chunk: 4, maxChunks: 3 })).toBe(12);
+        expect(await s.queryAudit({ limit: 1000 })).toHaveLength(13);
+        expect(await s.purgeAudit(T0 + 100, undefined, { chunk: 4, maxChunks: 10 })).toBe(13);
+        expect(await s.queryAudit({ limit: 1000 })).toHaveLength(0);
+      });
+
       test('the audit action index exists', async (s, d) => {
         const idx = await d.all<{ name: string }>({
           sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'audit_action'",

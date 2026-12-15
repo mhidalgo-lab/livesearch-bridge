@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The team server as a Cloudflare Worker (ADR-0016): the same Hono app as `serve`, on D1. The `scheduled` handler
-// (audit purge, key re-seal) is added by P4-07.
+// The team server as a Cloudflare Worker (ADR-0016): the same Hono app as `serve`, on D1. The `scheduled` handler runs
+// the audit purge and the master-key re-seal (P4-07).
+import { auditJobsNotRun, runScheduledJobs } from '@livesearch-bridge/http-app';
+import { createSqlStorage } from '@livesearch-bridge/storage';
+import { createD1Driver } from '@livesearch-bridge/storage-d1';
 import { type BootEnv, type BootOptions, createBooter } from './boot.ts';
 
 export { PLAN_PRESETS } from './plan.ts';
@@ -12,6 +15,11 @@ export interface WorkerOptions extends BootOptions {
 
 interface Handler {
   fetch(request: Request, env: BootEnv): Promise<Response>;
+  scheduled(controller: { readonly scheduledTime: number }, env: BootEnv, ctx: WaitUntil): Promise<void>;
+}
+
+interface WaitUntil {
+  waitUntil(promise: Promise<unknown>): void;
 }
 
 /**
@@ -35,6 +43,43 @@ export function createWorker(options: WorkerOptions = {}): Handler {
         );
       }
       return state.booted.app.fetch(request);
+    },
+
+    async scheduled(_controller, env, ctx) {
+      booter ??= createBooter(env, options);
+      // The whole run is one promise the platform waits for; it never rejects (each job reports its own failure).
+      const run = (async () => {
+        const state = await booter();
+        const now = options.now ?? Date.now;
+        if (state.kind === 'unavailable') {
+          // No job runs on a server that cannot boot. The failure is logged by the booter; record it where we can.
+          try {
+            if (env.DB !== undefined) {
+              await auditJobsNotRun(createSqlStorage(createD1Driver(env.DB)), now(), 'failed=boot');
+            }
+          } catch {
+            // The database may be the very thing that is broken; the log line is all there is.
+          }
+          return;
+        }
+        const { storage, ring, config, logger } = state.booted;
+        for (const report of await runScheduledJobs({
+          storage,
+          ring,
+          now,
+          auditRetentionDays: config.auditRetentionDays,
+        })) {
+          if (report.didWork || report.status !== 'ok') {
+            logger[report.status === 'ok' ? 'info' : 'error']('scheduled job', {
+              job: report.job,
+              status: report.status,
+              summary: report.summary,
+            });
+          }
+        }
+      })().catch(() => undefined);
+      ctx.waitUntil(run);
+      await run;
     },
   };
 }

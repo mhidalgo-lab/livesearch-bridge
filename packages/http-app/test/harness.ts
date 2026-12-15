@@ -2,7 +2,7 @@
 // A team server in memory: SQLite `:memory:`, the fake Live Search behind a loopback `FetchLike`, a controllable clock
 // and the official MCP client talking to `app.fetch` (no network anywhere).
 
-import { FailureThrottle, generateToken, KeyRing, seal, tokenExpiry } from '@livesearch-bridge/auth';
+import { FailureThrottle, KeyRing } from '@livesearch-bridge/auth';
 import {
   CORE_TOOLS,
   createLogger,
@@ -11,22 +11,11 @@ import {
   type Logger,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import {
-  createSqlStorage,
-  type NewAuditRow,
-  type Role,
-  type Storage,
-  type WorkspaceRow,
-} from '@livesearch-bridge/storage';
+import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { Hono } from 'hono';
-import {
-  FAKE_API_KEY,
-  FAKE_ENVIRONMENT_ID,
-  FAKE_STORE,
-  FakeLiveSearch,
-} from '../../core/test/harness/index.ts';
+import { FakeLiveSearch } from '../../core/test/harness/index.ts';
 import {
   type AppDeps,
   type AppEnv,
@@ -37,30 +26,22 @@ import {
   memoryFailureThrottle,
   type RateLimiter,
 } from '../src/index.ts';
+import {
+  eventually,
+  FAKE_API_KEY,
+  FAKE_ENVIRONMENT_ID,
+  FAKE_STORE,
+  GROUPS,
+  noAudit,
+  type Seeders,
+  seeders,
+  type Target,
+  text,
+} from './common.ts';
 
-export { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE };
+export { eventually, FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE, GROUPS, noAudit, text };
 
 export const HOST = 'localhost:8787';
-export const GROUPS = ['core', 'search', 'catalog', 'diagnostics'];
-
-export const noAudit = (): { audit: NewAuditRow } => ({
-  audit: {
-    at: 0,
-    requestId: 'seed',
-    userId: null,
-    tokenId: null,
-    workspaceId: null,
-    scopes: [],
-    action: 'admin',
-    name: 'seed',
-    target: null,
-    argNames: [],
-    upstreamRequests: 0,
-    durationMs: 0,
-    outcome: 'ok',
-    keyFingerprint: null,
-  },
-});
 
 export interface HarnessOptions {
   readonly rateLimiter?: RateLimiter;
@@ -78,7 +59,7 @@ export interface HarnessOptions {
   readonly clientAddress?: AppDeps['clientAddress'];
 }
 
-export interface Harness {
+export interface Harness extends Seeders {
   readonly app: Hono<AppEnv>;
   readonly storage: Storage;
   readonly ring: KeyRing;
@@ -88,9 +69,6 @@ export interface Harness {
   readonly logLines: string[];
   readonly clock: { now(): number; advance(ms: number): void };
   setUpstreamKey(key: string | undefined): void;
-  addUser(id: string, role?: Role, scope?: 'mcp' | 'admin'): Promise<string>;
-  /** A stored workspace with one scope on the fake store, granted to `userId`. */
-  addWorkspace(name: string, userId: string, patch?: Partial<WorkspaceRow>): Promise<WorkspaceRow>;
   request(path: string, init?: RequestInit & { token?: string; host?: string | null }): Promise<Response>;
   connect(
     workspace: string,
@@ -163,7 +141,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   });
 
   const clients: Client[] = [];
-  const tokens = new Map<string, string>();
+  const seed = seeders(storage, ring, clock);
 
   const request: Harness['request'] = async (path, init = {}) => {
     const { token, host, ...rest } = init;
@@ -184,97 +162,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     setUpstreamKey: (key) => {
       upstreamKey = key;
     },
-    async addUser(id, role = 'member', scope = 'mcp') {
-      if ((await storage.getUser(id)) === undefined) {
-        await storage.createUser(
-          { id, email: null, name: id, role, disabledAt: null, createdAt: clock.now() },
-          noAudit(),
-        );
-      }
-      const gen = await generateToken();
-      await storage.createToken(
-        {
-          id: scope === 'mcp' ? `tok_${id}` : `tok_${id}_${scope}`,
-          userId: id,
-          name: 'test',
-          scope,
-          prefix: gen.prefix,
-          hash: gen.hash,
-          createdAt: clock.now(),
-          expiresAt: tokenExpiry(clock.now()),
-          lastUsedAt: null,
-          revokedAt: null,
-        },
-        noAudit(),
-      );
-      tokens.set(id, gen.token);
-      return gen.token;
-    },
-    async addWorkspace(name, userId, patch = {}) {
-      const now = clock.now();
-      const credId = `cr_${name}`;
-      await storage.createCredential(
-        {
-          id: credId,
-          name: credId,
-          kind: 'storefront-key',
-          sealed: await seal(ring, 'storefront-key', credId, FAKE_API_KEY),
-          hint: '…0001',
-          status: 'unknown',
-          statusCode: null,
-          checkedAt: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-        noAudit(),
-      );
-      await storage.createScope(
-        {
-          id: `sc_${name}`,
-          name: `scope-${name}`.slice(0, 32),
-          config: JSON.stringify({
-            environment: 'production',
-            api: 'catalog-service',
-            environmentId: FAKE_ENVIRONMENT_ID,
-            ...FAKE_STORE,
-            customerGroup: '0',
-          }),
-          credentialId: credId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        noAudit(),
-      );
-      const workspace: WorkspaceRow = {
-        id: `ws_${name}`,
-        name,
-        mode: 'stored',
-        groups: GROUPS,
-        tools: null,
-        callBudget: 20,
-        dailyQuota: null,
-        defaultScope: null,
-        disabledAt: null,
-        createdAt: now,
-        updatedAt: now,
-        ...patch,
-      };
-      await storage.createWorkspace(workspace, [`sc_${name}`], noAudit());
-      await storage.createGrant(
-        {
-          id: `gr_${name}_${userId}`,
-          workspaceId: workspace.id,
-          userId,
-          scopes: null,
-          groups: null,
-          tools: null,
-          callBudget: null,
-          createdAt: now,
-        },
-        noAudit(),
-      );
-      return workspace;
-    },
+    ...seed,
     request,
     async connect(workspace, token, mode = 'legacy', headers = {}) {
       const transport = new StreamableHTTPClientTransport(new URL(`http://${HOST}/mcp/${workspace}`), {
@@ -297,16 +185,20 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   };
 }
 
-/** Waits until `check` returns a value (audit rows are written as the call finishes). */
-export async function eventually<T>(check: () => Promise<T | undefined>, tries = 50): Promise<T> {
-  for (let i = 0; i < tries; i++) {
-    const value = await check();
-    if (value !== undefined) return value;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('condition not met');
-}
-
-export function text(result: unknown): string {
-  return ((result as { content: Array<{ text: string }> }).content[0] as { text: string }).text;
-}
+/**
+ * The in-process target: SQLite in memory, the app called directly. Limits are far above what the matrix sends and the
+ * admin API is mounted, as in the other targets (their rate limiters and failure throttles are not under test there).
+ */
+export const nodeTarget: Target = {
+  name: 'node',
+  async make(options = {}) {
+    return makeHarness({
+      admin: true,
+      throttle: memoryFailureThrottle(new FailureThrottle({ limit: 1_000_000 })),
+      rateLimiter: createTokenBucketLimiter({
+        perMinute: { token: 100_000, user: 100_000, credential: 100_000 },
+      }),
+      ...options,
+    });
+  },
+};

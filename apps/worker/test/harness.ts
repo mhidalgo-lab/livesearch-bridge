@@ -48,6 +48,11 @@ export interface StartOptions {
    * synthetic strings). Every key the Worker sent is still recorded in `upstreamKeys`.
    */
   readonly rewriteKeys?: boolean;
+  /**
+   * Give every request its own `CF-Connecting-IP` (unless the test set one), as many clients would. The failure
+   * throttle keys on the client address, and the matrix sends thousands of refusals; the throttle has its own tests.
+   */
+  readonly distinctClients?: boolean;
 }
 
 export interface WorkerHarness {
@@ -70,7 +75,12 @@ export interface WorkerHarness {
     path: string,
     init?: RequestInit & { token?: string },
   ): Promise<{ status: number; body: T }>;
-  connect(workspace: string, token: string): Promise<Client>;
+  connect(
+    workspace: string,
+    token: string,
+    mode?: 'legacy' | 'auto' | { pin: string },
+    headers?: Record<string, string>,
+  ): Promise<Client>;
   close(): Promise<void>;
 }
 
@@ -110,14 +120,18 @@ export async function startWorker(
   // A deliberately invalid key (boot failure tests) has no ring; asking for one then is a test bug.
   const ring = await (async () =>
     KeyRing.fromKeys([...parseMasterKeys(all['LB_MASTER_KEY'] as string)]))().catch(() => undefined);
+  const send = (url: string, init: RequestInit & { headers: Headers }): Promise<Response> => {
+    if (options.distinctClients === true && !init.headers.has('cf-connecting-ip')) {
+      const [a, b, c] = crypto.getRandomValues(new Uint8Array(3));
+      init.headers.set('cf-connecting-ip', `10.${a}.${b}.${(c as number) | 1}`);
+    }
+    return mf.dispatchFetch(url, init as never) as unknown as Promise<Response>;
+  };
   const request: WorkerHarness['request'] = async (path, init = {}) => {
     const { token, ...rest } = init;
     const headers = new Headers(rest.headers);
     if (token !== undefined) headers.set('authorization', `Bearer ${token}`);
-    return mf.dispatchFetch(`http://worker.test${path}`, {
-      ...rest,
-      headers,
-    } as never) as unknown as Promise<Response>;
+    return send(`http://worker.test${path}`, { ...rest, headers });
   };
   const clients: Client[] = [];
   return {
@@ -142,15 +156,12 @@ export async function startWorker(
       const text = await res.text();
       return { status: res.status, body: (text === '' ? {} : JSON.parse(text)) as never };
     },
-    async connect(workspace, token) {
+    async connect(workspace, token, mode = 'legacy', headers = {}) {
       const transport = new StreamableHTTPClientTransport(new URL(`http://worker.test/mcp/${workspace}`), {
-        requestInit: { headers: { authorization: `Bearer ${token}` } },
-        fetch: (url, init) => mf.dispatchFetch(String(url), init as never) as unknown as Promise<Response>,
+        requestInit: { headers: { authorization: `Bearer ${token}`, ...headers } },
+        fetch: (url, init) => send(String(url), { ...init, headers: new Headers(init?.headers) }),
       });
-      const client = new Client(
-        { name: 'test', version: '0.0.0' },
-        { versionNegotiation: { mode: 'legacy' } },
-      );
+      const client = new Client({ name: 'test', version: '0.0.0' }, { versionNegotiation: { mode } });
       await client.connect(transport);
       clients.push(client);
       return client;

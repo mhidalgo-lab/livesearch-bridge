@@ -322,7 +322,7 @@ export async function rotateKeysCommand(argv: readonly string[], io: Io): Promis
   try {
     if (argv.includes('--help')) {
       io.out(
-        'Usage: livesearch-bridge rotate-keys [--batch-size N] [--json]\nPut the new master key FIRST in LB_MASTER_KEY (or the key file), keep the old one after it, run this, restart every running server with the new key first, run this once more, and only then drop the old key.',
+        'Usage: livesearch-bridge rotate-keys [--batch-size N] [--json]\nPut the new master key FIRST in LB_MASTER_KEY (or the key file), keep the old one after it, run this, make sure every running server was restarted with the new key first, and only then drop the old key.',
       );
       return 0;
     }
@@ -360,7 +360,7 @@ export async function rotateKeysCommand(argv: readonly string[], io: Io): Promis
         ...(result.remaining === 0
           ? [
               'Every stored key is sealed under the first master key.',
-              'Before dropping the old key: restart every running server with the new key first (a server still on the old key seals new credentials with it), then run rotate-keys once more; drop the old key only when that run also reports every key sealed under the first master key.',
+              'Before dropping the old key, restart every running server with the new key first (a server still on the old key seals new credentials with it; run rotate-keys again if one did). Then drop the old key and restart.',
             ]
           : [
               `${result.remaining} stored key${result.remaining === 1 ? ' is' : 's are'} still not sealed under the first master key${

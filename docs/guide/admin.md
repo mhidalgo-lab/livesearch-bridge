@@ -14,7 +14,7 @@ message names an `LB_*` code), `2` the command line is wrong.
 | Target | Use it | How |
 |---|---|---|
 | Local (default) | On the machine that holds the database | Opens `LB_DB_PATH` (default `./livesearch-bridge.db`) with the master key from `LB_MASTER_KEY_FILE` (or `LB_MASTER_KEY`). The same admin routes run in this process. It acts as the only owner, or as `--as <id\|email>` (an enabled owner or admin). |
-| Remote | From anywhere | `--server https://livesearch.example.com` with an admin device token in `LB_ADMIN_TOKEN`. `http://` is accepted for localhost only, and a redirect is not followed. |
+| Remote | From anywhere | `--server https://livesearch.example.com` with a device token of scope `admin` in `LB_ADMIN_TOKEN`. `http://` is accepted for localhost only, and a redirect is not followed. |
 
 `admin init`, `audit purge` and `rotate-keys` work on the local database only.
 
@@ -31,19 +31,22 @@ livesearch-bridge admin init --name "Ada" --email ada@example.com --workspace te
 ```
 
 `init` runs the migrations and creates the first owner, a workspace (no scopes yet), a grant for the owner on it and a
-device token, printed once. It refuses to run if any user exists. An owner has no tool access without a grant, which is
-why `init` makes one.
+**two device tokens**, each printed once and labelled: an **admin** token (for `admin --server` and the admin API; set it
+as `LB_ADMIN_TOKEN`) and an **mcp** token (for the owner's MCP client configuration). It writes everything in one atomic
+batch, validates the name, email and workspace like the API, and refuses to run if any user exists. An owner has no tool
+access without a grant, which is why `init` makes one.
 
 Then add the storefront:
 
 ```sh
-# 1. a scope: which storefront view of the catalog (no key in it)
+# 1. the key, sealed at rest (it is checked when a scope first uses it)
+printf '%s' "$STOREFRONT_KEY" | livesearch-bridge admin credentials create --name shop-key --key-stdin
+# 2. a scope: which storefront view of the catalog (no key in it). A Commerce scope must name its credential;
+#    saving it runs one minimal search with that key
 livesearch-bridge admin scopes create --name shop --api search --environment production \
-  --environment-id <data space id> --website-code base --store-code main_website_store --store-view-code default
-# 2. the key, sealed at rest; checked with one minimal search against the scope you name
-printf '%s' "$STOREFRONT_KEY" | livesearch-bridge admin credentials create --name shop-key --key-stdin --scope shop
-# 3. connect them, put the scope in the workspace
-livesearch-bridge admin scopes update shop --credential shop-key
+  --environment-id <data space id> --website-code base --store-code main_website_store --store-view-code default \
+  --credential shop-key
+# 3. put the scope in the workspace
 livesearch-bridge admin workspaces set-scopes team --scopes shop
 ```
 
@@ -58,7 +61,8 @@ configuration; a key or credential id inside it is refused.
 ```sh
 livesearch-bridge admin users create --name "Bo" --email bo@example.com            # a member
 livesearch-bridge admin users create --name "Cy" --email cy@example.com --role admin
-livesearch-bridge admin tokens create bo@example.com --name laptop --days 90        # token shown once
+livesearch-bridge admin tokens create bo@example.com --name laptop --days 90        # an mcp token, shown once
+livesearch-bridge admin tokens create me --name cli --scope admin                   # an admin token (owners and admins only)
 livesearch-bridge admin tokens list bo@example.com
 livesearch-bridge admin tokens revoke <prefix|id> --user bo@example.com
 livesearch-bridge admin tokens revoke-all bo@example.com
@@ -67,8 +71,13 @@ livesearch-bridge admin users disable bo@example.com
 
 Roles: an **owner** does everything and is the only one who creates, promotes, demotes, disables or deletes owners and
 admins (and manages their tokens) or rotates the master key. An **admin** manages credentials, scopes, workspaces,
-grants, members and their tokens, and reads the audit log. A **member** can list and revoke their own tokens. The last
-enabled owner cannot be demoted, disabled or deleted. A role never grants tool access; a grant does.
+grants, members and their tokens, and reads the audit log. A **member** manages nothing through the API, not even their
+own tokens: an owner or admin mints, lists and revokes those for them (until the panel of phase 5). The last enabled
+owner cannot be demoted, disabled or deleted, however many requests race. A role never grants tool access; a grant does.
+
+Every device token has a **scope**. `mcp` (the default) goes into an agent's MCP configuration and reaches `/mcp/*`
+only. `admin` reaches `/admin/*` only, can be created only for an owner or admin, and is revoked when its user is
+demoted to member or disabled. A token of the wrong scope gets the same `401` as an unknown one. Lists show the scope.
 
 A token lives 90 days by default (1 to 365), a user holds at most 20 live ones, and the token itself is never shown
 again: only its prefix, name and dates.
@@ -138,10 +147,12 @@ server also purges by `LB_AUDIT_RETENTION_DAYS`; `audit purge` is the manual for
 3. **Restart the server** so it holds both keys. A running server knows only the keys it started with and could not open
    a value re-sealed with a key it has not loaded.
 4. Run `livesearch-bridge rotate-keys` (`--batch-size N`, 1 to 1000). It re-seals every stored key in batches, can be
-   repeated or interrupted, and reports `checked`, `resealed`, `skipped` (already current) and `failed`. It exits `1`
-   if some key could not be opened; those are left untouched.
-5. When nothing failed, drop the old key from the configuration and restart the server. Startup fails if a stored key
-   names a master key that is not configured.
+   repeated or interrupted, and reports `checked`, `resealed`, `skipped` (already current), `conflicts` (changed
+   while it ran) and `failed` (could not be opened; left untouched). It ends with a scan of every stored key against
+   the first key only and exits `1`, saying to keep the old key, unless none remains.
+5. Make sure every running server was restarted with the new key first (a server still on the old key seals new
+   credentials with it; run `rotate-keys` again if one did). Only then drop the old key from the configuration and
+   restart the server. Startup fails if a stored key names a master key that is not configured.
 
 The full procedure, with backups first and the commands checked in CI, is in the
 [self-hosting guide](self-hosting.md#key-rotation).
@@ -149,7 +160,7 @@ The full procedure, with backups first and the commands checked in CI, is in the
 ## Remote use
 
 ```sh
-export LB_ADMIN_TOKEN=lbt_...      # an owner's or admin's device token
+export LB_ADMIN_TOKEN=lbt_...      # a device token of scope admin (an owner's or admin's); an mcp token is refused
 livesearch-bridge admin --server https://livesearch.example.com credentials list --json
 ```
 

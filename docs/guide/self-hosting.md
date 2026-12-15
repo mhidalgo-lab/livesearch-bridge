@@ -34,7 +34,8 @@ export LB_DB_PATH="$STATE_DIR/livesearch-bridge.db"
 ```
 
 (In production keep `master.key` somewhere else, such as `/etc/livesearch-bridge/`, mode `0400`; the paths here only
-keep the example in one place.) Create the first owner, a workspace and a device token, printed once:
+keep the example in one place.) Create the first owner, a workspace and two device tokens, printed once: an `admin` token
+(`LB_ADMIN_TOKEN` for `admin --server`; never in an agent configuration) and an `mcp` token (for the MCP client):
 
 ```sh ci
 livesearch-bridge admin init --name "Ada" --email ada@example.com --workspace team
@@ -64,8 +65,8 @@ curl -fsS "http://127.0.0.1:${LB_SERVE_PORT:-8787}/readyz"; echo
 
 `/healthz` says the process is up; `/readyz` also checks the database, the schema version and that every stored key
 opens with the configured master keys (`503` with `reason` `storage`, `schema` or `keys` otherwise). Clients connect to
-`https://livesearch.example.com/mcp/team` with the header `Authorization: Bearer <device token>`. Every request needs a
-token, also for [pass-through workspaces](configuration.md#pass-through-workspaces).
+`https://livesearch.example.com/mcp/team` with the header `Authorization: Bearer <mcp device token>` (an `admin` token
+is refused there, and an `mcp` token is refused by `/admin`). Every request needs a token, also for [pass-through workspaces](configuration.md#pass-through-workspaces).
 
 ```sh ci
 kill "$SERVER_PID"
@@ -362,9 +363,11 @@ un-copy a database someone already took). Order matters, because a running serve
 3. **Restart the server** so it holds both keys. (If you re-seal first, the running server meets values sealed with a key
    it does not have and fails those workspaces until it restarts.)
 4. Run `livesearch-bridge rotate-keys` (`--batch-size N` if you want smaller batches). It re-seals every stored key under
-   the first key, can be interrupted and repeated, and reports `checked`, `resealed`, `skipped` and `failed`; it exits `1`
-   if a key could not be opened, and leaves that row alone.
-5. When `failed` is `0`, remove the old key and **restart** again. Startup, and `/readyz`, refuse a database that holds
+   the first key, can be interrupted and repeated, and reports `checked`, `resealed`, `skipped`, `conflicts` (changed
+   while it ran) and `failed`. It ends with a scan of every stored key against the first key only, and exits `1`,
+   telling you to keep the old key, unless none remains.
+5. Make sure every running server was restarted with the new key first (step 3; a server still on the old key seals new
+   credentials with it, so run `rotate-keys` again if one did). Then remove the old key and **restart** again. Startup, and `/readyz`, refuse a database that holds
    a value sealed with a key that is not configured, so a mistake here shows at once.
 6. Keep the old key with the old backups until those backups expire: a restored backup needs the key that sealed it.
 
@@ -425,5 +428,6 @@ A one-off `livesearch-bridge admin ...` command also applies pending migrations 
 - [ ] `LB_SERVE_ALLOWED_HOSTS` set to your public name; `LB_TRUST_PROXY=true` only behind the proxy.
 - [ ] Port bound to loopback (or a private network); TLS at the proxy; `/healthz` reachable from the monitor.
 - [ ] Backups run, are encrypted, and a restore has been tested; the master key is backed up elsewhere.
-- [ ] Owner tokens are kept for admin work only; members get their own tokens (90 days by default) and grants.
+- [ ] Admin-scope tokens are kept for admin work only (never in an agent configuration); members get `mcp` tokens, minted
+      by an admin (90 days by default), and grants.
 - [ ] Logs go to the platform's collector; nothing secret is in them ([logging](../security/logging.md)).

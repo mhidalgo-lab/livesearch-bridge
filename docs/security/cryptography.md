@@ -13,7 +13,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C2 | Master key ring | Keys are imported as non-extractable `CryptoKey`s; the first seals, every one opens | `LB_MASTER_KEY` (comma separated) or `LB_MASTER_KEY_FILE` (one per line), base64 or base64url of exactly 32 bytes, at most 16 keys, no duplicates | `packages/auth/src/keyring.ts`, `apps/cli/src/serve-config.ts` | By the operator, see below |
 | C3 | Master key id (`kid`) | First 8 hex characters of SHA-256 of the raw key. Identifies a key without revealing it; written into every sealed value | The master key | `packages/auth/src/keyring.ts` | Changes with the key |
 | C4 | Sealed value format | `v1.{kid}.{nonce base64url}.{ciphertext+tag base64url}`, at most 16 384 characters | | `seal.ts` | `v1` is the format version; a new format is a new prefix and a migration |
-| C5 | Device tokens | `lbt_{prefix}_{secret}`; prefix 8 characters of base32 from random bytes (`byte & 31`, uniform), secret 32 random bytes (256 bits) in base64url | WebCrypto random | `packages/auth/src/tokens.ts` (`generateToken`) | Tokens expire (90 days by default, at most 365); revoke and issue a new one |
+| C5 | Device tokens | `lbt_{prefix}_{secret}`; prefix 8 characters of base32 from random bytes (`byte & 31`, uniform), secret 32 random bytes (256 bits) in base64url | WebCrypto random | `packages/auth/src/tokens.ts` (`generateToken`) | Tokens carry a scope (`mcp` or `admin`, stored in `device_tokens.scope`; it selects the surface a token reaches, it is not part of the secret). Tokens expire (90 days by default, at most 365); revoke and issue a new one |
 | C6 | Device token storage | SHA-256 of the whole token, lower-case hex, stored with the public prefix. No salt or slow hash: the input is 256 random bits, so a dictionary or brute force has nothing to work with | The token | `tokens.ts` (`hashToken`) | With the token |
 | C7 | Token comparison | Constant-time comparison of the two digests (length folded in); also run for unknown prefixes so timing does not tell a valid prefix from an invalid one | | `tokens.ts` (`constantTimeEqual`, `authenticate`) | n/a |
 | C8 | Key fingerprint | First 8 bytes (16 hex characters) of SHA-256 of a key, never shown to anyone. Used in cache keys and as the limiter id of a pass-through key (`pass-through:{fingerprint}`); the audit row keeps its first 8 hex characters | A storefront key | `packages/core/src/secret.ts` (`Secret.fingerprint`), `packages/http-app/src/passthrough.ts` | n/a |
@@ -41,8 +41,10 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 ## Rotation
 
 - **Master key** (ADR-0015, [guide](../guide/self-hosting.md#key-rotation)): put the new key first and keep the old one
-  after it, restart, run `livesearch-bridge rotate-keys` (re-seals in batches; a row is rewritten only if it is still
-  the value that was read), confirm nothing failed, remove the old key, restart. Startup refuses to run if a stored value
+  after it, restart, run `livesearch-bridge rotate-keys` (re-seals in batches, one audit row per batch; a row is
+  rewritten only if it is still the value that was read, and a lost race is reported as a conflict), read its final
+  scan (it checks every stored value against the first key only), make sure every running server was restarted with the
+  new key first, then remove the old key and restart. Startup refuses to run if a stored value
   names a `kid` no configured key has, and `/readyz` reports `keys` for the same condition. A compromised master key
   also needs the storefront keys themselves rotated at the source: re-sealing does not change what an attacker who
   copied the old database and key already holds.

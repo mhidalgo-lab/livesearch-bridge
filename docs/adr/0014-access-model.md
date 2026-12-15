@@ -15,8 +15,15 @@ that. Phase 5 adds sign-in and a panel, and phase 6 OAuth, so the model must not
   - `owner`: everything an admin can do, plus managing owners and admins and running master-key rotation. At least one
     owner always exists: the last owner cannot be demoted, disabled or deleted.
   - `admin`: manages credentials, scopes, workspaces, grants, members and their tokens, and reads the audit log.
-  - `member`: no management rights; may list and revoke their own device tokens.
+  - `member`: no management rights and no access to the admin API. Their device tokens (scope `mcp`) are minted,
+    listed and revoked by an admin or owner on their behalf until the panel (phase 5) lets them do it themselves.
   A role never grants tool access by itself: calling tools always needs a grant, for owners too.
+- **Device token scope**: every device token carries a scope. `mcp` (the default) reaches `/mcp/*` only; `admin`
+  reaches `/admin/*` only. An admin-scope token can be created only for an owner or admin, and it stops working the
+  moment its user is demoted to member or disabled (the tokens are revoked in the same batch, and authentication
+  checks the role again on every request). Only owners and admins create tokens, for others or for themselves. So a
+  token pasted into an agent configuration (`mcp`) cannot administer the server, and an admin token is not for agent
+  configurations. Both mismatches get the same generic `401` as any other authentication failure.
 - **Workspace**: a URL-safe name (`/mcp/{workspace}`), a set of scopes, the tool groups it serves (an optional
   allow-list of tool names narrows them further), a per-call budget and an optional daily upstream request quota. Its
   mode is `stored` (scopes from storage, keys sealed at rest) or `pass-through` (P3-12: the request brings key and
@@ -34,6 +41,9 @@ that. Phase 5 adds sign-in and a panel, and phase 6 OAuth, so the model must not
   those rows, so the same code runs on SQLite (phase 3) and D1 (phase 4).
 
 ## Consequences
+
+- The last-owner rule is enforced in SQL, in the same batch as the audit row and the change, so two concurrent
+  requests cannot both remove an owner.
 
 - Owners must grant themselves access to use tools; the CLI's `admin init` does this for the first workspace.
 - Phase 5 adds identities (sign-in subjects) to users without changing grants. Members bringing their own key

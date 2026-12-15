@@ -39,6 +39,10 @@ export const whoami: ToolDefinition = defineTool({
     const scope = ctx.scopes.get(args.scope);
     const config = {
       ...describeScope(scope),
+      // On the team server the key is a shared stored credential: members see that one is set, never its hint.
+      ...(ctx.tenant === undefined || scope.api === 'optimizer' || scope.apiKey === undefined
+        ? {}
+        : { apiKey: 'set (not shown)' }),
       ...(scope.api === 'optimizer' ? {} : await groupSettings(scope)),
       ...storefrontSettings(scope),
       endpoint:

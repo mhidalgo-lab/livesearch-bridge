@@ -86,6 +86,15 @@ function counting(db: D1DatabaseLike): { db: D1DatabaseLike; count(): number } {
   };
 }
 
+/** Rate Limiting bindings that always admit: these tests are about budgets, not limits. */
+const open = { limit: async () => ({ success: true }) };
+const OPEN_LIMITS = {
+  RATE_LIMIT_TOKEN: open,
+  RATE_LIMIT_USER: open,
+  RATE_LIMIT_CREDENTIAL: open,
+  AUTH_FAILURES: open,
+};
+
 let mf: Miniflare;
 let dbs = 0;
 beforeAll(async () => {
@@ -112,7 +121,13 @@ async function world(vars: Record<string, string> = {}, quota?: number) {
   const secret = randomSecret();
   const d1 = counting((await mf.getD1Database(`DB${dbs++}`)) as unknown as D1DatabaseLike);
   const { app } = await boot(
-    { DB: d1.db, LB_MASTER_KEY: randomKey(), LB_BOOTSTRAP_SECRET: secret, ...vars } as never,
+    {
+      DB: d1.db,
+      LB_MASTER_KEY: randomKey(),
+      LB_BOOTSTRAP_SECRET: secret,
+      ...OPEN_LIMITS,
+      ...vars,
+    } as never,
     { fetch: (url, init) => fake.fetch(url, init) },
   );
   const send = async (path: string, method: string, token: string | undefined, body?: unknown) => {

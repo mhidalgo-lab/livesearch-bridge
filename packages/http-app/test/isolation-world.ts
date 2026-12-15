@@ -69,7 +69,10 @@ export const MISSING_SCOPE = 'nowhere-z';
 
 export interface World {
   readonly h: Harness;
+  /** `mcp` tokens, one per user. */
   readonly tokens: Map<string, string>;
+  /** `admin` tokens, for the live owner and admin users only (members cannot hold one). */
+  readonly adminTokens: Map<string, string>;
   readonly tokenIds: Map<string, string>;
   /** Replaces whatever grant `userId` holds on the workspace with one of the five shapes. */
   setGrant(userId: string, workspace: string, shape: GrantShape): Promise<void>;
@@ -131,6 +134,7 @@ export async function seedWorld(h: Harness): Promise<World> {
   }
 
   const tokens = new Map<string, string>();
+  const adminTokens = new Map<string, string>();
   const tokenIds = new Map<string, string>();
   for (const spec of USERS) {
     const user: UserRow = {
@@ -148,6 +152,7 @@ export async function seedWorld(h: Harness): Promise<World> {
         id: `tok-${spec.id}`,
         userId: spec.id,
         name: 'matrix',
+        scope: 'mcp',
         prefix: gen.prefix,
         hash: gen.hash,
         createdAt: now,
@@ -159,6 +164,25 @@ export async function seedWorld(h: Harness): Promise<World> {
     );
     tokens.set(spec.id, gen.token);
     tokenIds.set(spec.id, `tok-${spec.id}`);
+    if (spec.role !== 'member' && spec.state === 'ok') {
+      const admin = await generateToken();
+      await storage.createToken(
+        {
+          id: `tok-admin-${spec.id}`,
+          userId: spec.id,
+          name: 'matrix admin',
+          scope: 'admin',
+          prefix: admin.prefix,
+          hash: admin.hash,
+          createdAt: now,
+          expiresAt: tokenExpiry(now),
+          lastUsedAt: null,
+          revokedAt: null,
+        },
+        noAudit(),
+      );
+      adminTokens.set(spec.id, admin.token);
+    }
   }
 
   const rows = new Map<string, WorkspaceRow>();
@@ -207,5 +231,5 @@ export async function seedWorld(h: Harness): Promise<World> {
     await storage.createGrant(grant, noAudit());
   };
 
-  return { h, tokens, tokenIds, setGrant };
+  return { h, tokens, adminTokens, tokenIds, setGrant };
 }

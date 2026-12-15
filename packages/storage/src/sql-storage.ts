@@ -25,7 +25,7 @@ import type {
   UserRow,
   WorkspaceRow,
 } from './types.ts';
-import { StorageConflictError, StorageNotFoundError } from './types.ts';
+import { StorageConflictError, StorageGuardError, StorageNotFoundError } from './types.ts';
 
 type Row = Record<string, SqlValue>;
 
@@ -70,6 +70,7 @@ const TOKEN = [
   'id',
   'user_id',
   'name',
+  'scope',
   'prefix',
   'hash',
   'created_at',
@@ -95,6 +96,8 @@ const AUDIT = [
   'key_fingerprint',
 ] as const;
 const AUDIT_INSERT = AUDIT.slice(1);
+/** Audit rows deleted per statement, so a purge never holds the database for long. */
+const PURGE_CHUNK = 5000;
 
 // ---- SQL fragments -------------------------------------------------------------------------------------------
 
@@ -180,6 +183,7 @@ const tokenFrom = (r: Row, p = ''): DeviceTokenRow => ({
   id: str(r[`${p}id`]),
   userId: str(r[`${p}user_id`]),
   name: str(r[`${p}name`]),
+  scope: str(r[`${p}scope`]) as DeviceTokenRow['scope'],
   prefix: str(r[`${p}prefix`]),
   hash: str(r[`${p}hash`]),
   createdAt: num(r[`${p}created_at`]),
@@ -225,8 +229,22 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
 
 // ---- statements ----------------------------------------------------------------------------------------------
 
-/** The audit insert. With `existsIn`, it only writes when that row exists (updates and deletes of a missing id). */
-function auditStatement(a: Audited, existsIn?: { table: string; id: string }): SqlStatement {
+/**
+ * True when the user `id` is not an enabled owner, or another enabled owner exists: the changes that remove an owner
+ * are allowed only then (`KeepOwner`). One condition in SQL, so two concurrent changes cannot both pass it.
+ */
+const OWNER_KEPT = `((SELECT COUNT(*) FROM users WHERE role = 'owner' AND disabled_at IS NULL AND id <> ?) >= 1
+  OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'owner' AND disabled_at IS NULL))`;
+
+/**
+ * The audit insert. With `existsIn`, it only writes when that row exists (updates and deletes of a missing id) and,
+ * with `and`, when that extra condition holds.
+ */
+function auditStatement(
+  a: Audited,
+  existsIn?: { table: string; id: string },
+  and?: { sql: string; params: SqlValue[] },
+): SqlStatement {
   const columns = AUDIT_INSERT.join(', ');
   if (!existsIn) {
     return {
@@ -235,8 +253,8 @@ function auditStatement(a: Audited, existsIn?: { table: string; id: string }): S
     };
   }
   return {
-    sql: `INSERT INTO audit (${columns}) SELECT ${marks(AUDIT_INSERT.length)} WHERE EXISTS (SELECT 1 FROM ${existsIn.table} WHERE id = ?)`,
-    params: [...auditParams(a.audit), existsIn.id],
+    sql: `INSERT INTO audit (${columns}) SELECT ${marks(AUDIT_INSERT.length)} WHERE EXISTS (SELECT 1 FROM ${existsIn.table} WHERE id = ?)${and ? ` AND ${and.sql}` : ''}`,
+    params: [...auditParams(a.audit), existsIn.id, ...(and?.params ?? [])],
   };
 }
 
@@ -297,9 +315,19 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     id: string,
     a: Audited,
     changes: readonly SqlStatement[],
+    and?: { sql: string; params: SqlValue[] },
   ): Promise<RunResult[]> {
-    const results = await batch([auditStatement(a, { table, id }), ...changes]);
-    if ((results[0]?.changes ?? 0) === 0) throw new StorageNotFoundError(`${table} ${id} not found`);
+    const results = await batch([auditStatement(a, { table, id }, and), ...changes]);
+    if ((results[0]?.changes ?? 0) === 0) {
+      // With a guard, an existing row means the guard refused.
+      if (
+        and !== undefined &&
+        (await one({ sql: `SELECT 1 AS x FROM ${table} WHERE id = ?`, params: [id] }))
+      ) {
+        throw new StorageGuardError(`${table} ${id}: the change was refused`);
+      }
+      throw new StorageNotFoundError(`${table} ${id} not found`);
+    }
     return results;
   }
 
@@ -344,16 +372,41 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     async createUser(u, a) {
       await create(a, [insert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt])]);
     },
-    async updateUser(id, patch, a) {
+    async updateUser(id, patch, a, options) {
       const sets: Array<[string, SqlValue]> = [];
       if (patch.name !== undefined) sets.push(['name', patch.name]);
       if (patch.email !== undefined) sets.push(['email', patch.email]);
       if (patch.role !== undefined) sets.push(['role', patch.role]);
       if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
-      await changeExisting('users', id, a, [updateStatement('users', id, sets)]);
+      const guard = options?.keepOwner ? { sql: OWNER_KEPT, params: [id, id] as SqlValue[] } : undefined;
+      const statements: SqlStatement[] = [
+        guard === undefined
+          ? updateStatement('users', id, sets)
+          : updateStatement('users', id, sets, `id = ? AND ${guard.sql}`, [id, ...guard.params]),
+      ];
+      if (patch.role === 'member' || (patch.disabledAt !== undefined && patch.disabledAt !== null)) {
+        // A member or disabled user holds no admin token (ADR-0014); in the same batch, after the change took hold.
+        statements.push({
+          sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
+                  AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (role = 'member' OR disabled_at IS NOT NULL))`,
+          params: [a.audit.at, id, id],
+        });
+      }
+      await changeExisting('users', id, a, statements, guard);
     },
-    async deleteUser(id, a) {
-      await changeExisting('users', id, a, [{ sql: 'DELETE FROM users WHERE id = ?', params: [id] }]);
+    async deleteUser(id, a, options) {
+      const guard = options?.keepOwner ? { sql: OWNER_KEPT, params: [id, id] as SqlValue[] } : undefined;
+      await changeExisting(
+        'users',
+        id,
+        a,
+        [
+          guard === undefined
+            ? { sql: 'DELETE FROM users WHERE id = ?', params: [id] }
+            : { sql: `DELETE FROM users WHERE id = ? AND ${guard.sql}`, params: [id, ...guard.params] },
+        ],
+        guard,
+      );
     },
     async getUser(id) {
       const r = await one({ sql: `SELECT ${USER.join(', ')} FROM users WHERE id = ?`, params: [id] });
@@ -399,15 +452,14 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         ]),
       ]);
     },
-    async setCredentialStatus(id, status, code, at) {
-      const r = await run(
+    async setCredentialStatus(id, status, code, at, a) {
+      await changeExisting('credentials', id, a, [
         updateStatement('credentials', id, [
           ['status', status],
           ['status_code', code],
           ['checked_at', at],
         ]),
-      );
-      if (r.changes === 0) throw new StorageNotFoundError(`credentials ${id} not found`);
+      ]);
     },
     async deleteCredential(id, a) {
       await changeExisting('credentials', id, a, [
@@ -439,15 +491,18 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       });
       return rows.map((r) => ({ id: str(r['id']), sealed: str(r['sealed']) }));
     },
-    async resealCredentials(rows) {
+    async resealCredentials(rows, audit) {
       if (rows.length === 0) return 0;
-      const results = await batch(
-        rows.map((r) => ({
-          sql: 'UPDATE credentials SET sealed = ? WHERE id = ? AND sealed = ?',
-          params: [r.sealed, r.id, r.previous],
-        })),
-      );
-      return results.reduce((n, r) => n + r.changes, 0);
+      const results = await batch([
+        ...(audit === undefined ? [] : [auditStatement({ audit })]),
+        ...rows.map(
+          (r): SqlStatement => ({
+            sql: 'UPDATE credentials SET sealed = ? WHERE id = ? AND sealed = ?',
+            params: [r.sealed, r.id, r.previous],
+          }),
+        ),
+      ]);
+      return results.slice(audit === undefined ? 0 : 1).reduce((n, r) => n + r.changes, 0);
     },
 
     // ---- scopes
@@ -464,7 +519,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       await changeExisting('scopes', id, a, [updateStatement('scopes', id, sets)]);
     },
     async deleteScope(id, a) {
-      await changeExisting('scopes', id, a, [{ sql: 'DELETE FROM scopes WHERE id = ?', params: [id] }]);
+      await changeExisting('scopes', id, a, [
+        {
+          sql: 'UPDATE workspaces SET default_scope = NULL, updated_at = ? WHERE default_scope = (SELECT name FROM scopes WHERE id = ?)',
+          params: [a.audit.at, id],
+        },
+        { sql: 'DELETE FROM scopes WHERE id = ?', params: [id] },
+      ]);
     },
     async getScope(id) {
       const r = await one({ sql: `SELECT ${SCOPE.join(', ')} FROM scopes WHERE id = ?`, params: [id] });
@@ -636,6 +697,72 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       };
     },
 
+    async bootstrap(input) {
+      const { user: u, workspace: w, grant: g, tokens, audits } = input;
+      // The first statement claims the bootstrap only if no user exists; every later statement runs only when the
+      // claim (a settings row holding this owner's id) is there, so a lost race writes nothing.
+      const claimed = `EXISTS (SELECT 1 FROM settings WHERE key = 'bootstrap' AND value = ?)`;
+      const guarded = (sql: string, params: SqlValue[]): SqlStatement => ({
+        sql: `${sql} AND ${claimed}`,
+        params: [...params, u.id],
+      });
+      const guardedInsert = (table: string, cols: readonly string[], params: SqlValue[]): SqlStatement =>
+        guarded(`INSERT INTO ${table} (${cols.join(', ')}) SELECT ${marks(cols.length)} WHERE 1 = 1`, params);
+      const results = await batch([
+        {
+          sql: `INSERT INTO settings (key, value) SELECT 'bootstrap', ? WHERE NOT EXISTS (SELECT 1 FROM users)
+                ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+          params: [u.id],
+        },
+        ...audits.map((row) => {
+          const cols = AUDIT_INSERT;
+          return guardedInsert('audit', cols, auditParams(row));
+        }),
+        guardedInsert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
+        guardedInsert('workspaces', WORKSPACE, [
+          w.id,
+          w.name,
+          w.mode,
+          json(w.groups),
+          jsonOrNull(w.tools),
+          w.callBudget,
+          w.dailyQuota,
+          w.defaultScope,
+          w.disabledAt,
+          w.createdAt,
+          w.updatedAt,
+        ]),
+        guardedInsert('grants', GRANT, [
+          g.id,
+          g.workspaceId,
+          g.userId,
+          jsonOrNull(g.scopes),
+          jsonOrNull(g.groups),
+          jsonOrNull(g.tools),
+          g.callBudget,
+          g.createdAt,
+        ]),
+        ...tokens.map((t) =>
+          guardedInsert('device_tokens', TOKEN, [
+            t.id,
+            t.userId,
+            t.name,
+            t.scope,
+            t.prefix,
+            t.hash,
+            t.createdAt,
+            t.expiresAt,
+            t.lastUsedAt,
+            t.revokedAt,
+          ]),
+        ),
+        { sql: `DELETE FROM settings WHERE key = 'bootstrap' AND value = ?`, params: [u.id] },
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) {
+        throw new StorageConflictError('This database already has users.');
+      }
+    },
+
     // ---- device tokens
     async createToken(t, a) {
       await create(a, [
@@ -643,6 +770,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           t.id,
           t.userId,
           t.name,
+          t.scope,
           t.prefix,
           t.hash,
           t.createdAt,
@@ -651,6 +779,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           t.revokedAt,
         ]),
       ]);
+    },
+    async getToken(id) {
+      const r = await one({
+        sql: `SELECT ${TOKEN.join(', ')} FROM device_tokens WHERE id = ?`,
+        params: [id],
+      });
+      return r && tokenFrom(r);
     },
     async findTokenByPrefix(prefix) {
       const r = await one({
@@ -724,8 +859,21 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       });
       return rows.map(auditFrom);
     },
-    async purgeAudit(before) {
-      return (await run({ sql: 'DELETE FROM audit WHERE at < ?', params: [before] })).changes;
+    async purgeAudit(before, audit) {
+      const chunk: SqlStatement = {
+        sql: 'DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? ORDER BY id LIMIT ?)',
+        params: [before, PURGE_CHUNK],
+      };
+      let total = 0;
+      let first = true;
+      for (;;) {
+        const results =
+          first && audit !== undefined ? await batch([auditStatement({ audit }), chunk]) : [await run(chunk)];
+        first = false;
+        const n = (results[results.length - 1] as RunResult).changes;
+        total += n;
+        if (n < PURGE_CHUNK) return total;
+      }
     },
 
     // ---- usage

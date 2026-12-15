@@ -13,14 +13,15 @@ throws into a request:
 - field names that look like secrets (`apiKey`, `token`, `authorization`, `password`, `secret`, `signature`,
   `cookie`, `private key`) lose their value;
 - text is scrubbed of `Bearer ...` credentials, `name=value` and `name: value` pairs for those same names, JWTs, PEM
-  private keys and credentials in URLs;
+  private keys, credentials in URLs, bare device tokens (`lbt_{prefix}_{secret}`) and sealed values
+  (`v1.{kid}.{nonce}.{ciphertext}`);
 - an `Error` is reduced to its name and a redacted message; depth and array length are bounded;
 - the reserved names `ts`, `level` and `msg` cannot be overwritten by a field.
 
 Redaction is the last line of defence, not the first: the code does not pass secrets to the logger in the first place.
-The pattern list does **not** recognise a bare device token (`lbt_...`) or a sealed value (`v1....`) that appears as
-free text outside a `token=`-style pair. Nothing logs one; the tests assert that no log line of a full run holds a key
-or token (`packages/http-app/test/isolation.test.ts`), and a regression test is marked `BUG` there.
+Nothing logs a device token or a sealed value; the patterns for them are a second line of defence
+(`packages/core/test/output.test.ts`, `packages/http-app/test/isolation.test.ts`), and the tests assert that no log
+line of a full run holds a key or token.
 
 ## Never logged
 
@@ -66,8 +67,9 @@ adds the per-call and per-upstream lines; it contains no more sensitive data, on
 
 `livesearch-bridge admin ...` and `rotate-keys` print results to the terminal, not to a log: output goes to stdout
 (`--json` for scripts), diagnostics and the hidden key prompt to stderr. Text from a remote server is stripped of
-control characters first. A secret is never echoed; a key read with `--key-stdin` is not printed back. `rotate-keys`
-writes an audit row and prints counts only.
+control characters first (strings, list items and object values alike). A secret is never echoed; a key read with
+`--key-stdin` is not printed back, and `admin init` and `tokens create` print a new device token once and never again.
+`rotate-keys` writes an audit row per batch and prints counts only.
 
 ## Operating advice
 

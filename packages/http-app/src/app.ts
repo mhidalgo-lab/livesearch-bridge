@@ -4,7 +4,7 @@
 // authentication on `/mcp/*` and `/admin/*`.
 import { authenticate } from '@livesearch-bridge/auth';
 import { LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
-import { LATEST_VERSION } from '@livesearch-bridge/storage';
+import { LATEST_VERSION, type TokenScope } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
@@ -116,8 +116,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   // 6. Bearer authentication. The token is verified first; the failure throttle is consulted only when verification
   // fails, so a flood of bad guesses never blocks a valid token (ADR-0015).
-  app.use('/mcp/*', bearerAuth(deps));
-  app.use('/admin/*', bearerAuth(deps));
+  // An `mcp` token reaches `/mcp/*` only and an `admin` token `/admin/*` only (ADR-0014): the wrong surface is the same
+  // generic 401 as any other failure.
+  app.use('/mcp/*', bearerAuth(deps, 'mcp'));
+  app.use('/admin/*', bearerAuth(deps, 'admin'));
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
@@ -154,10 +156,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   return app;
 }
 
-function bearerAuth(deps: AppDeps): import('hono').MiddlewareHandler<AppEnv> {
+function bearerAuth(deps: AppDeps, requiredScope: TokenScope): import('hono').MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const now = deps.clock.now();
-    const result = await authenticate(deps.storage, c.req.header('authorization'), now);
+    const result = await authenticate(deps.storage, c.req.header('authorization'), now, { requiredScope });
     if (result.ok) {
       c.set('principal', { user: result.user, token: result.token });
       return next();

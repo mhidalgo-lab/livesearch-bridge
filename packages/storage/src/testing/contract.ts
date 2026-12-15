@@ -15,7 +15,7 @@ import type {
   UserRow,
   WorkspaceRow,
 } from '../types.ts';
-import { StorageConflictError, StorageNotFoundError } from '../types.ts';
+import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
 
 export interface ContractTarget {
   /** A storage over a fresh, EMPTY (not migrated) database. */
@@ -116,6 +116,7 @@ const token = (id: string, userId: string, over: Partial<DeviceTokenRow> = {}): 
   id,
   userId,
   name: `token ${id}`,
+  scope: 'mcp',
   prefix: `PRE${id}`.slice(0, 8).padEnd(8, 'A'),
   hash: id.padEnd(64, '0'),
   createdAt: T0,
@@ -343,7 +344,8 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.getCredentialByName('aaa')).toMatchObject({ id: 'c2' });
         expect((await s.listCredentials()).map((c) => c.name)).toEqual(['aaa', 'cred-c1']);
 
-        await s.setCredentialStatus('c1', 'failed', 'LB_UPSTREAM_AUTH', T0 + 10);
+        await s.setCredentialStatus('c1', 'failed', 'LB_UPSTREAM_AUTH', T0 + 10, audit('credential.status'));
+        expect((await s.queryAudit({})).some((r) => r.name === 'credential.status')).toBe(true);
         expect(await s.getCredential('c1')).toMatchObject({
           status: 'failed',
           statusCode: 'LB_UPSTREAM_AUTH',
@@ -369,7 +371,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await expect(
           s.createCredential(credential('c2', { name: 'cred-c1' }), audit('b')),
         ).rejects.toBeInstanceOf(StorageConflictError);
-        await expect(s.setCredentialStatus('nope', 'ok', null, T0)).rejects.toBeInstanceOf(
+        await expect(s.setCredentialStatus('nope', 'ok', null, T0, audit('x'))).rejects.toBeInstanceOf(
           StorageNotFoundError,
         );
         await expect(s.updateCredentialSecret('nope', 's', 'h', T0, audit('c'))).rejects.toBeInstanceOf(
@@ -782,6 +784,153 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.purgeAudit(T0 + 6)).toBe(5); // at = T0+1 .. T0+5
         expect((await s.queryAudit({})).length).toBe(5);
         expect(await s.purgeAudit(T0 + 6)).toBe(0);
+      });
+    });
+
+    describe('hardening (review findings)', () => {
+      test('keepOwner: the last enabled owner cannot be demoted, disabled or deleted; others can', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('m1'), audit('a'));
+        const before = await auditCount(s);
+        for (const patch of [{ role: 'admin' as const }, { disabledAt: T0 }]) {
+          await expect(s.updateUser('o1', patch, audit('x'), { keepOwner: true })).rejects.toBeInstanceOf(
+            StorageGuardError,
+          );
+        }
+        await expect(s.deleteUser('o1', audit('x'), { keepOwner: true })).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        expect(await auditCount(s)).toBe(before);
+        expect((await s.getUser('o1'))?.role).toBe('owner');
+        await expect(s.updateUser('nope', {}, audit('x'), { keepOwner: true })).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        );
+        // a second owner makes the first removable; a member never needs the guard
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.updateUser('o1', { role: 'admin' }, audit('y'), { keepOwner: true });
+        await s.updateUser('m1', { disabledAt: T0 }, audit('y'), { keepOwner: true });
+        await expect(
+          s.updateUser('o2', { role: 'member' }, audit('z'), { keepOwner: true }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        // without the option nothing is guarded (the caller asks for it only when a change removes an owner)
+        await s.updateUser('o2', { name: 'Renamed' }, audit('y'));
+      });
+
+      test('keepOwner: two concurrent demotions of the two owners leave exactly one owner', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        const results = await Promise.allSettled([
+          s.updateUser('o1', { role: 'member' }, audit('c1'), { keepOwner: true }),
+          s.updateUser('o2', { role: 'member' }, audit('c2'), { keepOwner: true }),
+        ]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect(await s.countOwners()).toBe(1);
+      });
+
+      test('demoting or disabling a user revokes their admin tokens (and only those), in the same batch', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        await s.createToken(token('ta', 'a1', { scope: 'admin' }), audit('t'));
+        await s.createToken(token('tm', 'a1', { prefix: 'PREFIXTM' }), audit('t'));
+        await s.updateUser('a1', { name: 'Renamed' }, audit('u'));
+        expect((await s.getToken('ta'))?.revokedAt).toBeNull();
+        await s.updateUser('a1', { role: 'member' }, audit('u', { at: T0 + 5 }));
+        expect((await s.getToken('ta'))?.revokedAt).toBe(T0 + 5);
+        expect((await s.getToken('tm'))?.revokedAt).toBeNull();
+        expect((await s.getToken('ta'))?.scope).toBe('admin');
+        expect(await s.getToken('nope')).toBeUndefined();
+      });
+
+      test('a refused demotion revokes nothing', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createToken(token('ta', 'o1', { scope: 'admin' }), audit('t'));
+        await expect(
+          s.updateUser('o1', { role: 'member' }, audit('u'), { keepOwner: true }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect((await s.getToken('ta'))?.revokedAt).toBeNull();
+      });
+
+      test('bootstrap writes everything once and refuses a second time', async (s) => {
+        const input = {
+          user: user('o1', { role: 'owner' }),
+          workspace: workspace('w1'),
+          grant: grant('g1', 'w1', 'o1'),
+          tokens: [token('t1', 'o1', { scope: 'admin' }), token('t2', 'o1', { prefix: 'PREFIXT2' })],
+          audits: [audit('user.create').audit, audit('token.create').audit],
+        };
+        await s.bootstrap(input);
+        expect((await s.getUser('o1'))?.role).toBe('owner');
+        expect((await s.getToken('t1'))?.scope).toBe('admin');
+        expect((await s.getToken('t2'))?.scope).toBe('mcp');
+        expect(await s.listGrants()).toHaveLength(1);
+        expect(await auditCount(s)).toBe(2);
+        expect(await s.getSetting('bootstrap')).toBeUndefined();
+        await expect(
+          s.bootstrap({
+            ...input,
+            user: user('o2', { role: 'owner' }),
+            grant: grant('g2', 'w1', 'o2'),
+            tokens: [],
+          }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await auditCount(s)).toBe(2);
+        expect((await s.listUsers()).map((u) => u.id)).toEqual(['o1']);
+      });
+
+      test('bootstrap writes nothing when a user exists, and rolls back on a conflict inside', async (s) => {
+        await s.createUser(user('u0'), audit('a'));
+        await expect(
+          s.bootstrap({
+            user: user('o1', { role: 'owner' }),
+            workspace: workspace('w1'),
+            grant: grant('g1', 'w1', 'o1'),
+            tokens: [],
+            audits: [audit('x').audit],
+          }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getWorkspace('w1')).toBeUndefined();
+        expect(await auditCount(s)).toBe(1);
+      });
+
+      test('deleting a scope clears the default scope that named it', async (s) => {
+        await s.createScope(scope('s1'), audit('a'));
+        await s.createScope(scope('s2', { name: 'other' }), audit('a'));
+        await s.createWorkspace(workspace('w1', { defaultScope: 'scope-s1' }), ['s1', 's2'], audit('a'));
+        await s.createWorkspace(workspace('w2', { defaultScope: 'other' }), ['s2'], audit('a'));
+        await s.deleteScope('s1', audit('scope.delete'));
+        expect((await s.getWorkspace('w1'))?.defaultScope).toBeNull();
+        expect((await s.getWorkspace('w2'))?.defaultScope).toBe('other');
+      });
+
+      test('reseal can write its audit row in the same batch and reports only the rows written', async (s) => {
+        await s.createCredential(credential('c1'), audit('a'));
+        await s.createCredential(credential('c2'), audit('a'));
+        const before = await auditCount(s);
+        const written = await s.resealCredentials(
+          [
+            { id: 'c1', previous: 'v1.k1.n-c1.c-c1', sealed: 'v1.k2.n.c' },
+            { id: 'c2', previous: 'changed-meanwhile', sealed: 'v1.k2.n.c' },
+          ],
+          audit('keys.rotate').audit,
+        );
+        expect(written).toBe(1);
+        expect(await auditCount(s)).toBe(before + 1);
+      });
+
+      test('purge works in chunks and writes its audit row first', async (s) => {
+        for (let n = 1; n <= 20; n++) await s.appendAudit(newAuditRow(n));
+        expect(await s.purgeAudit(T0 + 11, audit('audit.purge', { at: T0 + 100 }).audit)).toBe(10);
+        const rows = await s.queryAudit({});
+        expect(rows).toHaveLength(11);
+        expect(rows.some((r) => r.name === 'audit.purge')).toBe(true);
+      });
+
+      test('the audit action index exists', async (s, d) => {
+        const idx = await d.all<{ name: string }>({
+          sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'audit_action'",
+        });
+        expect(idx).toHaveLength(1);
+        expect(await s.schemaVersion()).toBe(LATEST_VERSION);
       });
     });
 

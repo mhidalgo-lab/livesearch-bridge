@@ -32,8 +32,12 @@ All new packages are private and bundled into the one published package, as core
   the raw key, so it identifies a key without revealing it.
 - Master keys come from `LB_MASTER_KEY` (comma-separated, base64 or base64url of 32 random bytes each) or
   `LB_MASTER_KEY_FILE` (one key per line), never both. The first key seals; all of them open, which is how rotation
-  works: put the new key first, run `livesearch-bridge rotate-keys` (re-seals in batches), then drop the old key.
-  Startup fails if a stored record names a `kid` no configured key has.
+  works. Rotation steps: (1) put the new key first, keep the old one after it, restart; (2) run
+  `livesearch-bridge rotate-keys` (re-seals in batches, one audit row per batch; a row lost to a concurrent change is
+  counted as a conflict, not as done); (3) the command ends with a full scan against the first key only and says the keys are
+  sealed under it only when nothing remains (otherwise it exits `1` and says to keep the old key); (4) make sure every
+  running server was restarted with the new key first (a server still on the old key seals new credentials with it;
+  run `rotate-keys` again if one did); (5) only then drop the old key and restart. Startup fails if a stored record names a `kid` no configured key has.
 
 ### Device tokens (P3-05)
 
@@ -42,7 +46,10 @@ All new packages are private and bundled into the one published package, as core
 - Stored: the prefix and SHA-256 of the whole token (a slow hash adds nothing for 256-bit random secrets). Lookup by
   prefix, then a constant-time comparison of the digests.
 - Each token has a name, an expiry (default 90 days, at most 365), a last-used time (written at most once a minute),
-  and can be revoked; a user can revoke all of theirs. At most 20 live tokens per user.
+  and can be revoked; an owner or admin can revoke all of a user's. At most 20 live tokens per user.
+- A token has a scope (ADR-0014): `mcp` for `/mcp/*`, `admin` for `/admin/*`; the middleware requires the scope of the
+  surface, and an admin token needs a user who is still an owner or admin. Only owners and admins create tokens.
+  `admin init` prints one token of each scope.
 - Failed authentications are counted per client address; above the threshold a failing request gets `429` with
   `Retry-After`, but a valid token is always checked first and always accepted, so a flood cannot lock a user out.
 
@@ -55,8 +62,11 @@ All new packages are private and bundled into the one published package, as core
 - `GET /healthz` (process alive) and `GET /readyz` (storage reachable, schema current, and the stored keys actually
   open: one sealed value per key id is decrypted, a value in no known format counts as not ready; `503` with
   `{"status":"unavailable","reason":"storage"|"schema"|"keys"}`, the key check cached for 60 s).
-- `/admin/v1/*`: JSON REST for users, tokens, credentials, scopes, workspaces, grants and audit; owner or admin role,
-  except a member's own tokens. Every change writes its audit row in the same transaction, before the change.
+- `/admin/v1/*`: JSON REST for users, tokens, credentials, scopes, workspaces, grants and audit; needs an admin-scope
+  token of an owner or admin. Every change writes its audit row in the same transaction, before the change; that
+  includes credential status changes (the row records the check result and is written after the probe, which is a read),
+  key rotation (one row per batch of re-seals), audit purges and `admin init` (one atomic batch for the owner,
+  workspace, grant, tokens and their rows).
   OpenAPI document at `/admin/v1/openapi.json`, also committed as `docs/reference/admin-api.openapi.json`.
 - No CORS headers by default. A request with an `Origin` not in `LB_SERVE_ALLOWED_ORIGINS` gets `403`. The `Host`
   must be in `LB_SERVE_ALLOWED_HOSTS` (default: `localhost`, `127.0.0.1`, `[::1]` with the port), against DNS

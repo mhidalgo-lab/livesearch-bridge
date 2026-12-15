@@ -116,7 +116,7 @@ variable must not use the prefix) and made the right order of key rotation expli
 restarted with both keys before the re-seal. *Applied:* `scripts/check-self-hosting.ts`.
 
 **L-048 Redaction is the last line, not the first.** The logger masks secret-looking field names and common token
-shapes, but it cannot know every secret format (a bare device token in free text is not recognised). The rule is to
+shapes, but it cannot know every secret format (it knows our own device tokens and sealed values, not every secret format). The rule is to
 never hand a secret to the logger, and the tests scan every log line of a full run for keys and tokens. *Applied:*
 `redact.ts`, `isolation.test.ts`.
 

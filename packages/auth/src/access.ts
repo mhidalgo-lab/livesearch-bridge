@@ -191,12 +191,17 @@ export async function buildScopes(access: EffectiveAccess, ring: KeyRing): Promi
     if (problems.length > 0) {
       throw new ScopeBuildError(row.name, `Scope "${row.name}" is invalid: ${problems.join('; ')}.`);
     }
-    if (raw.api === 'optimizer' || credential === undefined) {
-      built.push({ ...raw, credentialId: credential?.id ?? `scope:${row.id}` } as StoreScope);
+    if (raw.api === 'optimizer') {
+      built.push({ ...raw, credentialId: `scope:${row.id}` } as StoreScope);
+    } else if (credential === undefined) {
     } else {
       const apiKey = await open(ring, 'storefront-key', credential.id, credential.sealed);
       built.push({ ...raw, apiKey, credentialId: credential.id } as CommerceScope);
     }
   }
-  return new ScopeSet(built, access.defaultScope ?? undefined);
+  if (built.length === 0) throw new ScopeBuildError('', 'This workspace has no usable scopes.');
+  return new ScopeSet(
+    built,
+    built.some((s) => s.name === access.defaultScope) ? (access.defaultScope ?? undefined) : undefined,
+  );
 }

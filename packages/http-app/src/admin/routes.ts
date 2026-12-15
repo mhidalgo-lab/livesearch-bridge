@@ -25,17 +25,19 @@ import {
   type ToolDefinition,
   uuidV4,
 } from '@livesearch-bridge/core';
-import type {
-  Audited,
-  CredentialRow,
-  DeviceTokenRow,
-  GrantRow,
-  NewAuditRow,
-  Role,
-  ScopeRow,
-  Storage,
-  UserRow,
-  WorkspaceRow,
+import {
+  type Audited,
+  type CredentialRow,
+  type DeviceTokenRow,
+  type GrantRow,
+  type NewAuditRow,
+  type Role,
+  type ScopeRow,
+  type Storage,
+  StorageConflictError,
+  StorageGuardError,
+  type UserRow,
+  type WorkspaceRow,
 } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -85,6 +87,7 @@ const tokenView = (t: DeviceTokenRow): z.infer<typeof S.tokenView> => ({
   id: t.id,
   userId: t.userId,
   name: t.name,
+  scope: t.scope,
   prefix: t.prefix,
   createdAt: t.createdAt,
   expiresAt: t.expiresAt,
@@ -156,11 +159,30 @@ function requireAdmin(p: Principal): void {
 function requireOwner(p: Principal): void {
   if (p.user.role !== 'owner') throw forbidden('This needs the owner role.');
 }
-/** Owners manage anyone; admins manage members and themselves; members only themselves (ADR-0014). */
+/**
+ * Owners manage anyone's tokens; admins those of members and their own. Members manage none through the API
+ * (ADR-0014): an admin does it for them until the panel (phase 5).
+ */
 function mayManageTokens(p: Principal, target: Pick<UserRow, 'id' | 'role'>): boolean {
   if (p.user.role === 'owner') return true;
   if (target.id === p.user.id) return true;
   return p.user.role === 'admin' && target.role === 'member';
+}
+
+type AuditedFn = (name: string, target: string | null, extra?: Partial<NewAuditRow>) => Audited;
+
+/** A storage change that must keep an owner: the guard runs in SQL, so a refusal is a 409. */
+async function keepingOwner(change: () => Promise<void>): Promise<void> {
+  try {
+    await change();
+  } catch (error) {
+    if (error instanceof StorageGuardError) {
+      throw conflict(
+        'The last owner cannot be demoted, disabled or deleted. Make another user an owner first.',
+      );
+    }
+    throw error;
+  }
 }
 
 // ---- the route table
@@ -306,15 +328,6 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     return w;
   }
 
-  /** Last-owner guard (ADR-0014): the change would remove the only enabled owner. */
-  async function guardLastOwner(target: UserRow): Promise<void> {
-    if (target.role === 'owner' && target.disabledAt === null && (await storage.countOwners()) <= 1) {
-      throw conflict(
-        'The last owner cannot be demoted, disabled or deleted. Make another user an owner first.',
-      );
-    }
-  }
-
   const validateDeps = {
     storage,
     fetch: deps.fetch,
@@ -348,8 +361,24 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     return undefined;
   }
 
+  /** The audit row of a check: written with the status change, after the probe, recording its result. */
+  const statusAudit =
+    (audited: AuditedFn, id: string, name = 'credential.status') =>
+    (result: CheckResult): Audited =>
+      audited(name, id, {
+        argNames: [],
+        upstreamRequests: result.status === 'failed' && result.code === 'LB_INTERNAL' ? 0 : 1,
+        durationMs: Math.max(0, clock.now() - result.checkedAt),
+        outcome: result.code ?? 'ok',
+      });
+
   /** Opens the stored key and checks it against `raw`; a key that cannot be opened is a failed credential. */
-  async function checkStored(row: CredentialRow, raw: RawScope): Promise<CheckResult> {
+  async function checkStored(
+    row: CredentialRow,
+    raw: RawScope,
+    audited: AuditedFn,
+    name = 'credential.status',
+  ): Promise<CheckResult> {
     let key: Secret;
     try {
       key = await open(deps.ring, 'storefront-key', row.id, row.sealed);
@@ -364,10 +393,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         checkedAt: clock.now(),
         scope: raw.name,
       };
-      await storage.setCredentialStatus(row.id, result.status, result.code, result.checkedAt);
+      await storage.setCredentialStatus(
+        row.id,
+        result.status,
+        result.code,
+        result.checkedAt,
+        statusAudit(audited, row.id, name)(result),
+      );
       return result;
     }
-    return validateCredential(validateDeps, row.id, key, raw);
+    return validateCredential(validateDeps, row.id, key, raw, statusAudit(audited, row.id, name));
   }
 
   const routes: AnyRoute[] = [];
@@ -395,6 +430,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             id: principal.token.id,
             prefix: principal.token.prefix,
             name: principal.token.name,
+            scope: principal.token.scope,
             expiresAt: principal.token.expiresAt,
           },
           workspaces: names,
@@ -448,12 +484,12 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users/:id',
       id: 'getUser',
       summary: 'Read a user',
-      access: 'owner or admin; anyone for themselves',
+      access: 'owner or admin',
       status: 200,
       params: S.idParams,
       response: S.userView,
       async handle({ principal, params }) {
-        if (params.id !== principal.user.id) requireAdmin(principal);
+        requireAdmin(principal);
         return userView(await loadUser(params.id));
       },
     }),
@@ -474,9 +510,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const target = await loadUser(params.id);
         const privileged = target.role !== 'member' || (body.role !== undefined && body.role !== 'member');
         if (privileged) requireOwner(principal);
-        if ((body.role !== undefined && body.role !== 'owner') || body.disabled === true) {
-          await guardLastOwner(target);
-        }
+        const removesOwner = (body.role !== undefined && body.role !== 'owner') || body.disabled === true;
         const patch: Parameters<Storage['updateUser']>[1] = {
           ...(body.name === undefined ? {} : { name: body.name }),
           ...(body.email === undefined ? {} : { email: body.email }),
@@ -485,7 +519,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             ? {}
             : { disabledAt: body.disabled ? (target.disabledAt ?? now) : null }),
         };
-        await st.updateUser(target.id, patch, audited('user.update', target.id));
+        await keepingOwner(() =>
+          st.updateUser(target.id, patch, audited('user.update', target.id), { keepOwner: removesOwner }),
+        );
         return userView(await loadUser(target.id));
       },
     }),
@@ -501,8 +537,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireAdmin(principal);
         const target = await loadUser(params.id);
         if (target.role !== 'member') requireOwner(principal);
-        await guardLastOwner(target);
-        await st.deleteUser(target.id, audited('user.delete', target.id));
+        await keepingOwner(() =>
+          st.deleteUser(target.id, audited('user.delete', target.id), { keepOwner: true }),
+        );
         return undefined;
       },
     }),
@@ -510,9 +547,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
 
   // ================= tokens
   async function tokenTarget(p: Principal, userId: string): Promise<UserRow> {
-    // A member who names someone else learns nothing about whether that user exists.
-    if (!isAdmin(p.user.role) && userId !== p.user.id)
-      throw forbidden('You can manage your own tokens only.');
+    requireAdmin(p);
     const target = await loadUser(userId);
     if (!mayManageTokens(p, target))
       throw forbidden('Only an owner manages the tokens of owners and admins.');
@@ -524,7 +559,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users/:id/tokens',
       id: 'listTokens',
       summary: "List a user's device tokens (prefix, name and dates; never the token)",
-      access: 'owner or admin (members: own tokens)',
+      access: 'owner or admin',
       status: 200,
       params: S.idParams,
       response: z.object({ items: z.array(S.tokenView) }),
@@ -539,8 +574,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       id: 'createToken',
       summary: 'Create a device token',
       description:
-        'The token is in the response once and cannot be read again. At most 20 live tokens per user.',
-      access: 'owner or admin (members: own tokens)',
+        'The token is in the response once and cannot be read again. At most 20 live tokens per user. `scope` is `mcp` (default; for agent configurations, reaches `/mcp/*` only) or `admin` (reaches `/admin/*` only, and only for owners and admins). Members get `mcp` tokens, minted by an admin.',
+      access: 'owner or admin',
       status: 201,
       params: S.idParams,
       body: S.tokenCreate,
@@ -548,23 +583,35 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, params, body, now, audited, storage: st }) {
         const target = await tokenTarget(principal, params.id);
         if (target.disabledAt !== null) throw conflict('A disabled user cannot hold new tokens.');
+        if (body.scope === 'admin' && !isAdmin(target.role)) {
+          throw invalid('An admin token can only be created for an owner or admin.');
+        }
         if ((await st.countLiveTokens(target.id, now)) >= MAX_LIVE_TOKENS_PER_USER) {
           throw conflict(`A user holds at most ${MAX_LIVE_TOKENS_PER_USER} live tokens. Revoke one first.`);
         }
-        const generated = await generateToken((n) => random.bytes(n));
-        const row: DeviceTokenRow = {
-          id: newId(),
-          userId: target.id,
-          name: body.name,
-          prefix: generated.prefix,
-          hash: generated.hash,
-          createdAt: now,
-          expiresAt: tokenExpiry(now, body.expiresInDays),
-          lastUsedAt: null,
-          revokedAt: null,
-        };
-        await st.createToken(row, audited('token.create', row.id));
-        return { ...tokenView(row), token: generated.token };
+        // The prefix is 40 random bits and unique: on the (rare) collision, draw again before giving up.
+        for (let attempt = 1; ; attempt++) {
+          const generated = await generateToken((n) => random.bytes(n));
+          const row: DeviceTokenRow = {
+            id: newId(),
+            userId: target.id,
+            name: body.name,
+            scope: body.scope,
+            prefix: generated.prefix,
+            hash: generated.hash,
+            createdAt: now,
+            expiresAt: tokenExpiry(now, body.expiresInDays),
+            lastUsedAt: null,
+            revokedAt: null,
+          };
+          try {
+            await st.createToken(row, audited('token.create', row.id));
+          } catch (error) {
+            if (error instanceof StorageConflictError && attempt < 3) continue;
+            throw error;
+          }
+          return { ...tokenView(row), token: generated.token };
+        }
       },
     }),
     route({
@@ -572,16 +619,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/tokens/:id',
       id: 'revokeToken',
       summary: 'Revoke a device token',
-      access: 'owner or admin (members: own tokens)',
+      access: 'owner or admin',
       status: 204,
       params: S.idParams,
       async handle({ principal, params, now, audited, storage: st }) {
-        const token = (await st.listTokens()).find((t) => t.id === params.id);
-        if (token === undefined) {
-          // Same answer for a member asking about someone else's token.
-          if (!isAdmin(principal.user.role)) throw forbidden('You can manage your own tokens only.');
-          throw notFound('token');
-        }
+        requireAdmin(principal);
+        const token = await st.getToken(params.id);
+        if (token === undefined) throw notFound('token');
         await tokenTarget(principal, token.userId);
         await st.revokeToken(token.id, now, audited('token.revoke', token.id));
         return undefined;
@@ -592,7 +636,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users/:id/tokens/revoke-all',
       id: 'revokeAllTokens',
       summary: 'Revoke every live token of a user',
-      access: 'owner or admin (members: own tokens)',
+      access: 'owner or admin',
       status: 200,
       params: S.idParams,
       response: z.object({ revoked: z.number() }),
@@ -651,7 +695,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         };
         const target = await probeScope(id, body.probe);
         await st.createCredential(row, audited('credential.create', id));
-        const check = target === undefined ? null : await validateCredential(validateDeps, id, key, target);
+        const check =
+          target === undefined
+            ? null
+            : await validateCredential(validateDeps, id, key, target, statusAudit(audited, id));
         return { ...credentialView(await loadCredential(id)), check };
       },
     }),
@@ -692,7 +739,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           audited('credential.set-key', row.id),
         );
         const check =
-          target === undefined ? null : await validateCredential(validateDeps, row.id, key, target);
+          target === undefined
+            ? null
+            : await validateCredential(validateDeps, row.id, key, target, statusAudit(audited, row.id));
         return { ...credentialView(await loadCredential(row.id)), check };
       },
     }),
@@ -709,7 +758,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       body: S.credentialTestBody,
       bodyOptional: true,
       response: S.checkResult,
-      async handle({ principal, params, body, now, requestId, storage: st }) {
+      async handle({ principal, params, body, audited }) {
         requireAdmin(principal);
         const row = await loadCredential(params.id);
         const target = await probeScope(row.id, body);
@@ -718,24 +767,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             'No scope uses this credential yet. Give the check a scope: `scope` (an existing scope name) or `config` (a scope configuration) in the body.',
           );
         }
-        const result = await checkStored(row, target);
-        await st.appendAudit({
-          at: now,
-          requestId,
-          userId: principal.user.id,
-          tokenId: principal.token.id,
-          workspaceId: null,
-          scopes: [],
-          action: 'admin',
-          name: 'credential.test',
-          target: row.id,
-          argNames: [],
-          upstreamRequests: 1,
-          durationMs: Math.max(0, clock.now() - now),
-          outcome: result.code ?? 'ok',
-          keyFingerprint: null,
-        });
-        return result;
+        // The probe is a read; the status change and the audit row (which records its result) go in one batch.
+        return checkStored(row, target, audited, 'credential.test');
       },
     }),
     route({
@@ -760,16 +793,27 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
 
   // ================= scopes
   async function checkCredentialRef(raw: RawScope, credentialId: string | null | undefined): Promise<void> {
-    if (credentialId === null || credentialId === undefined) return;
+    if (credentialId === null || credentialId === undefined) {
+      if (raw.api !== 'optimizer') {
+        throw invalid(
+          'This scope needs a credential: store its key as a credential and give its id as credentialId. Only a Commerce Optimizer scope has none.',
+        );
+      }
+      return;
+    }
     if (raw.api === 'optimizer')
       throw invalid('A Commerce Optimizer scope uses no key, so it takes no credential.');
     if ((await storage.getCredential(credentialId)) === undefined)
       throw invalid('credentialId is not a known credential.');
   }
-  async function checkAfterSave(row: ScopeRow, raw: RawScope): Promise<CheckResult | null> {
+  async function checkAfterSave(
+    row: ScopeRow,
+    raw: RawScope,
+    audited: AuditedFn,
+  ): Promise<CheckResult | null> {
     if (row.credentialId === null || raw.api === 'optimizer') return null;
     const cred = await storage.getCredential(row.credentialId);
-    return cred === undefined ? null : checkStored(cred, raw);
+    return cred === undefined ? null : checkStored(cred, raw, audited);
   }
   routes.push(
     route({
@@ -809,7 +853,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           updatedAt: now,
         };
         await st.createScope(row, audited('scope.create', row.id));
-        return { ...scopeView(row), check: await checkAfterSave(row, raw) };
+        return { ...scopeView(row), check: await checkAfterSave(row, raw, audited) };
       },
     }),
     route({
@@ -853,7 +897,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         };
         await st.updateScope(current.id, patch, now, audited('scope.update', current.id));
         const next = (await st.getScope(current.id)) as ScopeRow;
-        return { ...scopeView(next), check: await checkAfterSave(next, raw) };
+        return { ...scopeView(next), check: await checkAfterSave(next, raw, audited) };
       },
     }),
     route({
@@ -1236,6 +1280,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     app.on(def.method.toUpperCase(), def.path, async (c) => {
       const principal = c.get('principal') as Principal | undefined;
       if (principal === undefined) {
+        throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+      }
+      // Defence in depth: the middleware already refuses other scopes; an admin route never serves an `mcp` token.
+      if (principal.token.scope !== 'admin') {
         throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
       }
       const params = def.params ? parseWith(def.params, c.req.param(), 'path') : {};

@@ -9,7 +9,7 @@ import {
   OPTIMIZER_REGIONS,
   TOOL_GROUPS,
 } from '@livesearch-bridge/core';
-import { ROLES } from '@livesearch-bridge/storage';
+import { ROLES, TOKEN_SCOPES } from '@livesearch-bridge/storage';
 import { z } from 'zod';
 
 // Printable text without control or format characters (no line breaks, no bidi tricks).
@@ -78,10 +78,12 @@ export const userPatch = z
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
 
 // ---- tokens
+const tokenScope = z.enum(TOKEN_SCOPES as unknown as [string, ...string[]]) as z.ZodType<'mcp' | 'admin'>;
 export const tokenView = z.object({
   id: z.string(),
   userId: z.string(),
   name: z.string(),
+  scope: tokenScope.describe('`mcp` for agent configurations, `admin` for the admin API and CLI.'),
   prefix: z.string(),
   createdAt: z.number(),
   expiresAt: z.number(),
@@ -90,6 +92,7 @@ export const tokenView = z.object({
 });
 export const tokenCreate = z.strictObject({
   name: displayName,
+  scope: tokenScope.default('mcp').describe('`admin` is for owners and admins only.'),
   expiresInDays: z.number().int().min(1).max(365).optional(),
 });
 export const tokenCreated = tokenView.extend({
@@ -309,7 +312,13 @@ export const auditPage = z.object({
 // ---- /me
 export const meView = z.object({
   user: userView,
-  token: z.object({ id: z.string(), prefix: z.string(), name: z.string(), expiresAt: z.number() }),
+  token: z.object({
+    id: z.string(),
+    prefix: z.string(),
+    name: z.string(),
+    scope: tokenScope,
+    expiresAt: z.number(),
+  }),
   workspaces: z.array(z.string()).describe('Names of the workspaces the user holds a grant on.'),
 });
 

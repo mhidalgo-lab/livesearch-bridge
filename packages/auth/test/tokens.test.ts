@@ -30,6 +30,7 @@ async function setup(tokenOver: Partial<DeviceTokenRow> = {}, userOver: Partial<
     id: 't1',
     userId: 'u1',
     name: 'laptop',
+    scope: 'mcp',
     prefix: gen.prefix,
     hash: gen.hash,
     createdAt: NOW - 1000,
@@ -140,6 +141,32 @@ describe('authenticate', () => {
       reason: 'user-disabled',
     });
     for (const s of [good, expired, revoked, disabled]) expect(s.touches).toEqual([]);
+  });
+});
+
+describe('authenticate: token scope', () => {
+  const header = (token: string): string => `Bearer ${token}`;
+
+  it('accepts only the required scope, with the same refusal either way', async () => {
+    const mcp = await setup({ scope: 'mcp' });
+    const admin = await setup({ scope: 'admin' }, { role: 'admin' });
+    const a = (s: typeof mcp, scope: 'mcp' | 'admin') =>
+      authenticate(s.storage, header(s.gen.token), NOW, { requiredScope: scope });
+    expect((await a(mcp, 'mcp')).ok).toBe(true);
+    expect(await a(mcp, 'admin')).toEqual({ ok: false, reason: 'scope' });
+    expect((await a(admin, 'admin')).ok).toBe(true);
+    expect(await a(admin, 'mcp')).toEqual({ ok: false, reason: 'scope' });
+    expect(mcp.touches).toHaveLength(1);
+    expect(admin.touches).toHaveLength(1);
+  });
+
+  it('refuses an admin token whose user is now a member, at use time', async () => {
+    const s = await setup({ scope: 'admin' }, { role: 'member' });
+    expect(await authenticate(s.storage, header(s.gen.token), NOW, { requiredScope: 'admin' })).toEqual({
+      ok: false,
+      reason: 'scope',
+    });
+    expect(s.touches).toHaveLength(0);
   });
 });
 

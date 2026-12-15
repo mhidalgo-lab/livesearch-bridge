@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sealing of stored secrets (ADR-0015): AES-256-GCM, random 96-bit nonce, AAD binds kind and record id.
 import { Secret } from '@livesearch-bridge/core';
-import type { Storage } from '@livesearch-bridge/storage';
+import type { NewAuditRow, Storage } from '@livesearch-bridge/storage';
 import { fromBase64Url, toBase64Url } from './encoding.ts';
 import type { KeyRing } from './keyring.ts';
 
@@ -110,16 +110,25 @@ export interface RotateOptions {
   readonly batchSize?: number;
   /** The kind the rows were sealed as (default `storefront-key`). */
   readonly kind?: string;
+  /** Written as the first statement of every batch of re-seals (one row per batch, ADR-0015). */
+  readonly audit?: NewAuditRow;
 }
 
 export interface RotateResult {
   readonly checked: number;
   /** Rows actually rewritten. */
   readonly resealed: number;
-  /** Rows already under the current key, or changed by someone else while we worked (compare-and-swap lost). */
+  /** Rows that were already under the current key. */
   readonly skipped: number;
+  /** Rows changed by someone else while we worked (compare-and-swap lost): not rewritten by this pass. */
+  readonly conflicts: number;
   /** Rows that could not be opened (malformed, unknown key, failed authentication): left untouched. */
   readonly failed: number;
+  /**
+   * Stored values NOT sealed under the current sealing key after the pass, from a full scan at the end. Zero is the
+   * only state in which the old key can be dropped (and then only after running servers restart on the new key).
+   */
+  readonly remaining: number;
 }
 
 /** Re-seals every stored credential under the current sealing key, in batches. Safe to repeat and to interrupt. */
@@ -132,6 +141,8 @@ export async function rotate(
   const kind = options.kind ?? 'storefront-key';
   let checked = 0;
   let resealed = 0;
+  let conflicts = 0;
+  let skipped = 0;
   let failed = 0;
   let after: string | null = null;
   for (;;) {
@@ -140,7 +151,10 @@ export async function rotate(
     for (const row of page) {
       checked++;
       try {
-        if (!needsReseal(ring, row.sealed)) continue;
+        if (!needsReseal(ring, row.sealed)) {
+          skipped++;
+          continue;
+        }
         const secret = await open(ring, kind, row.id, row.sealed);
         updates.push({
           id: row.id,
@@ -153,12 +167,39 @@ export async function rotate(
       }
     }
     if (updates.length > 0) {
-      resealed += await storage.resealCredentials(updates);
+      const written = await storage.resealCredentials(updates, options.audit);
+      resealed += written;
+      conflicts += updates.length - written;
     }
     if (page.length < batchSize) break;
     after = (page[page.length - 1] as { id: string }).id;
   }
-  return { checked, resealed, skipped: checked - failed - resealed, failed };
+  // A full check against the CURRENT key only, so the claim "nothing needs the old key" is read, not inferred.
+  const remaining = await countNotUnderCurrentKey(storage, ring, batchSize);
+  return { checked, resealed, skipped, conflicts, failed, remaining };
+}
+
+/** Stored values not sealed under the ring's sealing key (including malformed ones). */
+export async function countNotUnderCurrentKey(
+  storage: Pick<Storage, 'listSealedPage'>,
+  ring: KeyRing,
+  batchSize = 500,
+): Promise<number> {
+  let count = 0;
+  let after: string | null = null;
+  for (;;) {
+    const page = await storage.listSealedPage(after, batchSize);
+    for (const row of page) {
+      try {
+        if (needsReseal(ring, row.sealed)) count++;
+      } catch {
+        count++;
+      }
+    }
+    if (page.length < batchSize) break;
+    after = (page[page.length - 1] as { id: string }).id;
+  }
+  return count;
 }
 
 export interface KeyCheck {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Device tokens (ADR-0015): `lbt_{prefix}_{secret}`. Only the prefix and the SHA-256 of the whole token are stored.
-import type { DeviceTokenRow, Storage, UserRow } from '@livesearch-bridge/storage';
+import type { DeviceTokenRow, Storage, TokenScope, UserRow } from '@livesearch-bridge/storage';
 import { sha256, toBase64Url, toHex } from './encoding.ts';
 
 export const TOKEN_DEFAULT_EXPIRY_DAYS = 90;
@@ -67,7 +67,9 @@ export type AuthFailure =
   | 'mismatch'
   | 'expired'
   | 'revoked'
-  | 'user-disabled';
+  | 'user-disabled'
+  /** The token is for the other surface (`/mcp` or `/admin`), or an admin token whose user is no longer owner or admin. */
+  | 'scope';
 
 export type AuthResult =
   | { readonly ok: true; readonly user: UserRow; readonly token: DeviceTokenRow }
@@ -83,7 +85,7 @@ export async function authenticate(
   storage: Pick<Storage, 'findTokenByPrefix' | 'touchToken'>,
   header: string | null | undefined,
   now: number,
-  options: { readonly touchIntervalMs?: number } = {},
+  options: { readonly touchIntervalMs?: number; readonly requiredScope?: TokenScope } = {},
 ): Promise<AuthResult> {
   if (header === undefined || header === null || header === '') return { ok: false, reason: 'missing' };
   if (header.length > MAX_HEADER_LENGTH) return { ok: false, reason: 'malformed' };
@@ -100,6 +102,11 @@ export async function authenticate(
   if (found.token.revokedAt !== null) return { ok: false, reason: 'revoked' };
   if (found.token.expiresAt <= now) return { ok: false, reason: 'expired' };
   if (found.user.disabledAt !== null) return { ok: false, reason: 'user-disabled' };
+  // The scope is the token's own; an admin token also needs a user who still holds an admin role right now.
+  if (options.requiredScope !== undefined && found.token.scope !== options.requiredScope) {
+    return { ok: false, reason: 'scope' };
+  }
+  if (found.token.scope === 'admin' && found.user.role === 'member') return { ok: false, reason: 'scope' };
   await storage.touchToken(found.token.id, now, options.touchIntervalMs ?? TOKEN_TOUCH_INTERVAL_MS);
   return { ok: true, user: found.user, token: found.token };
 }

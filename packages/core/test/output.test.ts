@@ -65,4 +65,21 @@ describe('redact', () => {
     );
     expect(text).not.toMatch(/abcdef123456|abcdefghijk|eyJhbGci|AAA/);
   });
+
+  it('masks bare device tokens and sealed values, and stays linear on hostile text', () => {
+    // Built at run time: nothing token-shaped in the source.
+    const token = ['lbt', 'abcdefgh', 'A'.repeat(43)].join('_');
+    const sealed = ['v1', '0a1b2c3d', 'N'.repeat(16), 'C'.repeat(40)].join('.');
+    const out = redact(`odd: ${token}, then (${sealed}).`);
+    expect(out).not.toContain(token);
+    expect(out).not.toContain(sealed);
+    expect(out).toContain('[REDACTED_TOKEN]');
+    expect(out).toContain('[REDACTED_SEALED]');
+    // Look-alikes that are not secrets stay readable.
+    expect(redact('version v1.2.3 and lbt_short_x')).toBe('version v1.2.3 and lbt_short_x');
+    const started = Date.now();
+    redact(`v1.0a1b2c3d.${'a'.repeat(200_000)}`);
+    redact(`lbt_abcdefgh_${'a'.repeat(200_000)}`);
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
 });

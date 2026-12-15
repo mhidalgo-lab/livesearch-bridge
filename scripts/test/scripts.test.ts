@@ -157,7 +157,7 @@ describe('docker-tags', () => {
     expect(live).toEqual(['0.1.0', '0.2.0', '0.3.0-rc.1']);
     expect(dockerTags('0.2.1', live)).toEqual(['0.2.1', '0.2', 'latest']);
     expect(parseReleased('"0.1.0"')).toEqual(['0.1.0']);
-    expect(parseReleased('v0.1.0\nv0.2.0\n')).toEqual(['v0.1.0', 'v0.2.0', '']);
+    expect(parseReleased('v0.1.0\nv0.2.0\n')).toEqual(['v0.1.0', 'v0.2.0']);
     expect(dockerTags('0.1.0', parseReleased('"0.1.0"'))).toEqual(['0.1.0', '0.1', 'latest']);
   });
   it('refuses a malformed version', () => {

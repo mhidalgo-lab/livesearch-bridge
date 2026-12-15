@@ -148,6 +148,15 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       )`,
     ],
   },
+  {
+    version: 4,
+    name: 'token-scope-and-audit-action-index',
+    statements: [
+      // Existing tokens become `mcp` tokens: an admin token must be issued again (ADR-0014).
+      `ALTER TABLE device_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'mcp' CHECK (scope IN ('mcp', 'admin'))`,
+      `CREATE INDEX audit_action ON audit (action, id)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

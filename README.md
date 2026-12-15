@@ -58,7 +58,8 @@ The same server runs as a Worker on D1. The tested way is the script: `npx wrang
 tokens once and connect snippet, and removes the bootstrap secret; safe to run again). The button provisions the D1
 database and asks for the two secrets, but **does not create the first owner**: that still needs the script or one
 `curl` (see the guide), and the bootstrap secret must be deleted afterwards. Moving a database from `serve` to a
-Worker: `livesearch-bridge admin export` and `admin import`. All of it is in the
+Worker: `livesearch-bridge admin export` and `admin import`. Plans and limits (Free is for trying it out and a few
+users; Paid for a team), costs, custom domain, scheduled jobs, key rotation, troubleshooting and teardown are in the
 [Cloudflare guide](docs/guide/cloudflare.md).
 
 ## Tools

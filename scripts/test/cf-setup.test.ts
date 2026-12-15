@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import {
   bootstrap,
   connectSnippet,
+  defaultRateLimitBase,
+  isNoSuchWorker,
   localConfig,
   nodeWrangler,
   parseOptions,
@@ -194,6 +196,8 @@ const options = (over: Partial<SetupOptions> = {}): SetupOptions => ({
   tokensFile: undefined,
   forImport: false,
   bootstrapSecretFile: undefined,
+  noCron: false,
+  rateLimitBase: undefined,
   ...over,
 });
 const names = (w: World): string[] => w.calls.map((c) => c.args.slice(0, 2).join(' '));
@@ -568,6 +572,34 @@ describe('refusals', () => {
     expect(w.removed).toHaveLength(1);
   });
 
+  it('explains a deploy that uploaded the code but could not add the cron trigger', async () => {
+    const w = world({
+      deploy: bad(
+        'Trigger configuration was only partially updated:\n  This account has reached the Workers Free limit of 5 cron triggers per account. [code: 10072]',
+      ),
+    });
+    const error = await runSetup(options(), w.deps).catch((e: Error) => e);
+    expect((error as Error).message).toContain('no cron trigger left');
+    expect((error as Error).message).toContain('--no-cron');
+    expect(w.removed).toHaveLength(1);
+  });
+
+  it('leaves the cron trigger out with --no-cron, and recognises the newer "not found" answer', () => {
+    const template = readFileSync(TEMPLATE_PATH, 'utf8');
+    const text = localConfig({
+      template,
+      workerName: 'w',
+      databaseName: 'w',
+      databaseId: DB_ID,
+      plan: undefined,
+      noCron: true,
+    });
+    expect(JSON.parse(stripJsonc(text)).triggers).toEqual({ crons: [] });
+    expect(parseOptions(['--no-cron'])).toMatchObject({ noCron: true });
+    expect(isNoSuchWorker('Worker "w" not found.', 'w')).toBe(true);
+    expect(isNoSuchWorker('Worker "other" not found.', 'w')).toBe(false);
+  });
+
   it('takes only a workers.dev URL that belongs to this Worker', async () => {
     const w = world({
       deployOutput:
@@ -681,6 +713,31 @@ describe('configuration and options', () => {
     expect(parsed.compatibility_date).toBe(original.compatibility_date);
     // The committed template names no account-specific database.
     expect(original.d1_databases[0].database_id).toBeUndefined();
+  });
+
+  it('gives each Worker its own Rate Limiting namespace ids', () => {
+    const template = readFileSync(TEMPLATE_PATH, 'utf8');
+    const ids = (name: string, base?: number): string[] =>
+      JSON.parse(
+        stripJsonc(
+          localConfig({
+            template,
+            workerName: name,
+            databaseName: name,
+            databaseId: DB_ID,
+            plan: undefined,
+            rateLimitBase: base ?? defaultRateLimitBase(name),
+          }),
+        ),
+      ).ratelimits.map((r: { namespace_id: string }) => r.namespace_id);
+    const a = ids('worker-a');
+    expect(a).toHaveLength(4);
+    expect(new Set(a).size).toBe(4);
+    expect(ids('worker-a')).toEqual(a);
+    expect(ids('worker-b')).not.toEqual(a);
+    expect(ids('worker-a', 777)).toEqual(['777', '778', '779', '780']);
+    expect(parseOptions(['--ratelimit-namespace-base', '5000'])).toMatchObject({ rateLimitBase: 5000 });
+    expect(() => parseOptions(['--ratelimit-namespace-base', 'x'])).toThrow(/positive integer/);
   });
 
   it('validates the flags', () => {

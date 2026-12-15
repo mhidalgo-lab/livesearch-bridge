@@ -6,7 +6,8 @@
 //     --url https://<worker>.<subdomain>.workers.dev --label binding [--workspace default] [--samples 60] [--interval-ms 800]
 //
 // Each round times GET /healthz (no limiter, the baseline for the network) and `tools/list` on /mcp/<workspace> (one
-// token + user bucket check). The difference of the medians is the limiter's cost. Responses with status 429 are
+// token + user bucket check). The difference of the two medians includes authentication and D1, so it is not the
+// limiter's cost: compare the tools/list figures of the two modes. Responses with status 429 are
 // counted and left out of the timings. The token is read from the environment, never from an argument, and never
 // printed. Keep samples x (60 / interval) under the token limit (120 per minute by default).
 import { parseArgs } from 'node:util';
@@ -86,7 +87,9 @@ console.log(
 );
 console.log(`/healthz (no limiter)   p50 ${fixed(b.p50)} ms   p95 ${fixed(b.p95)} ms   n=${b.n}`);
 console.log(`tools/list (limited)    p50 ${fixed(l.p50)} ms   p95 ${fixed(l.p95)} ms   n=${l.n}`);
-console.log(`difference              p50 ${fixed(l.p50 - b.p50)} ms   p95 ${fixed(l.p95 - b.p95)} ms`);
+console.log(
+  `difference (incl. auth and D1; compare modes, not this)  p50 ${fixed(l.p50 - b.p50)} ms   p95 ${fixed(l.p95 - b.p95)} ms`,
+);
 if ((statuses.get(401) ?? 0) > 0)
   console.error('Some requests were refused with 401: check LB_TOKEN (an mcp token).');
 if ((statuses.get(429) ?? 0) > 0)

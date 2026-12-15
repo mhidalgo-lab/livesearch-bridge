@@ -1,11 +1,91 @@
 # Running the team server on Cloudflare Workers
 
-The same server as `serve` (ADR-0015) runs as a Cloudflare Worker with a D1 database (ADR-0016). This page covers
-creating the Worker, creating its first owner and moving a database from `serve` to it. P4-10 extends it into the
-full deploy guide (plans, limits, custom domains, operations); numbers on limits are in
+The same server as `serve` (ADR-0015) runs as a Cloudflare Worker with a D1 database (ADR-0016): the same admin API,
+workspaces, grants, device tokens, audit log and MCP endpoint, with no machine of your own to run. This guide covers
+choosing a plan, deploying, what it costs, a custom domain, keeping it running (keys, scheduled jobs), moving a `serve`
+database to it, troubleshooting and removing it. The reasoning and the measurements behind the numbers are in
 [ADR-0016](../adr/0016-worker-host.md).
 
 You need a Cloudflare account, Node 24 or newer, and a clone of this repository (`pnpm install`).
+
+Contents: [plans and limits](#plans-and-limits), [costs](#costs), [set up with the script](#set-up-with-the-script),
+[the button](#deploy-to-cloudflare-button), [custom domain](#custom-domain), [scheduled jobs](#scheduled-jobs),
+[key rotation](#key-rotation), [moving from `serve`](#moving-a-serve-database-to-a-worker),
+[troubleshooting](#troubleshooting), [teardown](#teardown).
+
+## Plans and limits
+
+`LB_PLAN` is `free` (the default) or `paid`. It sets ceilings that keep one request inside what the platform allows an
+invocation; a setting above its ceiling fails the boot, naming the setting.
+
+| | `free` | `paid` |
+|---|---|---|
+| Upstream requests per HTTP request (shared by all calls of a JSON-RPC batch) | 30 | 900 |
+| Call budget ceiling (`LB_CALL_BUDGET`) | 20 | 100 |
+| Concurrency per credential | 4 | 6 |
+| Upstream timeout | 15 s | 20 s |
+| Response cache | 16 MiB | 32 MiB |
+| Platform: CPU per invocation | 10 ms | 30 s by default |
+| Platform: D1 queries per invocation (a batch counts as one) | 50 | 1 000 |
+| Platform: external subrequests per invocation | 50 | 10 000 |
+| Platform: cron triggers per account | 5 | 1 000 |
+
+The ceiling of 30 upstream requests on Free is below the platform's 50 because the same invocation also makes D1
+queries, and 50 is the limit that binds: a request that authenticates (2 queries), resolves access (1), may read the
+day's usage for `whoami` (1), writes one audit batch per call (at most 10 calls) and takes the daily quota once per
+upstream attempt is 45 of 50 in the worst case. A test keeps this arithmetic true. When a batch runs out of budget the
+remaining calls fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. A tool whose cost is above
+the effective call budget is not offered, and `whoami` lists it by name.
+
+**CPU is the limit to watch on Free.** On the platform an authenticated MCP request costs about 8 to 10 ms of CPU at the
+median and a boot (the first request of an isolate) 30 to 150 ms, against Free's 10 ms. The platform tolerates an isolate
+that occasionally runs over; one that does so consistently is stopped (error 1102). Nothing failed in testing, but there is
+no headroom: Free suits trying the server out and a few users, and a team that depends on it should use `paid` (the
+measurements are in the ADR). The most expensive tools (`check_search_queries` with many phrases) are the likeliest to
+reach the limit on Free.
+
+Rate limits: the default limiter is the Rate Limiting binding. Its counts are per Cloudflare location and eventually
+consistent, so the limits (120 calls a minute per token, 240 per user, 600 per credential, 20 failed sign-ins a minute per
+address) are approximate across the world. The numbers live in `wrangler.jsonc`, not in `LB_RATE_LIMIT_PER_MINUTE`. The
+opt-in `LB_RATE_LIMITER=durable-object` is exact and shared, adds about 150 ms to each request from a client far from the
+object, and uses Durable Object quota (see costs). Switch with a deploy that sets the variable:
+
+```sh
+npx wrangler deploy --config apps/worker/wrangler.local.jsonc --keep-vars --var LB_RATE_LIMITER:durable-object
+```
+
+(or set the variable in the dashboard; `pnpm cf:setup` keeps it afterwards). Use `--var LB_RATE_LIMITER:binding` to go
+back.
+
+## Costs
+
+| | Free | Paid (Workers Standard) |
+|---|---|---|
+| Worker requests | 100 000 a day | 10 million a month included, then per million |
+| CPU time | 10 ms per request, no charge | 30 million CPU ms a month included, then per million |
+| D1 rows written | 100 000 a day | 50 million a month included, then per million |
+| D1 rows read | 5 million a day | 25 billion a month included, then per million |
+| D1 storage | 5 GB in all | 5 GB included, then per GB-month |
+| Durable Object requests (only with `durable-object`) | 100 000 a day | 1 million a month included, then per million |
+| Durable Object rows written | 100 000 a day | as per the Durable Objects price list |
+
+Amounts change: read the Workers, D1 and Durable Objects pricing pages before committing. What drives the cost of this
+server:
+
+- **D1 rows written are the first limit on Free.** Each tool call writes an audit row, a usage counter and the token's
+  last-used time. About 25 000 calls a day reaches Free's 100 000 rows written, and a purged audit row is a row written
+  too. When the quota is out D1 writes fail and so do requests until the day rolls over (UTC).
+- **Audit growth.** 90 days of 30 000 calls a day is a few GB at most. Lowering `LB_AUDIT_RETENTION_DAYS` is the lever
+  for storage, and has no effect on the daily writes.
+- **Durable Object limiter.** One Durable Object request per limit check (several per tool call that makes upstream
+  requests), and one row written per bucket of an allowed check: about 50 000 checks a day is Free's ceiling. On Free
+  prefer the default binding.
+- **The binding limiter, the cron trigger and the bootstrap** have no separate charge listed.
+- Upstream Live Search requests are made from the Worker with your storefront key and do not cost Cloudflare anything
+  beyond the request.
+
+Latency is mostly D1: an authenticated request makes about three D1 round trips, and D1 lives in one location. Create the
+database near your users if it matters (`wrangler d1 create --location`, before running `cf:setup`, with the same name).
 
 ## Set up with the script
 
@@ -22,7 +102,7 @@ What it does, in order:
 1. Checks that wrangler is logged in (and asks you to name the account if your login has several: `--account-id`).
 2. Finds the D1 database by name (`--database-name`, default the Worker name) or creates it.
 3. Writes `apps/worker/wrangler.local.jsonc`, generated from the committed `wrangler.jsonc` with your Worker name,
-   database id and plan. The file is gitignored, so no account id is ever committed. `pnpm --filter
+   database id, plan and rate-limit namespace ids. The file is gitignored, so no account id is ever committed. `pnpm --filter
    @livesearch-bridge/worker run deploy:worker` deploys with it (do not use `pnpm ... deploy`: that is pnpm's own
    command, not the package script). `pnpm build` and `pnpm test` keep using `wrangler.jsonc`.
 4. Generates a master key (32 random bytes) **only if the Worker has none**. A Worker counts as new only when wrangler
@@ -48,7 +128,12 @@ tokens; the script says so. If you have no admin token then, none can be recover
 
 Flags: `--worker-name`, `--database-name`, `--plan free|paid`, `--owner-name`, `--owner-email`, `--workspace`,
 `--url` (a custom domain), `--account-id`, `--save-master-key <file>`, `--show-master-key`, `--tokens-file <file>`,
-`--for-import` with `--bootstrap-secret-file <file>` (see below), `--dry-run`. Without `--owner-name` it asks on a terminal.
+`--for-import` with `--bootstrap-secret-file <file>` (see below), `--no-cron`, `--ratelimit-namespace-base <n>`, `--dry-run`.
+Without `--owner-name` it asks on a terminal. Run `pnpm build` first only if you also use the CLI from this clone.
+
+The Rate Limiting namespace ids are shared by every Worker of an account that uses the same number, so the generated
+file gives each Worker four ids derived from its name (stable on every run). Pass `--ratelimit-namespace-base <n>` to
+pick them yourself. `--no-cron` leaves out the hourly trigger when the account has none left.
 
 ### The master key
 
@@ -63,7 +148,7 @@ entered again). So decide about a copy while the script generates it:
 - With neither, the script asks on a terminal and otherwise keeps no copy and says so. The script never prints the key
   unasked and never stores it anywhere on its own.
 
-Rotating it later works as on `serve` (new key first, old key after it; the Worker re-seals on its schedule, P4-07).
+Rotating it later is described under [key rotation](#key-rotation).
 
 ### Running it again
 
@@ -96,7 +181,7 @@ it does and does not do:
 
 - It provisions the D1 database itself (the committed `wrangler.jsonc` names the binding `DB` without an id for this
   reason) and asks for the two secrets named in `.dev.vars.example` and `package.json`: `LB_MASTER_KEY`
-  (`openssl rand -base64 32`; keep a copy) and `LB_BOOTSTRAP_SECRET` (at least 32 random characters).
+  (`openssl rand -base64 32`; keep a copy) and `LB_BOOTSTRAP_SECRET` (at least 43 characters: `openssl rand -base64url 32`).
 - It **does not create the first owner.** Until you do, the Worker has no users. Do it right after the deploy, with the
   bootstrap secret you entered, from a file (never on a command line that others can read):
 
@@ -112,8 +197,79 @@ it does and does not do:
 - `wrangler.jsonc` aliases the workspace packages to their **source**, so the Worker needs no prebuilt `dist` of any
   package: the default build and deploy commands of the button are enough. (This path has not been exercised end to
   end yet; the script above is the tested way.)
+- Its rate-limit namespace ids are the placeholders of `wrangler.jsonc` (1001 to 1004): change them first if another
+  Worker of your account uses them, or the two share counters.
 - It does not apply the plan preset: the Worker defaults to `LB_PLAN=free`. Change the variable in the dashboard for a
   paid plan.
+
+## Custom domain
+
+The Worker answers on `https://<worker>.<your-subdomain>.workers.dev`. To use your own name:
+
+1. In the dashboard open the Worker, Settings, Domains and routes, and add a **Custom Domain** (the zone must be on
+   Cloudflare; the certificate is issued for you). A route (`wrangler.jsonc` `routes`) works too, but then Cloudflare
+   delivers requests for the route's hosts only.
+2. Set the variable `LB_ALLOWED_HOSTS` to the host (`livesearch.example.com`; a comma-separated list) in the dashboard,
+   Variables. `pnpm cf:setup` deploys with `--keep-vars`, so it stays. With it set, a request for any other host,
+   including the `workers.dev` name, is refused. Without it every host Cloudflare routes to the Worker is accepted, which
+   is safe on Workers (Cloudflare delivers only the names bound to the Worker, so DNS rebinding does not apply) but leaves
+   `workers.dev` open.
+3. Turn off the `workers.dev` route (Settings, Domains and routes) if you want it closed at the edge too.
+4. Run `pnpm cf:setup --url https://livesearch.example.com` once if you need the script's printed connect snippet to show
+   the custom name; the flag changes only what it prints.
+5. Browser-based clients also need `LB_ALLOWED_ORIGINS` (none by default).
+
+Put a WAF or rate rule in front of the admin and MCP paths if the address is public: failed sign-ins are throttled per
+address, but a flood of unknown tokens still costs a D1 query each (threat model T35). The custom-domain steps were not
+run end to end on the staging account (it had no zone), so they follow the platform's documented behaviour.
+
+## Scheduled jobs
+
+The Worker has one cron trigger, `0 * * * *` (every hour, UTC), set in `apps/worker/wrangler.jsonc`. Each run does two
+things, in this order. On an account with no cron trigger left (Workers Free allows 5 per account across all your Workers),
+deploy with `pnpm cf:setup --no-cron`: the Worker then has no jobs, the audit log is never purged and keys are not re-sealed
+by the platform.
+
+**Audit purge.** Deletes audit rows older than `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650). A run deletes batches of
+1 000 until none are left, or until it has spent 20 batches (20 000 rows) or 20 seconds; then it reports `partial` with
+`more=possible`, and the next runs clear the rest (up to 480 000 rows a day, more than a busy token writes).
+
+**Master-key re-seal.** While any stored credential is sealed under a key other than the first one in `LB_MASTER_KEY`,
+each run re-seals up to 100 of them under the first key. This is what `livesearch-bridge rotate-keys` does locally, in
+slices (see [key rotation](#key-rotation)).
+
+Every job that did something, or failed, writes one audit row with action `admin`, no user, and the name
+`job.audit-purge` or `job.rotate-keys`:
+
+| `outcome` | Meaning |
+|---|---|
+| `ok` | Did its work. `target` holds counts, for example `deleted=500 retentionDays=90` or `resealed=100 conflicts=0 failed=0 remaining=150`. |
+| `partial` | The purge stopped at its per-run budget with rows left (`more=possible`), or some records could not be opened (`failed`) or changed while the job ran (`conflicts`). Conflicts clear on the next run; `failed` does not, and repeats every run until you fix the record or delete the credential. |
+| `error` | The job could not run. `target` is `failed=boot` when the Worker could not boot (the log line `boot failed` says why), otherwise `failed=` and the error class. |
+
+A run with nothing to do writes nothing. Read the rows with `GET /admin/v1/audit?action=admin` (admin token) or the
+`scheduled job` lines of the Worker's logs (`npx wrangler tail <worker>`).
+
+On staging the trigger fired by itself at the top of the hour and booted the app (about 29 ms of CPU). To try a run
+locally: `wrangler dev --test-scheduled`, then `curl "http://localhost:8787/__scheduled?cron=0+*+*+*+*"`.
+
+## Key rotation
+
+The master key (`LB_MASTER_KEY`) seals every stored storefront key. To replace it:
+
+1. Put the new key first and keep the old one after it. `cf:setup` never replaces an existing key, so set the secret
+   yourself, with the value on stdin so it stays out of your history:
+   `printf '%s,%s' "$NEW" "$OLD" | npx wrangler secret put LB_MASTER_KEY --name <worker>` (the new key is
+   `openssl rand -base64 32`; keep a copy).
+2. Wait for the old versions to drain (an isolate of the old version still seals new credentials under the old key) and
+   for the hourly job to re-seal: do not remove the old key until the audit log shows a `job.rotate-keys` row with
+   `remaining=0` (100 credentials per run: with 250 credentials about three hours).
+3. Remove the old key: `printf '%s' "$NEW" | npx wrangler secret put LB_MASTER_KEY --name <worker>`.
+
+Removing it earlier makes the boot refuse to serve, because a stored secret names a key no configured key has (`/readyz`
+reports `keys`). Device tokens are not sealed with it: replace those with the admin commands, as on `serve`.
+If the master key is lost the stored storefront keys cannot be opened and must be entered again; users, workspaces and
+grants survive.
 
 ## Moving a `serve` database to a Worker
 
@@ -184,9 +340,48 @@ this export, with associated data `livesearch-bridge-transfer:v1` (so neither th
 changed without the bundle failing to open). The credentials are inside, in plain text, and nowhere else. Details:
 [cryptography inventory](../security/cryptography.md) (C12), [threat model](../THREAT_MODEL.md) (T33).
 
-## Round trip, tested
+### Round trip, tested
 
 `apps/worker/test/migration.e2e.test.ts` runs the whole path with the real commands: a SQLite database made by
 `admin init`, `admin export` to files, `admin import --url` against the built Worker bundle in Miniflare (workerd, D1),
 then checks that the old admin and mcp tokens work on the Worker, that the credential opens under the Worker's key (the
 upstream sees the original storefront key) and that a second import is refused.
+
+On staging the same path was run on the platform: a Worker deployed with `--for-import`, a bundle exported from a local
+database and imported with `admin import --url`, the old tokens working afterwards, the credential opened under the
+Worker's key, and the endpoint closed by the next `cf:setup` run (ADR-0016, "Staging results").
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `cf:setup`: "Could not read the Worker's secrets, so nothing was changed" | wrangler failed for a reason other than a missing Worker (network, login, a wrangler version whose message is not recognised) | Read the lines below it; run `npx wrangler whoami`; the script stops on purpose rather than guess and replace a master key |
+| `cf:setup`: "no cron trigger left" | The account has used its cron triggers (Free: 5). The code was uploaded, the hourly jobs were not scheduled | Delete a cron trigger of another Worker, upgrade, or run again with `--no-cron` |
+| Another Worker's rate limits seem to affect this one | Two Workers use the same Rate Limiting namespace id | `cf:setup` derives ids from the Worker name; set `--ratelimit-namespace-base` if two names collide or you deploy with plain `wrangler deploy` (the committed file's ids are placeholders) |
+| `503 unavailable` with `Retry-After` | The boot failed (a missing secret or binding, a bad variable, a key the ring lacks, D1 down) and is retried after a backoff | `npx wrangler tail <worker>` and read `boot failed`; fix and deploy; `/readyz` reports which check fails |
+| Error 1102 or "exceeded CPU" (Free) | The request used more than 10 ms of CPU, repeatedly | Use `LB_PLAN=paid` on the Paid plan; send fewer phrases to `check_search_queries`; lower `LB_CALL_BUDGET` so expensive tools are hidden |
+| `LB_BUDGET_EXHAUSTED` | The batch used up its upstream requests for one HTTP request | Send the remaining calls in another request |
+| A tool is missing from the list | Its cost is above the effective call budget (the plan ceiling counts) | `whoami` names it under `hiddenByBudget` |
+| `429` with `Retry-After: 60` | A rate limit, or 20 failed sign-ins from one address in a minute | Wait; the binding's counts are per location and approximate |
+| Writes fail all at once, late in the day (Free) | D1's 100 000 rows written a day are used up | Lower the call rate, or go Paid; check usage in the dashboard (D1, Metrics) |
+| `POST /admin/v1/bootstrap` answers `409` or `401` | The owner exists (`409`) or the endpoint is gone (`401`). Right after `cf:setup` an old isolate can answer `409` for a few seconds | Nothing to do; the endpoint exists only while `LB_BOOTSTRAP_SECRET` is set |
+| `/readyz` reports `keys` | A stored secret names a master key that is not configured | Put the missing key back (see key rotation) |
+| A scope check says "Check LB_ENVIRONMENT" | The hint is the `serve` and stdio wording; on a Worker there is no such variable | The environment is part of the scope (`admin scopes update --environment ...`) |
+| Upstream answers 403 | The storefront key is wrong or belongs to the other environment | `admin credentials test <name>`; set the key again with `credentials set-key` |
+
+Logs: `npx wrangler tail <worker> --format json` (each invocation has `cpuTime`, in whole milliseconds, and the structured
+log lines). Observability is on in `wrangler.jsonc`; the dashboard shows CPU quantiles per Worker.
+
+## Teardown
+
+This deletes the server's users, grants, stored keys and audit log. Export first if you may want them (`npx wrangler d1
+export <database> --remote --output backup.sql`; the file holds sealed keys, keep it private).
+
+```sh
+npx wrangler delete --name <worker> --force      # the Worker, its secrets, cron trigger and Durable Object class
+npx wrangler d1 delete <database> -y             # the database; the name is the Worker's unless you chose another
+```
+
+Check the dashboard for leftovers (a custom domain you added stays on the zone until you remove it). Then delete
+`apps/worker/wrangler.local.jsonc`, which `cf:setup` generated, and revoke any device token a client still holds: they
+stop working once the Worker is gone, but the clients' configuration still names it.

@@ -31,32 +31,28 @@ describe('presets', () => {
     expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBeLessThanOrEqual(45);
   });
 
-  it('every tool, composites included, fits the Free preset: none is hidden by it', () => {
+  it('Free hides exactly the two tools whose CPU cost cannot fit 10 ms; every other tool fits', () => {
     const free = PLAN_PRESETS.free;
-    for (const tool of CORE_TOOLS) {
-      expect(tool.cost, tool.name).toBeLessThanOrEqual(
-        Math.min(free.callBudget, free.upstreamRequestsPerHttpRequest),
-      );
+    const ceiling = Math.min(free.callBudget, free.upstreamRequestsPerHttpRequest);
+    const hidden = CORE_TOOLS.filter((t) => t.cost > ceiling).map((t) => t.name);
+    expect(hidden.sort()).toEqual(['check_search_queries', 'diagnose_product_visibility']);
+    // The composites that stay: scan_listing_quality and diagnose_facet cost 6.
+    for (const name of ['scan_listing_quality', 'diagnose_facet']) {
+      expect(CORE_TOOLS.find((t) => t.name === name)?.cost, name).toBeLessThanOrEqual(ceiling);
     }
-    for (const name of [
-      'check_search_queries',
-      'scan_listing_quality',
-      'diagnose_facet',
-      'diagnose_product_visibility',
-    ]) {
-      expect(
-        CORE_TOOLS.find((t) => t.name === name),
-        name,
-      ).toBeDefined();
-    }
+    // Paid hides none.
+    const paid = PLAN_PRESETS.paid;
+    expect(
+      CORE_TOOLS.filter((t) => t.cost > Math.min(paid.callBudget, paid.upstreamRequestsPerHttpRequest)),
+    ).toEqual([]);
   });
 
   it('the configuration never exceeds the preset', () => {
     const base = { LB_MASTER_KEY: randomKey() };
     const free = loadWorkerConfig(base);
-    expect(free.limits.callBudget).toBe(20);
+    expect(free.limits.callBudget).toBe(8);
     expect(free.plan.upstreamRequestsPerHttpRequest).toBe(30);
-    expect(() => loadWorkerConfig({ ...base, LB_CALL_BUDGET: '21' })).toThrow();
+    expect(() => loadWorkerConfig({ ...base, LB_CALL_BUDGET: '9' })).toThrow();
     expect(() => loadWorkerConfig({ ...base, LB_CONCURRENCY: '5' })).toThrow();
     expect(() => loadWorkerConfig({ ...base, LB_LIMITS_TIMEOUT_MS: '15001' })).toThrow();
     const paid = loadWorkerConfig({ ...base, LB_PLAN: 'paid' });
@@ -201,26 +197,19 @@ async function world(vars: Record<string, string> = {}, quota?: number) {
 }
 
 describe('the Free preset in a request', () => {
-  it('ten calls that want more than the ceiling: the rest fail with a hint, and queries stay under 50', async () => {
+  it('ten calls of the hungriest Free tool fill the request ceiling, and queries stay under 50', async () => {
     const w = await world({ LB_PLAN: 'free' }, 1_000_000);
     const before = w.d1.count();
     const fakeBefore = w.fake.requests.length;
     const out = await w.batch(
       Array.from({ length: 10 }, (_, i) =>
-        w.call(i + 1, 'check_search_queries', {
-          queries: Array.from({ length: 5 }, (_, k) => ({ phrase: `tent ${k}` })),
-        }),
+        w.call(i + 1, 'compare_search_scopes', { phrase: 'tent', customer_groups: ['0', '1', '2'] }),
       ),
     );
     const upstream = w.fake.requests.length - fakeBefore;
     expect(upstream).toBe(30);
-    const failedText = out
-      .filter((r) => r.isError === true)
-      .map((r) => r.content?.[0]?.text ?? '')
-      .join('\n');
-    expect(out.some((r) => r.isError !== true)).toBe(true);
-    // Calls that ran out of requests either fail with the budget error or report their phrases as not run.
-    expect(failedText + JSON.stringify(out)).toMatch(/LB_BUDGET_EXHAUSTED|not_run|not run/);
+    // The hungriest tools Free offers fill the ceiling exactly; running past it is covered in http-app's budget test.
+    expect(out.every((r) => r.isError !== true)).toBe(true);
     await expect.poll(() => w.d1.count() - before).toBeLessThanOrEqual(50);
     // 3 fixed + 10 calls + 30 attempts (a quota counts each) + at most one read of the total.
     expect(w.d1.count() - before).toBeLessThanOrEqual(worstCaseD1Queries(PLAN_PRESETS.free));
@@ -233,11 +222,20 @@ describe('the Free preset in a request', () => {
     await expect.poll(() => w.d1.count() - before).toBe(3 + 10);
   });
 
-  it('whoami on Free names no tool as hidden; with a smaller call budget it names the ones that no longer fit', async () => {
+  it('whoami on Free names the two tools its call budget hides; with a smaller call budget it names the ones that no longer fit', async () => {
     const free = await world({ LB_PLAN: 'free' });
     const [who] = await free.batch([free.call(1, 'whoami', { probe: false })]);
-    expect(who?.structuredContent?.['hiddenByBudget']).toEqual([]);
-    expect(who?.structuredContent?.['callBudget']).toBe(20);
+    expect(who?.structuredContent?.['hiddenByBudget']).toEqual([
+      'check_search_queries',
+      'diagnose_product_visibility',
+    ]);
+    expect(who?.structuredContent?.['callBudget']).toBe(8);
+    expect(who?.content?.[0]?.text).toContain('check_search_queries');
+    const listed = await (
+      await free.send('/mcp/default', 'POST', free.mcp, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    ).text();
+    expect(listed).not.toContain('check_search_queries');
+    expect(listed).toContain('scan_listing_quality');
 
     const small = await world({ LB_PLAN: 'free', LB_CALL_BUDGET: '5' });
     const [few] = await small.batch([small.call(1, 'whoami', { probe: false })]);

@@ -120,6 +120,50 @@ shapes, but it cannot know every secret format (it knows our own device tokens a
 never hand a secret to the logger, and the tests scan every log line of a full run for keys and tokens. *Applied:*
 `redact.ts`, `isolation.test.ts`.
 
+## Cloudflare Worker (phase 4)
+
+**L-060 Measure on the platform, and expect a multiple of the local figure.** The Node benchmark said 2.5 to 3.3 ms for an
+MCP request; workerd took 8 to 10 ms, three times as much, and a boot took 30 to 150 ms. A local benchmark is a regression
+meter, not a forecast. Use `wrangler tail --format json` (`cpuTime`) or the analytics quantiles before promising a plan.
+*Applied:* ADR-0016 staging results, `docs/dev/testing.md`.
+
+**L-061 A platform limit can be soft, so read what the docs say about enforcement.** Free's 10 ms CPU did not stop a
+single one of 504 requests that were over it at the median or at boot; the docs say isolates get some flexibility and a
+Worker that is over consistently is stopped. Design to the number, not to what you got away with. *Applied:* the guide
+calls Free a plan for trying out.
+
+**L-062 Placeholders that look like values get used.** The template's Rate Limiting namespace ids (1001 to 1004) were
+already taken by another Worker in the test account, and two Workers sharing an id share counters without any error. A
+setup script must generate what must be unique per account. *Applied:* `defaultRateLimitBase` in `cf:setup`.
+
+**L-063 Run the setup script against the real thing before calling it done.** Fakes had been told what wrangler says;
+the real wrangler said something else for a missing Worker (`Worker "x" not found.`), exited non-zero after uploading when
+the account's cron limit was reached, and coloured its output. Tests with a fake runner cannot find those. *Applied:*
+three fixes in `scripts/cf-setup.ts`, `--no-cron`.
+
+**L-064 Account-wide quotas bite the second deploy.** The Free plan allows 5 cron triggers for the whole account; a
+Worker that needs one cannot be deployed beside four others that use theirs, and the upload still happens. Say which
+account-wide limits the Worker uses (cron triggers, Durable Object requests, D1 rows written) and give a way out.
+
+**L-065 Deleting a secret is eventually consistent.** For a few seconds after the bootstrap secret was removed an old
+isolate still answered the endpoint (`409`); then it was gone (`401`). Treat "closed" as "closed within seconds", and
+say so.
+
+**L-066 Count the whole invocation, not the part you wrote.** The D1 limit of 50 queries is per invocation and shared by
+authentication, access, audit and quota, which is why the upstream ceiling is 30 and not the platform's 50 subrequests. The
+arithmetic lives in code and a test keeps it true. Confirm the platform's own number at the source: the answer (50 on Free,
+1 000 on Paid) was on a limits page, and the subrequest page's "1 000" was about something else.
+
+**L-067 Compare modes with each other, not with an unrelated baseline.** The limiter latency script subtracted `/healthz`
+from `tools/list`, which measures D1 round trips (about 450 ms) and not the limiter; the useful number was the
+difference between the two limiter modes (about 155 ms). *Applied:* `scripts/worker-limiter-latency.ts` says so.
+
+**L-068 Profile before optimising, and expect less than the profile says.** The suspect (building the MCP server for each
+request) was a quarter of the Node time and more than half of that was zod schemas built for a feature the request did not
+use. Removing both cut Node CPU by a fifth but the platform by a tenth: the rest is the SDK, web objects and WebCrypto, which
+a server cannot cache away. Do the cheap structural wins, measure on the platform, and let a cap (here Free's call budget of
+8) carry what optimisation cannot. *Applied:* `callOnly` and `completion` in `buildMcpServer`.
+
 ## Supply chain and release
 
 **L-030 Pin everything, wait before upgrading.** Exact versions, a minimum release age, SHA-pinned actions.

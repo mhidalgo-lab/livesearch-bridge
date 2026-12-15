@@ -40,6 +40,21 @@ export interface BuildServerOptions {
   readonly contextFor: () => ToolContext;
   readonly info?: ServerInfo;
   readonly onToolCall?: (event: ToolCallEvent) => void;
+  /**
+   * A request that only calls tools needs only those tools: when set, and at least one of the names is among `tools`, the
+   * server registers just those (no other tool, no prompts, no resources), which is much less to build for a call. Every
+   * name outside `tools` stays unknown, as it would be on the full server, and when none of the names is granted the full
+   * server is built, so the refusal is the same one. `granted` (what the call context and completion see) is unchanged.
+   * A server built this way answers `tools/call` only; use it for a request that holds nothing else.
+   */
+  readonly callOnly?: ReadonlySet<string>;
+  /**
+   * Attach completion to the prompt arguments that declare it (default true). Building those copies is most of the work
+   * of a server, and only a `completion/complete` request uses them, so a host that sees the request first can pass
+   * `false`: the prompts are then registered with the shared plain schemas and the `completions` capability is still
+   * declared, so `initialize` and `prompts/list` answer as before.
+   */
+  readonly completion?: boolean;
 }
 
 type JsonSchemaOptions = Parameters<StandardSchemaWithJSON['~standard']['jsonSchema']['input']>[0];
@@ -154,13 +169,17 @@ export function buildMcpServer({
   contextFor,
   info = DEFAULT_SERVER_INFO,
   onToolCall,
+  callOnly,
+  completion = true,
 }: BuildServerOptions): McpServer {
   const server = new McpServer(
     { name: info.name, version: info.version },
     { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
   );
   const granted = tools.map((t) => t.name);
-  for (const def of tools) {
+  const called = callOnly === undefined ? undefined : tools.filter((t) => callOnly.has(t.name));
+  const slim = called !== undefined && called.length > 0;
+  for (const def of slim ? called : tools) {
     server.registerTool(
       def.name,
       {
@@ -203,14 +222,19 @@ export function buildMcpServer({
       },
     );
   }
+  if (slim) return server;
   const completers = createCompleters(contextFor, granted);
-  for (const prompt of availablePrompts(granted)) {
+  const prompts = availablePrompts(granted);
+  if (!completion && prompts.some((p) => p.completions !== undefined)) {
+    server.server.registerCapabilities({ completions: {} });
+  }
+  for (const prompt of prompts) {
     server.registerPrompt(
       prompt.id,
       {
         title: prompt.title,
         description: prompt.description,
-        argsSchema: completableArguments(prompt, completers) as never,
+        argsSchema: (completion ? completableArguments(prompt, completers) : prompt.arguments) as never,
       },
       ((args: Record<string, string | undefined>) => {
         try {

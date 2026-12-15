@@ -210,7 +210,7 @@ default) or `paid` sets the ceilings of every per-call setting; a larger value f
 | | `free` | `paid` |
 |---|---|---|
 | Upstream requests per HTTP request, shared by all the calls of a JSON-RPC batch | 30 | 900 |
-| `LB_CALL_BUDGET` ceiling (the default is the ceiling) | 20 | 100 |
+| `LB_CALL_BUDGET` ceiling (the default is the ceiling; Free's 8 hides `check_search_queries` and `diagnose_product_visibility`) | 8 | 100 |
 | `LB_CONCURRENCY` ceiling (default 5, or the ceiling if lower) | 4 | 6 |
 | `LB_LIMITS_TIMEOUT_MS` ceiling | 15000 | 20000 |
 | Response cache size (`LB_CACHE_MAX_BYTES` may only lower it; at least 1 MiB) | 16 MiB | 32 MiB |

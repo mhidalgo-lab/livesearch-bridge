@@ -32,7 +32,7 @@ export const PLAN_PRESETS: Readonly<Record<PlanName, PlanPreset>> = Object.freez
   free: Object.freeze({
     name: 'free',
     upstreamRequestsPerHttpRequest: 30,
-    callBudget: 20,
+    callBudget: 8,
     concurrency: 4,
     cacheMaxBytes: 16 * 1024 * 1024,
     upstreamTimeoutMs: 15_000,

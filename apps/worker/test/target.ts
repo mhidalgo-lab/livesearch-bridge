@@ -42,6 +42,8 @@ export function workerTarget(): WorkerTarget {
         LB_RATE_LIMIT_PER_MINUTE: '100000',
         LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE: '1000000',
         LB_CACHE: options.cache === true ? 'on' : 'off',
+        // The suites offer every tool, which Free's call budget of 8 would hide: they run on the Paid preset.
+        LB_PLAN: 'paid',
         LB_CALL_BUDGET: String(options.hardCallBudget ?? 20),
         ...(options.bootstrapSecret === undefined ? {} : { LB_BOOTSTRAP_SECRET: options.bootstrapSecret }),
       },

@@ -79,6 +79,13 @@ To measure the limiter on a deployed Worker (P4-10): deploy with `LB_RATE_LIMITE
 then run `LB_TOKEN=<token> node scripts/worker-limiter-latency.ts --url https://<worker> --label binding`; redeploy
 with `LB_RATE_LIMITER=durable-object` and run it again with `--label durable-object`. It times `/healthz` (no limiter)
 against `tools/list` (one limiter check) and prints p50 and p95 and their difference. Keep the token out of shell history.
+The printed difference is not the limiter's cost on its own: `tools/list` also authenticates and reads D1, which `/healthz`
+does not, so on the platform it is mostly D1 round trips. Compare the `tools/list` figures of the two labels with each
+other (the first staging run: binding 516 ms, Durable Object 671 ms at the median; ADR-0016). Switch modes with
+`wrangler deploy --config apps/worker/wrangler.local.jsonc --keep-vars --var LB_RATE_LIMITER:durable-object`.
+For CPU on a deployed Worker, use `wrangler tail <worker> --format json` (`cpuTime`, whole milliseconds) or the
+`workersInvocationsAdaptive` quantiles of the GraphQL analytics (microseconds): the Node benchmark below is about a third
+of the platform's figure.
 
 ## CPU benchmark
 

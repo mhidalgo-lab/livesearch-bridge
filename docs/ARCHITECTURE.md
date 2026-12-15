@@ -64,6 +64,10 @@ attempt passes through with its credential id known; a refusal is an `LbError` a
 `{ "error": { "code", "message" } }` with `LB_NOT_FOUND` / `LB_INPUT_INVALID` / `LB_INTERNAL` where those fit and short
 lower-case codes (`unauthorized`, `forbidden`, `rate_limited`, `payload_too_large`, ...) otherwise.
 
+Isolation between users, workspaces, credentials and cache entries is tested as a generated matrix
+(`packages/http-app/test/isolation*.test.ts`, [testing](dev/testing.md)); secrets, logs and stored data are inventoried in
+[docs/security/](security/README.md), and how to run the server in [self-hosting](guide/self-hosting.md).
+
 ## Core modules
 
 | Module | Responsibility |

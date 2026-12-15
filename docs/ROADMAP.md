@@ -17,7 +17,7 @@
 | 0 | Foundation | Docs, ADRs, storefront spike, schema snapshot; admin spike (P0-04) still open | — | storefront done |
 | 1 | Core + stdio MVP | `npx livesearch-bridge` with 8 read-only storefront tools, prompts, resource, CLI, plugin, evals, CI | 0.1 | built; release pending |
 | 2 | Storefront breadth and agent quality | Categories by name, suggestions, configurable selections, search quality checks, listing scans, facet diagnosis, customer-group comparison, storefront links, cache, completion; Commerce Optimizer and recommendations spikes | 0.2 | planned |
-| 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | planned |
+| 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | built; release pending |
 | 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | planned |
 | 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | planned |
 | 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | planned |
@@ -59,8 +59,9 @@ expose, and any tool that runs arbitrary GraphQL (ADR-0007).
 
 ## Packages to come
 
-Named here so the core is designed for them; not created until their phase: `packages/auth`, `packages/storage`,
-`packages/storage-sqlite`, `packages/http-app` (Hono), `packages/admin-ui`, `apps/worker`, `docker/`, `site/`, `e2e/`.
+Named here so the core is designed for them; not created until their phase: `packages/admin-ui`, `apps/worker`,
+`site/`, `e2e/`. Built in phase 3: `packages/auth`, `packages/storage`, `packages/storage-sqlite`, `packages/http-app`
+(Hono) and `docker/`.
 
 ## Decision log
 
@@ -74,3 +75,4 @@ Named here so the core is designed for them; not created until their phase: `pac
 | 2026-12-14 | 0.2.0 released (phase 2: 13 tools, response cache, prompts and resources, Commerce Optimizer views); the sandbox suite run remains open in P2-18 | P2-18, apps/cli/CHANGELOG.md |
 | 2026-12-14 | ADR-0013 accepted: Commerce Optimizer is a third scope API kind, built in phase 2 (P2-11); `get_recommendations` waits for a sandbox check | ADR-0013, pending-decisions/phase-2-plus.md #8 |
 | 2026-12-14 | Seven phase 2–10 decisions taken: admin read in parallel, spikes before Commerce Optimizer and recommendations, monitors with webhook (ADR needed), full panel, cache on, writes for synonyms then rules | pending-decisions/phase-2-plus.md |
+| 2026-12-14 | Phase 3 built: `serve`, admin API and CLI, pass-through, Docker image, isolation tests, security inventories, self-hosting guide with commands checked in CI. 0.3.0 release and sandbox verification pending | tasks/phase-3, docs/security/, docs/guide/self-hosting.md |

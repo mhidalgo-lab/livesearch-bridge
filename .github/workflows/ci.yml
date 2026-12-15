@@ -41,6 +41,8 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm smoke:stdio
+      # The commands of docs/guide/self-hosting.md run against the built CLI (first run, backup, restore, key rotation).
+      - run: pnpm check:self-hosting
       - run: pnpm eval:router
       - run: pnpm check:package
 

@@ -29,6 +29,9 @@ docker run -d --name livesearch-bridge \
 - Configuration is the same `LB_*` variables as everywhere else ([configuration](configuration.md)); pass secrets
   with `--env-file` or your orchestrator's secret store, not on the command line.
 
+For a compose file with a read-only root, a volume and the master key as a secret, reverse-proxy examples, backups and
+key rotation, see the [self-hosting guide](self-hosting.md).
+
 ## Health
 
 The image declares a `HEALTHCHECK` that runs `livesearch-bridge healthcheck`: a request to

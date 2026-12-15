@@ -46,6 +46,8 @@ The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridg
 
 More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
 stores, views and customer groups, group names, storefront links), [troubleshooting](docs/guide/troubleshooting.md).
+For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
+[managing it](docs/guide/admin.md).
 
 ## Tools
 
@@ -85,7 +87,8 @@ see [docs/ROADMAP.md](docs/ROADMAP.md). Feed ingestion is out of scope.
 ## Contributing and security
 
 [CONTRIBUTING.md](CONTRIBUTING.md) (DCO sign-off), [AGENTS.md](AGENTS.md) (rules for humans and coding agents),
-[SECURITY.md](SECURITY.md) (private vulnerability reporting), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+[SECURITY.md](SECURITY.md) (private vulnerability reporting), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and the
+[security inventories](docs/security/README.md) (cryptography, logging, data protection).
 
 ## License
 

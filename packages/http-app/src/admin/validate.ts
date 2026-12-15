@@ -20,7 +20,7 @@ import {
   type StoreScope,
   type ToolContext,
 } from '@livesearch-bridge/core';
-import type { CredentialStatus, Storage } from '@livesearch-bridge/storage';
+import type { Audited, CredentialStatus, Storage } from '@livesearch-bridge/storage';
 
 export interface CheckResult {
   readonly ok: boolean;
@@ -160,14 +160,24 @@ export async function checkKey(
   }
 }
 
-/** Checks the key and stores status, code and time on the credential. Used on save and on demand. */
+/**
+ * Checks the key (a read against Live Search), then stores status, code and time on the credential together with an
+ * audit row that records the result, in one batch. Used on save and on demand.
+ */
 export async function validateCredential(
   deps: ValidateDeps,
   credentialId: string,
   key: Secret,
   raw: RawScope,
+  audited: (result: CheckResult) => Audited,
 ): Promise<CheckResult> {
   const result = await (deps.probe ?? ((k, r) => checkKey(deps, k, r)))(key, raw);
-  await deps.storage.setCredentialStatus(credentialId, result.status, result.code, result.checkedAt);
+  await deps.storage.setCredentialStatus(
+    credentialId,
+    result.status,
+    result.code,
+    result.checkedAt,
+    audited(result),
+  );
   return result;
 }

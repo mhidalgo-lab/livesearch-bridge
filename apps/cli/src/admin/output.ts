@@ -14,8 +14,8 @@ export function plain(text: string): string {
 function cell(key: string, value: unknown): string {
   if (value === null || value === undefined) return '-';
   if (typeof value === 'number' && /At$|^at$/.test(key)) return new Date(value).toISOString();
-  if (Array.isArray(value)) return value.length === 0 ? '-' : value.map(String).join(',');
-  if (typeof value === 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return value.length === 0 ? '-' : value.map((v) => plain(String(v))).join(',');
+  if (typeof value === 'object') return plain(JSON.stringify(value));
   return plain(String(value));
 }
 

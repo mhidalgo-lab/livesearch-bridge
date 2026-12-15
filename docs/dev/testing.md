@@ -5,7 +5,12 @@
 | Unit: documents, scope, client, output, paging | `packages/core/test/*.test.ts` | `pnpm test` |
 | Tools over in-memory MCP | `packages/core/test/tools.test.ts`, `catalogue.test.ts`, `hostile.test.ts` | `pnpm test` |
 | CLI: config, snippets, stdio e2e (child process) | `apps/cli/test` | `pnpm test` |
+| Team server: storage contract (SQLite), auth (sealing, tokens, access resolver) | `packages/storage*/test`, `packages/auth/test` | `pnpm test` |
+| Team server over the real app: SQLite `:memory:`, the fake behind a loopback fetch, the SDK client, a controllable clock | `packages/http-app/test/{basics,mcp,passthrough,ratelimit}.test.ts` (harness in `harness.ts`) | `pnpm test` |
+| Isolation matrix (P3-14): users x workspaces x grants over every tool path and every admin route | `packages/http-app/test/isolation*.test.ts` | `pnpm test` |
+| Admin API and CLI against a real database file; `serve` as a child process | `apps/cli/test/admin*.test.ts`, `serve.e2e.test.ts` | `pnpm test` |
 | Repository scripts | `scripts/test` | `pnpm test` |
+| Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
 | Packed tarball installs and runs | `scripts/check-package.ts` | `pnpm check:package` |
 | Live sandbox, read-only | `live/*.live.test.ts` | `pnpm test:live` (manual) |
@@ -19,6 +24,33 @@ failures (`status`, `failFirst`, `retryAfter`) and hostile text (`poison`). It r
 assert which operations ran.
 
 Keep fixtures synthetic: no real store names, codes, attributes or products.
+
+## Isolation matrix
+
+`packages/http-app/test/isolation.test.ts` and `isolation-admin.test.ts` are generated, not listed. The world
+(`isolation-world.ts`) has seven users (owner, admin, two members, a disabled user, a revoked token, an expired token),
+four workspaces (two stored on different credentials, one pass-through that even has a stored scope attached, one
+disabled) and five grant shapes (none, full, narrowed scopes, tools, budget). The expected answer for each cell is
+computed from the shapes, by hand, not by calling the access resolver. Per cell the tests check the HTTP status,
+`tools/list`, what `whoami` reveals, that a scope outside the grant is refused with the text of a scope that does not
+exist, which upstream keys were sent, and that nothing leaks a key. The admin test takes the endpoint list from the route
+table (`adminOpenApi()`) and the routes the app registers; an endpoint without an entry in `SAMPLES`, or an access rule
+the matrix does not understand, fails the test until it is covered. When you add a tool, give it an argument sample in
+`TOOL_ARGS`; when you add an admin route, add its sample. Tests that expose a real bug stay, marked `it.fails` with a
+`// BUG:` comment, until the fix lands.
+
+Use `makeHarness({ admin: true, cache: true })` for the full app with the admin API mounted and the response cache on.
+Generate tokens at runtime (`generateToken`); never put a token-like literal in a test, since the secret scanner flags it.
+
+## The self-hosting guide
+
+`scripts/check-self-hosting.ts` extracts the fenced blocks marked `sh ci` from `docs/guide/self-hosting.md`, joins them
+into one shell script, and runs it with a scratch state directory, a free port and the built CLI as
+`livesearch-bridge`: master key, `admin init`, a credential from stdin, `serve` in the background and `/healthz`,
+`/readyz`, a `VACUUM INTO` backup, a restore test, and master-key rotation with `rotate-keys`. It also parses the YAML
+blocks, and fails if the checked blocks stop covering a required step or if the server log contains a master key. A
+block that must not run in CI (systemd, Docker, nginx) uses plain `sh` or another language. `scripts/test/self-hosting.test.ts`
+tests the extraction.
 
 ## Hostile text
 

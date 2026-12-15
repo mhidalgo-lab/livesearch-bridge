@@ -1,0 +1,66 @@
+# Data protection inventory
+
+What the team server stores, in which class, for how long, and what deleting does. The database is one SQLite file
+(`LB_DB_PATH`, mode 0600, WAL mode, so `-wal` and `-shm` files beside it hold the same data). Schema:
+`packages/storage/src/migrations.ts`; access: `packages/storage/src/sql-storage.ts`.
+
+Classes: **secret** (opens something), **personal** (identifies or describes a person), **operational** (configuration
+and counters; confidential to the deployment, not secret).
+
+## Tables
+
+| Table | Columns | Class | Retention | Deleted by |
+|---|---|---|---|---|
+| `schema_version` | `version`, `name`, `applied_at` | operational | Forever | n/a |
+| `settings` | `key`, `value` | operational | Reserved: nothing writes it in 0.3 | n/a |
+| `users` | `id`, `email`, `name`, `role`, `disabled_at`, `created_at` | **personal** (`email`, `name`); operational (rest) | Until deleted. A disabled user stays | `admin users delete`: removes the user, their tokens, grants and identities (cascade). Audit rows keep the user id |
+| `identities` | `provider`, `subject`, `user_id` | **personal** | Empty in 0.3 (sign-in arrives in phase 5) | With the user |
+| `credentials` | `sealed` | **secret** (sealed under the master key) | Until deleted or replaced | `admin credentials delete` (refused while a scope uses it) |
+| | `hint` (last four characters of the key), `name`, `status`, `status_code`, `checked_at` | operational (the hint is a small part of a secret: treat as internal) | | |
+| `scopes` | `config` (environment id, environment type, API kind, website, store, store view and customer group codes), `credential_id` | operational (the environment id identifies a tenant: internal) | Until deleted | `admin scopes delete`; removes its place in workspaces |
+| `workspaces`, `workspace_scopes` | names, mode, groups, tool list, budget, quota, default scope, disabled flag | operational | Until deleted | `admin workspaces delete`: also removes its scope links, grants and usage rows. Audit rows keep the workspace id |
+| `grants` | who may use which workspace, with narrowing | operational (it links a person to what they may reach) | Until deleted | With the user or the workspace |
+| `device_tokens` | `prefix` (public), `hash` | **secret-derived**: SHA-256 of a 256-bit random value, not reversible, but whoever has the hash cannot use it as a token | Revoked and expired tokens stay until the user is deleted (nothing purges them) | With the user |
+| | `scope` (`mcp` or `admin`), `name` (free text the creator chose), `created_at`, `expires_at`, `last_used_at`, `revoked_at` | **personal** (a name such as "Ada's laptop"; last-used reveals when a person worked) | | |
+| `audit` | `at`, `request_id`, `user_id`, `token_id`, `workspace_id`, `scopes` (names), `action`, `name` (tool or admin action), `target` (record id), `arg_names`, `upstream_requests`, `duration_ms`, `outcome`, `key_fingerprint` (8 hex characters, pass-through only) | **personal** (it says who used what, when) and operational. Holds no argument value, key, search phrase or catalog text | `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650): purged at start-up and every 6 hours; `admin audit purge --older-than-days N` by hand | Rows have no foreign keys: deleting a user, token or workspace leaves its rows with the old id. With the user's row gone nothing in the database maps that id to a name or email |
+| `usage` | `workspace_id`, `day`, `calls`, `upstream_requests` | operational | One row per workspace and day, never purged (a few bytes a day) | With the workspace |
+
+## Not stored
+
+- Tool argument values, upstream responses, search phrases, catalog text. The response cache is process memory only
+  (bounded to about 128 MiB of estimated heap, 30 seconds for searches and 10 minutes for metadata) and is empty after a
+  restart.
+- Pass-through keys: held for one request.
+- The master key: configuration of the host, not data.
+- The client IP address: used in memory by the failed-login throttle and discarded.
+
+## What deletion does and does not do
+
+- `DELETE` removes the row from the live tables. SQLite keeps the freed space in the file and in the WAL until it is
+  reused or the database is vacuumed, and **backups keep everything they held when they were taken.** Deleting a user
+  or a credential is therefore not erasure in the forensic sense. For a leaked storefront key the remedy is to revoke
+  it at the source, then replace it (`admin credentials set-key`); for a person's request to be forgotten, delete the
+  user, let the audit rows age out (or `audit purge`), and let old backups expire on your normal schedule.
+- Audit rows are append-only history by design; the only removal is by age. A row keeps the ids of things that no
+  longer exist.
+- Every admin deletion writes its own audit row first, in the same transaction.
+
+## Backups
+
+- Back up with SQLite's online mechanisms, not by copying a live file: `sqlite3 db ".backup 'copy.db'"` or
+  `VACUUM INTO 'copy.db'` (both give a consistent snapshot while the server runs; copying `*.db` without its `-wal`
+  can lose recent writes). Steps in the [self-hosting guide](../guide/self-hosting.md#backups).
+- A backup holds sealed keys, personal data and the audit log. Give it the same permissions as the database (0600),
+  encrypt it at rest, and do not store the master key in the same place: the database and the master key together open
+  every stored storefront key.
+- A restore needs the master key that sealed the data (the keys named by `kid`). Without it, the credentials are
+  unrecoverable and must be entered again; users, workspaces, grants and the audit log are still usable.
+- Test a restore: start `serve` on the copy and check `/readyz`.
+- Backups should expire on the schedule you promise people for deleted accounts.
+
+## Residual risks
+
+- Disk, swap, core dumps and snapshots of the host can contain opened keys and the master key ring while the server
+  runs; encrypt the volume and disable core dumps for the service.
+- Whoever can read both the database file and the master key (including through the container runtime or the host)
+  can read every stored storefront key; see T26 and T28 in the [threat model](../THREAT_MODEL.md).

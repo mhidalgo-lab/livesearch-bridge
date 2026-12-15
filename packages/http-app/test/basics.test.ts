@@ -62,6 +62,37 @@ describe('health', () => {
     expect(await res.json()).toEqual({ status: 'unavailable', reason: 'keys' });
   });
 
+  it('/readyz is 503 when a stored value names a known key but does not open, or is malformed', async () => {
+    const { seal } = await import('@livesearch-bridge/auth');
+    const { noAudit } = await import('./harness.ts');
+    const row = (id: string, sealed: string) => ({
+      id,
+      name: id,
+      kind: 'storefront-key' as const,
+      sealed,
+      hint: '…xxxx',
+      status: 'unknown' as const,
+      statusCode: null,
+      checkedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    // Sealed under the right key but for another record: the kid is known, authentication fails.
+    await h.storage.createCredential(
+      row('aaa_swapped', await seal(h.ring, 'storefront-key', 'cr_other', 'x'.repeat(20))),
+      noAudit(),
+    );
+    const res = await h.request('/readyz');
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ status: 'unavailable', reason: 'keys' });
+    await h.storage.deleteCredential('aaa_swapped', noAudit());
+    h.clock.advance(61_000);
+    expect((await h.request('/readyz')).status).toBe(200);
+    await h.storage.createCredential(row('aaa_junk', 'not-sealed'), noAudit());
+    h.clock.advance(61_000);
+    expect((await h.request('/readyz')).status).toBe(503);
+  });
+
   it('/readyz is 503 when storage is closed', async () => {
     await h.storage.close();
     const res = await h.request('/readyz');
@@ -82,6 +113,25 @@ describe('health', () => {
     h.clock.advance(61_000);
     await h.request('/readyz');
     expect(pages).toBe(1);
+  });
+});
+
+describe('response headers', () => {
+  it('sets nosniff on every response and no-store on /mcp and /admin only', async () => {
+    const health = await h.request('/healthz');
+    expect(health.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(health.headers.get('cache-control')).toBeNull();
+    const missing = await h.request('/nowhere');
+    expect(missing.headers.get('x-content-type-options')).toBe('nosniff');
+    const mcpDenied = await post('/mcp/main');
+    expect(mcpDenied.status).toBe(401);
+    expect(mcpDenied.headers.get('cache-control')).toBe('no-store');
+    expect(mcpDenied.headers.get('x-content-type-options')).toBe('nosniff');
+    const adminDenied = await h.request('/admin/v1/users');
+    expect(adminDenied.headers.get('cache-control')).toBe('no-store');
+    const mcpOk = await post('/mcp/main', { token });
+    expect(mcpOk.headers.get('cache-control')).toBe('no-store');
+    expect(mcpOk.headers.get('x-content-type-options')).toBe('nosniff');
   });
 });
 
@@ -182,7 +232,8 @@ describe('authentication', () => {
   it('covers /admin/* too', async () => {
     const res = await h.request('/admin/v1/users');
     expect(res.status).toBe(401);
-    expect((await h.request('/admin/v1/users', { token })).status).toBe(404);
+    // An `mcp` token (all this harness holds) never reaches the admin surface.
+    expect((await h.request('/admin/v1/users', { token })).status).toBe(401);
   });
 
   it('refuses revoked, expired and disabled-user tokens', async () => {

@@ -25,7 +25,7 @@ describe('admin API: access and errors', () => {
     expect(r.body.workspaces).toEqual([]);
   });
 
-  it('members cannot manage anything but their own tokens', async () => {
+  it('members manage nothing through the API, not even their own tokens (an admin does it for them)', async () => {
     for (const path of ['/users', '/credentials', '/scopes', '/workspaces', '/grants', '/audit']) {
       expect((await h.api('member', 'GET', path)).status, path).toBe(403);
     }
@@ -33,19 +33,30 @@ describe('admin API: access and errors', () => {
     expect((await h.api('member', 'GET', `/users/${h.users.member2.id}`)).status).toBe(403);
     expect((await h.api('member', 'GET', `/users/${h.users.member2.id}/tokens`)).status).toBe(403);
     expect((await h.api('member', 'GET', '/users/does-not-exist/tokens')).status).toBe(403);
-    const own = await h.api('member', 'POST', `/users/${h.users.member.id}/tokens`, { name: 'laptop' });
-    expect(own.status).toBe(201);
-    expect((await h.api('member', 'GET', `/users/${h.users.member.id}/tokens`)).body.items).toHaveLength(1);
-    expect(
-      (await h.api('member', 'POST', `/users/${h.users.member.id}/tokens/revoke-all`)).body.revoked,
-    ).toBe(1);
+    // Not even their own tokens: no listing, no minting, no revoking (ADR-0014).
+    for (const [method, path, body] of [
+      ['GET', `/users/${h.users.member.id}/tokens`, undefined],
+      ['POST', `/users/${h.users.member.id}/tokens`, { name: 'laptop' }],
+      ['POST', `/users/${h.users.member.id}/tokens/revoke-all`, undefined],
+      ['GET', `/users/${h.users.member.id}`, undefined],
+    ] as const) {
+      expect((await h.api('member', method, path, body)).status, `${method} ${path}`).toBe(403);
+    }
+    expect(await h.storage.listTokens(h.users.member.id)).toEqual([]);
+    // An admin mints a token for the member, and revokes it.
+    const minted = await h.api('admin', 'POST', `/users/${h.users.member.id}/tokens`, { name: 'laptop' });
+    expect(minted.status).toBe(201);
+    expect(minted.body.scope).toBe('mcp');
+    expect((await h.api('member', 'DELETE', `/tokens/${minted.body.id}`)).status).toBe(403);
+    expect((await h.api('admin', 'DELETE', `/tokens/${minted.body.id}`)).status).toBe(204);
   });
 
   it("a member cannot revoke someone else's token", async () => {
-    const t = await h.api('member2', 'POST', `/users/${h.users.member2.id}/tokens`, { name: 'x' });
+    const t = await h.api('admin', 'POST', `/users/${h.users.member2.id}/tokens`, { name: 'x' });
     expect((await h.api('member', 'DELETE', `/tokens/${t.body.id}`)).status).toBe(403);
     expect((await h.api('member', 'DELETE', '/tokens/nope')).status).toBe(403);
     expect((await h.api('admin', 'DELETE', '/tokens/nope')).status).toBe(404);
+    expect((await h.api('admin', 'DELETE', `/tokens/${t.body.id}`)).status).toBe(204);
   });
 
   it('admins manage members and their tokens, owners manage admins and owners', async () => {
@@ -283,8 +294,14 @@ describe('admin API: credentials and validation', () => {
 });
 
 describe('admin API: scopes, workspaces and grants', () => {
-  const scope = (name: string, extra: object = {}) =>
-    h.api('admin', 'POST', '/scopes', { name, config: SCOPE_CONFIG, ...extra });
+  // A Commerce scope must reference a credential: one shared key serves the scopes of these tests.
+  const scope = async (name: string, extra: object = {}) => {
+    const key = await h.storage.getCredentialByName('shared-key');
+    const credentialId =
+      key?.id ??
+      (await h.api('admin', 'POST', '/credentials', { name: 'shared-key', key: FAKE_API_KEY })).body.id;
+    return h.api('admin', 'POST', '/scopes', { name, config: SCOPE_CONFIG, credentialId, ...extra });
+  };
 
   it('validates scope configuration with the core rules and refuses keys in it', async () => {
     const created = await scope('shop');

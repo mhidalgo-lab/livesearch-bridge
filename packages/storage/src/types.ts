@@ -117,10 +117,15 @@ export interface GrantRow {
   readonly createdAt: number;
 }
 
+/** What a device token may reach: `/mcp/*` (`mcp`) or `/admin/*` (`admin`, owners and admins only). ADR-0014. */
+export type TokenScope = 'mcp' | 'admin';
+export const TOKEN_SCOPES: readonly TokenScope[] = Object.freeze(['mcp', 'admin']);
+
 export interface DeviceTokenRow {
   readonly id: string;
   readonly userId: string;
   readonly name: string;
+  readonly scope: TokenScope;
   /** Public, unique, 8 base32 characters. */
   readonly prefix: string;
   /** SHA-256 of the whole token, lower-case hex. */
@@ -196,6 +201,27 @@ export interface Audited {
 }
 
 /**
+ * Makes a user change refuse, in SQL and in the same batch as the audit row, when it would leave the server
+ * without an enabled owner (ADR-0014). Refusal throws `StorageGuardError`. Demoting to member or disabling a user
+ * also revokes the user's admin-scope tokens in that batch.
+ */
+export interface KeepOwner {
+  readonly keepOwner?: boolean;
+}
+
+/**
+ * A bootstrap: the first owner, a workspace, the owner's grant, tokens and their audit rows, written in one batch
+ * only if no user exists.
+ */
+export interface BootstrapInput {
+  readonly user: UserRow;
+  readonly workspace: WorkspaceRow;
+  readonly grant: GrantRow;
+  readonly tokens: readonly DeviceTokenRow[];
+  readonly audits: readonly NewAuditRow[];
+}
+
+/**
  * The team server's storage. Every method is one round trip unless it says otherwise. Writes that change
  * configuration take the audit row and write both in one batch. Not found reads return `undefined`; unique
  * violations throw `StorageConflictError`.
@@ -217,8 +243,9 @@ export interface Storage {
     id: string,
     patch: Partial<Pick<UserRow, 'name' | 'email' | 'role' | 'disabledAt'>>,
     a: Audited,
+    options?: KeepOwner,
   ): Promise<void>;
-  deleteUser(id: string, a: Audited): Promise<void>;
+  deleteUser(id: string, a: Audited, options?: KeepOwner): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
   listUsers(): Promise<UserRow[]>;
   /** Enabled (not disabled) owners, for the last-owner guard. */
@@ -228,15 +255,28 @@ export interface Storage {
   createCredential(row: CredentialRow, a: Audited): Promise<void>;
   /** Replaces the sealed value and hint (a new key), resets the status. */
   updateCredentialSecret(id: string, sealed: string, hint: string, now: number, a: Audited): Promise<void>;
-  setCredentialStatus(id: string, status: CredentialStatus, code: string | null, at: number): Promise<void>;
+  /** Records a check result and its audit row in one batch. */
+  setCredentialStatus(
+    id: string,
+    status: CredentialStatus,
+    code: string | null,
+    at: number,
+    a: Audited,
+  ): Promise<void>;
   deleteCredential(id: string, a: Audited): Promise<void>;
   getCredential(id: string): Promise<CredentialRow | undefined>;
   getCredentialByName(name: string): Promise<CredentialRow | undefined>;
   listCredentials(): Promise<CredentialRow[]>;
   /** A page of sealed values for rotation, ordered by id, after `afterId`. */
   listSealedPage(afterId: string | null, limit: number): Promise<Array<Pick<CredentialRow, 'id' | 'sealed'>>>;
-  /** Re-sealed values in one batch; each row only if its sealed value is still `previous` (no lost update). */
-  resealCredentials(rows: ReadonlyArray<{ id: string; previous: string; sealed: string }>): Promise<number>;
+  /**
+   * Re-sealed values in one batch; each row only if its sealed value is still `previous` (no lost update). Returns
+   * how many were written. With `audit`, its row is the first statement of the same batch.
+   */
+  resealCredentials(
+    rows: ReadonlyArray<{ id: string; previous: string; sealed: string }>,
+    audit?: NewAuditRow,
+  ): Promise<number>;
 
   // scopes
   createScope(row: ScopeRow, a: Audited): Promise<void>;
@@ -246,6 +286,7 @@ export interface Storage {
     now: number,
     a: Audited,
   ): Promise<void>;
+  /** Also clears `defaultScope` of every workspace that names the scope, in the same batch. */
   deleteScope(id: string, a: Audited): Promise<void>;
   getScope(id: string): Promise<ScopeRow | undefined>;
   getScopeByName(name: string): Promise<ScopeRow | undefined>;
@@ -286,8 +327,12 @@ export interface Storage {
    * as they are: the resolver decides. */
   loadAccess(userId: string, workspaceName: string): Promise<AccessRows | undefined>;
 
+  /** The first owner of a new database, atomically. Throws `StorageConflictError` if any user exists. */
+  bootstrap(input: BootstrapInput): Promise<void>;
+
   // device tokens
   createToken(row: DeviceTokenRow, a: Audited): Promise<void>;
+  getToken(id: string): Promise<DeviceTokenRow | undefined>;
   /** The token and its user in one query; undefined if the prefix is unknown. */
   findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;
   /** Sets last-used only if it is older than `minIntervalMs` (at most one write a minute per token). */
@@ -301,17 +346,30 @@ export interface Storage {
   // audit
   appendAudit(row: NewAuditRow): Promise<void>;
   queryAudit(query: AuditQuery): Promise<AuditRow[]>;
-  /** Deletes rows older than `before`; returns how many. */
-  purgeAudit(before: number): Promise<number>;
+  /**
+   * Deletes rows older than `before` in chunks (never one long statement); returns how many. With `audit`, its row
+   * is written first, in the batch of the first chunk.
+   */
+  purgeAudit(before: number, audit?: NewAuditRow): Promise<number>;
 
   // usage (daily quota)
   /** Adds to today's counters and returns the new totals. */
   addUsage(workspaceId: string, day: string, calls: number, upstreamRequests: number): Promise<DailyUsage>;
   getUsage(workspaceId: string, day: string): Promise<DailyUsage>;
+  /**
+   * Atomically adds `n` upstream requests to the day's counter if the total stays at or below `quota`, and returns the
+   * new totals; returns `undefined` (and changes nothing) when it would not fit. Concurrent takes never overshoot.
+   */
+  takeUsage(workspaceId: string, day: string, n: number, quota: number): Promise<DailyUsage | undefined>;
 }
 
 export class StorageConflictError extends Error {
   override readonly name = 'StorageConflictError';
+}
+
+/** A guarded change was refused (`KeepOwner`). */
+export class StorageGuardError extends Error {
+  override readonly name = 'StorageGuardError';
 }
 
 export class StorageNotFoundError extends Error {

@@ -2,9 +2,9 @@
 // The team server's Hono app (ADR-0015). Web runtime only: the host supplies storage, the upstream fetch, the clock and
 // the client address. Middleware order: request id, client address, access log, Host, Origin, body cap, then bearer
 // authentication on `/mcp/*` and `/admin/*`.
-import { authenticate, unknownKids } from '@livesearch-bridge/auth';
+import { authenticate } from '@livesearch-bridge/auth';
 import { LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
-import { LATEST_VERSION } from '@livesearch-bridge/storage';
+import { LATEST_VERSION, type TokenScope } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
@@ -12,6 +12,8 @@ import type { AppDeps } from './deps.ts';
 import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
 import { httpError } from './http.ts';
+import { clientKey } from './ip.ts';
+import { storedKeysOpen } from './keycheck.ts';
 import { mcpRoutes } from './mcp.ts';
 
 /** How long a key check result is reused by `/readyz`. */
@@ -34,28 +36,41 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       : undefined,
   };
 
-  // 1. Request id, on every response (also errors and refusals).
+  // 1. Request id and fixed response headers, on every response (also errors and refusals). `nosniff` everywhere;
+  // `no-store` on `/mcp/*` and `/admin/*` (a created token's secret is shown once and must not be cached).
   app.use('*', async (c, next) => {
     const id = uuidV4(deps.random);
     c.set('requestId', id);
     c.header('X-Request-Id', id);
     await next();
+    const path = c.req.path;
+    const noStore = path.startsWith('/mcp/') || path.startsWith('/admin/');
+    const apply = (headers: Headers): void => {
+      headers.set('X-Request-Id', id);
+      headers.set('X-Content-Type-Options', 'nosniff');
+      if (noStore) headers.set('Cache-Control', 'no-store');
+    };
     try {
-      c.res.headers.set('X-Request-Id', id);
+      apply(c.res.headers);
     } catch {
       c.res = new Response(c.res.body, c.res);
-      c.res.headers.set('X-Request-Id', id);
+      apply(c.res.headers);
     }
   });
 
-  // 2. Client address: the last forwarded hop behind a trusted proxy, else the peer address from the host platform.
+  // 2. Client address: the last forwarded hop behind a trusted proxy (when it is an IP address; anything else is
+  // ignored), else the peer address from the host platform. IPv6 clients count by their /64 (see `clientKey`).
   app.use('*', async (c, next) => {
     let address: string | undefined;
     if (deps.trustProxy) {
       const hops = c.req.header('x-forwarded-for')?.split(',');
-      address = hops?.[hops.length - 1]?.trim() || undefined;
+      const last = hops?.[hops.length - 1]?.trim();
+      if (last !== undefined) address = clientKey(last);
     }
-    address ??= deps.clientAddress?.(c);
+    if (address === undefined) {
+      const peer = deps.clientAddress?.(c);
+      address = peer === undefined ? undefined : (clientKey(peer) ?? peer);
+    }
     c.set('clientAddress', address ?? 'unknown');
     await next();
   });
@@ -101,8 +116,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   // 6. Bearer authentication. The token is verified first; the failure throttle is consulted only when verification
   // fails, so a flood of bad guesses never blocks a valid token (ADR-0015).
-  app.use('/mcp/*', bearerAuth(deps));
-  app.use('/admin/*', bearerAuth(deps));
+  // An `mcp` token reaches `/mcp/*` only and an `admin` token `/admin/*` only (ADR-0014): the wrong surface is the same
+  // generic 401 as any other failure.
+  app.use('/mcp/*', bearerAuth(deps, 'mcp'));
+  app.use('/admin/*', bearerAuth(deps, 'admin'));
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
@@ -114,8 +131,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       if ((await deps.storage.schemaVersion()) !== LATEST_VERSION) return unavailable('schema');
       const now = deps.clock.now();
       if (keyCheck === undefined || now - keyCheck.at >= KEY_CHECK_TTL_MS) {
-        const check = await unknownKids(deps.storage, deps.ring);
-        keyCheck = { at: now, ok: check.unknownKids.length === 0 };
+        keyCheck = { at: now, ok: await storedKeysOpen(deps.storage, deps.ring) };
       }
       return keyCheck.ok ? c.json({ status: 'ok' }) : unavailable('keys');
     } catch {
@@ -140,10 +156,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   return app;
 }
 
-function bearerAuth(deps: AppDeps): import('hono').MiddlewareHandler<AppEnv> {
+function bearerAuth(deps: AppDeps, requiredScope: TokenScope): import('hono').MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const now = deps.clock.now();
-    const result = await authenticate(deps.storage, c.req.header('authorization'), now);
+    const result = await authenticate(deps.storage, c.req.header('authorization'), now, { requiredScope });
     if (result.ok) {
       c.set('principal', { user: result.user, token: result.token });
       return next();

@@ -2911,6 +2911,13 @@
                         "name": {
                           "type": "string"
                         },
+                        "scope": {
+                          "type": "string",
+                          "enum": [
+                            "mcp",
+                            "admin"
+                          ]
+                        },
                         "expiresAt": {
                           "type": "number"
                         }
@@ -2919,6 +2926,7 @@
                         "id",
                         "prefix",
                         "name",
+                        "scope",
                         "expiresAt"
                       ],
                       "additionalProperties": false
@@ -4240,7 +4248,7 @@
       "delete": {
         "operationId": "revokeToken",
         "summary": "Revoke a device token",
-        "description": "Access: owner or admin (members: own tokens).",
+        "description": "Access: owner or admin.",
         "parameters": [
           {
             "name": "id",
@@ -4592,7 +4600,7 @@
       "get": {
         "operationId": "getUser",
         "summary": "Read a user",
-        "description": "Access: owner or admin; anyone for themselves.",
+        "description": "Access: owner or admin.",
         "parameters": [
           {
             "name": "id",
@@ -4951,7 +4959,7 @@
       "get": {
         "operationId": "listTokens",
         "summary": "List a user's device tokens (prefix, name and dates; never the token)",
-        "description": "Access: owner or admin (members: own tokens).",
+        "description": "Access: owner or admin.",
         "parameters": [
           {
             "name": "id",
@@ -4985,6 +4993,14 @@
                           "name": {
                             "type": "string"
                           },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "mcp",
+                              "admin"
+                            ],
+                            "description": "`mcp` for agent configurations, `admin` for the admin API and CLI."
+                          },
                           "prefix": {
                             "type": "string"
                           },
@@ -5011,6 +5027,7 @@
                           "id",
                           "userId",
                           "name",
+                          "scope",
                           "prefix",
                           "createdAt",
                           "expiresAt",
@@ -5084,7 +5101,7 @@
       "post": {
         "operationId": "createToken",
         "summary": "Create a device token",
-        "description": "The token is in the response once and cannot be read again. At most 20 live tokens per user.\n\nAccess: owner or admin (members: own tokens).",
+        "description": "The token is in the response once and cannot be read again. At most 20 live tokens per user. `scope` is `mcp` (default; for agent configurations, reaches `/mcp/*` only) or `admin` (reaches `/admin/*` only, and only for owners and admins). Members get `mcp` tokens, minted by an admin.\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "id",
@@ -5108,6 +5125,15 @@
                     "minLength": 1,
                     "maxLength": 100,
                     "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+$"
+                  },
+                  "scope": {
+                    "default": "mcp",
+                    "description": "`admin` is for owners and admins only.",
+                    "type": "string",
+                    "enum": [
+                      "mcp",
+                      "admin"
+                    ]
                   },
                   "expiresInDays": {
                     "type": "integer",
@@ -5140,6 +5166,14 @@
                     "name": {
                       "type": "string"
                     },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "mcp",
+                        "admin"
+                      ],
+                      "description": "`mcp` for agent configurations, `admin` for the admin API and CLI."
+                    },
                     "prefix": {
                       "type": "string"
                     },
@@ -5170,6 +5204,7 @@
                     "id",
                     "userId",
                     "name",
+                    "scope",
                     "prefix",
                     "createdAt",
                     "expiresAt",
@@ -5239,7 +5274,7 @@
       "post": {
         "operationId": "revokeAllTokens",
         "summary": "Revoke every live token of a user",
-        "description": "Access: owner or admin (members: own tokens).",
+        "description": "Access: owner or admin.",
         "parameters": [
           {
             "name": "id",

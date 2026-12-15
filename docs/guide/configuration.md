@@ -176,24 +176,27 @@ an unknown `LB_*` name stops the server from starting.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LB_MASTER_KEY` / `LB_MASTER_KEY_FILE` | (required, one of them) | Base64 or base64url of 32 random bytes (`openssl rand -base64 32`). Several keys, comma or newline separated: the first seals, all open (rotation). The file form reads one key per line. Never both. Errors name the position of a bad key, never its text. |
+| `LB_MASTER_KEY_FILE` / `LB_MASTER_KEY` | (required, one of them) | Base64 or base64url of 32 random bytes (`openssl rand -base64 32`). **Prefer the file** (or a Docker secret): an environment variable shows in `docker inspect` and in the process environment, and the server warns when the file is readable by group or other (POSIX; use mode 0600 or 0400). Several keys, comma or newline separated: the first seals, all open (rotation). The file form reads one key per line. Never both. Errors name the position of a bad key, never its text. |
 | `LB_DB_PATH` | `./livesearch-bridge.db` | SQLite file (created with mode 0600, WAL). One server process per database. |
 | `LB_SERVE_HOST` / `LB_SERVE_PORT` | `127.0.0.1` / `8787` | Listen address. A non-loopback host without `LB_SERVE_ALLOWED_HOSTS` logs a warning. |
 | `LB_SERVE_ALLOWED_HOSTS` | `localhost`, `127.0.0.1`, `[::1]` with the port | `Host` header values accepted, lower case, with the port unless it is the default for the scheme. Anything else gets `403` (DNS rebinding). `/healthz` ignores this check. |
 | `LB_SERVE_ALLOWED_ORIGINS` | none | Browser origins accepted (`https://app.example`). A request with any other `Origin` header gets `403`. No CORS headers are ever sent. |
-| `LB_TRUST_PROXY` | `false` | `true`: the client address (for the failed-login throttle) is the last `X-Forwarded-For` hop. Only behind a proxy that sets it. |
+| `LB_TRUST_PROXY` | `false` | `true`: the client address (for the failed-login throttle) is the last `X-Forwarded-For` hop, if that is a valid IP address (otherwise the connection address is used). IPv6 clients are counted by their /64. **Never set it without a proxy in front** that sets the header: a client could then choose its own address. |
 | `LB_AUDIT_RETENTION_DAYS` | `90` | Audit rows older than this are deleted at startup and every 6 hours. |
-| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. Over the limit: `429` with `Retry-After`. |
+| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per `tools/call` when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
-| `LB_CALL_BUDGET` | `20` | Server cap on the upstream requests of one tool call (max 100); a workspace or grant can only lower it. |
+| `LB_CALL_BUDGET` | `100` | Server ceiling on the upstream requests of one tool call. It defaults to the core hard limit (100) and this variable can only lower it. A workspace (default 20) or grant can be set up to the ceiling and never above it. |
 | `LB_CONCURRENCY`, `LB_CACHE`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
 
 Every request gets an `X-Request-Id`. The access log (one line per request on stderr) holds method, path without the
-query, status, duration and that id: never tokens, bodies or keys. Bodies over 1 MiB get `413`.
+query, status, duration and that id: never tokens, bodies or keys. Bodies over 1 MiB get `413`. Every response has
+`X-Content-Type-Options: nosniff`; `/mcp/*` and `/admin/*` responses have `Cache-Control: no-store`. `/readyz` checks
+that the stored keys really open with the master keys (not only that their key ids are known).
 
 **Workspace limits.** A workspace has a per-call budget and an optional daily quota of upstream requests (UTC day,
-counted in the database). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`; `whoami` shows the
-workspace, the effective call budget, the quota and today's use.
+counted in the database, and enforced atomically). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`;
+`whoami` shows the workspace, the effective call budget, the quota and today's use, the environment id and store codes,
+but not the storefront key's hint.
 
 **Audit.** One row per tool call: time, request id, user, token, workspace, scope names, tool, the names of the
 arguments that were given (never values), upstream requests, duration and outcome. See ADR-0015.

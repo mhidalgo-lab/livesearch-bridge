@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateToken, KeyRing, open } from '@livesearch-bridge/auth';
 import { CORE_TOOLS, silentLogger } from '@livesearch-bridge/core';
@@ -88,7 +88,11 @@ describe('admin init', () => {
     expect(r.code).toBe(0);
     expect(r.json.user).toMatchObject({ name: 'Ada', email: 'ada@example.com', role: 'owner' });
     expect(r.json.workspace.name).toBe('team');
-    expect(r.json.token.token).toMatch(/^lbt_[a-z2-7]{8}_/);
+    expect(r.json.adminToken.token).toMatch(/^lbt_[a-z2-7]{8}_/);
+    expect(r.json.mcpToken.token).toMatch(/^lbt_[a-z2-7]{8}_/);
+    expect(r.json.adminToken).toMatchObject({ scope: 'admin' });
+    expect(r.json.mcpToken).toMatchObject({ scope: 'mcp' });
+    expect(r.json.adminToken.token).not.toBe(r.json.mcpToken.token);
 
     const second = await admin(['init']);
     expect(second.code).toBe(2);
@@ -98,13 +102,52 @@ describe('admin init', () => {
     const storage = createSqlStorage(driver);
     expect((await storage.listUsers()).map((u) => u.role)).toEqual(['owner']);
     expect(await storage.listGrants()).toHaveLength(1);
-    expect((await storage.listTokens())[0]?.hash).toMatch(/^[0-9a-f]{64}$/);
+    const tokens = await storage.listTokens();
+    expect(tokens.map((t) => t.scope).sort()).toEqual(['admin', 'mcp']);
+    expect(tokens.every((t) => /^[0-9a-f]{64}$/.test(t.hash))).toBe(true);
     expect((await storage.queryAudit({ action: 'admin' })).map((a) => a.name).sort()).toEqual([
       'grant.create',
+      'token.create',
       'token.create',
       'user.create',
       'workspace.create',
     ]);
+    await storage.close();
+  });
+
+  it('prints both tokens, labelled, in the human output', async () => {
+    const r = await admin(['init', '--workspace', 'team']);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/ADMIN token \(scope admin[^\n]*\n(lbt_\S+)/);
+    expect(r.out).toMatch(/MCP token \(scope mcp[^\n]*\n(lbt_\S+)/);
+    expect(r.out).toMatch(/LB_ADMIN_TOKEN/);
+  });
+
+  it('validates the name, email and workspace like the API and writes nothing when they are bad', async () => {
+    for (const args of [
+      ['--name', 'Ada\u001b[2J'],
+      ['--name', 'x'.repeat(101)],
+      ['--email', 'not-an-email'],
+      ['--email', 'a b@example.com'],
+      ['--workspace', 'Bad Name'],
+    ]) {
+      const r = await admin(['init', ...args]);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.err).not.toContain('\u001b');
+    }
+    // Refused before the database is even opened.
+    expect(existsSync(env['LB_DB_PATH'] as string)).toBe(false);
+    expect((await admin(['init', '--name', 'Ada'])).code).toBe(0);
+  });
+
+  it('is atomic: a concurrent init leaves one owner, one pair of tokens and no half-written state', async () => {
+    const results = await Promise.all([admin(['init', '--name', 'A']), admin(['init', '--name', 'B'])]);
+    expect(results.map((r) => r.code).filter((c) => c === 0)).toHaveLength(1);
+    const driver = openSqlite(env['LB_DB_PATH'] as string);
+    const storage = createSqlStorage(driver);
+    expect(await storage.listUsers()).toHaveLength(1);
+    expect(await storage.listTokens()).toHaveLength(2);
+    expect(await storage.listGrants()).toHaveLength(1);
     await storage.close();
   });
 
@@ -122,9 +165,10 @@ describe('admin commands on a local database', () => {
 
   it('reads the key from stdin, checks it, and never prints it', async () => {
     const fake = new FakeLiveSearch();
-    await admin(['scopes', 'create', '--name', 'shop', ...SCOPE_FLAGS]);
+    const probe = join(dir, 'probe.json');
+    writeFileSync(probe, JSON.stringify({ api: 'search', environmentId: FAKE_ENVIRONMENT_ID }));
     const created = await admin(
-      ['credentials', 'create', '--name', 'main', '--key-stdin', '--scope', 'shop', '--json'],
+      ['credentials', 'create', '--name', 'main', '--key-stdin', '--file', probe, '--json'],
       { fake, stdin: `${FAKE_API_KEY}\n` },
     );
     expect(created.code).toBe(0);
@@ -154,10 +198,16 @@ describe('admin commands on a local database', () => {
 
   it('prints a human table and fails the command when a check fails', async () => {
     const fake = new FakeLiveSearch();
-    await admin(['scopes', 'create', '--name', 'shop', ...SCOPE_FLAGS]);
-    const bad = await admin(['credentials', 'create', '--name', 'old', '--key-stdin', '--scope', 'shop'], {
+    // A Commerce scope needs a credential, so the key is stored first and the scope save runs the check.
+    expect(
+      (
+        await admin(['credentials', 'create', '--name', 'old', '--key-stdin'], {
+          stdin: 'lb-revoked-key-0000\n',
+        })
+      ).code,
+    ).toBe(0);
+    const bad = await admin(['scopes', 'create', '--name', 'shop', ...SCOPE_FLAGS, '--credential', 'old'], {
       fake,
-      stdin: 'lb-revoked-key-0000\n',
     });
     expect(bad.code).toBe(1);
     expect(bad.out).toMatch(/failed LB_UPSTREAM_FORBIDDEN/);
@@ -190,22 +240,35 @@ describe('admin commands on a local database', () => {
     });
     expect((await admin(['tokens', 'revoke-all', 'bo@example.com', '--json'])).json.revoked).toBe(0);
 
-    const scoped = await admin([
-      'scopes',
-      'create',
-      '--name',
-      'shop',
-      ...SCOPE_FLAGS,
-      '--store-code',
-      'main_website_store',
-      '--json',
-    ]);
+    const fake = new FakeLiveSearch();
+    await admin(['credentials', 'create', '--name', 'main', '--key-stdin'], { stdin: FAKE_API_KEY });
+    const keyless = await admin(['scopes', 'create', '--name', 'shop', ...SCOPE_FLAGS]);
+    expect(keyless.code).toBe(1);
+    expect(keyless.err).toMatch(/needs a credential/);
+    const scoped = await admin(
+      [
+        'scopes',
+        'create',
+        '--name',
+        'shop',
+        ...SCOPE_FLAGS,
+        '--store-code',
+        'main_website_store',
+        '--credential',
+        'main',
+        '--json',
+      ],
+      { fake },
+    );
     expect(scoped.json.name).toBe('shop');
-    const updated = await admin(['scopes', 'update', 'shop', '--customer-group', '2', '--json']);
+    const updated = await admin(['scopes', 'update', 'shop', '--customer-group', '2', '--json'], { fake });
     expect(updated.json.config.customerGroup).toBe('2');
     expect(
-      (await admin(['scopes', 'update', 'shop', '--storefront-url', 'https://shop.example.com/', '--json']))
-        .json.config.storefront.url,
+      (
+        await admin(['scopes', 'update', 'shop', '--storefront-url', 'https://shop.example.com/', '--json'], {
+          fake,
+        })
+      ).json.config.storefront.url,
     ).toBe('https://shop.example.com');
     const file = join(dir, 'scope.json');
     writeFileSync(
@@ -255,6 +318,21 @@ describe('admin commands on a local database', () => {
     expect((await admin(['users', 'disable', 'bo@example.com', '--json'])).json.disabled).toBe(true);
     expect((await admin(['users', 'delete', 'bo@example.com'])).code).toBe(0);
     expect((await admin(['users', 'list', '--json'])).json.items).toHaveLength(1);
+  });
+
+  it('creates tokens of a scope, refuses an admin token for a member, and lists the scope', async () => {
+    await admin(['users', 'create', '--name', 'Bo', '--email', 'bo@example.com']);
+    const refused = await admin(['tokens', 'create', 'bo@example.com', '--name', 'x', '--scope', 'admin']);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/only be created for an owner or admin/);
+    expect((await admin(['tokens', 'create', 'me', '--name', 'x', '--scope', 'root'])).code).toBe(2);
+    const adminTok = await admin(['tokens', 'create', 'me', '--name', 'cli', '--scope', 'admin', '--json']);
+    expect(adminTok.json.scope).toBe('admin');
+    const def = await admin(['tokens', 'create', 'me', '--name', 'agent', '--json']);
+    expect(def.json.scope).toBe('mcp');
+    const table = await admin(['tokens', 'list', 'me']);
+    expect(table.out).toMatch(/SCOPE/);
+    expect(table.out).toMatch(/cli\s+admin/);
   });
 
   it('turns API refusals into exit code 1 with our code, and bad usage into 2', async () => {
@@ -315,6 +393,10 @@ describe('admin commands on a local database', () => {
       '--json',
     ]);
     expect(again.json.purged).toBe(1);
+    // The purge is recorded, in the batch of the delete: its row survives it.
+    const check = await openLocal(env, () => undefined);
+    expect((await check.storage.queryAudit({})).filter((a) => a.name === 'audit.purge')).toHaveLength(2);
+    await check.close();
     expect((await admin(['audit', 'purge', '--as', 'two@example.com'])).code).toBe(2);
   });
 });
@@ -466,12 +548,7 @@ describe('remote target', () => {
 describe('rotate-keys', () => {
   it('re-seals stored keys under the first master key and reports counts', async () => {
     await admin(['init']);
-    await admin(['scopes', 'create', '--name', 'shop', ...SCOPE_FLAGS]);
-    const fake = new FakeLiveSearch();
-    await admin(['credentials', 'create', '--name', 'main', '--key-stdin', '--scope', 'shop'], {
-      fake,
-      stdin: FAKE_API_KEY,
-    });
+    await admin(['credentials', 'create', '--name', 'main', '--key-stdin'], { stdin: FAKE_API_KEY });
 
     const newKey = Buffer.alloc(32, 9).toString('base64');
     const rotatedFile = join(dir, 'rotated.key');
@@ -485,9 +562,15 @@ describe('rotate-keys', () => {
         err: () => undefined,
       });
     expect(await run(rotatedFile, ['--batch-size', '1'])).toBe(0);
-    expect(JSON.parse(out.at(-1) as string)).toMatchObject({ checked: 1, resealed: 1, failed: 0 });
+    expect(JSON.parse(out.at(-1) as string)).toMatchObject({
+      checked: 1,
+      resealed: 1,
+      conflicts: 0,
+      failed: 0,
+      remaining: 0,
+    });
     expect(await run(rotatedFile)).toBe(0);
-    expect(JSON.parse(out.at(-1) as string)).toMatchObject({ resealed: 0, skipped: 1 });
+    expect(JSON.parse(out.at(-1) as string)).toMatchObject({ resealed: 0, skipped: 1, remaining: 0 });
 
     // the old key alone can no longer open it; the new key alone can
     const onlyNew = join(dir, 'new.key');
@@ -497,10 +580,37 @@ describe('rotate-keys', () => {
     const cred = (await local.storage.listCredentials())[0];
     const sealed = (await local.storage.listSealedPage(null, 1))[0]?.sealed ?? '';
     expect((await open(local.ring, 'storefront-key', cred?.id ?? '', sealed)).reveal()).toBe(FAKE_API_KEY);
-    expect((await local.storage.queryAudit({})).some((a) => a.name === 'keys.rotate')).toBe(true);
+    // One audit row for the one batch of re-seals (the second run re-sealed nothing, so wrote none).
+    expect((await local.storage.queryAudit({})).filter((a) => a.name === 'keys.rotate')).toHaveLength(1);
     await local.close();
     const oldOnly = await KeyRing.fromText(MASTER_KEY);
     await expect(open(oldOnly, 'storefront-key', cred?.id ?? '', sealed)).rejects.toThrow();
+
+    // The operator is told to restart servers before dropping the old key.
+    const human: string[] = [];
+    expect(
+      await rotateKeysCommand([], {
+        env: { ...env, LB_MASTER_KEY_FILE: rotatedFile },
+        out: (t) => human.push(t),
+        err: () => undefined,
+      }),
+    ).toBe(0);
+    expect(human.join('\n')).toMatch(/restart every running server with the new key first/);
+
+    // Keys that no configured master key opens: nothing is claimed, the exit code says so.
+    const stranger = join(dir, 'stranger.key');
+    writeFileSync(stranger, `${Buffer.alloc(32, 3).toString('base64')}\n`);
+    chmodSync(stranger, 0o600);
+    const lost: string[] = [];
+    expect(
+      await rotateKeysCommand([], {
+        env: { ...env, LB_MASTER_KEY_FILE: stranger },
+        out: (t) => lost.push(t),
+        err: () => undefined,
+      }),
+    ).toBe(1);
+    expect(lost.join('\n')).toMatch(/still not sealed under the first master key.*Keep the old key/s);
+    expect(lost.join('\n')).not.toMatch(/restart every running server/);
 
     const bad = await rotateKeysCommand(['--server', 'https://x.example.com'], {
       env,

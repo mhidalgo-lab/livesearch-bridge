@@ -25,8 +25,23 @@ describe('loadServeConfig', () => {
       concurrency: 5,
       logLevel: 'info',
     });
-    expect(c.limits.callBudget).toBe(20);
+    expect(c.limits.callBudget).toBe(100);
     expect(c.masterKeys).toHaveLength(1);
+  });
+
+  it('lets LB_CALL_BUDGET lower the server ceiling but never raise it past the core hard limit', () => {
+    expect(loadServeConfig({ ...base, LB_CALL_BUDGET: '30' }).limits.callBudget).toBe(30);
+    expect(() => loadServeConfig({ ...base, LB_CALL_BUDGET: '101' })).toThrow(ConfigError);
+  });
+
+  it('flags a master key file that group or other can read (POSIX modes only)', () => {
+    const env = { LB_MASTER_KEY_FILE: '/run/secrets/key' };
+    const read = () => KEY;
+    expect(loadServeConfig(env, read, () => 0o644).masterKeyFileOpen).toBe(true);
+    expect(loadServeConfig(env, read, () => 0o640).masterKeyFileOpen).toBe(true);
+    expect(loadServeConfig(env, read, () => 0o600).masterKeyFileOpen).toBe(false);
+    expect(loadServeConfig(env, read, () => undefined).masterKeyFileOpen).toBe(false);
+    expect(loadServeConfig(base).masterKeyFileOpen).toBe(false);
   });
 
   it('reads every setting', () => {

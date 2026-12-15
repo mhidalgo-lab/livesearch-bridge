@@ -198,7 +198,7 @@ describe('rotation', () => {
     expect((await unknownKids(store, both)).unknownKids).toEqual([]);
 
     const result = await rotate(store, both, { batchSize: 3 });
-    expect(result).toEqual({ checked: 8, resealed: 7, skipped: 1, failed: 0 });
+    expect(result).toEqual({ checked: 8, resealed: 7, skipped: 1, conflicts: 0, failed: 0, remaining: 0 });
     for (let i = 0; i < 7; i++) {
       const sealed = store.rows.get(`c${i}`) as string;
       expect(needsReseal(both, sealed)).toBe(false);
@@ -209,7 +209,9 @@ describe('rotation', () => {
       checked: 8,
       resealed: 0,
       skipped: 8,
+      conflicts: 0,
       failed: 0,
+      remaining: 0,
     });
   });
 
@@ -228,8 +230,27 @@ describe('rotation', () => {
       return store.resealCredentials(rows);
     };
     const result = await rotate(racing, ring);
-    expect(result).toEqual({ checked: 4, resealed: 1, skipped: 0 + 1, failed: 2 });
+    // The lost race is a conflict, not "already current"; the final scan finds every row still off the new key.
+    expect(result).toEqual({ checked: 4, resealed: 1, skipped: 0, conflicts: 1, failed: 2, remaining: 3 });
     expect(store.rows.get('b')).toBe('garbage');
     expect((await unknownKids(store, ring)).malformed).toBe(2);
+  });
+
+  it('passes its audit row to every batch of re-seals', async () => {
+    const k1 = rawKey();
+    const k2 = rawKey();
+    const ring = await ringOf(k2, k1);
+    const old = await ringOf(k1);
+    const store = new FakeCredentials();
+    for (let i = 0; i < 5; i++) store.rows.set(`c${i}`, await seal(old, 'storefront-key', `c${i}`, 'x'));
+    const seen: unknown[] = [];
+    const audited = Object.create(store) as FakeCredentials;
+    audited.resealCredentials = async (rows, audit?: unknown) => {
+      seen.push(audit);
+      return store.resealCredentials(rows);
+    };
+    const row = { name: 'keys.rotate' } as never;
+    await rotate(audited as never, ring, { batchSize: 2, audit: row });
+    expect(seen).toEqual([row, row, row]);
   });
 });

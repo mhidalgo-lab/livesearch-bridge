@@ -107,6 +107,7 @@ export async function harness(fakeOptions: FakeOptions = {}): Promise<Harness> {
           id: `tok-${who}`,
           userId: user.id,
           name: 'test',
+          scope: 'admin',
           prefix: 'aaaaaaaa',
           hash: '',
           createdAt: 1,

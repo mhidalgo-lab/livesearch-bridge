@@ -1,7 +1,7 @@
 ---
 id: P3-15
 title: Security inventories and threat model
-status: todo
+status: done
 depends: [P3-03, P3-08]
 adr: ADR-0004
 ---
@@ -12,6 +12,6 @@ Update the threat model for a server that stores keys and serves several people.
 
 ## Acceptance
 
-- [ ] Cryptographic, logging and data-protection inventories
-- [ ] THREAT_MODEL.md: new assets, entry points and mitigations
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Cryptographic, logging and data-protection inventories
+- [x] THREAT_MODEL.md: new assets, entry points and mitigations
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

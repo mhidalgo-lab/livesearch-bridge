@@ -48,13 +48,16 @@ interface RequestState {
   readonly pending: Promise<void>[];
 }
 
+/** Most JSON-RPC messages one HTTP request may carry (ADR-0015). */
+export const MAX_BATCH_MESSAGES = 10;
+
 const STATE_KEY = 'livesearch-bridge/request';
 
 /** The `tools/call` messages of a JSON-RPC body (one message or a batch): tool name and argument names. */
 function toolCalls(body: unknown): Array<{ tool: string; names: string[] }> {
   const messages = Array.isArray(body) ? body : [body];
   const out: Array<{ tool: string; names: string[] }> = [];
-  for (const m of messages.slice(0, 100)) {
+  for (const m of messages) {
     if (m === null || typeof m !== 'object') continue;
     const msg = m as { method?: unknown; params?: unknown };
     if (msg.method !== 'tools/call' || msg.params === null || typeof msg.params !== 'object') continue;
@@ -161,21 +164,41 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
     const requestId = c.get('requestId');
     const now = deps.clock.now();
 
-    for (const key of [`token:${token.id}`, `user:${user.id}`]) {
-      const decision = deps.rateLimiter.take(key, 1, now);
-      if (!decision.ok) {
-        return httpError(
-          c,
-          429,
-          'rate_limited',
-          'Too many requests for this token or user. Try again shortly.',
-          {
-            'Retry-After': String(decision.retryAfterSeconds),
-          },
-        );
-      }
-    }
+    // Every request costs one unit; a request carrying several `tools/call` messages (a JSON-RPC batch) is charged one
+    // unit each, once the body is read (below). Both buckets are debited together or not at all.
+    const rateKeys = [`token:${token.id}`, `user:${user.id}`];
+    const refused = (retryAfterSeconds: number) =>
+      httpError(c, 429, 'rate_limited', 'Too many requests for this token or user. Try again shortly.', {
+        'Retry-After': String(retryAfterSeconds),
+      });
+    const first = deps.rateLimiter.takeAll(rateKeys, 1, now);
+    if (!first.ok) return refused(first.retryAfterSeconds);
 
+    const contentType = c.req.header('content-type') ?? '';
+    if (!/^application\/json\s*(;|$)/i.test(contentType)) {
+      return httpError(c, 415, 'unsupported_media_type', 'The request body must be application/json.');
+    }
+    const text = await c.req.text();
+    let body: unknown;
+    let parsedOk = true;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      parsedOk = false;
+    }
+    if (Array.isArray(body) && body.length > MAX_BATCH_MESSAGES) {
+      return httpError(
+        c,
+        400,
+        'LB_INPUT_INVALID',
+        `A batch may hold at most ${MAX_BATCH_MESSAGES} messages; send the rest in another request.`,
+      );
+    }
+    const calls = parsedOk ? toolCalls(body) : [];
+    if (calls.length > 1) {
+      const more = deps.rateLimiter.takeAll(rateKeys, calls.length - 1, now);
+      if (!more.ok) return refused(more.retryAfterSeconds);
+    }
     const name = c.req.param('workspace');
     const resolved = isScopeName(name)
       ? resolveAccess(await deps.storage.loadAccess(user.id, name), {
@@ -216,19 +239,6 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
       scopeNames = access.scopes.map((s) => s.scope.name);
     }
 
-    const contentType = c.req.header('content-type') ?? '';
-    if (!/^application\/json\s*(;|$)/i.test(contentType)) {
-      return httpError(c, 415, 'unsupported_media_type', 'The request body must be application/json.');
-    }
-    const text = await c.req.text();
-    let body: unknown;
-    let parsedOk = true;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      parsedOk = false;
-    }
-    const calls = parsedOk ? toolCalls(body) : [];
     const argNames = new Map<string, string[]>();
     for (const call of calls) argNames.set(call.tool, [...(argNames.get(call.tool) ?? []), ...call.names]);
     // `whoami` reports today's use; every other tool ignores it, so the query is made only when it is asked for.
@@ -250,6 +260,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
         storage: deps.storage,
         clock: deps.clock,
         workspace: access.workspace,
+        ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : {}),
       }),
       argNames,
       usedToday,

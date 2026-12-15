@@ -6,7 +6,7 @@ import { liveSettings } from '../../live/env.ts';
 import { readonlyFetch } from '../../live/readonly-fetch.ts';
 import { endpointFor } from '../../packages/core/src/index.ts';
 import { findHits, loadTerms } from '../check-denylist.ts';
-import { dockerTags } from '../docker-tags.ts';
+import { dockerTags, parseReleased } from '../docker-tags.ts';
 import { route } from '../evals/router.ts';
 import { decide, type ReleaseState } from '../release-plan.ts';
 
@@ -151,6 +151,14 @@ describe('docker-tags', () => {
   it('gives a prerelease only its exact tag and ignores prereleases when ranking', () => {
     expect(dockerTags('1.0.0-rc.1', ['0.9.0'])).toEqual(['1.0.0-rc.1']);
     expect(dockerTags('0.9.1', ['0.9.0', '1.0.0-rc.1'])).toEqual(['0.9.1', '0.9', 'latest']);
+  });
+  it('reads the npm version list (array, single string or lines), so unpublished tags never rank', () => {
+    const live = parseReleased('["0.1.0","0.2.0","0.3.0-rc.1"]\n');
+    expect(live).toEqual(['0.1.0', '0.2.0', '0.3.0-rc.1']);
+    expect(dockerTags('0.2.1', live)).toEqual(['0.2.1', '0.2', 'latest']);
+    expect(parseReleased('"0.1.0"')).toEqual(['0.1.0']);
+    expect(parseReleased('v0.1.0\nv0.2.0\n')).toEqual(['v0.1.0', 'v0.2.0']);
+    expect(dockerTags('0.1.0', parseReleased('"0.1.0"'))).toEqual(['0.1.0', '0.1', 'latest']);
   });
   it('refuses a malformed version', () => {
     expect(() => dockerTags('latest', [])).toThrow();

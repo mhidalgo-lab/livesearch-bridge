@@ -75,6 +75,51 @@ fingerprint, scope and variables; count estimated heap, not wire bytes; never an
 a closed region list and a strictly validated id, never from free text. *Applied:* ADR-0013, `endpoints.ts`.
 
 
+## Team server (phase 3)
+
+**L-040 Put the state of a request in the request.** The SDK's stateless `createMcpHandler` builds a server per
+request, and `authInfo.extra` is the supported way to hand it who the caller is and what they may reach. That kept
+every request's access, scopes and limiters out of module scope (hard rule 3) without a framework of our own.
+*Applied:* `http-app/src/mcp.ts`.
+
+**L-041 One transaction primitive, so write for the smallest one.** D1 has `batch` (all or nothing) and no
+interactive transactions; `node:sqlite` could do more. The storage layer uses only `batch`, so the same SQL and the same
+code run on both. Check-then-write is replaced by statements that carry their own condition (`resealCredentials` only
+updates a row that still holds the value it read). *Applied:* `packages/storage`, `SqlDriver`.
+
+**L-042 Audit first, in the same batch.** Every configuration change goes into one batch with its audit row as the
+first statement, so a change cannot exist without its row and a refused change leaves neither. A tool call's audit row
+is the opposite: written after the call, never allowed to fail it. *Applied:* `sql-storage.ts`, `mcp.ts`.
+
+**L-043 `node:sqlite` is enough, if you set the file up.** No native dependency to build, but the defaults need work:
+create the file `0600` before SQLite does (it would use the umask) and tighten it through the same descriptor, WAL plus a
+busy timeout, foreign keys on (off by default), and the `-wal`/`-shm` files get the same mode. *Applied:*
+`storage-sqlite/src/sqlite.ts`.
+
+**L-044 One answer for every reason.** A missing, expired, revoked or disabled token gives the same `401`; a missing
+grant, a disabled workspace and an unknown name give the same `404`; a scope outside a grant gets the text of a scope
+that does not exist. Probing then tells an attacker nothing, and the tests compare the answers instead of listing them.
+*Applied:* `app.ts`, `access.ts`, `isolation*.test.ts`.
+
+**L-045 Generate the matrix from the tables, and make a new row fail until it is covered.** The isolation tests take
+the admin endpoints from the route table and the tools from the registry, compute the expected answer from the shape
+of each grant, and fail when a route or tool has no sample. A hand-written list of cases is true on the day it is
+written. *Applied:* `http-app/test/isolation*.test.ts`.
+
+**L-046 Limit where every attempt passes.** A rate limit around `fetch` sees a URL, not a credential. Charging the
+credential limit and the daily quota in the per-credential limiter of the client knows exactly which key an attempt
+uses, including a pass-through key (limited by its fingerprint). *Applied:* `tenant.ts`.
+
+**L-047 A guide is a test.** Commands in the self-hosting guide are marked and run in CI against the built CLI, in
+order, in one shell. It found a setting name the server rejects (`LB_` names are checked at start-up, so even a guide
+variable must not use the prefix) and made the right order of key rotation explicit: the running server must be
+restarted with both keys before the re-seal. *Applied:* `scripts/check-self-hosting.ts`.
+
+**L-048 Redaction is the last line, not the first.** The logger masks secret-looking field names and common token
+shapes, but it cannot know every secret format (it knows our own device tokens and sealed values, not every secret format). The rule is to
+never hand a secret to the logger, and the tests scan every log line of a full run for keys and tokens. *Applied:*
+`redact.ts`, `isolation.test.ts`.
+
 ## Supply chain and release
 
 **L-030 Pin everything, wait before upgrading.** Exact versions, a minimum release age, SHA-pinned actions.

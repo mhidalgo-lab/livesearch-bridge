@@ -111,6 +111,7 @@ export function localApp(options: {
         id: 'local-cli',
         userId: operator.id,
         name: 'local cli',
+        scope: 'admin',
         prefix: 'localcli',
         hash: '',
         createdAt: now,

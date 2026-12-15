@@ -3,9 +3,9 @@
 // stdio scope settings (LB_API_KEY, LB_CONFIG, ...) are not accepted here, since the server's scopes live in its
 // database. An unknown LB_* name fails startup. Errors never contain key material: master keys are reported by
 // position only.
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { MasterKeyError, parseMasterKeys } from '@livesearch-bridge/auth';
-import { DEFAULT_LIMITS, HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
+import { HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
 import {
   ConfigError,
   type Env,
@@ -52,6 +52,8 @@ export interface ServeConfig {
   readonly defaultHosts: boolean;
   readonly allowedOrigins: readonly string[];
   readonly trustProxy: boolean;
+  /** True when `LB_MASTER_KEY_FILE` is readable by group or other (POSIX); `serve` warns. */
+  readonly masterKeyFileOpen: boolean;
   readonly auditRetentionDays: number;
   /** MCP requests per minute per device token; per user it is twice that. */
   readonly rateLimitPerMinute: number;
@@ -159,9 +161,20 @@ function origins(env: Env): string[] {
   return [...new Set(given)];
 }
 
+/** The permission bits of a file, or `undefined` where they mean nothing (Windows) or cannot be read. */
+function fileMode(path: string): number | undefined {
+  if (process.platform === 'win32') return undefined;
+  try {
+    return statSync(path).mode;
+  } catch {
+    return undefined;
+  }
+}
+
 export function loadServeConfig(
   env: Env,
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8').trim(),
+  modeOf: (path: string) => number | undefined = fileMode,
 ): ServeConfig {
   checkUnknownEnv(env);
   const host = (env['LB_SERVE_HOST'] ?? '').trim() || '127.0.0.1';
@@ -169,12 +182,16 @@ export function loadServeConfig(
   const port = int('LB_SERVE_PORT', env['LB_SERVE_PORT'], 8787, 65_535);
   const { hosts, isDefault } = hostNames(env, port);
   const dbPath = (env['LB_DB_PATH'] ?? '').trim() || './livesearch-bridge.db';
+  // The server ceiling on the upstream requests of one tool call: core's hard limit unless LB_CALL_BUDGET lowers it.
+  // Workspaces and grants default lower (the stdio default) and can be raised up to this ceiling, never above it.
   const callBudget = int(
     'LB_CALL_BUDGET',
     env['LB_CALL_BUDGET'],
-    DEFAULT_LIMITS.callBudget,
+    HARD_LIMITS.callBudget,
     HARD_LIMITS.callBudget,
   );
+  const keyFile = (env['LB_MASTER_KEY_FILE'] ?? '').trim();
+  const mode = keyFile === '' ? undefined : modeOf(keyFile);
   return {
     host,
     port,
@@ -184,6 +201,7 @@ export function loadServeConfig(
     defaultHosts: isDefault,
     allowedOrigins: origins(env),
     trustProxy: bool('LB_TRUST_PROXY', env['LB_TRUST_PROXY']),
+    masterKeyFileOpen: mode !== undefined && (mode & 0o077) !== 0,
     auditRetentionDays: int('LB_AUDIT_RETENTION_DAYS', env['LB_AUDIT_RETENTION_DAYS'], 90, 3650),
     rateLimitPerMinute: int('LB_RATE_LIMIT_PER_MINUTE', env['LB_RATE_LIMIT_PER_MINUTE'], 120, 100_000),
     credentialRateLimitPerMinute: int(

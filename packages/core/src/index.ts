@@ -73,4 +73,5 @@ export {
 } from './tool.ts';
 export { ARGUMENT_VOCABULARY } from './tools/common.ts';
 export { CORE_TOOLS } from './tools/index.ts';
+export { type ProbeResult, probe } from './tools/probe.ts';
 export { USER_AGENT, VERSION } from './version.ts';

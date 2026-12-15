@@ -83,7 +83,18 @@ export const whoami: ToolDefinition = defineTool({
         };
       }),
     );
-    const rows = Object.entries(config).map(([setting, value]) => ({ setting, value }));
+    const tenant = ctx.tenant;
+    const rows = [
+      ...Object.entries(config),
+      ...(tenant === undefined
+        ? []
+        : [
+            ['workspace', tenant.workspace],
+            ['callBudget', String(tenant.callBudget)],
+            ['dailyQuota', tenant.dailyQuota === null ? 'none' : String(tenant.dailyQuota)],
+            ['usedToday', String(tenant.usedToday)],
+          ]),
+    ].map(([setting, value]) => ({ setting, value }));
     return shapeResult(ctx, {
       summary: `livesearch-bridge ${VERSION}: scope "${scope.name}" (${scope.environment}, ${scope.api}); connection check ${String(check['status'])}.`,
       notes: [...notes, 'Unofficial project, not affiliated with or endorsed by Adobe.'],
@@ -112,6 +123,7 @@ export const whoami: ToolDefinition = defineTool({
         check,
         tools: ctx.grantedTools,
         callBudget: ctx.budget.limit,
+        ...(tenant === undefined ? {} : { workspace: tenant }),
       },
     });
   },

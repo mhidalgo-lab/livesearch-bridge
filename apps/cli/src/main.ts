@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
+import { adminCommand, rotateKeysCommand } from './admin/index.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
 import { healthcheck } from './healthcheck.ts';
+import { startServe } from './serve.ts';
+import { loadServeConfig } from './serve-config.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
 
@@ -17,10 +20,14 @@ const USAGE = `livesearch-bridge ${VERSION} — unofficial MCP server for Adobe 
 
 Usage:
   livesearch-bridge [stdio]              Serve MCP over stdio (default)
+  livesearch-bridge serve                Run the team server over HTTP (LB_MASTER_KEY, LB_DB_PATH, LB_SERVE_HOST, LB_SERVE_PORT; see docs/guide/configuration.md)
   livesearch-bridge doctor               Check client config files, the plugin version and the connection (read-only)
   livesearch-bridge config snippet <client>
                                          Print a client configuration (${CLIENTS.join(', ')})
   livesearch-bridge healthcheck          Exit 0 if a local serve answers /healthz (the container HEALTHCHECK; reads LB_SERVE_PORT only)
+  livesearch-bridge admin <resource> <verb>
+                                         Manage the team server: users, tokens, credentials, scopes, workspaces, grants, audit (admin --help)
+  livesearch-bridge rotate-keys          Re-seal stored keys under the first master key (local database)
   livesearch-bridge version              Print the version
   livesearch-bridge help                 This text
 
@@ -68,8 +75,17 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
           io.out,
         );
       }
+      case 'serve': {
+        const config = loadServeConfig(io.env);
+        await startServe(config);
+        return 'serving';
+      }
       case 'healthcheck':
         return await healthcheck(io);
+      case 'admin':
+        return await adminCommand(rest, io);
+      case 'rotate-keys':
+        return await rotateKeysCommand(rest, io);
       case 'stdio': {
         const config = loadConfig(io.env);
         startStdio(config);

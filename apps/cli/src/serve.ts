@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+// `livesearch-bridge serve`: the team server (ADR-0015). Opens the database, checks the master keys against it, builds
+// the web-runtime app and puts it on a Node listener. Logs go to stderr; nothing here prints a key.
+import type { Server } from 'node:http';
+import { createAdaptorServer } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import { FailureThrottle, KeyRing, unknownKids } from '@livesearch-bridge/auth';
+import {
+  CORE_TOOLS,
+  createLogger,
+  type FetchLike,
+  type Logger,
+  outboundFetch,
+  systemClock,
+  VERSION,
+  webCryptoRandom,
+} from '@livesearch-bridge/core';
+import {
+  type AppEnv,
+  adminRoutes,
+  createApp,
+  createTokenBucketLimiter,
+  purgeExpiredAudit,
+} from '@livesearch-bridge/http-app';
+import { createSqlStorage } from '@livesearch-bridge/storage';
+import { openSqlite } from '@livesearch-bridge/storage-sqlite';
+import type { Hono } from 'hono';
+import { ConfigError } from './config.ts';
+import { isLoopbackHost, type ServeConfig } from './serve-config.ts';
+
+const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const SHUTDOWN_GRACE_MS = 5_000;
+
+export interface ServeHandle {
+  /** The port the listener is bound to. */
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+export interface ServeOptions {
+  readonly fetch?: FetchLike;
+  readonly logger?: Logger;
+  /** Routes for `/admin/v1` (P3-09); default: the admin API over this server's storage. */
+  readonly adminRoutes?: Hono<AppEnv>;
+  /** Install SIGINT/SIGTERM handlers that close the server (default true; tests turn it off). */
+  readonly handleSignals?: boolean;
+}
+
+export async function startServe(config: ServeConfig, options: ServeOptions = {}): Promise<ServeHandle> {
+  const logger = options.logger ?? createLogger({ level: config.logLevel });
+  const driver = openSqlite(config.dbPath);
+  const storage = createSqlStorage(driver);
+  let server: Server | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const closeAll = async (): Promise<void> => {
+    if (timer !== undefined) clearInterval(timer);
+    const s = server;
+    if (s !== undefined) {
+      await new Promise<void>((resolve) => {
+        const force = setTimeout(() => s.closeAllConnections(), SHUTDOWN_GRACE_MS);
+        force.unref();
+        s.close(() => {
+          clearTimeout(force);
+          resolve();
+        });
+        s.closeIdleConnections();
+      });
+    }
+    await storage.close();
+  };
+  try {
+    await storage.migrate();
+    const ring = await KeyRing.fromKeys([...config.masterKeys]);
+    const check = await unknownKids(storage, ring);
+    if (check.unknownKids.length > 0) {
+      throw new ConfigError(
+        `The database holds secrets sealed with master key id${check.unknownKids.length === 1 ? '' : 's'} ${check.unknownKids.join(', ')}, which none of the configured keys has. Add the missing key to LB_MASTER_KEY or LB_MASTER_KEY_FILE (a key id is the first 8 hex characters of the SHA-256 of the key). Refusing to start.`,
+      );
+    }
+    if (check.malformed > 0) logger.warn('stored secrets in an unknown format', { count: check.malformed });
+
+    const fetch = options.fetch ?? outboundFetch;
+    const admin =
+      options.adminRoutes ??
+      adminRoutes({
+        storage,
+        ring,
+        fetch,
+        clock: systemClock,
+        random: webCryptoRandom,
+        logger,
+        tools: CORE_TOOLS,
+      });
+    const app = createApp({
+      storage,
+      ring,
+      fetch,
+      clock: systemClock,
+      random: webCryptoRandom,
+      logger,
+      tools: CORE_TOOLS,
+      limits: config.limits,
+      concurrency: config.concurrency,
+      cache: config.cache,
+      allowedHosts: config.allowedHosts,
+      allowedOrigins: config.allowedOrigins,
+      trustProxy: config.trustProxy,
+      clientAddress: (c) => getConnInfo(c).remote.address,
+      rateLimiter: createTokenBucketLimiter({
+        perMinute: {
+          token: config.rateLimitPerMinute,
+          user: config.rateLimitPerMinute * 2,
+          credential: config.credentialRateLimitPerMinute,
+        },
+      }),
+      throttle: new FailureThrottle(),
+      version: VERSION,
+      adminRoutes: admin,
+      ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
+    });
+
+    const purge = (): void => {
+      purgeExpiredAudit(storage, Date.now(), config.auditRetentionDays).then(
+        (n) => {
+          if (n > 0) logger.info('audit rows purged', { rows: n, retentionDays: config.auditRetentionDays });
+        },
+        (error: unknown) =>
+          logger.error('audit purge failed', { error: error instanceof Error ? error.name : typeof error }),
+      );
+    };
+    purge();
+    timer = setInterval(purge, PURGE_INTERVAL_MS);
+    timer.unref();
+
+    const s = createAdaptorServer({ fetch: app.fetch }) as Server;
+    server = s;
+    await new Promise<void>((resolve, reject) => {
+      s.once('error', reject);
+      s.listen(config.port, config.host, () => {
+        s.off('error', reject);
+        resolve();
+      });
+    });
+    const address = s.address();
+    const port = typeof address === 'object' && address !== null ? address.port : config.port;
+
+    if (!isLoopbackHost(config.host) && config.defaultHosts) {
+      logger.warn(
+        'listening on a non-loopback address without LB_SERVE_ALLOWED_HOSTS: requests that name this server by any other host are refused (403). Set LB_SERVE_ALLOWED_HOSTS to the names clients use, and put TLS in front (docs/guide/docker.md).',
+        { host: config.host },
+      );
+    } else if (!isLoopbackHost(config.host)) {
+      logger.warn('listening on a non-loopback address: terminate TLS in front of this server', {
+        host: config.host,
+      });
+    }
+    if (config.endpointOverride !== undefined) {
+      logger.warn(
+        'LB_TEST_ENDPOINT is set: every upstream request goes to a local test endpoint, not to Adobe',
+      );
+    }
+    logger.info('serving', {
+      version: VERSION,
+      host: config.host,
+      port,
+      db: config.dbPath,
+      tools: CORE_TOOLS.length,
+      allowedHosts: config.allowedHosts,
+      trustProxy: config.trustProxy,
+      auditRetentionDays: config.auditRetentionDays,
+    });
+
+    let closing: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      closing ??= closeAll();
+      return closing;
+    };
+    if (options.handleSignals !== false) {
+      for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+        process.once(signal, () => {
+          logger.info('shutting down', { signal });
+          close().then(
+            () => {
+              process.exitCode = 0;
+            },
+            () => {
+              process.exitCode = 1;
+            },
+          );
+        });
+      }
+    }
+    return { port, close };
+  } catch (error) {
+    await closeAll().catch(() => undefined);
+    throw error;
+  }
+}

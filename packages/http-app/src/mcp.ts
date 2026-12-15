@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+// `POST /mcp/{workspace}` (P3-06): stateless Streamable HTTP over the SDK's `createMcpHandler`, both protocol eras.
+// The per-request state (who, which workspace, which scopes) travels to the server factory inside `authInfo.extra`,
+// so nothing about a request lives at module level (hard rule 3).
+import { buildScopes, type EffectiveAccess, resolveAccess, ScopeBuildError } from '@livesearch-bridge/auth';
+import {
+  buildMcpServer,
+  createBudget,
+  isScopeName,
+  type LimiterPool,
+  type LimiterSource,
+  newRequestId,
+  type ResponseCache,
+  ScopeSet,
+  type ToolCallEvent,
+  type ToolContext,
+  type ToolDefinition,
+} from '@livesearch-bridge/core';
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { Hono } from 'hono';
+import { utcDay } from './audit.ts';
+import type { AppDeps } from './deps.ts';
+import { MAX_BODY_BYTES } from './deps.ts';
+import type { AppEnv } from './env.ts';
+import { httpError } from './http.ts';
+import { parsePassThrough } from './passthrough.ts';
+import { tenantLimiters } from './tenant.ts';
+
+export interface SharedMcpServices {
+  readonly pool: LimiterPool;
+  readonly responseCache: ResponseCache | undefined;
+}
+
+/** What one request carries from the route to the server factory. */
+interface RequestState {
+  readonly requestId: string;
+  readonly userId: string;
+  readonly tokenId: string;
+  readonly access: EffectiveAccess;
+  readonly scopes: ScopeSet;
+  /** Scope names the call could touch (our own labels). */
+  readonly scopeNames: readonly string[];
+  readonly keyFingerprint: string | null;
+  readonly limiters: LimiterSource;
+  /** Tool name to the declared argument names the caller sent (values are never read here). */
+  readonly argNames: ReadonlyMap<string, readonly string[]>;
+  readonly usedToday: number;
+  readonly pending: Promise<void>[];
+}
+
+const STATE_KEY = 'livesearch-bridge/request';
+
+/** The `tools/call` messages of a JSON-RPC body (one message or a batch): tool name and argument names. */
+function toolCalls(body: unknown): Array<{ tool: string; names: string[] }> {
+  const messages = Array.isArray(body) ? body : [body];
+  const out: Array<{ tool: string; names: string[] }> = [];
+  for (const m of messages.slice(0, 100)) {
+    if (m === null || typeof m !== 'object') continue;
+    const msg = m as { method?: unknown; params?: unknown };
+    if (msg.method !== 'tools/call' || msg.params === null || typeof msg.params !== 'object') continue;
+    const params = msg.params as { name?: unknown; arguments?: unknown };
+    if (typeof params.name !== 'string') continue;
+    const args = params.arguments;
+    out.push({
+      tool: params.name,
+      names:
+        args !== null && typeof args === 'object' && !Array.isArray(args)
+          ? Object.keys(args as Record<string, unknown>)
+          : [],
+    });
+  }
+  return out;
+}
+
+/** Only names the tool declares are recorded: the audit log never holds a caller-chosen string. */
+function declaredNames(tool: ToolDefinition | undefined, names: readonly string[]): string[] {
+  if (tool === undefined) return [];
+  const declared = new Set(Object.keys(tool.inputSchema.shape));
+  return [...new Set(names.filter((n) => declared.has(n)))].sort();
+}
+
+export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv> {
+  const routes = new Hono<AppEnv>();
+
+  const contextFor = (state: RequestState): ToolContext => ({
+    requestId: newRequestId(deps.random),
+    clock: deps.clock,
+    random: deps.random,
+    logger: deps.logger.child({ httpRequestId: state.requestId, workspace: state.access.workspace.name }),
+    budget: createBudget(state.access.callBudget),
+    limits: { ...deps.limits, callBudget: state.access.callBudget },
+    scopes: state.scopes,
+    services: {
+      fetch: deps.fetch,
+      limiters: state.limiters,
+      ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
+    },
+    grantedTools: [],
+    tenant: {
+      workspace: state.access.workspace.name,
+      callBudget: state.access.callBudget,
+      dailyQuota: state.access.dailyQuota,
+      usedToday: state.usedToday,
+    },
+    ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
+  });
+
+  /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
+  const observe = (state: RequestState, event: ToolCallEvent): void => {
+    const tool = state.access.tools.find((t) => t.name === event.tool);
+    const write = async (): Promise<void> => {
+      try {
+        await deps.storage.appendAudit({
+          at: deps.clock.now(),
+          requestId: state.requestId,
+          userId: state.userId,
+          tokenId: state.tokenId,
+          workspaceId: state.access.workspace.id,
+          scopes: state.scopeNames,
+          action: 'tool',
+          name: event.tool,
+          target: null,
+          argNames: declaredNames(tool, state.argNames.get(event.tool) ?? []),
+          upstreamRequests: event.upstreamRequests,
+          durationMs: event.durationMs,
+          outcome: event.status === 'ok' ? 'ok' : (event.errorCode ?? 'LB_INTERNAL'),
+          keyFingerprint: state.keyFingerprint,
+        });
+        await deps.storage.addUsage(state.access.workspace.id, utcDay(deps.clock.now()), 1, 0);
+      } catch (error) {
+        deps.logger.error('audit write failed', {
+          requestId: state.requestId,
+          error: error instanceof Error ? error.name : typeof error,
+        });
+      }
+    };
+    state.pending.push(write());
+  };
+
+  const handler = createMcpHandler(
+    (context) => {
+      const state = context.authInfo?.extra?.[STATE_KEY] as RequestState | undefined;
+      if (state === undefined) throw new Error('MCP request without access state');
+      return buildMcpServer({
+        tools: state.access.tools,
+        contextFor: () => contextFor(state),
+        onToolCall: (event) => observe(state, event),
+      });
+    },
+    {
+      legacy: 'stateless',
+      // No tool sends mid-call notifications, so every answer is one JSON body, complete when `fetch` resolves.
+      responseMode: 'auto',
+      maxRequestBodySize: MAX_BODY_BYTES,
+      onerror: (error) => deps.logger.warn('mcp handler error', { error: error.name }),
+    },
+  );
+
+  routes.post('/:workspace', async (c) => {
+    const { user, token } = c.get('principal');
+    const requestId = c.get('requestId');
+    const now = deps.clock.now();
+
+    for (const key of [`token:${token.id}`, `user:${user.id}`]) {
+      const decision = deps.rateLimiter.take(key, 1, now);
+      if (!decision.ok) {
+        return httpError(
+          c,
+          429,
+          'rate_limited',
+          'Too many requests for this token or user. Try again shortly.',
+          {
+            'Retry-After': String(decision.retryAfterSeconds),
+          },
+        );
+      }
+    }
+
+    const name = c.req.param('workspace');
+    const resolved = isScopeName(name)
+      ? resolveAccess(await deps.storage.loadAccess(user.id, name), {
+          now,
+          tools: deps.tools,
+          hardCallBudget: deps.limits.callBudget,
+        })
+      : ({ ok: false } as const);
+    if (!resolved.ok) return httpError(c, 404, 'LB_NOT_FOUND', 'Workspace not found.');
+    const { access } = resolved;
+
+    let scopes: ScopeSet;
+    let scopeNames: string[];
+    let keyFingerprint: string | null = null;
+    if (access.mode === 'pass-through') {
+      const parsed = await parsePassThrough(c.req.raw.headers);
+      if (!parsed.ok) return httpError(c, 400, 'LB_INPUT_INVALID', parsed.message);
+      scopes = new ScopeSet([parsed.scope], parsed.scope.name);
+      scopeNames = ['pass-through'];
+      keyFingerprint = parsed.fingerprint;
+    } else {
+      try {
+        scopes = await buildScopes(access, deps.ring);
+      } catch (error) {
+        deps.logger.error('workspace cannot be served', {
+          requestId,
+          workspace: access.workspace.name,
+          error: error instanceof Error ? error.name : typeof error,
+          ...(error instanceof ScopeBuildError ? { scope: error.scopeName } : {}),
+        });
+        return httpError(
+          c,
+          500,
+          'LB_INTERNAL',
+          `This workspace cannot be served right now. Reference: ${requestId}.`,
+        );
+      }
+      scopeNames = access.scopes.map((s) => s.scope.name);
+    }
+
+    const contentType = c.req.header('content-type') ?? '';
+    if (!/^application\/json\s*(;|$)/i.test(contentType)) {
+      return httpError(c, 415, 'unsupported_media_type', 'The request body must be application/json.');
+    }
+    const text = await c.req.text();
+    let body: unknown;
+    let parsedOk = true;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      parsedOk = false;
+    }
+    const calls = parsedOk ? toolCalls(body) : [];
+    const argNames = new Map<string, string[]>();
+    for (const call of calls) argNames.set(call.tool, [...(argNames.get(call.tool) ?? []), ...call.names]);
+    // `whoami` reports today's use; every other tool ignores it, so the query is made only when it is asked for.
+    const usedToday = calls.some((x) => x.tool === 'whoami')
+      ? (await deps.storage.getUsage(access.workspace.id, utcDay(now))).upstreamRequests
+      : 0;
+
+    const state: RequestState = {
+      requestId,
+      userId: user.id,
+      tokenId: token.id,
+      access,
+      scopes,
+      scopeNames,
+      keyFingerprint,
+      limiters: tenantLimiters({
+        pool: shared.pool,
+        rate: deps.rateLimiter,
+        storage: deps.storage,
+        clock: deps.clock,
+        workspace: access.workspace,
+      }),
+      argNames,
+      usedToday,
+      pending: [],
+    };
+
+    const request = new Request(c.req.url, { method: 'POST', headers: c.req.raw.headers, body: text });
+    const response = await handler.fetch(request, {
+      authInfo: { token: '', clientId: user.id, scopes: [], extra: { [STATE_KEY]: state } },
+      ...(parsedOk ? { parsedBody: body } : {}),
+    });
+    await Promise.allSettled(state.pending);
+    return response;
+  });
+
+  routes.all('/:workspace', (c) => httpError(c, 405, 'method_not_allowed', 'Use POST.', { Allow: 'POST' }));
+  return routes;
+}

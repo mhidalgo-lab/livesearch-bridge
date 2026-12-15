@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: Apache-2.0
+// Request and response schemas of the admin API. The OpenAPI document is built from these same schemas (P3-09), so the
+// contract and the validation cannot drift. Request objects are strict: an unknown field is an error.
+import {
+  DEFAULT_LIMITS,
+  ENVIRONMENT_TYPES,
+  HARD_LIMITS,
+  isScopeName,
+  OPTIMIZER_REGIONS,
+  TOOL_GROUPS,
+} from '@livesearch-bridge/core';
+import { ROLES } from '@livesearch-bridge/storage';
+import { z } from 'zod';
+
+// Printable text without control or format characters (no line breaks, no bidi tricks).
+const PRINTABLE = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
+const KEY_TEXT = /^[\x21-\x7e]+$/;
+/** The defaults of a scope, the same as in a YAML configuration (apps/cli config.ts). */
+const SCOPE_DEFAULTS = {
+  environment: 'production' as const,
+  websiteCode: 'base',
+  storeCode: 'main_website_store',
+  storeViewCode: 'default',
+  customerGroup: '0',
+};
+const ID_TEXT = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+export const idParam = z.string().regex(ID_TEXT, 'must be a record id');
+export const displayName = z.string().trim().min(1).max(100).regex(PRINTABLE, 'must be printable text');
+export const slugName = z
+  .string()
+  .max(32)
+  .regex(/^[a-z][a-z0-9_-]*$/)
+  .refine(isScopeName, 'must be lowercase letters, digits, - or _, starting with a letter');
+const email = z.string().trim().toLowerCase().max(254).regex(EMAIL, 'must look like name@example.com');
+export const roleSchema = z.enum(ROLES as unknown as [string, ...string[]]) as z.ZodType<
+  'owner' | 'admin' | 'member'
+>;
+
+/** Groups a workspace may serve: every group but the reserved ones (ADR-0010). */
+export const SERVABLE_GROUPS = TOOL_GROUPS.filter((g) => g !== 'admin' && g !== 'writes');
+const groupEnum = z.enum(SERVABLE_GROUPS as unknown as [string, ...string[]]);
+const toolName = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z][a-z0-9_]*$/, 'must be a tool name');
+const intFlag = (re: RegExp) => z.string().regex(re, 'must be a whole number').transform(Number);
+
+// ---- errors and shared pieces
+export const errorResponse = z.object({
+  error: z.object({ code: z.string(), message: z.string() }),
+});
+
+// ---- users
+export const userView = z.object({
+  id: z.string(),
+  email: z.string().nullable(),
+  name: z.string(),
+  role: roleSchema,
+  disabled: z.boolean(),
+  disabledAt: z.number().nullable(),
+  createdAt: z.number(),
+});
+export const userCreate = z.strictObject({
+  name: displayName,
+  email: email.nullable().optional(),
+  role: roleSchema.default('member'),
+});
+export const userPatch = z
+  .strictObject({
+    name: displayName.optional(),
+    email: email.nullable().optional(),
+    role: roleSchema.optional(),
+    disabled: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
+
+// ---- tokens
+export const tokenView = z.object({
+  id: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  prefix: z.string(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  lastUsedAt: z.number().nullable(),
+  revokedAt: z.number().nullable(),
+});
+export const tokenCreate = z.strictObject({
+  name: displayName,
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+});
+export const tokenCreated = tokenView.extend({
+  token: z.string().describe('The device token. Shown once; it cannot be read again.'),
+});
+
+// ---- credentials
+export const checkResult = z.object({
+  ok: z.boolean(),
+  status: z.enum(['unknown', 'ok', 'failed']),
+  code: z.string().nullable(),
+  message: z.string(),
+  checkedAt: z.number(),
+  scope: z.string().describe('The scope the check ran against (our own label).'),
+  productsVisible: z.number().optional(),
+});
+export const credentialView = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.literal('storefront-key'),
+  hint: z.string().describe('The last four characters of the key.'),
+  status: z.enum(['unknown', 'ok', 'failed']),
+  statusCode: z.string().nullable(),
+  checkedAt: z.number().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export const credentialWithCheck = credentialView.extend({ check: checkResult.nullable() });
+
+const keyText = z.string().min(8).max(512).regex(KEY_TEXT, 'must be printable ASCII without spaces');
+
+// ---- scopes
+const storefront = z.strictObject({
+  url: z.string().min(1).max(200),
+  productPath: z.string().min(1).max(200).optional(),
+  searchPath: z.string().min(1).max(200).optional(),
+  categoryPath: z.string().min(1).max(200).optional(),
+});
+const environment = z.enum(ENVIRONMENT_TYPES as unknown as [string, ...string[]]) as z.ZodType<
+  'production' | 'sandbox'
+>;
+const code = z.string().min(1).max(64);
+const commerceFields = {
+  environment: environment.default(SCOPE_DEFAULTS.environment),
+  environmentId: z.string().min(8).max(64),
+  websiteCode: code.default(SCOPE_DEFAULTS.websiteCode),
+  storeCode: code.default(SCOPE_DEFAULTS.storeCode),
+  storeViewCode: code.default(SCOPE_DEFAULTS.storeViewCode),
+  customerGroup: z.string().min(1).max(40).default(SCOPE_DEFAULTS.customerGroup),
+  customerGroupNames: z.record(z.string().max(40), z.string().max(40)).optional(),
+  storefront: storefront.optional(),
+};
+export const scopeConfig = z.discriminatedUnion('api', [
+  z.strictObject({ api: z.literal('catalog-service'), ...commerceFields }),
+  z.strictObject({ api: z.literal('search'), ...commerceFields }),
+  z.strictObject({
+    api: z.literal('optimizer'),
+    environment: environment.default(SCOPE_DEFAULTS.environment),
+    region: z
+      .string()
+      .max(16)
+      .default(OPTIMIZER_REGIONS[0] ?? 'na1'),
+    tenantId: z.string().min(1).max(64),
+    viewId: z.string().min(1).max(128),
+    priceBookId: z.string().min(1).max(128).optional(),
+    policies: z.record(z.string().max(48), z.string().max(128)).optional(),
+    storefront: storefront.optional(),
+  }),
+]);
+export type ScopeConfig = z.infer<typeof scopeConfig>;
+
+export const scopeView = z.object({
+  id: z.string(),
+  name: z.string(),
+  config: z.record(z.string(), z.unknown()),
+  credentialId: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export const scopeWithCheck = scopeView.extend({ check: checkResult.nullable() });
+export const scopeCreate = z.strictObject({
+  name: slugName,
+  config: scopeConfig,
+  credentialId: idParam.nullable().optional(),
+});
+export const scopePatch = z
+  .strictObject({ config: scopeConfig.optional(), credentialId: idParam.nullable().optional() })
+  .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
+
+// ---- credential create / key / test bodies
+/** Where a credential check runs: an existing scope (by name) or a scope configuration given inline (not stored). */
+export const probeTarget = z
+  .strictObject({ scope: slugName.optional(), config: scopeConfig.optional() })
+  .refine((v) => !(v.scope !== undefined && v.config !== undefined), 'give either scope or config, not both');
+export const credentialCreate = z.strictObject({
+  name: slugName,
+  key: keyText,
+  probe: probeTarget.optional(),
+});
+export const credentialKeyBody = z.strictObject({ key: keyText, probe: probeTarget.optional() });
+export const credentialTestBody = probeTarget.optional();
+
+// ---- workspaces
+export const workspaceView = z.object({
+  id: z.string(),
+  name: z.string(),
+  mode: z.enum(['stored', 'pass-through']),
+  groups: z.array(z.string()),
+  tools: z.array(z.string()).nullable(),
+  callBudget: z.number(),
+  dailyQuota: z.number().nullable(),
+  defaultScope: z.string().nullable(),
+  disabled: z.boolean(),
+  disabledAt: z.number().nullable(),
+  scopes: z.array(z.string()),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+const workspaceFields = {
+  mode: z.enum(['stored', 'pass-through']),
+  groups: z.array(groupEnum).min(1).max(SERVABLE_GROUPS.length),
+  tools: z.array(toolName).min(1).max(100).nullable(),
+  callBudget: z.number().int().min(1).max(HARD_LIMITS.callBudget),
+  dailyQuota: z.number().int().min(1).max(100_000_000).nullable(),
+  defaultScope: slugName.nullable(),
+};
+export const workspaceCreate = z.strictObject({
+  name: slugName,
+  mode: workspaceFields.mode.default('stored'),
+  groups: workspaceFields.groups.default(['core', 'search', 'catalog', 'diagnostics']),
+  tools: workspaceFields.tools.default(null),
+  callBudget: workspaceFields.callBudget.default(DEFAULT_LIMITS.callBudget),
+  dailyQuota: workspaceFields.dailyQuota.default(null),
+  defaultScope: workspaceFields.defaultScope.default(null),
+  scopes: z.array(slugName).max(100).default([]),
+});
+export const workspacePatch = z
+  .strictObject({
+    mode: workspaceFields.mode.optional(),
+    groups: workspaceFields.groups.optional(),
+    tools: workspaceFields.tools.optional(),
+    callBudget: workspaceFields.callBudget.optional(),
+    dailyQuota: workspaceFields.dailyQuota.optional(),
+    defaultScope: workspaceFields.defaultScope.optional(),
+    disabled: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
+export const workspaceScopesBody = z.strictObject({ scopes: z.array(slugName).max(100) });
+
+// ---- grants
+export const grantView = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  userId: z.string(),
+  scopes: z.array(z.string()).nullable(),
+  groups: z.array(z.string()).nullable(),
+  tools: z.array(z.string()).nullable(),
+  callBudget: z.number().nullable(),
+  createdAt: z.number(),
+});
+const grantNarrowing = {
+  scopes: z.array(slugName).max(100).nullable(),
+  groups: z.array(groupEnum).min(1).max(SERVABLE_GROUPS.length).nullable(),
+  tools: z.array(toolName).min(1).max(100).nullable(),
+  callBudget: z.number().int().min(1).max(HARD_LIMITS.callBudget).nullable(),
+};
+export const grantCreate = z.strictObject({
+  workspaceId: idParam,
+  userId: idParam,
+  scopes: grantNarrowing.scopes.default(null),
+  groups: grantNarrowing.groups.default(null),
+  tools: grantNarrowing.tools.default(null),
+  callBudget: grantNarrowing.callBudget.default(null),
+});
+export const grantPatch = z
+  .strictObject({
+    scopes: grantNarrowing.scopes.optional(),
+    groups: grantNarrowing.groups.optional(),
+    tools: grantNarrowing.tools.optional(),
+    callBudget: grantNarrowing.callBudget.optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
+export const grantQuery = z.strictObject({ workspaceId: idParam.optional(), userId: idParam.optional() });
+
+// ---- audit
+export const auditView = z.object({
+  id: z.number(),
+  at: z.number(),
+  requestId: z.string(),
+  userId: z.string().nullable(),
+  tokenId: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  scopes: z.array(z.string()),
+  action: z.enum(['tool', 'admin', 'auth']),
+  name: z.string(),
+  target: z.string().nullable(),
+  argNames: z.array(z.string()),
+  upstreamRequests: z.number(),
+  durationMs: z.number(),
+  outcome: z.string(),
+  keyFingerprint: z.string().nullable(),
+});
+export const auditQuery = z.strictObject({
+  userId: idParam.optional(),
+  workspaceId: idParam.optional(),
+  action: z.enum(['tool', 'admin', 'auth']).optional(),
+  since: intFlag(/^\d{1,16}$/).optional(),
+  until: intFlag(/^\d{1,16}$/).optional(),
+  beforeId: intFlag(/^\d{1,16}$/).optional(),
+  limit: intFlag(/^\d{1,4}$/).optional(),
+});
+export const auditPage = z.object({
+  items: z.array(auditView),
+  nextBeforeId: z.number().nullable().describe('Pass as beforeId to read the next (older) page.'),
+});
+
+// ---- /me
+export const meView = z.object({
+  user: userView,
+  token: z.object({ id: z.string(), prefix: z.string(), name: z.string(), expiresAt: z.number() }),
+  workspaces: z.array(z.string()).describe('Names of the workspaces the user holds a grant on.'),
+});
+
+export const idParams = z.object({ id: idParam });
+export const none = z.object({});

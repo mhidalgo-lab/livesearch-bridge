@@ -1,7 +1,7 @@
 ---
 id: P3-07
 title: Rate limits and per-tenant budgets
-status: todo
+status: done
 depends: [P3-06]
 adr: ADR-0009
 ---
@@ -12,7 +12,7 @@ Protect the upstream key and the server when several people share it.
 
 ## Acceptance
 
-- [ ] Pluggable limiter interface: per token, per user, per credential (upstream requests)
-- [ ] Per-workspace call budget and daily upstream request quota, reported in `whoami`
-- [ ] 429 answers carry `Retry-After`
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Pluggable limiter interface: per token, per user, per credential (upstream requests)
+- [x] Per-workspace call budget and daily upstream request quota, reported in `whoami`
+- [x] 429 answers carry `Retry-After`
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

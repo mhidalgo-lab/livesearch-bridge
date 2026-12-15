@@ -46,6 +46,10 @@ describe('repository checks pass', () => {
       node(s);
     node('scripts/release.ts', 'sync-version', '--check');
     node('scripts/tool-reference.ts', '--check');
+    execFileSync(process.execPath, ['--conditions=source', 'scripts/admin-openapi.ts', '--check'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
   });
 });
 

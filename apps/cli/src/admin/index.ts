@@ -29,6 +29,10 @@ export interface AdminOptions {
   readonly readFile?: (path: string) => string;
   /** Writes a new file with mode 0600 (export); tests may replace it. */
   readonly writeNew?: (path: string, data: string) => Promise<void>;
+  /** Export: deletes a file written earlier in the same run; tests may replace it. */
+  readonly removeFile?: (path: string) => void;
+  /** Export: wording of the file-mode messages; defaults to the running platform. */
+  readonly platform?: string;
 }
 
 const USAGE = `livesearch-bridge ${VERSION} admin: manage the team server
@@ -85,6 +89,8 @@ export async function adminCommand(
         readFile,
         ...(options.remoteFetch === undefined ? {} : { remoteFetch: options.remoteFetch }),
         ...(options.writeNew === undefined ? {} : { writeNew: options.writeNew }),
+        ...(options.removeFile === undefined ? {} : { removeFile: options.removeFile }),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
       };
       return parsed.positionals[0] === 'export'
         ? await exportCommand(parsed, io, transfer, warn)

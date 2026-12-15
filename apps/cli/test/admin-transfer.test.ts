@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // `admin export` and `admin import` (P4-08): files, modes, where the secrets come from, and the refusals.
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateTransferKey, KeyRing, open, seal } from '@livesearch-bridge/auth';
 import { createSqlStorage } from '@livesearch-bridge/storage';
@@ -35,6 +35,7 @@ async function admin(
     env?: Record<string, string | undefined>;
     prompts?: Record<string, string>;
     remoteFetch?: typeof fetch;
+    transfer?: Record<string, unknown>;
   } = {},
 ): Promise<Run> {
   const out: string[] = [];
@@ -47,7 +48,11 @@ async function admin(
   const code = await adminCommand(
     argv,
     { env: options.env ?? env, out: (t) => out.push(t), err: (t) => err.push(t) },
-    { secrets, ...(options.remoteFetch === undefined ? {} : { remoteFetch: options.remoteFetch }) },
+    {
+      secrets,
+      ...(options.remoteFetch === undefined ? {} : { remoteFetch: options.remoteFetch }),
+      ...options.transfer,
+    },
   );
   return { code, out: out.join('\n'), err: err.join('\n') };
 }
@@ -153,6 +158,46 @@ describe('admin export', () => {
     await storage.close();
   });
 
+  it('checks both targets before writing either, and leaves no key file when the bundle cannot be written', async () => {
+    await seed();
+    const keyFile = join(dir, 'k.txt');
+    // The bundle path exists: nothing is written, not even the key file.
+    const bundle = join(dir, 'b.json');
+    writeFileSync(bundle, 'x');
+    const taken = await admin(['export', '--out', bundle, '--key-file', keyFile]);
+    expect(taken.code).toBe(2);
+    expect(existsSync(keyFile)).toBe(false);
+    // The key path exists: the bundle is not written.
+    const fresh = join(dir, 'fresh.json');
+    writeFileSync(keyFile, 'x');
+    expect((await admin(['export', '--out', fresh, '--key-file', keyFile])).code).toBe(2);
+    expect(existsSync(fresh)).toBe(false);
+    // A folder that does not exist is refused up front.
+    const missing = await admin(['export', '--out', join(dir, 'nope', 'b.json')]);
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain('folder');
+    // The bundle write fails after the key file was written: the key file is removed.
+    rmSync(keyFile);
+    const writeNew = async (path: string, data: string): Promise<void> => {
+      if (path === fresh) throw new Error('disk full');
+      writeFileSync(path, data);
+    };
+    const failed = await admin(['export', '--out', fresh, '--key-file', keyFile], { transfer: { writeNew } });
+    expect(failed.code).toBe(1);
+    expect(existsSync(keyFile)).toBe(false);
+  });
+
+  it('says to stop serve, that revoked tokens come back, and does not claim mode 0600 on Windows', async () => {
+    await seed();
+    const posix = await admin(['export', '--out', join(dir, 'b1.json')], { transfer: { platform: 'linux' } });
+    expect(posix.out).toContain('Stop serve while exporting');
+    expect(posix.out).toContain('revoked on this server');
+    expect(posix.out).toContain('mode 0600');
+    const win = await admin(['export', '--out', join(dir, 'b2.json')], { transfer: { platform: 'win32' } });
+    expect(win.out).not.toContain('mode 0600)');
+    expect(win.out).toContain('Windows');
+  });
+
   it.each([
     [['export']],
     [['export', '--out', 'x', '--server', 'https://example.com']],
@@ -240,6 +285,19 @@ describe('admin import', () => {
     expect(seen[0]?.body).not.toContain(secret);
     expect(seen[0]?.url).not.toContain(secret);
     expect(r.out + r.err).not.toContain(secret);
+    // The report says how many device tokens came across.
+    expect(r.out).toContain('2 device tokens were carried over');
+  });
+
+  it('names --url, not --server, when the Worker URL is bad', async () => {
+    const { bundle, keyFile } = await exported();
+    const r = await admin(
+      ['import', '--url', 'http://worker.example.com', '--bundle', bundle, '--key-file', keyFile],
+      { env: { ...env, LB_BOOTSTRAP_SECRET: 'x'.repeat(40) } },
+    );
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('--url must use https');
+    expect(r.err).not.toContain('--server');
   });
 
   it('asks for the secrets on a hidden prompt when there is no file or variable, and says so when there is no terminal', async () => {

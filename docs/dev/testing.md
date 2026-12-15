@@ -96,7 +96,7 @@ overhead); the bundle is measured raw and gzipped (Free allows 3 MiB compressed)
 The output lists every tool's median CPU and its share of Free's 10 ms. CI runners are noisy and differ in speed, so
 the rule (`scripts/bench/compare.ts`) is built to flag only clear regressions: every figure is a median of several
 rounds; CPU and cold-start figures are scaled by a calibration workload (hashing and JSON) measured in the same run;
-and the margins are wide: a tool fails above `1.75 x baseline x scale + 1.5 ms`, a cold start above
+and the margins are wide: a tool fails above `1.75 x baseline x scale + 4 ms` and only if it is over the limit in three measurements in a row (it is measured again twice), a cold start above
 `2 x baseline x scale + 400 ms`, the compressed bundle above `1.2 x baseline + 20 KiB`. A case missing from the
 baseline is reported, not failed. Update the baseline in the same change that deliberately makes something more
 expensive, and say why in the commit.

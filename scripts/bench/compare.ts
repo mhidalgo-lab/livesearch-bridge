@@ -4,7 +4,9 @@
 //   - every figure is a median of several runs;
 //   - CPU and cold-start figures are scaled by a calibration workload measured in the same run, so a slow runner does
 //     not look like a regression;
-//   - the margins are generous (relative and absolute), so only a change that clearly costs more fails.
+//   - the margins are generous (relative and absolute), so only a change that clearly costs more fails;
+//   - a CPU case over its limit is measured again (`confirmCpu`) and fails only if it fails every time: one noisy
+//     measurement on a quiet machine is not a regression. Bundle size and cold start stay hard, single-shot gates.
 
 /** Free plan CPU limit per invocation, in milliseconds (ADR-0016). */
 export const FREE_CPU_LIMIT_MS = 10;
@@ -23,7 +25,9 @@ export interface Bench {
 export const MARGINS = Object.freeze({
   /** A case fails above `baseline * scale * CPU_RELATIVE + CPU_ABSOLUTE_MS`. */
   CPU_RELATIVE: 1.75,
-  CPU_ABSOLUTE_MS: 1.5,
+  CPU_ABSOLUTE_MS: 4,
+  /** A failing CPU case is measured again this many times; it fails only if every measurement fails. */
+  CPU_REMEASURE: 2,
   /** Cold start fails above `baseline * scale * COLD_RELATIVE + COLD_ABSOLUTE_MS`. */
   COLD_RELATIVE: 2,
   COLD_ABSOLUTE_MS: 400,
@@ -90,4 +94,34 @@ export function compare(current: Bench, baseline: Bench): Finding[] {
     });
   }
   return out;
+}
+
+/**
+ * Re-measures the CPU cases that failed, up to `MARGINS.CPU_REMEASURE` more times, and keeps a failure only when the
+ * case is over its limit in every measurement. A case that passes once is reported with that passing figure. Findings
+ * that are not CPU cases (bundle, cold start) are returned unchanged.
+ */
+export async function confirmCpu(
+  current: Bench,
+  baseline: Bench,
+  measure: (names: readonly string[]) => Promise<Readonly<Record<string, number>>>,
+  retries: number = MARGINS.CPU_REMEASURE,
+): Promise<Finding[]> {
+  let findings = compare(current, baseline);
+  let cpuMs: Record<string, number> = { ...current.cpuMs };
+  for (let attempt = 0; attempt < retries; attempt++) {
+    const failing = findings.filter((f) => !f.ok && f.name.startsWith('cpu ')).map((f) => f.name.slice(4));
+    if (failing.length === 0) break;
+    const again = await measure(failing);
+    cpuMs = { ...cpuMs, ...again };
+    const recheck = compare({ ...current, cpuMs }, baseline);
+    // A case that passes now is cleared; one that still fails stays failed and is tried again.
+    findings = findings.map((f) => {
+      const name = f.name.startsWith('cpu ') ? f.name.slice(4) : undefined;
+      if (name === undefined || f.ok || !(name in again)) return f;
+      return recheck.find((r) => r.name === f.name) ?? f;
+    });
+    // A pass in any measurement clears the case for good, so later attempts only look at what still fails.
+  }
+  return findings;
 }

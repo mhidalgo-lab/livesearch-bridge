@@ -3,8 +3,9 @@
 // Export works on the local database only. Import is a client of `POST /admin/v1/bootstrap` with `--url`, or writes an
 // empty local database with `--local`. No secret is ever an argument value: the transfer key and the bootstrap secret
 // come from a file, the environment (the bootstrap secret only) or a hidden prompt.
-import { chmodSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { systemClock, webCryptoRandom } from '@livesearch-bridge/core';
 import { AdminError, ExportError, exportBundle, importBundle } from '@livesearch-bridge/http-app';
 import type { Io } from '../main.ts';
@@ -20,6 +21,41 @@ export interface TransferOptions {
   /** Writes a new file with mode 0600 and refuses to replace an existing one. */
   readonly writeNew?: (path: string, data: string) => Promise<void>;
   readonly readFile?: (path: string) => string;
+  /** Throws when `path` exists or its folder does not (checked before anything is written). */
+  readonly assertFree?: (path: string) => void;
+  /** Deletes a file written earlier in the same run (best effort). */
+  readonly removeFile?: (path: string) => void;
+  /** For the file-mode wording; defaults to the running platform. */
+  readonly platform?: string;
+}
+
+/** True when `path` can be created as a new file: it is absent and its folder exists. */
+export function assertFreePath(path: string): void {
+  if (existsSync(path)) {
+    throw new UsageError(`${plain(path)} already exists. Choose another name or remove it first.`);
+  }
+  let folder = false;
+  try {
+    folder = statSync(dirname(path)).isDirectory();
+  } catch {
+    folder = false;
+  }
+  if (!folder) throw new UsageError(`The folder of ${plain(path)} does not exist.`);
+}
+
+function removeQuietly(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // Nothing more to do; the caller names the file.
+  }
+}
+
+/** "mode 0600" is true on Linux and macOS only; Windows has no such modes. */
+function modeText(platform: string): string {
+  return platform === 'win32'
+    ? 'Windows: there is no mode 0600; only the permissions of the folder protect it'
+    : 'mode 0600';
 }
 
 /** Default writer: `wx` (never overwrite) and mode 0600 from the first byte, so the file is never readable by others. */
@@ -67,7 +103,15 @@ export async function exportCommand(
   if (out === undefined) throw new UsageError('Give --out <file> for the bundle.');
   const keyFile = str(args, 'key-file');
   if (keyFile !== undefined && keyFile === out) throw new UsageError('--key-file must differ from --out.');
+  // The tables are read one after another, not in one snapshot: stop `serve` (or freeze writes) while this runs, or the
+  // bundle can mix states of the database. The command says so again in its output.
   const write = options.writeNew ?? writeNewPrivate;
+  const platform = options.platform ?? process.platform;
+  // Both targets are checked before the database is read or anything is written, so a refusal never leaves one file
+  // behind without the other.
+  const free = options.assertFree ?? assertFreePath;
+  free(out);
+  if (keyFile !== undefined) free(keyFile);
   const local = await openLocal(io.env, warn);
   try {
     let result: Awaited<ReturnType<typeof exportBundle>>;
@@ -80,7 +124,13 @@ export async function exportCommand(
     // Both files are written before anything is reported, and the key file first: a bundle without its key is useless,
     // a key without its bundle is harmless.
     if (keyFile !== undefined) await write(keyFile, `${result.transferKey}\n`);
-    await write(out, `${JSON.stringify(result.bundle)}\n`);
+    try {
+      await write(out, `${JSON.stringify(result.bundle)}\n`);
+    } catch (error) {
+      // A key without its bundle is harmless, but it is also a stray secret: do not leave it behind.
+      if (keyFile !== undefined) (options.removeFile ?? removeQuietly)(keyFile);
+      throw error;
+    }
     await local.storage.appendAudit({
       at: systemClock.now(),
       requestId: crypto.randomUUID(),
@@ -105,13 +155,14 @@ export async function exportCommand(
     };
     const human = [
       `Exported ${c.users} users, ${c.credentials} credentials, ${c.scopes} scopes, ${c.workspaces} workspaces, ${c.grants} grants and ${c.tokens} device tokens.`,
-      `Bundle:       ${plain(out)} (encrypted, mode 0600)`,
+      `Bundle:       ${plain(out)} (encrypted; ${modeText(platform)})`,
       ...(keyFile === undefined
         ? []
         : [
-            `Transfer key: ${plain(keyFile)} (mode 0600). Keep it apart from the bundle and delete both after the import.`,
+            `Transfer key: ${plain(keyFile)} (${modeText(platform)}). Keep it apart from the bundle and delete both after the import.`,
           ]),
-      'The audit log is not exported.',
+      'Stop serve while exporting: the tables are read one after another, not in one snapshot.',
+      'The audit log is not exported. Tokens revoked on this server after this export come back as live after an import.',
     ];
     const p = printer(io, bool(args, 'json'));
     p.result(summary, () => human);
@@ -214,7 +265,7 @@ export async function importCommand(
       : fromEnv !== undefined && fromEnv !== ''
         ? fromEnv
         : await ask(options.secrets, 'Bootstrap secret');
-  const base = parseServer(url as string);
+  const base = parseServer(url as string, '--url');
   const fetchImpl = options.remoteFetch ?? fetch;
   let response: Response;
   try {
@@ -278,8 +329,9 @@ interface ImportReport {
 function report(p: ReturnType<typeof printer>, result: ImportReport): void {
   const c = result.imported;
   p.result(result, () => [
-    `Imported ${c['users']} users, ${c['credentials']} credentials, ${c['scopes']} scopes, ${c['workspaces']} workspaces, ${c['grants']} grants and ${c['tokens']} device tokens.`,
-    `Credentials are sealed under master key ${plain(String(result.sealedUnder))}. Existing device tokens keep working.`,
+    `Imported ${c['users']} users, ${c['credentials']} credentials, ${c['scopes']} scopes, ${c['workspaces']} workspaces and ${c['grants']} grants.`,
+    `${c['tokens']} device tokens were carried over and keep working (revoked and expired ones are not moved).`,
+    `Credentials are sealed under master key ${plain(String(result.sealedUnder))}.`,
     'Next: delete the bundle and the transfer key, then remove the bootstrap secret from the Worker (the setup script does it, or: wrangler secret delete LB_BOOTSTRAP_SECRET).',
   ]);
 }

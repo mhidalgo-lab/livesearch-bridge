@@ -6,9 +6,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "WRANGLER_SEND_METRICS=false wrangler deploy --dry-run --outdir dist",
+    "build": "node build.mjs",
     "build:deps": "pnpm --filter \"@livesearch-bridge/worker^...\" run build",
-    "deploy": "wrangler deploy --config wrangler.local.jsonc",
+    "deploy:worker": "wrangler deploy --config wrangler.local.jsonc --keep-vars",
     "typecheck": "tsc -p tsconfig.json"
   },
   "cloudflare": {

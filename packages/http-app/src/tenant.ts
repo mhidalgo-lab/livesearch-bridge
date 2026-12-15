@@ -56,8 +56,14 @@ export interface TenantLimiterDeps {
   readonly passThroughUserId?: string;
 }
 
+/** A limiter source that can also report, per call, the attempts that passed every check. */
+export interface CountingLimiterSource extends LimiterSource {
+  /** A source for one tool call; `onAdmitted` runs once for each attempt the ceiling, rate limit and quota admitted. */
+  forCall(onAdmitted: () => void): LimiterSource;
+}
+
 /** Wraps the shared per-credential concurrency pool with the credential rate limit and the workspace daily quota. */
-export function tenantLimiters(deps: TenantLimiterDeps): LimiterSource {
+export function tenantLimiters(deps: TenantLimiterDeps): CountingLimiterSource {
   // Once the daily quota refused an attempt, later attempts of this request fail without asking the database again
   // (each question is a D1 query, and the Free plan allows 50 per invocation).
   let quotaRefusal: Promise<LbError> | undefined;
@@ -105,15 +111,17 @@ export function tenantLimiters(deps: TenantLimiterDeps): LimiterSource {
       throw await quotaRefusal;
     }
   };
-  return {
+  const source = (onAdmitted: () => void): LimiterSource => ({
     for(credentialId: string): Limiter {
       const inner = deps.pool.for(credentialId);
       return {
         async run<T>(task: () => Promise<T>): Promise<T> {
           await admit(credentialId);
+          onAdmitted();
           return inner.run(task);
         },
       };
     },
-  };
+  });
+  return { ...source(() => undefined), forCall: source };
 }

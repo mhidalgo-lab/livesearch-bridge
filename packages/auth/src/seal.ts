@@ -117,6 +117,7 @@ export interface RotateOptions {
 }
 
 export interface RotateResult {
+  /** Rows examined this pass: `resealed + skipped + conflicts + failed`. Rows past `limit` are not examined. */
   readonly checked: number;
   /** Rows actually rewritten. */
   readonly resealed: number;
@@ -154,8 +155,9 @@ export async function rotate(
     const page = await storage.listSealedPage(after, batchSize);
     const updates: Array<{ id: string; previous: string; sealed: string }> = [];
     for (const row of page) {
-      checked++;
+      // Rows past the limit are not examined, so they are in no count; `remaining` tells how many are left.
       if (attempted + updates.length >= limit) continue;
+      checked++;
       try {
         if (!needsReseal(ring, row.sealed)) {
           skipped++;

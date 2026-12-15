@@ -84,6 +84,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     requestBudget: config.plan.upstreamRequestsPerHttpRequest,
     concurrency: config.concurrency,
     cache: config.cache,
+    cacheMaxBytes: config.cacheMaxBytes,
     allowedHosts: config.allowedHosts ?? [],
     anyHost: config.allowedHosts === undefined,
     allowedOrigins: config.allowedOrigins,
@@ -110,20 +111,35 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
 
 export const BACKOFF_START_MS = 1_000;
 export const BACKOFF_MAX_MS = 60_000;
+/** A boot that has not finished by then counts as failed (a stuck D1 call must not hold every request forever). */
+export const BOOT_TIMEOUT_MS = 10_000;
 
 export type BootState =
   | { readonly kind: 'ready'; readonly booted: Booted }
   | { readonly kind: 'unavailable'; readonly retryAfterSeconds: number };
 
+/** Asks for the booted app. `retry` skips the backoff (the scheduled jobs: a cron period is too long to lose). */
+export type Booter = (request?: { readonly retry?: boolean }) => Promise<BootState>;
+
+class BootTimeout extends Error {
+  override readonly name = 'BootTimeout';
+}
+
 /**
- * One boot per isolate. Concurrent callers share the same promise. After a failure nobody retries before the backoff
- * (1 s, doubling, at most 60 s) has passed, so a broken deployment costs one boot per interval, not one per request.
+ * One boot per isolate. Concurrent callers share the same promise. After a failure (an error, or no answer within
+ * `BOOT_TIMEOUT_MS`) nobody retries before the backoff (1 s, doubling, at most 60 s) has passed, so a broken
+ * deployment costs one boot per interval, not one per request.
  */
 export function createBooter(
   env: BootEnv,
-  options: BootOptions & { readonly now?: () => number; readonly log?: Logger } = {},
-): () => Promise<BootState> {
+  options: BootOptions & {
+    readonly now?: () => number;
+    readonly log?: Logger;
+    readonly timeoutMs?: number;
+  } = {},
+): Booter {
   const now = options.now ?? Date.now;
+  const timeoutMs = options.timeoutMs ?? BOOT_TIMEOUT_MS;
   let ready: Booted | undefined;
   let inflight: Promise<BootState> | undefined;
   let retryAt = 0;
@@ -131,8 +147,20 @@ export function createBooter(
   const log = options.log ?? createLogger({ level: 'info' });
 
   const attempt = async (): Promise<BootState> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const booted = await boot(env, options);
+      const booting = boot(env, options);
+      // A boot that finishes after the timeout is not wasted: the next call finds it ready.
+      booting.then(
+        (booted) => {
+          ready ??= booted;
+        },
+        () => undefined,
+      );
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new BootTimeout()), timeoutMs);
+      });
+      const booted = await Promise.race([booting, timeout]);
       ready = booted;
       return { kind: 'ready', booted };
     } catch (error) {
@@ -146,14 +174,18 @@ export function createBooter(
       const retryAfterSeconds = Math.ceil(delay / 1000);
       delay = Math.min(delay * 2, BACKOFF_MAX_MS);
       return { kind: 'unavailable', retryAfterSeconds };
+    } finally {
+      clearTimeout(timer);
     }
   };
 
-  return async () => {
+  return async (request = {}) => {
     if (ready !== undefined) return { kind: 'ready', booted: ready };
     if (inflight !== undefined) return inflight;
     const wait = retryAt - now();
-    if (wait > 0) return { kind: 'unavailable', retryAfterSeconds: Math.max(1, Math.ceil(wait / 1000)) };
+    if (wait > 0 && request.retry !== true) {
+      return { kind: 'unavailable', retryAfterSeconds: Math.max(1, Math.ceil(wait / 1000)) };
+    }
     inflight = attempt().finally(() => {
       inflight = undefined;
     });

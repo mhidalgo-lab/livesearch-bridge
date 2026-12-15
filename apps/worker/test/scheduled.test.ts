@@ -72,16 +72,16 @@ describe('scheduled: nothing to do', () => {
 });
 
 describe('scheduled: audit purge', () => {
-  it('deletes at most 10 batches of 1000 per run and says so in its audit row', async () => {
+  it('deletes at most 20 batches of 1000 per run and says so in its audit row', async () => {
     const w = await startWorker({ LB_AUDIT_RETENTION_DAYS: '30' });
     try {
       await w.storage.migrate();
-      await seedAudit(w, 10_500, 100); // past the retention
+      await seedAudit(w, 20_500, 100); // past the retention
       await seedAudit(w, 7, 1); // inside it
-      expect(await countSeeded(w)).toBe(10_507);
+      expect(await countSeeded(w)).toBe(20_507);
 
       await w.scheduled();
-      expect(await countSeeded(w)).toBe(507); // 10 000 deleted, 500 old ones remain, 7 new
+      expect(await countSeeded(w)).toBe(507); // 20 000 deleted, 500 old ones remain, 7 new
       let rows = await jobRows(w);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
@@ -90,16 +90,16 @@ describe('scheduled: audit purge', () => {
         userId: null,
         tokenId: null,
         workspaceId: null,
-        outcome: 'ok',
+        outcome: 'partial',
       });
-      expect(rows[0]?.target).toBe('deleted=10000 more=possible retentionDays=30');
+      expect(rows[0]?.target).toBe('deleted=20000 more=possible retentionDays=30');
 
       await w.scheduled();
       expect(await countSeeded(w)).toBe(7);
       rows = (await jobRows(w)).filter((r) => r.name === 'job.audit-purge');
-      expect(rows.map((r) => r.target).sort()).toEqual([
-        'deleted=10000 more=possible retentionDays=30',
-        'deleted=500 retentionDays=30',
+      expect(rows.map((r) => `${r.outcome} ${r.target}`).sort()).toEqual([
+        'ok deleted=500 retentionDays=30',
+        'partial deleted=20000 more=possible retentionDays=30',
       ]);
 
       // Nothing left to delete: no further row.

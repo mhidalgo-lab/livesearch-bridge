@@ -13,6 +13,11 @@ export interface PlanPreset {
   readonly upstreamRequestsPerHttpRequest: number;
   /** Ceiling of one tool call's upstream requests (`LB_CALL_BUDGET`). */
   readonly callBudget: number;
+  /**
+   * Most estimated heap bytes of the response cache (`LB_CACHE_MAX_BYTES` may lower it). A Worker isolate has 128 MB in
+   * all, shared by concurrent requests, so the cache gets a fraction of it.
+   */
+  readonly cacheMaxBytes: number;
   /** Upstream requests in flight per credential (`LB_CONCURRENCY`). */
   readonly concurrency: number;
   /** Timeout of one upstream request (`LB_LIMITS_TIMEOUT_MS`). */
@@ -29,6 +34,7 @@ export const PLAN_PRESETS: Readonly<Record<PlanName, PlanPreset>> = Object.freez
     upstreamRequestsPerHttpRequest: 30,
     callBudget: 20,
     concurrency: 4,
+    cacheMaxBytes: 16 * 1024 * 1024,
     upstreamTimeoutMs: 15_000,
     subrequestsPerInvocation: 50,
     d1QueriesPerInvocation: 50,
@@ -38,6 +44,7 @@ export const PLAN_PRESETS: Readonly<Record<PlanName, PlanPreset>> = Object.freez
     upstreamRequestsPerHttpRequest: 900,
     callBudget: 100,
     concurrency: 6,
+    cacheMaxBytes: 32 * 1024 * 1024,
     upstreamTimeoutMs: 20_000,
     subrequestsPerInvocation: 10_000,
     d1QueriesPerInvocation: 1_000,

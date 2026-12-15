@@ -10,9 +10,14 @@ const DAY_MS = 86_400_000;
 
 export const AUDIT_PURGE_JOB = 'job.audit-purge';
 export const ROTATE_KEYS_JOB = 'job.rotate-keys';
-/** Rows per delete chunk and chunks per run of the audit purge: at most 10 000 rows per run. */
+/**
+ * Rows per delete chunk, and the budget of one purge run: it keeps deleting chunk by chunk (one database query each)
+ * until it runs out of rows, of chunks or of time. 20 chunks leave room, in a Workers Free invocation (50 D1 queries,
+ * ADR-0016), for the boot, the re-seal and the two job rows. At most 20 000 rows per run.
+ */
 export const PURGE_CHUNK_ROWS = 1000;
-export const PURGE_MAX_CHUNKS = 10;
+export const PURGE_MAX_CHUNKS = 20;
+export const PURGE_MAX_MS = 20_000;
 /** Records re-sealed per run of the key re-seal. */
 export const RESEAL_MAX_RECORDS = 100;
 
@@ -80,19 +85,26 @@ async function finish(
   }
 }
 
-/** Deletes audit rows older than the retention, at most `PURGE_MAX_CHUNKS` chunks of `PURGE_CHUNK_ROWS`. */
+/** Deletes audit rows older than the retention until none are left or the run's budget (chunks, time) is spent; `partial` when rows may remain. */
 export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
   const startedAt = deps.now();
   let report: JobReport;
   try {
-    const deleted = await deps.storage.purgeAudit(startedAt - deps.auditRetentionDays * DAY_MS, undefined, {
-      chunk: PURGE_CHUNK_ROWS,
-      maxChunks: PURGE_MAX_CHUNKS,
-    });
-    const more = deleted >= PURGE_CHUNK_ROWS * PURGE_MAX_CHUNKS;
+    const before = startedAt - deps.auditRetentionDays * DAY_MS;
+    let deleted = 0;
+    let more = false;
+    for (let chunks = 0; ; chunks++) {
+      if (chunks >= PURGE_MAX_CHUNKS || deps.now() - startedAt >= PURGE_MAX_MS) {
+        more = true; // the budget ended the run while the last chunk was still full
+        break;
+      }
+      const n = await deps.storage.purgeAudit(before, undefined, { chunk: PURGE_CHUNK_ROWS, maxChunks: 1 });
+      deleted += n;
+      if (n < PURGE_CHUNK_ROWS) break;
+    }
     report = {
       job: AUDIT_PURGE_JOB,
-      status: 'ok',
+      status: more ? 'partial' : 'ok',
       didWork: deleted > 0,
       summary: `deleted=${deleted}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
     };

@@ -11,13 +11,13 @@
 | Admin API and CLI against a real database file; `serve` as a child process | `apps/cli/test/admin*.test.ts`, `serve.e2e.test.ts` | `pnpm test` |
 | Storage contract on D1: the same suite against Miniflare's D1, plus driver limits and one-query access | `packages/storage-d1/test` | `pnpm test` |
 | Bootstrap route (secret, 409, throttle, atomicity) | `packages/http-app/test/bootstrap.test.ts` | `pnpm test` |
-| Worker: config and plan presets, boot (single flight, backoff, unknown key ids) in Node over a Miniflare D1 | `apps/worker/test/{config,boot}.test.ts` | `pnpm test` |
+| Worker: config and plan presets, boot (single flight, backoff, timeout, unknown key ids) in Node over a Miniflare D1 | `apps/worker/test/{config,boot}.test.ts` | `pnpm test` |
 | Worker limiters with fake bindings, token-bucket arithmetic, and the Durable Object class over a real SQLite (`node:sqlite`, with `cloudflare:workers` aliased to a stand-in) | `apps/worker/test/{limiters,rate-limiter-do}.test.ts` | `pnpm test` |
 | Worker rate limiting through the bundle in Miniflare: Rate Limiting bindings and the SQLite Durable Object (429 and `Retry-After`, exact and atomic accounting, failure throttle, a valid token never throttled) | `apps/worker/test/ratelimit.e2e.test.ts` | `pnpm build && pnpm test` |
 | Limiter latency on a deployed Worker (binding vs Durable Object; manual, P4-10) | `scripts/worker-limiter-latency.ts` | see Worker tests |
 | Worker bundle in Miniflare (workerd, no `nodejs_compat`), D1, upstream routed to the fake: health, boot failures, bootstrap, admin API, MCP | `apps/worker/test/worker.e2e.test.ts` | `pnpm test` |
 | The isolation matrix, the admin API matrix and the pass-through cases (P3-14) against the same Worker bundle, every case | `apps/worker/test/{isolation,isolation-admin,passthrough}.worker.test.ts` | `pnpm test` |
-| Scheduled jobs (audit purge, master-key re-seal) triggered through the platform's scheduled event | `apps/worker/test/scheduled.test.ts` | `pnpm test` |
+| Scheduled jobs (audit purge, master-key re-seal) triggered through the platform's scheduled event | `apps/worker/test/scheduled.test.ts`; the retry of a failed boot in `scheduled-retry.test.ts`; the purge budget in `packages/http-app/test/jobs.test.ts` | `pnpm test` |
 | Per-request ceiling, tools hidden by the budget, D1 queries of one request (counted) | `packages/http-app/test/budget.test.ts`, `apps/worker/test/plan.test.ts` (presets, the arithmetic of ADR-0016, a counting D1 binding), `apps/cli/test/config.test.ts` | `pnpm test` |
 | CPU per tool call and cold start against a baseline | `scripts/bench-cpu.ts`, rule in `scripts/bench/compare.ts` (unit tests in `scripts/test/bench.test.ts`) | `pnpm build && pnpm bench:cpu` (CI `check` job, Node 24) |
 | Repository scripts | `scripts/test` | `pnpm test` |

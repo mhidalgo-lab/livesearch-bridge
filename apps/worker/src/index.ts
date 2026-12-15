@@ -4,7 +4,7 @@
 import { auditJobsNotRun, runScheduledJobs } from '@livesearch-bridge/http-app';
 import { createSqlStorage } from '@livesearch-bridge/storage';
 import { createD1Driver } from '@livesearch-bridge/storage-d1';
-import { type BootEnv, type BootOptions, createBooter } from './boot.ts';
+import { type BootEnv, type Booter, type BootOptions, createBooter } from './boot.ts';
 
 export { PLAN_PRESETS } from './plan.ts';
 // The Durable Object class of the opt-in exact limiter (P4-04); the migration in wrangler.jsonc names it.
@@ -13,6 +13,8 @@ export { RateLimiterDO } from './rate-limiter-do.ts';
 export interface WorkerOptions extends BootOptions {
   /** Test hook: the clock of the boot backoff. */
   readonly now?: () => number;
+  /** Test hook: how long a boot may take before it counts as failed (default `BOOT_TIMEOUT_MS`). */
+  readonly timeoutMs?: number;
 }
 
 interface Handler {
@@ -29,7 +31,7 @@ interface WaitUntil {
  * nothing about a request is kept between requests.
  */
 export function createWorker(options: WorkerOptions = {}): Handler {
-  let booter: ReturnType<typeof createBooter> | undefined;
+  let booter: Booter | undefined;
   return {
     async fetch(request, env) {
       // The environment is fixed for the life of an isolate; a changed secret or variable is a new deployment.
@@ -51,7 +53,9 @@ export function createWorker(options: WorkerOptions = {}): Handler {
       booter ??= createBooter(env, options);
       // The whole run is one promise the platform waits for; it never rejects (each job reports its own failure).
       const run = (async () => {
-        const state = await booter();
+        // A boot that failed a moment ago is still backing off, and the next cron run is a whole period away: try the
+        // boot once more now, skipping the backoff (a boot already in flight is joined, not repeated).
+        const state = await booter({ retry: true });
         const now = options.now ?? Date.now;
         if (state.kind === 'unavailable') {
           // No job runs on a server that cannot boot. The failure is logged by the booter; record it where we can.

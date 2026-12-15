@@ -15,7 +15,7 @@ export {
   list,
   oneOf,
 } from './config.ts';
-export { type AppDeps, MAX_BODY_BYTES } from './deps.ts';
+export { type AppDeps, DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';
 export type { AppEnv, AppVariables, Principal } from './env.ts';
 export { httpError } from './http.ts';
 export { clientKey } from './ip.ts';
@@ -24,6 +24,9 @@ export {
   auditJobsNotRun,
   type JobDeps,
   type JobReport,
+  PURGE_CHUNK_ROWS,
+  PURGE_MAX_CHUNKS,
+  PURGE_MAX_MS,
   ROTATE_KEYS_JOB,
   runAuditPurgeJob,
   runRotateKeysJob,

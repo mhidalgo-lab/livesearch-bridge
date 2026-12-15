@@ -8,6 +8,7 @@ import { RateLimiterDO } from '../src/rate-limiter-do.ts';
 function makeObject() {
   const db = new DatabaseSync(':memory:');
   let alarm: number | null = null;
+  const faults = { alarm: false };
   const sql = {
     exec(query: string, ...bindings: Array<string | number>) {
       const statement = db.prepare(query);
@@ -31,15 +32,19 @@ function makeObject() {
           throw error;
         }
       },
-      getAlarm: async () => alarm,
+      getAlarm: async () => {
+        if (faults.alarm) throw new Error('getAlarm failed');
+        return alarm;
+      },
       setAlarm: async (at: number) => {
+        if (faults.alarm) throw new Error('setAlarm failed');
         alarm = at;
       },
     },
   };
   const object = new RateLimiterDO(ctx as never, {});
   const rows = () => (db.prepare('SELECT COUNT(*) AS n FROM buckets').get() as { n: number }).n;
-  return { object, rows, alarmAt: () => alarm };
+  return { object, rows, alarmAt: () => alarm, faults };
 }
 
 const PER_MINUTE = { token: 5, user: 10, credential: 20 };
@@ -66,6 +71,16 @@ describe('RateLimiterDO', () => {
     expect((await object.take(['token:t', 'user:u'], 1, PER_MINUTE)).ok).toBe(false);
     for (let i = 0; i < 10; i++) expect((await object.take(['user:u'], 1, PER_MINUTE)).ok).toBe(true);
     expect((await object.take(['user:u'], 1, PER_MINUTE)).ok).toBe(false);
+  });
+
+  it('arms the alarm again after a failure to arm it, and the take still answers', async () => {
+    const { object, alarmAt, faults } = makeObject();
+    faults.alarm = true;
+    expect(await object.take(['token:a'], 1, PER_MINUTE)).toEqual({ ok: true });
+    expect(alarmAt()).toBeNull();
+    faults.alarm = false;
+    expect(await object.take(['token:a'], 1, PER_MINUTE)).toEqual({ ok: true });
+    expect(alarmAt()).not.toBeNull();
   });
 
   it('charges a cost in one step', async () => {

@@ -167,4 +167,51 @@ describe('createBooter', () => {
     expect(BACKOFF_START_MS).toBe(1000);
     expect(BACKOFF_MAX_MS).toBe(60_000);
   });
+
+  it('treats a boot that never finishes as a failure with backoff, and recovers on the retry', async () => {
+    const DB = await freshDb();
+    let hang = true;
+    let batches = 0;
+    const stuck: D1DatabaseLike = {
+      prepare: (q) => DB.prepare(q),
+      batch: (s) => {
+        batches++;
+        return hang ? new Promise(() => undefined) : DB.batch(s);
+      },
+    };
+    const t = 1_000_000;
+    const get = createBooter({ DB: stuck, ...bindings, LB_MASTER_KEY: randomKey() } as never, {
+      now: () => t,
+      log: silent,
+      timeoutMs: 2_000,
+    });
+    const first = await get();
+    expect(first).toEqual({ kind: 'unavailable', retryAfterSeconds: 1 });
+    // Inside the backoff nobody starts another boot.
+    const seen = batches;
+    expect((await get()).kind).toBe('unavailable');
+    expect(batches).toBe(seen);
+    // `retry` skips the backoff (the scheduled jobs).
+    hang = false;
+    expect((await get({ retry: true })).kind).toBe('ready');
+  });
+
+  it('retry skips the backoff after a failure, once, and joins a boot already in flight', async () => {
+    let attempts = 0;
+    const env = {
+      get DB() {
+        attempts++;
+        return undefined;
+      },
+      LB_MASTER_KEY: randomKey(),
+    };
+    const get = createBooter(env as never, { now: () => 1_000_000, log: silent });
+    expect((await get()).kind).toBe('unavailable');
+    const perBoot = attempts; // the environment is read a few times by one boot
+    expect(perBoot).toBeGreaterThan(0);
+    expect((await get()).kind).toBe('unavailable'); // backing off
+    expect(attempts).toBe(perBoot);
+    expect((await get({ retry: true })).kind).toBe('unavailable');
+    expect(attempts).toBe(2 * perBoot);
+  });
 });

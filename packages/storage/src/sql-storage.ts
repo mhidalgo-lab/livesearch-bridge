@@ -966,7 +966,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       };
       let total = 0;
       let first = true;
-      for (let done = 0; done < Math.max(1, maxChunks); done++) {
+      // A bound of zero (or less) deletes nothing, not one chunk.
+      for (let done = 0; done < maxChunks; done++) {
         const results =
           first && audit !== undefined ? await batch([auditStatement({ audit }), chunk]) : [await run(chunk)];
         first = false;

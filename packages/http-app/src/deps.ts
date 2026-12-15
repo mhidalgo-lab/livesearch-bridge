@@ -32,6 +32,11 @@ export interface AppDeps {
   readonly concurrency: number;
   /** Response cache on or off (`LB_CACHE`). */
   readonly cache: boolean;
+  /**
+   * Most estimated heap bytes the isolate-wide response cache may hold. The host sizes it for its own memory (a Worker
+   * isolate has 128 MB in all; ADR-0016). Default `DEFAULT_CACHE_MAX_BYTES`, the value for a Node process.
+   */
+  readonly cacheMaxBytes?: number;
   /** `Host` header values (lower case, with the port) the server answers to. */
   readonly allowedHosts: readonly string[];
   /** Skip the `Host` check: the platform already delivers only the names the app is bound to (Workers). */
@@ -55,6 +60,9 @@ export interface AppDeps {
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }
+
+/** Response cache size when the host does not set one (a Node process). */
+export const DEFAULT_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 
 /** Largest request body the server reads (ADR-0015). */
 export const MAX_BODY_BYTES = 1_048_576;

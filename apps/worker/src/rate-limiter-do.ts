@@ -64,14 +64,24 @@ export class RateLimiterDO extends DurableObject {
       });
       return taken.decision;
     });
-    if (decision.ok) await this.#arm(now);
+    if (decision.ok) {
+      // The take is done and decided; failing to arm the cleanup alarm must not turn it into an error. The next take
+      // arms again (`#armed` stays false).
+      try {
+        await this.#arm(now);
+      } catch {
+        // Retried by the next allowed take.
+      }
+    }
     return decision;
   }
 
   async #arm(now: number): Promise<void> {
     if (this.#armed) return;
-    this.#armed = true;
+    // Set only after the platform accepted the alarm: if either call throws, the next take tries again instead of
+    // believing an alarm exists (rows would then stay for good).
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + ALARM_DELAY_MS);
+    this.#armed = true;
   }
 
   /** Deletes the buckets that have refilled completely; reschedules while any remain, so an idle object empties. */

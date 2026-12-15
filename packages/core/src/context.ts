@@ -164,6 +164,12 @@ export interface ToolContext {
   readonly tenant?: TenantInfo;
   /** Test-only upstream override (loopback only, checked by the host). */
   readonly endpointOverride?: string;
+  /**
+   * Upstream attempts this call's limiters actually admitted (set by the team server). The budget counts an attempt
+   * before the limiters decide, so an attempt a ceiling, a rate limit or a quota refused is in `budget.used` but not
+   * here; billing and audit use this figure. Absent: every attempt the budget counted was admitted.
+   */
+  readonly admittedRequests?: () => number;
 }
 
 export function freezeContext(ctx: ToolContext): ToolContext {

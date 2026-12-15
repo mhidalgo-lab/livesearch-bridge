@@ -66,8 +66,9 @@ describe('worker config', () => {
   });
 
   it('checks the bootstrap secret length, hosts and origins', () => {
-    expect(() => loadWorkerConfig(base({ LB_BOOTSTRAP_SECRET: 'x'.repeat(31) }))).toThrow(/32 characters/);
-    const secret = 'y'.repeat(32);
+    // 256 bits as base64url is 43 characters; shorter secrets are refused.
+    expect(() => loadWorkerConfig(base({ LB_BOOTSTRAP_SECRET: 'x'.repeat(42) }))).toThrow(/43 characters/);
+    const secret = 'y'.repeat(43);
     expect(loadWorkerConfig(base({ LB_BOOTSTRAP_SECRET: secret })).bootstrapSecret).toBe(secret);
     expect(
       loadWorkerConfig(base({ LB_ALLOWED_HOSTS: 'Team.Example.com, other.example' })).allowedHosts,
@@ -79,5 +80,48 @@ describe('worker config', () => {
     expect(loadWorkerConfig(base({ LB_ALLOWED_ORIGINS: 'https://app.example' })).allowedOrigins).toEqual([
       'https://app.example',
     ]);
+  });
+
+  it('writes numbers and booleans from wrangler vars as text, and refuses arrays and objects by name', () => {
+    expect(
+      settingsOf({ LB_CALL_BUDGET: 7, LB_CACHE: false, LB_PLAN: 'free', LB_LOG_LEVEL: undefined }),
+    ).toEqual({
+      LB_CALL_BUDGET: '7',
+      LB_CACHE: 'false',
+      LB_PLAN: 'free',
+      LB_LOG_LEVEL: undefined,
+    });
+    // The values reach the configuration, not "unset".
+    const c = loadWorkerConfig(
+      settingsOf({ LB_MASTER_KEY: randomKey(), LB_CALL_BUDGET: 7, LB_CONCURRENCY: 2 }),
+    );
+    expect(c.limits.callBudget).toBe(7);
+    expect(c.concurrency).toBe(2);
+    // A boolean becomes the text "false"; a setting that takes other words says so, naming itself.
+    expect(() => loadWorkerConfig(settingsOf({ LB_MASTER_KEY: randomKey(), LB_CACHE: false }))).toThrow(
+      /LB_CACHE/,
+    );
+    for (const bad of [['a', 'b'], { nested: 'canary-value-33' }]) {
+      try {
+        settingsOf({ LB_ALLOWED_HOSTS: bad });
+        expect.unreachable();
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        expect((error as Error).message).toContain('LB_ALLOWED_HOSTS');
+        expect((error as Error).message).not.toContain('canary');
+      }
+    }
+    // Bindings (objects) that are not LB_ settings stay ignored.
+    expect(Object.keys(settingsOf({ DB: {}, RATE_LIMIT_TOKEN: { limit: () => 1 } }))).toEqual([]);
+  });
+
+  it('sizes the response cache from the plan and lets LB_CACHE_MAX_BYTES only lower it', () => {
+    expect(loadWorkerConfig(base()).cacheMaxBytes).toBe(16 * 1024 * 1024);
+    expect(loadWorkerConfig(base({ LB_PLAN: 'paid' })).cacheMaxBytes).toBe(32 * 1024 * 1024);
+    expect(loadWorkerConfig(base({ LB_CACHE_MAX_BYTES: '4194304' })).cacheMaxBytes).toBe(4_194_304);
+    expect(() => loadWorkerConfig(base({ LB_CACHE_MAX_BYTES: String(17 * 1024 * 1024) }))).toThrow(
+      /LB_CACHE_MAX_BYTES/,
+    );
+    expect(() => loadWorkerConfig(base({ LB_CACHE_MAX_BYTES: '100' }))).toThrow(/LB_CACHE_MAX_BYTES/);
   });
 });

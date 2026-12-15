@@ -7,7 +7,19 @@
   "type": "module",
   "scripts": {
     "build": "WRANGLER_SEND_METRICS=false wrangler deploy --dry-run --outdir dist",
+    "build:deps": "pnpm --filter \"@livesearch-bridge/worker^...\" run build",
+    "deploy": "wrangler deploy --config wrangler.local.jsonc",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "cloudflare": {
+    "bindings": {
+      "LB_MASTER_KEY": {
+        "description": "Seals the stored storefront keys. Generate with: openssl rand -base64 32. Keep a copy; it cannot be read back."
+      },
+      "LB_BOOTSTRAP_SECRET": {
+        "description": "At least 32 characters, used once to create the first owner (see the Cloudflare guide), then deleted."
+      }
+    }
   },
   "livesearchBridge": {
     "runtime": "web"

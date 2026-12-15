@@ -157,6 +157,23 @@ server also purges by `LB_AUDIT_RETENTION_DAYS`; `audit purge` is the manual for
 The full procedure, with backups first and the commands checked in CI, is in the
 [self-hosting guide](self-hosting.md#key-rotation).
 
+## Moving to a Worker: export and import
+
+`livesearch-bridge admin export --out <file> [--key-file <file>]` (local database only) writes an encrypted bundle of
+the users, credentials (opened with the master key and sealed again inside the bundle), scopes, workspaces with their
+scope links, grants and live device-token hashes. It is sealed with AES-256-GCM under a fresh random **transfer key**,
+which goes to the `--key-file` (a new file, mode 0600) or, without it, is printed once on stderr. The bundle file is
+written with mode 0600 and nothing is ever overwritten. The audit log is not exported; the export itself is
+recorded as `database.export`.
+
+`livesearch-bridge admin import --bundle <file> --key-file <file> (--url <worker url> | --local)` sends the bundle to the
+bootstrap endpoint of a Worker (`POST /admin/v1/bootstrap` with `{"import": <bundle>}`), or writes an empty local
+database with `--local`. The bootstrap secret is read from `--bootstrap-secret-file`, else `LB_BOOTSTRAP_SECRET`, else a
+hidden prompt; the transfer key from `--key-file` or a hidden prompt. Neither is ever an argument value (`--secret`,
+`--key` and the like are refused). An import works only on an empty database, re-seals every credential under the
+target's first master key and keeps device tokens working. The whole procedure is in the
+[Cloudflare guide](cloudflare.md#moving-a-serve-database-to-a-worker).
+
 ## Remote use
 
 ```sh

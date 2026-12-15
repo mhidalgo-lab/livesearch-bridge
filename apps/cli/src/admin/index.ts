@@ -18,6 +18,7 @@ import { type Command, type Ctx, commandUsage, lookup } from './commands.ts';
 import { LocalError, localApp, localOperator, openLocal } from './local.ts';
 import { plain, printer } from './output.ts';
 import { nodeSecretSource, type SecretSource } from './secret-input.ts';
+import { EXPORT_USAGE, exportCommand, IMPORT_USAGE, importCommand } from './transfer.ts';
 
 export interface AdminOptions {
   /** Used for credential checks on the local target (tests pass a loopback fetch). */
@@ -26,6 +27,8 @@ export interface AdminOptions {
   readonly remoteFetch?: typeof fetch;
   readonly secrets?: SecretSource;
   readonly readFile?: (path: string) => string;
+  /** Writes a new file with mode 0600 (export); tests may replace it. */
+  readonly writeNew?: (path: string, data: string) => Promise<void>;
 }
 
 const USAGE = `livesearch-bridge ${VERSION} admin: manage the team server
@@ -33,6 +36,8 @@ const USAGE = `livesearch-bridge ${VERSION} admin: manage the team server
 Usage:
   livesearch-bridge admin init [--name <your name>] [--email <e>] [--workspace <name>]   (local database only)
 ${commandUsage()}
+${EXPORT_USAGE}
+${IMPORT_USAGE}
   livesearch-bridge rotate-keys [--batch-size N]   (local database only)
 
 Global flags:
@@ -71,6 +76,19 @@ export async function adminCommand(
       if (str(parsed, 'server') !== undefined)
         throw new UsageError('admin init works on the local database only.');
       return await init(parsed, io, out, warn);
+    }
+
+    // export / import (P4-08): moving a database to a Worker
+    if (parsed.positionals.length === 1 && ['export', 'import'].includes(parsed.positionals[0] as string)) {
+      const transfer = {
+        secrets,
+        readFile,
+        ...(options.remoteFetch === undefined ? {} : { remoteFetch: options.remoteFetch }),
+        ...(options.writeNew === undefined ? {} : { writeNew: options.writeNew }),
+      };
+      return parsed.positionals[0] === 'export'
+        ? await exportCommand(parsed, io, transfer, warn)
+        : await importCommand(parsed, io, transfer, warn);
     }
 
     const found = lookup(parsed.positionals);

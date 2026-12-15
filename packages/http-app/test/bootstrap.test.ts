@@ -97,7 +97,7 @@ describe('bootstrap route', () => {
     expect(await h.storage.countOwners()).toBe(1);
   });
 
-  it('validates the body without echoing it, and keeps the import body for a later version', async () => {
+  it('validates the body without echoing it, and refuses an import without the transfer key', async () => {
     h = await makeHarness({ admin: true, bootstrapSecret: SECRET });
     for (const body of [
       'not json',
@@ -112,7 +112,7 @@ describe('bootstrap route', () => {
     }
     const imported = await post({ import: { anything: 'goes' } });
     expect(imported.status).toBe(400);
-    expect(await imported.text()).toContain('not available');
+    expect(await imported.text()).toContain('LB-Transfer-Key');
     expect(await h.storage.countOwners()).toBe(0);
   });
 

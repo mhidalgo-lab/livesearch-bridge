@@ -775,6 +775,92 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       }
     },
 
+    async importAll(input) {
+      // Same claim as `bootstrap`: the first statement succeeds only on a database without users, and every later
+      // statement runs only while that claim row exists, so a lost race writes nothing.
+      const claimed = `EXISTS (SELECT 1 FROM settings WHERE key = 'bootstrap' AND value = ?)`;
+      const guardedInsert = (table: string, cols: readonly string[], params: SqlValue[]): SqlStatement => ({
+        sql: `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${marks(cols.length)} WHERE ${claimed}`,
+        params: [...params, input.claim],
+      });
+      const results = await batch([
+        {
+          sql: `INSERT INTO settings (key, value) SELECT 'bootstrap', ? WHERE NOT EXISTS (SELECT 1 FROM users)
+                ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+          params: [input.claim],
+        },
+        ...input.audits.map((row) => guardedInsert('audit', AUDIT_INSERT, auditParams(row))),
+        ...input.users.map((u) =>
+          guardedInsert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
+        ),
+        ...input.credentials.map((c) =>
+          guardedInsert('credentials', CREDENTIAL, [
+            c.id,
+            c.name,
+            c.kind,
+            c.sealed,
+            c.hint,
+            c.status,
+            c.statusCode,
+            c.checkedAt,
+            c.createdAt,
+            c.updatedAt,
+          ]),
+        ),
+        ...input.scopes.map((s) =>
+          guardedInsert('scopes', SCOPE, [s.id, s.name, s.config, s.credentialId, s.createdAt, s.updatedAt]),
+        ),
+        ...input.workspaces.flatMap(({ row: w, scopeIds }) => [
+          guardedInsert('workspaces', WORKSPACE, [
+            w.id,
+            w.name,
+            w.mode,
+            json(w.groups),
+            jsonOrNull(w.tools),
+            w.callBudget,
+            w.dailyQuota,
+            w.defaultScope,
+            w.disabledAt,
+            w.createdAt,
+            w.updatedAt,
+          ]),
+          ...uniqueIds(scopeIds).map((sid) =>
+            guardedInsert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, sid]),
+          ),
+        ]),
+        ...input.grants.map((g) =>
+          guardedInsert('grants', GRANT, [
+            g.id,
+            g.workspaceId,
+            g.userId,
+            jsonOrNull(g.scopes),
+            jsonOrNull(g.groups),
+            jsonOrNull(g.tools),
+            g.callBudget,
+            g.createdAt,
+          ]),
+        ),
+        ...input.tokens.map((t) =>
+          guardedInsert('device_tokens', TOKEN, [
+            t.id,
+            t.userId,
+            t.name,
+            t.scope,
+            t.prefix,
+            t.hash,
+            t.createdAt,
+            t.expiresAt,
+            t.lastUsedAt,
+            t.revokedAt,
+          ]),
+        ),
+        { sql: `DELETE FROM settings WHERE key = 'bootstrap' AND value = ?`, params: [input.claim] },
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) {
+        throw new StorageConflictError('This database already has users.');
+      }
+    },
+
     // ---- device tokens
     async createToken(t, a) {
       await create(a, [

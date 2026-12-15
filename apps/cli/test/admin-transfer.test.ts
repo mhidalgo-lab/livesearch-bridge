@@ -169,8 +169,9 @@ describe('admin export', () => {
     expect(existsSync(keyFile)).toBe(false);
     // The key path exists: the bundle is not written.
     const fresh = join(dir, 'fresh.json');
-    writeFileSync(keyFile, 'x');
-    expect((await admin(['export', '--out', fresh, '--key-file', keyFile])).code).toBe(2);
+    const takenKey = join(dir, 'taken.key');
+    writeFileSync(takenKey, 'x');
+    expect((await admin(['export', '--out', fresh, '--key-file', takenKey])).code).toBe(2);
     expect(existsSync(fresh)).toBe(false);
     // A folder that does not exist is refused up front.
     const missing = await admin(['export', '--out', join(dir, 'nope', 'b.json')]);

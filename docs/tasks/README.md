@@ -53,7 +53,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P4-01: Worker entry, bindings and single-flight boot](phase-4/P4-01-worker-entry-bindings-and-single-flight-boot.md) | done |
 | [P4-02: D1 adapter and shared migration runner](phase-4/P4-02-d1-adapter-and-shared-migration-runner.md) | done |
 | [P4-03: Workers plan presets and per-call budgets](phase-4/P4-03-workers-plan-presets-and-per-call-budgets.md) | todo |
-| [P4-04: Rate limiting on Workers](phase-4/P4-04-rate-limiting-on-workers.md) | todo |
+| [P4-04: Rate limiting on Workers](phase-4/P4-04-rate-limiting-on-workers.md) | done |
 | [P4-05: Cloudflare setup script](phase-4/P4-05-cloudflare-setup-script.md) | todo |
 | [P4-06: Worker test suite](phase-4/P4-06-worker-test-suite.md) | todo |
 | [P4-07: Scheduled jobs](phase-4/P4-07-scheduled-jobs.md) | todo |

@@ -12,6 +12,9 @@
 | Storage contract on D1: the same suite against Miniflare's D1, plus driver limits and one-query access | `packages/storage-d1/test` | `pnpm test` |
 | Bootstrap route (secret, 409, throttle, atomicity) | `packages/http-app/test/bootstrap.test.ts` | `pnpm test` |
 | Worker: config and plan presets, boot (single flight, backoff, unknown key ids) in Node over a Miniflare D1 | `apps/worker/test/{config,boot}.test.ts` | `pnpm test` |
+| Worker limiters with fake bindings, token-bucket arithmetic, and the Durable Object class over a real SQLite (`node:sqlite`, with `cloudflare:workers` aliased to a stand-in) | `apps/worker/test/{limiters,rate-limiter-do}.test.ts` | `pnpm test` |
+| Worker rate limiting through the bundle in Miniflare: Rate Limiting bindings and the SQLite Durable Object (429 and `Retry-After`, exact and atomic accounting, failure throttle, a valid token never throttled) | `apps/worker/test/ratelimit.e2e.test.ts` | `pnpm build && pnpm test` |
+| Limiter latency on a deployed Worker (binding vs Durable Object; manual, P4-10) | `scripts/worker-limiter-latency.ts` | see Worker tests |
 | Worker bundle in Miniflare (workerd, no `nodejs_compat`), D1, upstream routed to the fake: health, boot failures, bootstrap, admin API, MCP | `apps/worker/test/worker.e2e.test.ts` | `pnpm test` |
 | Repository scripts | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
@@ -38,6 +41,17 @@ with the same `wrangler deploy --dry-run` as `pnpm build` (into a scratch direct
 a D1 database, no compatibility flags, and an `outboundService` that hands every upstream request to `FakeLiveSearch`.
 The MCP SDK client talks to it through `mf.dispatchFetch`. The D1 contract run gives each test its own D1 binding of one
 Miniflare instance, so tests stay isolated without a restart per test.
+
+The bundle imports the workspace packages through their `dist` output, so run `pnpm build` before the Worker end-to-end
+suites. The harness declares the four Rate Limiting namespaces of `wrangler.jsonc` and the SQLite Durable Object
+(`StartOptions.rateLimits` lowers a limit so a test reaches it quickly). Miniflare cannot move time, so the Durable
+Object's alarm is tested in Node (`rate-limiter-do.test.ts`, fake timers over a real SQLite), and the Rate Limiting
+binding's regional behaviour is not testable locally at all: only the count per period is.
+
+To measure the limiter on a deployed Worker (P4-10): deploy with `LB_RATE_LIMITER=binding`, mint an `mcp` device token,
+then run `LB_TOKEN=<token> node scripts/worker-limiter-latency.ts --url https://<worker> --label binding`; redeploy
+with `LB_RATE_LIMITER=durable-object` and run it again with `--label durable-object`. It times `/healthz` (no limiter)
+against `tools/list` (one limiter check) and prints p50 and p95 and their difference. Keep the token out of shell history.
 
 ## Isolation matrix
 

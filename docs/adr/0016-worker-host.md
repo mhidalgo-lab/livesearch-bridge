@@ -100,16 +100,43 @@ A Worker has no local database file, so `admin init` cannot run against it. Inst
 
 ### Rate limiting on Workers (P4-04)
 
-- `RateLimiter.take`/`takeAll` may return a promise; the Node limiter stays synchronous.
-- Default (`binding`): the Rate Limiting binding, one binding per key class with the per-minute numbers in
-  `wrangler.jsonc`. One unit is one `limit()` call, so a call of cost `n` makes `n` calls. The binding cannot refund,
-  so `takeAll` is not all-or-nothing here; it is per location and approximate. Documented as such.
-- Opt-in (`durable-object`): an exact token-bucket limiter in a SQLite-backed Durable Object. The token and user
-  buckets of one user live in one object (named by the user id), so `takeAll` is atomic there; credential buckets live
-  in one object per credential. Costs one Durable Object request per check; P4-04 measures the added latency on a
-  staging Worker.
-- The authentication failure throttle uses the `AUTH_FAILURES` binding keyed by client address (20 per 60 s): a
-  failure calls `limit()`, and a refused `limit()` answers `429`. A valid token is still verified first.
+- `RateLimiter.take`/`takeAll` may return a promise; the Node limiter stays synchronous. `apps/worker/src/limiters.ts`
+  builds both limiters from the environment. A limiter never throws: when it cannot decide (a binding error, a
+  Durable Object error or a 2 s timeout) it answers "ok" and logs the error name. A binding the chosen mode needs but
+  the deployment lacks fails the boot (`ConfigError` naming it), so a missing binding is never silent "unlimited".
+- Default (`binding`): the Rate Limiting bindings `RATE_LIMIT_TOKEN`, `RATE_LIMIT_USER` and `RATE_LIMIT_CREDENTIAL`, one
+  per key class, with the per-minute numbers in `wrangler.jsonc` (120, 240, 600; the serve defaults). The key passed to
+  `limit()` is the full bucket key. One unit is one `limit()` call, so a call of cost `n` makes `n` calls (in
+  parallel). The binding cannot refund, so `takeAll` is not all-or-nothing: it goes key by key and stops at the first
+  refusal, and units taken from earlier keys stay taken. Counts are per Cloudflare location and eventually
+  consistent, so the limits are approximate across the fleet. `Retry-After` on a refusal is the binding period (60 s),
+  since the binding does not say when it will admit again. `LB_RATE_LIMIT_PER_MINUTE` and
+  `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` do not apply here (the limits are in the Wrangler file; boot logs a warning if
+  they are set).
+- Opt-in (`durable-object`): an exact token-bucket limiter in a SQLite-backed Durable Object class `RateLimiterDO`,
+  exported from the Worker, binding `RATE_LIMITER`, migration `new_sqlite_classes` (SQLite-backed objects are
+  available on the Free plan). One RPC `take(keys, cost, perMinute)` is one synchronous SQL transaction, so the take
+  over all keys is atomic and calls do not interleave. The object's own clock is used. Limits come with each call, from
+  `LB_RATE_LIMIT_PER_MINUTE` (token; user is twice that) and `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE`, so nothing about
+  limits is stored. Object names: every key of one call goes to one object, `u:{userId}` when the call names a
+  `user:{id}` or `credential:user:{id}` bucket (so the token and user buckets of one user, and the pass-through
+  buckets, share an object), else `c:{credentialId}` for `credential:{id}` (one object per stored credential). Every
+  `takeAll` the app makes (`[token, user]`, `[credential]`, `[credential, credential:user]`) therefore hits one
+  object. Consequence: a pass-through key's bucket is per user (two users who paste the same key get one bucket each),
+  which is what a per-user cap on caller-chosen keys wants.
+- Bounded storage: a bucket idle for 60 s is full again and equals no bucket. A write arms one alarm (61 s later) that
+  deletes rows idle for 60 s and re-arms itself while rows remain, so an idle object empties and then costs nothing.
+  Rows per object are bounded by the credential and user limits, since minting a bucket costs a unit.
+- Cost and latency: one Durable Object request per check (a tool call can cost several: the request, plus one per
+  upstream attempt for the credential bucket). Requests to a Durable Object count against the plan's quotas (Free:
+  100 000 requests and 100 000 SQL rows written per day for the account; an allowed check writes one row per bucket,
+  so a token-and-user check writes two, which makes about 50 000 checks a day the Free ceiling). Prefer the default
+  limiter on Free unless exact shared limits matter more than that headroom. The added latency is not claimed here: `scripts/worker-limiter-latency.ts`
+  measures the added median and p95 on a deployed Worker (P4-10).
+- The authentication failure throttle uses the `AUTH_FAILURES` binding (20 per 60 s) keyed by client address in both
+  modes: a failure calls `limit()`, and a refused `limit()` answers `429` with `Retry-After: 60`. A valid token is
+  still verified first and never counted. The 21st failure inside a window is the first refused, one later than the
+  in-memory throttle (which refuses the 20th).
 
 ### Scheduled jobs (P4-07)
 

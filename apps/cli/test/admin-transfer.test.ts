@@ -178,7 +178,7 @@ describe('admin export', () => {
     expect(missing.code).toBe(2);
     expect(missing.err).toContain('folder');
     // The bundle write fails after the key file was written: the key file is removed.
-    rmSync(keyFile);
+    rmSync(takenKey);
     const writeNew = async (path: string, data: string): Promise<void> => {
       if (path === fresh) throw new Error('disk full');
       writeFileSync(path, data);

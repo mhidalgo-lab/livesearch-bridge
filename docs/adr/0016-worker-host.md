@@ -118,6 +118,23 @@ of 1 000 per run) and the master-key re-seal (at most 100 records per run, while
 other than the first). Each job that did something, or failed, writes one audit row with action `admin`, name
 `job.audit-purge` or `job.rotate-keys`, no user, and its outcome.
 
+- The logic lives in `packages/http-app/src/jobs.ts` and reuses `rotate` of the auth package (the CLI's re-seal) with a
+  new `limit`, and `Storage.purgeAudit` with a chunk size and a chunk bound; nothing is copied. A record changed by
+  someone else while the re-seal runs is a conflict (compare-and-swap), left for the next run, exactly as in the CLI.
+- The row is written after the work, so it can say what happened: `outcome` is `ok`, `partial` (some records could not
+  be opened or changed meanwhile) or `error`; `target` carries counts only (`deleted=10000 more=possible
+  retentionDays=90`, `resealed=100 conflicts=0 failed=0 remaining=150`). The CLI's `audit purge` and `rotate-keys` write
+  theirs inside the batch of the change; a job that dies between the change and its row leaves a change without a row,
+  which the next run's counts make visible (`remaining`).
+- A run that found nothing to do writes no row, so an idle server's audit log does not grow. A record that can never be
+  opened (malformed, unknown key) makes every run a `partial` one, by design: that is the alarm.
+- The handler boots through the same single-flight booter as `fetch`. If boot fails no job runs; the failure is logged
+  and one `error` row per job (`target` `failed=boot`) is written where the database still answers.
+- The handler hands the whole run to `ctx.waitUntil` and awaits it; each job catches its own failure, so one job failing
+  does not stop the other and the run never rejects.
+- Both jobs make a bounded number of D1 queries (the purge at most 10 deletes, the re-seal one page, one batch and two
+  reads), well inside the subrequest limits of the Free plan.
+
 ### Moving from `serve` to a Worker (P4-08)
 
 - `livesearch-bridge admin export --out <file>` (local database only) writes an encrypted bundle: the users,
@@ -133,7 +150,10 @@ other than the first). Each job that did something, or failed, writes one audit 
 
 The Worker suites run with Miniflare (workerd) from the repository's Vitest: the storage contract suite against
 Miniflare's D1, and the authorization and isolation matrix of P3-14 against the built Worker through `dispatchFetch`,
-with upstream requests routed to the fake.
+with upstream requests routed to the fake. The matrix is not copied: its files take a `Target` and run unchanged against
+the in-process app and the Worker, which gets every generated case (`docs/dev/testing.md`). The wrangler `alias` block
+bundles the workspace packages from source, so the tests (and `pnpm build`) never depend on a stale package `dist`.
+The scheduled handler is tested by triggering the platform's scheduled event.
 
 ## Consequences
 

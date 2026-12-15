@@ -13,6 +13,8 @@
 | Bootstrap route (secret, 409, throttle, atomicity) | `packages/http-app/test/bootstrap.test.ts` | `pnpm test` |
 | Worker: config and plan presets, boot (single flight, backoff, unknown key ids) in Node over a Miniflare D1 | `apps/worker/test/{config,boot}.test.ts` | `pnpm test` |
 | Worker bundle in Miniflare (workerd, no `nodejs_compat`), D1, upstream routed to the fake: health, boot failures, bootstrap, admin API, MCP | `apps/worker/test/worker.e2e.test.ts` | `pnpm test` |
+| The isolation matrix, the admin API matrix and the pass-through cases (P3-14) against the same Worker bundle, every case | `apps/worker/test/{isolation,isolation-admin,passthrough}.worker.test.ts` | `pnpm test` |
+| Scheduled jobs (audit purge, master-key re-seal) triggered through the platform's scheduled event | `apps/worker/test/scheduled.test.ts` | `pnpm test` |
 | Repository scripts | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
@@ -34,26 +36,50 @@ Keep fixtures synthetic: no real store names, codes, attributes or products.
 The Worker suites run from the repository's Vitest with Miniflare used directly (`new Miniflare(convertV4MiniflareOptions({...}))`;
 Miniflare 5 takes the new `workers: [...]` options natively, the converter keeps the single-worker form). We do not use
 `@cloudflare/vitest-pool-workers`, which needs another Vitest major. `apps/worker/test/harness.ts` builds the real bundle
-with the same `wrangler deploy --dry-run` as `pnpm build` (into a scratch directory, about two seconds), starts it with
+with the same `wrangler deploy --dry-run` as `pnpm build` (into a scratch directory, about two seconds; the workspace
+packages are bundled from source through the `alias` block of `wrangler.jsonc`, so no `pnpm build` has to run first), starts it with
 a D1 database, no compatibility flags, and an `outboundService` that hands every upstream request to `FakeLiveSearch`.
 The MCP SDK client talks to it through `mf.dispatchFetch`. The D1 contract run gives each test its own D1 binding of one
 Miniflare instance, so tests stay isolated without a restart per test.
 
+### Running a suite against the Worker (P4-06)
+
+A suite that should hold on every host is written against a `Target` (`packages/http-app/test/common.ts`): `make(options)`
+gives a server with an empty database, upstream requests routed to the fake, and the parts a suite touches (`storage`,
+`ring`, `fake`, `upstreamKeys`, `logLines`, `request`, `connect`, `addUser`, `addWorkspace`). The matrix files
+(`isolation-matrix.ts`, `isolation-admin-matrix.ts`, `passthrough-suite.ts`) export `define...(target)`; the `*.test.ts` file next to
+them calls it with `nodeTarget` (SQLite in memory, the app called directly), and `apps/worker/test/*.worker.test.ts` calls the
+same function with `workerTarget()`. The cases are generated inside the function, so both hosts get the whole matrix.
+
+`workerTarget()` (`apps/worker/test/target.ts`) keeps a small pool of Miniflare instances per configuration (cache on or off,
+bootstrap secret, call budget) and leases one to a world at a time. `make` wipes every table except the migration record
+and the test seeds the same world through the Node-side `Storage` over the instance's own D1 database, so starting a
+world costs a wipe and some inserts, not a workerd restart. A test that needs a second world while one is in use gets a
+second instance; `close()` returns the lease, and `dispose()` (in `afterAll`) stops the instances. Requests carry a
+distinct `CF-Connecting-IP` each, since the failure throttle keys on the address and the matrix sends thousands of
+refusals; the throttle and rate limiters have their own tests. What cannot run in a Worker (reading the route table of the
+app, advancing a clock, replacing a storage method) stays in the Node-only files (`basics`, `mcp`, `hardening*`,
+`ratelimit`); the route table is covered on the Worker by the matrix calling every documented operation.
+
+Time: the in-process matrix takes about ten seconds in all; the Worker project (all seven files, run in parallel) takes about 100 seconds of wall time on a
+laptop with the three files running in parallel (most of it the 141-cell access matrix, whose cells each make several MCP
+round trips through workerd). If it grows, split `define...` into more files rather than sampling cells.
+
 ## Isolation matrix
 
-`packages/http-app/test/isolation.test.ts` and `isolation-admin.test.ts` are generated, not listed. The world
+`packages/http-app/test/isolation-matrix.ts` and `isolation-admin-matrix.ts` (run by `isolation.test.ts` and `isolation-admin.test.ts`, and by the Worker) are generated, not listed. The world
 (`isolation-world.ts`) has seven users (owner, admin, two members, a disabled user, a revoked token, an expired token),
 four workspaces (two stored on different credentials, one pass-through that even has a stored scope attached, one
 disabled) and five grant shapes (none, full, narrowed scopes, tools, budget). The expected answer for each cell is
 computed from the shapes, by hand, not by calling the access resolver. Per cell the tests check the HTTP status,
 `tools/list`, what `whoami` reveals, that a scope outside the grant is refused with the text of a scope that does not
 exist, which upstream keys were sent, and that nothing leaks a key. The admin test takes the endpoint list from the route
-table (`adminOpenApi()`) and the routes the app registers; an endpoint without an entry in `SAMPLES` (routes with their own credential, today only `POST /bootstrap`, are listed apart and have their own tests),, or an access rule
+table (`adminOpenApi()`) and the routes the app registers; an endpoint without an entry in `SAMPLES` (routes with their own credential, today only `POST /bootstrap`, are listed apart and have their own tests), or an access rule
 the matrix does not understand, fails the test until it is covered. When you add a tool, give it an argument sample in
 `TOOL_ARGS`; when you add an admin route, add its sample. Tests that expose a real bug stay, marked `it.fails` with a
 `// BUG:` comment, until the fix lands.
 
-Use `makeHarness({ admin: true, cache: true })` for the full app with the admin API mounted and the response cache on.
+Use `nodeTarget.make({ cache: true })` (or `makeHarness({ admin: true, cache: true })`) for the full app with the admin API mounted and the response cache on.
 Generate tokens at runtime (`generateToken`); never put a token-like literal in a test, since the secret scanner flags it.
 
 ## The self-hosting guide

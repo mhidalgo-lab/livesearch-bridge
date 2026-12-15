@@ -2,7 +2,7 @@
   "mcpServers": {
     "livesearch": {
       "command": "npx",
-      "args": ["-y", "livesearch-bridge@0.2.0"],
+      "args": ["-y", "livesearch-bridge@0.3.0"],
       "env": {
         "LB_ENVIRONMENT_ID": "${user_config.environment_id}",
         "LB_API_KEY": "${user_config.api_key}",

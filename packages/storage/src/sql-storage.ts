@@ -740,6 +740,21 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       });
       return { workspaceId, day, calls: num(r?.['calls']), upstreamRequests: num(r?.['upstream_requests']) };
     },
+    async takeUsage(workspaceId, day, n, quota): Promise<DailyUsage | undefined> {
+      // One statement, so the check and the increment are atomic. The first-insert case is guarded by the SELECT's
+      // WHERE (n above the quota inserts nothing); later takes by the upsert's WHERE.
+      const r = await one({
+        sql: `INSERT INTO usage (workspace_id, day, calls, upstream_requests)
+              SELECT ?, ?, 0, ? WHERE ? <= ?
+              ON CONFLICT (workspace_id, day) DO UPDATE SET
+                upstream_requests = upstream_requests + excluded.upstream_requests
+                WHERE upstream_requests + excluded.upstream_requests <= ?
+              RETURNING calls, upstream_requests`,
+        params: [workspaceId, day, n, n, quota, quota],
+      });
+      if (r === undefined || r === null) return undefined;
+      return { workspaceId, day, calls: num(r['calls']), upstreamRequests: num(r['upstream_requests']) };
+    },
     async getUsage(workspaceId, day): Promise<DailyUsage> {
       const r = await one({
         sql: 'SELECT calls, upstream_requests FROM usage WHERE workspace_id = ? AND day = ?',

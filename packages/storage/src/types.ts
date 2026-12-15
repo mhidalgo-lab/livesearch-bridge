@@ -308,6 +308,11 @@ export interface Storage {
   /** Adds to today's counters and returns the new totals. */
   addUsage(workspaceId: string, day: string, calls: number, upstreamRequests: number): Promise<DailyUsage>;
   getUsage(workspaceId: string, day: string): Promise<DailyUsage>;
+  /**
+   * Atomically adds `n` upstream requests to the day's counter if the total stays at or below `quota`, and returns the
+   * new totals; returns `undefined` (and changes nothing) when it would not fit. Concurrent takes never overshoot.
+   */
+  takeUsage(workspaceId: string, day: string, n: number, quota: number): Promise<DailyUsage | undefined>;
 }
 
 export class StorageConflictError extends Error {

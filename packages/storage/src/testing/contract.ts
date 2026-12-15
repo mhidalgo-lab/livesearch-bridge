@@ -815,6 +815,21 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(new Set(results.map((r) => r.calls)).size).toBe(50);
         expect(Math.max(...results.map((r) => r.calls))).toBe(50);
       });
+
+      test('takeUsage never overshoots the quota: 50 concurrent takes against 10 let exactly 10 through', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        const results = await Promise.all(
+          Array.from({ length: 50 }, () => s.takeUsage('w1', '2026-01-01', 1, 10)),
+        );
+        expect(results.filter((r) => r !== undefined)).toHaveLength(10);
+        expect((await s.getUsage('w1', '2026-01-01')).upstreamRequests).toBe(10);
+        expect(await s.takeUsage('w1', '2026-01-01', 1, 10)).toBeUndefined();
+        // A new day starts again, and the quota applies to a take larger than it on the very first insert too.
+        expect(await s.takeUsage('w1', '2026-01-02', 11, 10)).toBeUndefined();
+        expect((await s.getUsage('w1', '2026-01-02')).upstreamRequests).toBe(0);
+        expect(await s.takeUsage('w1', '2026-01-02', 10, 10)).toMatchObject({ upstreamRequests: 10 });
+        await expect(s.takeUsage('ghost', '2026-01-01', 1, 10)).rejects.toBeInstanceOf(StorageConflictError);
+      });
     });
   });
 }

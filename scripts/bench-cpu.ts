@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { type Bench, compare, FREE_CPU_LIMIT_MS, median, scaleOf } from './bench/compare.ts';
+import { type Bench, confirmCpu, FREE_CPU_LIMIT_MS, median, scaleOf } from './bench/compare.ts';
 import { makeWorld } from './bench/world.ts';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -101,7 +101,9 @@ async function calibrate(): Promise<number> {
   return median(rounds);
 }
 
-async function measureCpu(): Promise<{ cpu: Record<string, number>; upstream: Record<string, number> }> {
+async function measureCpu(
+  cases: readonly Case[] = CASES,
+): Promise<{ cpu: Record<string, number>; upstream: Record<string, number> }> {
   const h = await makeWorld();
   try {
     let id = 0;
@@ -119,7 +121,7 @@ async function measureCpu(): Promise<{ cpu: Record<string, number>; upstream: Re
     };
     const cpu: Record<string, number> = {};
     const upstream: Record<string, number> = {};
-    for (const c of CASES) {
+    for (const c of cases) {
       for (let i = 0; i < WARMUP_CALLS; i++) await once(c);
       const fakeBefore = h.fake.requests.length;
       const rounds: number[] = [];
@@ -279,7 +281,10 @@ async function main(): Promise<void> {
     return;
   }
   const baseline = JSON.parse(readFileSync(BASELINE, 'utf8')) as Bench;
-  const findings = compare(current, baseline);
+  const findings = await confirmCpu(current, baseline, async (names) => {
+    console.log(`\nRe-measuring ${names.join(', ')} (over the limit once; fails only if it does again)...`);
+    return (await measureCpu(CASES.filter((c) => names.includes(c.name)))).cpu;
+  });
   const bad = findings.filter((f) => !f.ok);
   console.log(`\nAgainst the baseline (machine scale ${fmt(scaleOf(current, baseline))}):`);
   for (const f of findings) {

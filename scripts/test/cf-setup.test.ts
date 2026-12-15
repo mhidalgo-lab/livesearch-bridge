@@ -46,12 +46,15 @@ interface Script {
   /** Secret names on the Worker; undefined: the Worker does not exist. */
   secrets?: string[];
   secretListFailure?: string;
+  /** What `deployments list` says when the secret list claimed the Worker is absent. */
+  deploymentsFailure?: string;
+  platform?: string;
   whoami?: WranglerResult;
   deployOutput?: string;
   deploy?: WranglerResult;
   deleteSecret?: WranglerResult;
   /** Answers of the fake Worker to the bootstrap call, in order; the last repeats. */
-  bootstrap?: Array<'created' | 404 | 401 | 409 | 503 | 'down'>;
+  bootstrap?: Array<'created' | 404 | 401 | 409 | 429 | 503 | 'down'>;
   prompts?: Record<string, string>;
   interactive?: boolean;
 }
@@ -100,8 +103,15 @@ function world(script: Script = {}): World {
     }
     if (a === 'secret' && b === 'list') {
       if (script.secretListFailure !== undefined) return bad(script.secretListFailure);
-      if (script.secrets === undefined) return bad('There doesn\'t seem to be a Worker called "x"');
+      if (script.secrets === undefined)
+        return bad('There doesn\'t seem to be a Worker called "livesearch-bridge" [code: 10007]');
       return ok(JSON.stringify(script.secrets.map((name) => ({ name, type: 'secret_text' }))));
+    }
+    if (a === 'deployments' && b === 'list') {
+      if (script.deploymentsFailure !== undefined) return bad(script.deploymentsFailure);
+      if (script.secrets === undefined)
+        return bad('This Worker does not exist on your account. [code: 10007]');
+      return ok(JSON.stringify([{ id: 'd1' }]));
     }
     if (a === 'deploy') {
       return script.deploy ?? ok(script.deployOutput ?? `Uploaded\nDeployed ${WORKERS_DEV_URL}\n`);
@@ -159,6 +169,11 @@ function world(script: Script = {}): World {
     randomBase64: (n) => Buffer.from(crypto.getRandomValues(new Uint8Array(n))).toString('base64'),
     sleep: async () => undefined,
     localConfigPath: '/fake/apps/worker/wrangler.local.jsonc',
+    checkNewPrivate: (path) => {
+      if (files.has(path)) throw new SetupError(`${path} already exists.`);
+      if (path.startsWith('/nodir/')) throw new SetupError(`The folder of ${path} does not exist.`);
+    },
+    platform: script.platform ?? 'linux',
   };
   return Object.assign(w, { deps });
 }
@@ -166,7 +181,7 @@ function world(script: Script = {}): World {
 const options = (over: Partial<SetupOptions> = {}): SetupOptions => ({
   workerName: 'livesearch-bridge',
   databaseName: 'livesearch-bridge',
-  plan: 'free',
+  plan: undefined,
   dryRun: false,
   forceBootstrap: false,
   ownerName: 'Ada',
@@ -195,6 +210,7 @@ describe('first run on an empty account', () => {
       'd1 create',
       'd1 list',
       'secret list',
+      'deployments list',
       'deploy --config',
       'secret delete',
     ]);
@@ -264,7 +280,7 @@ describe('first run on an empty account', () => {
       interactive: true,
       prompts: {
         'Owner name': 'Grace',
-        'Keep a copy of the new master key? A file name saves it there (mode 0600), - shows it once, empty keeps none':
+        'Keep a copy of the new master key? A file name saves it there (mode 0600; not on Windows), - shows it once, empty keeps none':
           '/safe/key',
       },
     });
@@ -279,11 +295,95 @@ describe('first run on an empty account', () => {
     expect(w.fetched).toHaveLength(4);
   });
 
-  it('keeps the bootstrap secret in place, and says so, when the bootstrap cannot complete', async () => {
-    const w = world({ bootstrap: [401] });
-    await expect(runSetup(options(), w.deps)).rejects.toThrow(/refused the bootstrap secret/);
-    expect(names(w)).not.toContain('secret delete');
-    expect(w.fetched).toHaveLength(3);
+  it('still deletes the bootstrap secret when the bootstrap cannot complete, and says how to retry', async () => {
+    for (const answers of [[401], [429], [503], ['down']] as const) {
+      const w = world({ bootstrap: [...answers] });
+      await expect(runSetup(options(), w.deps)).rejects.toThrow(/pnpm cf:setup --bootstrap/);
+      expect(names(w)).toContain('secret delete');
+    }
+    const refused = world({ bootstrap: [401] });
+    await expect(runSetup(options(), refused.deps)).rejects.toThrow(/refused the bootstrap secret/);
+    expect(refused.fetched).toHaveLength(3);
+  });
+
+  it('warns loudly when that delete fails too', async () => {
+    const w = world({ bootstrap: [429], deleteSecret: bad('network') });
+    await expect(runSetup(options(), w.deps)).rejects.toThrow(/Too many attempts/);
+    expect(w.err.join('\n')).toContain('STILL SET');
+  });
+
+  it('shows or saves the tokens before it deletes the bootstrap secret, and prints them even when the file cannot be written', async () => {
+    const w = world();
+    const order: string[] = [];
+    const out = w.deps.out;
+    const wrangler = w.deps.wrangler;
+    const deps: SetupDeps = {
+      ...w.deps,
+      out: (l) => {
+        if (l.startsWith('lbt_adm')) order.push('printed');
+        out(l);
+      },
+      wrangler: async (args, o) => {
+        if (args[0] === 'secret' && args[1] === 'delete') order.push('delete');
+        return wrangler(args, o);
+      },
+      writeNewPrivate: () => {
+        order.push('file-failed');
+        throw new SetupError('disk full');
+      },
+    };
+    await runSetup(options({ tokensFile: '/safe/tokens' }), deps);
+    expect(order).toEqual(['file-failed', 'printed', 'delete']);
+    expect(w.err.join('\n')).toContain('Could not write the tokens file');
+  });
+
+  it('checks the tokens file, master key file and bootstrap secret file before any deploy', async () => {
+    const taken = world();
+    taken.files.set('/safe/tokens', 'x');
+    await expect(runSetup(options({ tokensFile: '/safe/tokens' }), taken.deps)).rejects.toThrow(
+      /already exists/,
+    );
+    expect(taken.calls).toEqual([]);
+    const nodir = world();
+    await expect(runSetup(options({ saveMasterKey: '/nodir/key' }), nodir.deps)).rejects.toThrow(/folder/);
+    expect(nodir.calls).toEqual([]);
+    const sec = world();
+    await expect(
+      runSetup(options({ forImport: true, bootstrapSecretFile: '/nodir/s' }), sec.deps),
+    ).rejects.toThrow(/folder/);
+    expect(sec.calls).toEqual([]);
+  });
+
+  it('says the tokens may be lost when a 409 follows an attempt without a clear answer', async () => {
+    const w = world({ bootstrap: ['down', 409] });
+    const result = await runSetup(options(), w.deps);
+    expect(result.bootstrapped).toBe(false);
+    expect(w.err.join('\n')).toMatch(/may have CREATED the owner/);
+    expect(w.err.join('\n')).toContain('To recover');
+    // A plain 409 is not alarming.
+    const plain = world({ bootstrap: [409] });
+    await runSetup(options(), plain.deps);
+    expect(plain.err.join('\n')).not.toContain('CREATED');
+  });
+
+  it('reports an unreadable 201 as lost tokens', async () => {
+    const w = world();
+    const deps: SetupDeps = {
+      ...w.deps,
+      fetch: (async () => new Response('not json', { status: 201 })) as typeof fetch,
+    };
+    await expect(runSetup(options(), deps)).rejects.toThrow(/tokens are lost/);
+    expect(names(w)).toContain('secret delete');
+  });
+
+  it('warns about Windows file protection and does not claim mode 0600 there', async () => {
+    const w = world({ platform: 'win32' });
+    await runSetup(options({ saveMasterKey: '/safe/key' }), w.deps);
+    expect(w.err.join('\n')).toContain('ACL');
+    expect(w.out.join('\n')).toContain('Windows: there is no mode 0600');
+    const posix = world();
+    await runSetup(options({ saveMasterKey: '/safe/key' }), posix.deps);
+    expect(posix.out.join('\n')).toContain('(mode 0600)');
   });
 
   it('reports a failed removal of the bootstrap secret with the command to run, and exits non-zero', async () => {
@@ -305,9 +405,13 @@ describe('running it again', () => {
     const result = await runSetup(options(), w.deps);
     expect(result).toMatchObject({ code: 0, bootstrapped: false });
     expect(names(w)).toEqual(['whoami --json', 'd1 list', 'secret list', 'deploy --config']);
-    expect(w.calls.find((c) => c.args[0] === 'deploy')?.args).not.toContain('--secrets-file');
+    const deploy = w.calls.find((c) => c.args[0] === 'deploy') as Call;
+    expect(deploy.args).not.toContain('--secrets-file');
+    // Dashboard variables survive, and without --plan the plan is not touched.
+    expect(deploy.args).toContain('--keep-vars');
+    expect(JSON.parse(stripJsonc(w.localConfig as string)).vars).not.toHaveProperty('LB_PLAN');
     expect(w.fetched).toEqual([]);
-    expect(all(w)).toContain('<your mcp token>');
+    expect(all(w)).toContain('<MCP token>');
     expect(all(w)).toContain('never replaced');
   });
 
@@ -386,6 +490,55 @@ describe('refusals', () => {
     await runSetup(options({ accountId: 'b' }), chosen.deps);
   });
 
+  it('sets the plan only when --plan is given, or for a new Worker', async () => {
+    const explicit = world({
+      databases: [{ name: 'livesearch-bridge', uuid: DB_ID }],
+      secrets: ['LB_MASTER_KEY'],
+    });
+    await runSetup(options({ plan: 'paid' }), explicit.deps);
+    expect(JSON.parse(stripJsonc(explicit.localConfig as string)).vars.LB_PLAN).toBe('paid');
+    const fresh = world();
+    await runSetup(options(), fresh.deps);
+    expect(JSON.parse(stripJsonc(fresh.localConfig as string)).vars.LB_PLAN).toBe('free');
+    expect(fresh.calls.find((c) => c.args[0] === 'deploy')?.args).not.toContain('--keep-vars');
+  });
+
+  it('does not ask for an owner when only a leftover bootstrap secret is there (after an import)', async () => {
+    const w = world({
+      databases: [{ name: 'livesearch-bridge', uuid: DB_ID }],
+      secrets: ['LB_MASTER_KEY', 'LB_BOOTSTRAP_SECRET'],
+      bootstrap: [409],
+      interactive: true,
+      prompts: { 'Owner name': 'Should not be asked' },
+    });
+    await runSetup(options({ ownerName: undefined, ownerEmail: undefined }), w.deps);
+    expect(JSON.parse(w.fetched[0]?.body as string).owner.name).toBe('Owner');
+    expect(names(w)).toContain('secret delete');
+  });
+
+  it('treats a Worker as new only on the exact "no such Worker" answer, confirmed a second time', async () => {
+    const vague = world({
+      databases: [{ name: 'livesearch-bridge', uuid: DB_ID }],
+      secretListFailure: 'Error: resource not found (zone could not find route)',
+    });
+    await expect(runSetup(options(), vague.deps)).rejects.toThrow(/nothing was changed/);
+    expect(names(vague)).not.toContain('deploy --config');
+    // The secret list says "absent" but the deployments list shows the Worker: stop.
+    const contradicted = world({
+      databases: [{ name: 'livesearch-bridge', uuid: DB_ID }],
+      secretListFailure: 'There doesn\'t seem to be a Worker called "livesearch-bridge"',
+      deploymentsFailure: 'fetch failed: ETIMEDOUT',
+    });
+    await expect(runSetup(options(), contradicted.deps)).rejects.toThrow(/did not confirm/);
+    expect(names(contradicted)).not.toContain('deploy --config');
+    // A Worker with another name in the message is not "this Worker is absent".
+    const other = world({
+      databases: [{ name: 'livesearch-bridge', uuid: DB_ID }],
+      secretListFailure: 'There doesn\'t seem to be a Worker called "something-else"',
+    });
+    await expect(runSetup(options(), other.deps)).rejects.toThrow(/nothing was changed/);
+  });
+
   it('never replaces a key when it cannot tell whether the Worker exists', async () => {
     const w = world({
       databases: [{ name: 'livesearch-bridge', uuid: DB_ID }],
@@ -415,6 +568,16 @@ describe('refusals', () => {
     expect(w.removed).toHaveLength(1);
   });
 
+  it('takes only a workers.dev URL that belongs to this Worker', async () => {
+    const w = world({
+      deployOutput:
+        'Bound to https://other-worker.acct.workers.dev and https://livesearch-bridge-staging.acct.workers.dev\nDeployed https://livesearch-bridge.acct.workers.dev\n',
+    });
+    expect((await runSetup(options(), w.deps)).url).toBe('https://livesearch-bridge.acct.workers.dev');
+    const none = world({ deployOutput: 'See https://other-worker.acct.workers.dev' });
+    await expect(runSetup(options(), none.deps)).rejects.toThrow(/--url/);
+  });
+
   it('asks for --url when wrangler does not print one', async () => {
     const w = world({ deployOutput: 'Deployed.' });
     await expect(runSetup(options(), w.deps)).rejects.toThrow(/--url/);
@@ -429,7 +592,7 @@ describe('--dry-run', () => {
     const w = world();
     const result = await runSetup(options({ dryRun: true }), w.deps);
     expect(result.code).toBe(0);
-    expect(names(w)).toEqual(['whoami --json', 'd1 list', 'secret list']);
+    expect(names(w)).toEqual(['whoami --json', 'd1 list', 'secret list', 'deployments list']);
     expect(w.localConfig).toBeUndefined();
     expect(w.fetched).toEqual([]);
     expect(all(w)).toContain('Would create the D1 database');
@@ -543,7 +706,10 @@ describe('configuration and options', () => {
   });
 
   it('prints a connect snippet for Claude Code and for JSON clients', () => {
-    const lines = connectSnippet('https://w.example.com', 'team', 'lbt_x').join('\n');
+    const lines = connectSnippet('https://w.example.com', 'team').join('\n');
+    // The token is not in the command line: an environment variable stands in for it.
+    expect(lines).toContain('Bearer $LB_MCP_TOKEN');
+    expect(lines).not.toContain('lbt_');
     expect(lines).toContain('claude mcp add --transport http livesearch https://w.example.com/mcp/team');
     expect(lines).toContain('"url": "https://w.example.com/mcp/team"');
   });

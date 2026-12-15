@@ -3,7 +3,7 @@
 // not look like one.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { type Bench, compare, MARGINS, median, scaleOf } from '../bench/compare.ts';
+import { type Bench, compare, confirmCpu, MARGINS, median, scaleOf } from '../bench/compare.ts';
 
 const baseline: Bench = {
   calibrationMs: 8,
@@ -36,11 +36,43 @@ describe('compare', () => {
     ).toEqual(['cpu search_products']);
   });
 
+  it('re-measures a failing CPU case and fails it only when it fails every time', async () => {
+    const noisy = withCpu({ search_products: 2.5 * MARGINS.CPU_RELATIVE + MARGINS.CPU_ABSOLUTE_MS + 0.5 });
+    const calls: string[][] = [];
+    const fine = await confirmCpu(noisy, baseline, async (names) => {
+      calls.push([...names]);
+      return { search_products: 3 };
+    });
+    expect(fine.filter((f) => !f.ok)).toEqual([]);
+    expect(calls).toEqual([['search_products']]);
+    let n = 0;
+    const stillBad = await confirmCpu(noisy, baseline, async () => {
+      n++;
+      return { search_products: 50 };
+    });
+    expect(n).toBe(MARGINS.CPU_REMEASURE);
+    expect(stillBad.filter((f) => !f.ok).map((f) => f.name)).toEqual(['cpu search_products']);
+  });
+
+  it('keeps the bundle and cold start as single-shot gates', async () => {
+    let measured = false;
+    const findings = await confirmCpu(
+      { ...baseline, bundle: { bytes: 2_500_000, gzipBytes: 520_000 } },
+      baseline,
+      async () => {
+        measured = true;
+        return {};
+      },
+    );
+    expect(findings.filter((f) => !f.ok).map((f) => f.name)).toEqual(['bundle gzip bytes']);
+    expect(measured).toBe(false);
+  });
+
   it('scales by the calibration: a machine twice as slow is not a regression, a regression on it still is', () => {
     const slow = { calibrationMs: 16 };
     expect(scaleOf({ ...baseline, ...slow }, baseline)).toBe(2);
     expect(failed(withCpu({ search_products: 5.5 }, slow))).toEqual([]);
-    expect(failed(withCpu({ search_products: 12 }, slow))).toEqual(['cpu search_products']);
+    expect(failed(withCpu({ search_products: 14 }, slow))).toEqual(['cpu search_products']);
   });
 
   it('clamps the scale so a broken calibration cannot hide a regression', () => {

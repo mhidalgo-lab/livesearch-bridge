@@ -3,10 +3,13 @@
 // re-seal on D1, each bounded, each leaving one audit row when it did something or failed.
 import { KeyRing, open, parseMasterKeys, seal } from '@livesearch-bridge/auth';
 import type { AuditRow } from '@livesearch-bridge/storage';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { randomKey, removeBundle, startWorker, type WorkerHarness } from './harness.ts';
 
 afterAll(removeBundle);
+
+// Real workerd work: the re-seal test alone takes about 14 s, so the whole file gets generous timeouts.
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const DAY = 86_400_000;
 const noAudit = () => ({

@@ -11,7 +11,6 @@ You need a Cloudflare account, Node 24 or newer, and a clone of this repository 
 
 ```sh
 npx wrangler login                 # or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
-pnpm build                         # the Worker bundles the built workspace packages
 pnpm cf:setup --owner-name "Ada" --owner-email ada@example.com --save-master-key ./master.key
 ```
 
@@ -24,13 +23,28 @@ What it does, in order:
 2. Finds the D1 database by name (`--database-name`, default the Worker name) or creates it.
 3. Writes `apps/worker/wrangler.local.jsonc`, generated from the committed `wrangler.jsonc` with your Worker name,
    database id and plan. The file is gitignored, so no account id is ever committed. `pnpm --filter
-   @livesearch-bridge/worker deploy` deploys with it. `pnpm build` and `pnpm test` keep using `wrangler.jsonc`.
-4. Generates a master key (32 random bytes) **only if the Worker has none**.
-5. Generates `LB_BOOTSTRAP_SECRET` and deploys the Worker with both secrets in the same version.
+   @livesearch-bridge/worker run deploy:worker` deploys with it (do not use `pnpm ... deploy`: that is pnpm's own
+   command, not the package script). `pnpm build` and `pnpm test` keep using `wrangler.jsonc`.
+4. Generates a master key (32 random bytes) **only if the Worker has none**. A Worker counts as new only when wrangler
+   answers with the exact "no such Worker" error (code 10007) **and** a second, independent check agrees; any other
+   answer stops the run before anything changes, because a wrong guess would replace the master key.
+5. Generates `LB_BOOTSTRAP_SECRET` and deploys the Worker with both secrets in the same version. On an existing
+   Worker it deploys with `--keep-vars`, so variables you set in the dashboard survive, and without `--plan` the
+   current plan is left alone. The workers.dev URL is taken from wrangler's output only if it belongs to this Worker's
+   name; otherwise pass `--url`.
 6. Calls `POST /admin/v1/bootstrap`, which creates the owner, a workspace and two device tokens.
-7. Prints the tokens **once** and how to connect an agent.
+7. Prints the tokens **once** (or writes them to `--tokens-file`, and prints them too if that write fails) right after the
+   owner exists, before anything else can go wrong, and shows how to connect an agent (the snippet reads the token from
+   an environment variable, so it stays out of your shell history).
 8. Deletes `LB_BOOTSTRAP_SECRET`, which publishes a new version without it: the bootstrap endpoint is then gone, not
-   only refused.
+   only refused. This also happens when the bootstrap fails (429, a 5xx, a refused secret, a timeout); the message
+   then says to retry with `pnpm cf:setup --bootstrap`.
+
+The paths of `--save-master-key`, `--tokens-file` and `--bootstrap-secret-file` are checked **before** anything is
+deployed: they must not exist and their folder must. If a bootstrap attempt gets no clear answer (network error,
+timeout, an unreadable reply) and a later attempt gets `409`, the earlier one may have created the owner and lost its
+tokens; the script says so. If you have no admin token then, none can be recovered: use another `--worker-name` and
+`--database-name`, or delete the D1 database in the dashboard, and run again.
 
 Flags: `--worker-name`, `--database-name`, `--plan free|paid`, `--owner-name`, `--owner-email`, `--workspace`,
 `--url` (a custom domain), `--account-id`, `--save-master-key <file>`, `--show-master-key`, `--tokens-file <file>`,
@@ -42,7 +56,8 @@ Flags: `--worker-name`, `--database-name`, `--plan free|paid`, `--owner-name`, `
 the key means losing the stored storefront keys** (users, workspaces and grants stay usable; the keys have to be
 entered again). So decide about a copy while the script generates it:
 
-- `--save-master-key <file>` writes it to a new file, mode 0600 (never overwrites). Move it into a password manager
+- `--save-master-key <file>` writes it to a new file, mode 0600 (never overwrites; on Windows there is no such mode and
+  only the permissions of the folder protect it). Move it into a password manager
   and delete the file.
 - `--show-master-key` prints it once on stderr.
 - With neither, the script asks on a terminal and otherwise keeps no copy and says so. The script never prints the key
@@ -57,16 +72,20 @@ Rotating it later works as on `serve` (new key first, old key after it; the Work
 - an existing database is reused;
 - an existing master key is **never replaced**;
 - a Worker without a bootstrap secret is taken to be initialised: no bootstrap, no new secret, just a deploy;
-- a bootstrap secret left over from an interrupted run is replaced by a new one, and a `409` from the Worker (an owner
-  already exists) skips the bootstrap and still removes the secret.
+- a bootstrap secret left over from an interrupted run (or from `--for-import`) is replaced by a new one, and a `409`
+  from the Worker (an owner already exists) skips the bootstrap and still removes the secret. In that case the script
+  does not ask for an owner name or email (use `--owner-name` and `--owner-email` if no owner exists yet);
+- the plan and dashboard variables of an existing Worker are kept; `--plan` changes the plan.
 
 If the script cannot tell whether the Worker exists (for instance a network error while listing its secrets), it stops
 before changing anything. `--bootstrap` forces a bootstrap attempt when nothing is left to say that one is needed.
 Tokens are shown only when the owner is created; `--tokens-file <file>` also writes them to a new 0600 file.
 
 It runs the wrangler installed in this repository with Node itself, without a shell, so the same command works on
-Windows, macOS and Linux. Secrets reach wrangler in a temporary 0600 file that is deleted afterwards, never as an
-argument, and are removed from any wrangler output before it is shown.
+Windows, macOS and Linux. Secrets reach wrangler in a temporary 0600 file that is deleted afterwards (also on Ctrl-C and SIGTERM), never as an
+argument, and are removed from any wrangler output before it is shown. Wrangler can read secrets from stdin only for a
+Worker that already exists, so the first deploy needs the file. On Windows the file has no mode 0600: only the ACL of
+your temporary folder protects it, and the script warns.
 
 ## Deploy to Cloudflare button
 
@@ -90,9 +109,9 @@ it does and does not do:
   The answer holds the admin and the mcp token once. Then delete the secret in the dashboard (or `npx wrangler secret
   delete LB_BOOTSTRAP_SECRET --name <worker>`), which closes the endpoint. Between the deploy and that step anyone who
   knows the secret could become the owner: do both at once.
-- The packages the Worker bundles are built from the repository, so the build command in the button's setup screen has
-  to build them first: `pnpm --filter "@livesearch-bridge/worker^..." run build`, then the default deploy.
-  (This path has not been exercised end to end yet; the script above is the tested way.)
+- `wrangler.jsonc` aliases the workspace packages to their **source**, so the Worker needs no prebuilt `dist` of any
+  package: the default build and deploy commands of the button are enough. (This path has not been exercised end to
+  end yet; the script above is the tested way.)
 - It does not apply the plan preset: the Worker defaults to `LB_PLAN=free`. Change the variable in the dashboard for a
   paid plan.
 
@@ -110,7 +129,7 @@ an owner:
 # 1. On any machine with this repository: an empty Worker, and the bootstrap secret in a new 0600 file.
 pnpm cf:setup --for-import --bootstrap-secret-file bootstrap.secret --save-master-key ./master.key
 
-# 2. On the machine that runs serve: an encrypted bundle and, in a separate file, its key (both mode 0600).
+# 2. On the machine that runs serve (stop serve first, see below): an encrypted bundle and, in a separate file, its key (both mode 0600).
 export LB_DB_PATH=/data/livesearch-bridge.db
 export LB_MASTER_KEY_FILE=/run/secrets/lb-master-key
 livesearch-bridge admin export --out bundle.json --key-file transfer.key
@@ -121,12 +140,18 @@ livesearch-bridge admin import --url https://<your-worker>.workers.dev \
   --bundle bundle.json --key-file transfer.key --bootstrap-secret-file bootstrap.secret
 
 # 4. Close the bootstrap door and update: the run finds the owner (409), skips the bootstrap and deletes the secret.
+#    It does not ask for an owner name or email, and keeps the plan and variables of the Worker.
 pnpm cf:setup
 ```
 
 Then delete `bundle.json`, `transfer.key` and `bootstrap.secret`, and point your clients at the Worker. Device tokens
 are unchanged. The credentials show status `unknown` until the Worker checks them:
 `LB_ADMIN_TOKEN=<admin token> livesearch-bridge admin --server https://<worker> credentials test <name>`.
+
+**Export with `serve` stopped.** The export reads the tables one after another, not in one snapshot, so writes during
+it can make the bundle mix two states. Stop `serve` (or freeze writes), export, then import. Tokens you revoke on the
+old server **after** the export come back as live on the Worker: revoke them again there. `import` prints how many
+device tokens it carried over.
 
 Without `--key-file`, `export` prints the transfer key once on stderr (never stdout). Keep it apart from the bundle:
 whoever has both can read every storefront key in it. The Worker keeps the endpoint open until step 4 (it answers

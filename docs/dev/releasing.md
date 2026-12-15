@@ -18,11 +18,14 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
    This run attaches npm's own tarball (checked against its integrity) to the GitHub Release, and `registry`
    publishes `server.json` to the MCP Registry, signed in with GitHub OIDC. If a step fails, run it again the same
    way.
-5. The `image` job (after `publish`, same environment) runs once the version is live on npm: it builds
+5. The `image` job (after `publish`, same environment) needs the version live on npm: it waits a few minutes and
+   then **fails** (visibly) when npm does not serve it yet, e.g. a staged version awaiting approval; approve it on
+   npmjs.com and re-run the job. It builds
    `docker/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/mhidalgo-lab/livesearch-bridge` with an
    SBOM and max-mode provenance, signs the digest with cosign (keyless, GitHub OIDC) and attests it. Tags come from
-   `scripts/docker-tags.ts`: `X.Y.Z` always, `X.Y` and `latest` only when no higher release exists, so an old line's
-   patch never moves them backwards; prereleases get their exact tag only. Rerunning is safe: the same tags are
+   `scripts/docker-tags.ts` from `npm view livesearch-bridge versions --json`: `X.Y.Z` always, `X.Y` and `latest` only
+   when no higher version is published on npm (git tags are not consulted), so an old line's patch never moves them
+   backwards; prereleases get their exact tag only. Rerunning is safe: the same tags are
    pushed again. See `docs/guide/docker.md` for how users verify it.
 
 ## One-time setup

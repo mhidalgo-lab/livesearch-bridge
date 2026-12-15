@@ -114,7 +114,7 @@ livesearch-bridge admin grants update <grant id> --reset scopes
 ```
 
 Groups are `core`, `search`, `catalog` and `diagnostics` (`admin` and `writes` are reserved). Tool names must exist, the
-call budget is capped at the server hard limit (100), and a grant can only narrow its workspace (a subset of its scopes,
+call budget is capped at the core hard limit (100; the server's `LB_CALL_BUDGET` ceiling can lower it), and a grant can only narrow its workspace (a subset of its scopes,
 groups and tools, a lower budget). One grant per user and workspace. A disabled user or workspace, or an expired or
 revoked token, gets the same `404` as a workspace that does not exist.
 

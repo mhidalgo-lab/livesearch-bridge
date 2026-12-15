@@ -19,7 +19,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C8 | Key fingerprint | First 8 bytes (16 hex characters) of SHA-256 of a key, never shown to anyone. Used in cache keys and as the limiter id of a pass-through key (`pass-through:{fingerprint}`); the audit row keeps its first 8 hex characters | A storefront key | `packages/core/src/secret.ts` (`Secret.fingerprint`), `packages/http-app/src/passthrough.ts` | n/a |
 | C9 | Response cache key | Document name, credential id, key fingerprint, scope fingerprint, endpoint and variables joined; used as an in-memory map key, not hashed for security | | `packages/core/src/graphql/client.ts` (`cacheKey`) | n/a (memory only) |
 | C10 | Customer group hash | SHA-1 of the group id, because the Live Search header requires it. Not a security use | | `packages/core/src/livesearch/scope.ts` | n/a |
-| C11 | Image signing | Keyless cosign signature by digest from the release workflow, SBOM and SLSA provenance. Build time, not runtime | GitHub OIDC | `release.yml`, [Docker guide](../guide/docker.md) | n/a |
+| C11 | Image signing | Keyless cosign signature by digest from the release workflow (verify the exact identity, the workflow on `main`), SBOM and SLSA provenance. The runtime tree is installed from the pnpm lockfile. Build time, not runtime | GitHub OIDC | `release.yml`, [Docker guide](../guide/docker.md) | n/a |
 
 ## Random sources
 
@@ -33,7 +33,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 
 | Secret | At rest | In memory |
 |---|---|---|
-| Master key | Wherever the operator keeps it: an environment variable, or a file (the CLI warns if the file is readable by others). Never in the database, never in a log | Imported as a non-extractable `CryptoKey` at startup; the base64 text is in the process environment or read once from the file |
+| Master key | Wherever the operator keeps it, preferably a file or Docker secret (`serve` and the admin CLI warn if group or other can read it); an environment variable also shows in `docker inspect` and the process environment. Never in the database, never in a log | Imported as a non-extractable `CryptoKey` at startup; the base64 text is in the process environment or read once from the file |
 | Storefront key (stored credential) | Sealed (C1) in `credentials.sealed`; `credentials.hint` holds its last four characters | Opened per request into a `Secret` (redacts itself in `toString`, JSON and inspect), kept only for that request's `ScopeSet` |
 | Storefront key (pass-through) | Nowhere | The `LB-Api-Key` header value, wrapped in `Secret`, for one request |
 | Device token | Only its SHA-256 and prefix (C6) | The verified request header, for the request |
@@ -43,7 +43,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 - **Master key** (ADR-0015, [guide](../guide/self-hosting.md#key-rotation)): put the new key first and keep the old one
   after it, restart, run `livesearch-bridge rotate-keys` (re-seals in batches; a row is rewritten only if it is still
   the value that was read), confirm nothing failed, remove the old key, restart. Startup refuses to run if a stored value
-  names a `kid` no configured key has, and `/readyz` reports `keys` for the same condition. A compromised master key
+  names a `kid` no configured key has, and `/readyz` reports `keys` for that condition and when a stored value does not open (one value per key id is decrypted, cached for 60 s). A compromised master key
   also needs the storefront keys themselves rotated at the source: re-sealing does not change what an attacker who
   copied the old database and key already holds.
 - **Storefront key**: `admin credentials set-key` (sealed again with a new nonce, status reset, checked).

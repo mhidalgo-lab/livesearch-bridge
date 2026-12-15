@@ -34,7 +34,9 @@ export LB_DB_PATH="$STATE_DIR/livesearch-bridge.db"
 ```
 
 (In production keep `master.key` somewhere else, such as `/etc/livesearch-bridge/`, mode `0400`; the paths here only
-keep the example in one place.) Create the first owner, a workspace and a device token, printed once:
+keep the example in one place. Use the file form, or a Docker secret, rather than `LB_MASTER_KEY`: an environment
+variable shows in `docker inspect` and in the process environment. `serve` warns when the file is readable by group
+or other.) Create the first owner, a workspace and a device token, printed once:
 
 ```sh ci
 livesearch-bridge admin init --name "Ada" --email ada@example.com --workspace team
@@ -226,7 +228,8 @@ The proxy terminates TLS, passes the original `Host`, and sets `X-Forwarded-For`
   refuses any other `Host` with `403`, which is what stops DNS rebinding. `/healthz` ignores this check.
 - `LB_TRUST_PROXY=true` **only** when every request comes through a proxy you run: the failed-login throttle then
   counts the last `X-Forwarded-For` hop, which the proxy appended. With it on and the port reachable directly, a client
-  could pick its own address.
+  could pick its own address, and the throttle and rate limits lose their meaning. The last hop must be an IP address,
+  or the connection address is used instead; IPv6 clients are counted by their /64.
 - Leave `LB_SERVE_ALLOWED_ORIGINS` empty. MCP clients are not browsers; no CORS header is ever sent.
 
 Caddy (certificates are automatic; it replaces a client-supplied `X-Forwarded-For`):

@@ -49,15 +49,19 @@ All new packages are private and bundled into the one published package, as core
 ### HTTP surface (P3-06 to P3-12)
 
 - `POST /mcp/{workspace}`: Streamable HTTP, stateless (ADR-0005), both protocol eras; `GET` and `DELETE` answer `405`.
-  `Authorization: Bearer lbt_…` is required, also for pass-through workspaces.
-- `GET /healthz` (process alive) and `GET /readyz` (storage reachable, schema current, keys open the stored records;
-  `503` with `{"status":"unavailable","reason":"storage"|"schema"|"keys"}`, the key check cached for 60 s).
+  `Authorization: Bearer lbt_…` is required, also for pass-through workspaces. A request may carry a JSON-RPC batch of
+  at most 10 messages (more: `400` with our own message, nothing runs); each `tools/call` in it is charged to the rate
+  limits (below).
+- `GET /healthz` (process alive) and `GET /readyz` (storage reachable, schema current, and the stored keys actually
+  open: one sealed value per key id is decrypted, a value in no known format counts as not ready; `503` with
+  `{"status":"unavailable","reason":"storage"|"schema"|"keys"}`, the key check cached for 60 s).
 - `/admin/v1/*`: JSON REST for users, tokens, credentials, scopes, workspaces, grants and audit; owner or admin role,
   except a member's own tokens. Every change writes its audit row in the same transaction, before the change.
   OpenAPI document at `/admin/v1/openapi.json`, also committed as `docs/reference/admin-api.openapi.json`.
 - No CORS headers by default. A request with an `Origin` not in `LB_SERVE_ALLOWED_ORIGINS` gets `403`. The `Host`
   must be in `LB_SERVE_ALLOWED_HOSTS` (default: `localhost`, `127.0.0.1`, `[::1]` with the port), against DNS
-  rebinding; `/healthz` alone ignores the Host check so a container healthcheck works behind any public name. Bodies over 1 MiB get `413`. Every response carries `X-Request-Id`; one access-log line per request on
+  rebinding; `/healthz` alone ignores the Host check so a container healthcheck works behind any public name. Bodies over 1 MiB get `413`. Every response carries `X-Request-Id` and `X-Content-Type-Options: nosniff`; responses under `/mcp/` and
+  `/admin/` also carry `Cache-Control: no-store` (a created token is shown once). One access-log line per request on
   stderr, without query strings, tokens or bodies.
 - Pass-through headers (P3-12): `LB-Api-Key`, `LB-Environment-Id`, `LB-Environment`, `LB-Api`, `LB-Website-Code`,
   `LB-Store-Code`, `LB-Store-View-Code`, `LB-Customer-Group`. Validated like configuration; the key is held only for
@@ -74,19 +78,34 @@ All new packages are private and bundled into the one published package, as core
 | `LB_MASTER_KEY` / `LB_MASTER_KEY_FILE` | required |
 | `LB_SERVE_ALLOWED_HOSTS` | loopback names with the port |
 | `LB_SERVE_ALLOWED_ORIGINS` | none |
-| `LB_TRUST_PROXY` | `false`; `true` takes the client address from the last `X-Forwarded-For` hop |
+| `LB_TRUST_PROXY` | `false`; `true` takes the client address from the last `X-Forwarded-For` hop, when it is a valid IP address (else the connection address). Never set it without a proxy in front that sets the header. IPv6 clients count by their /64. |
 | `LB_AUDIT_RETENTION_DAYS` | `90` |
 | `LB_RATE_LIMIT_PER_MINUTE` | `120` MCP requests per minute per token; per user twice that |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` upstream requests per minute per credential |
-| `LB_LOG_LEVEL`, `LB_CONCURRENCY`, `LB_CACHE`, `LB_CALL_BUDGET` | as on stdio |
+| `LB_CALL_BUDGET` | `100`, the core hard limit: the server ceiling on one tool call's upstream requests. The variable can only lower it. Workspaces default to 20 and can be set up to the ceiling, never above it (the admin API refuses more than 100 too). |
+| `LB_LOG_LEVEL`, `LB_CONCURRENCY`, `LB_CACHE` | as on stdio |
 
 Unknown `LB_*` variables fail startup, as on stdio.
 
 ### Limits and audit (P3-07, P3-08)
 
-- A `RateLimiter` interface (`take(key, cost, now)` → allowed or retry-after seconds), in-memory token buckets in
-  phase 3, keys `token:{id}`, `user:{id}`, `credential:{id}`. Phase 4 supplies a Workers implementation.
-- Daily upstream quota per workspace, counted in storage by UTC day; `whoami` reports budget, quota and use.
+- A `RateLimiter` interface (`take(key, cost, now)` and `takeAll(keys, cost, now)`, which debits every bucket or none
+  → allowed or retry-after seconds), in-memory token buckets in phase 3, keys `token:{id}`, `user:{id}`,
+  `credential:{id}`. Each key class has its own bounded map (10 000 buckets), so churn in one class never evicts
+  another's buckets. Phase 4 supplies a Workers implementation.
+- Rate accounting is per `tools/call`, not per HTTP request: a request costs one unit, or one per `tools/call` it
+  carries when that is more. The token and user buckets are debited together, so a refusal by one never leaves the
+  other charged. A batch is capped at 10 messages (`400` before any tool runs): a JSON-RPC error per extra item would
+  still make the server parse and answer each of them, while one clear refusal costs one parse.
+- Daily upstream quota per workspace, counted in storage by UTC day and taken atomically (`takeUsage`: one statement
+  adds to the counter only if the total stays within the quota), so concurrent calls never overshoot it. `whoami`
+  reports budget, quota and use; in tenant mode it shows no key hint (the stored key is shared) but keeps the
+  environment id and store codes, which members need to reason about scopes.
+- A pass-through attempt is also charged to one per-user bucket of class `credential`
+  (`credential:user:{id}`), so cycling keys does not mint fresh buckets. The per-credential concurrency pool is
+  bounded (10 000 limiters, least recently used first, never one with running or queued work).
+- Client address: with `LB_TRUST_PROXY`, the last `X-Forwarded-For` hop if it is an IPv4 or IPv6 address (parsed
+  without `node:net`), else the connection address. Throttles and rate limits key IPv6 addresses by their /64.
 - The credential limit and the quota are charged where every upstream attempt passes with its credential id known (the
   per-credential limiter of the client), not around `fetch`: a pass-through key is limited by its fingerprint.
 - `429` answers carry `Retry-After`. A quota or rate refusal inside MCP is a tool error, not an HTTP error, so the

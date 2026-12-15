@@ -158,6 +158,12 @@ arithmetic lives in code and a test keeps it true. Confirm the platform's own nu
 from `tools/list`, which measures D1 round trips (about 450 ms) and not the limiter; the useful number was the
 difference between the two limiter modes (about 155 ms). *Applied:* `scripts/worker-limiter-latency.ts` says so.
 
+**L-068 Profile before optimising, and expect less than the profile says.** The suspect (building the MCP server for each
+request) was a quarter of the Node time and more than half of that was zod schemas built for a feature the request did not
+use. Removing both cut Node CPU by a fifth but the platform by a tenth: the rest is the SDK, web objects and WebCrypto, which
+a server cannot cache away. Do the cheap structural wins, measure on the platform, and let a cap (here Free's call budget of
+8) carry what optimisation cannot. *Applied:* `callOnly` and `completion` in `buildMcpServer`.
+
 ## Supply chain and release
 
 **L-030 Pin everything, wait before upgrading.** Exact versions, a minimum release age, SHA-pinned actions.

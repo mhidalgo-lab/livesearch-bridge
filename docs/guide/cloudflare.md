@@ -21,7 +21,7 @@ invocation; a setting above its ceiling fails the boot, naming the setting.
 | | `free` | `paid` |
 |---|---|---|
 | Upstream requests per HTTP request (shared by all calls of a JSON-RPC batch) | 30 | 900 |
-| Call budget ceiling (`LB_CALL_BUDGET`) | 20 | 100 |
+| Call budget ceiling (`LB_CALL_BUDGET`) | 8 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
 | Response cache | 16 MiB | 32 MiB |
@@ -37,12 +37,14 @@ upstream attempt is 45 of 50 in the worst case. A test keeps this arithmetic tru
 remaining calls fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. A tool whose cost is above
 the effective call budget is not offered, and `whoami` lists it by name.
 
-**CPU is the limit to watch on Free.** On the platform an authenticated MCP request costs about 8 to 10 ms of CPU at the
-median and a boot (the first request of an isolate) 30 to 150 ms, against Free's 10 ms. The platform tolerates an isolate
+**CPU is the limit to watch on Free.** On the platform an authenticated MCP request costs about 7 to 9 ms of CPU at the
+median and a boot (the first request of an isolate) 30 to 120 ms, against Free's 10 ms. The platform tolerates an isolate
 that occasionally runs over; one that does so consistently is stopped (error 1102). Nothing failed in testing, but there is
-no headroom: Free suits trying the server out and a few users, and a team that depends on it should use `paid` (the
-measurements are in the ADR). The most expensive tools (`check_search_queries` with many phrases) are the likeliest to
-reach the limit on Free.
+no headroom. **Use `paid` for a team**: Free suits trying the server out and a few users (the measurements are in the ADR).
+So that Free stays inside what it can do, its call budget ceiling is 8, which **hides two tools there**:
+`check_search_queries` (cost 20) and `diagnose_product_visibility` (cost 9). `whoami` names them ("Not offered because one
+call may spend at most 8 upstream requests"), and they appear with `LB_PLAN=paid`. The other composites
+(`scan_listing_quality`, `diagnose_facet`, `compare_search_scopes`) stay.
 
 Rate limits: the default limiter is the Rate Limiting binding. Its counts are per Cloudflare location and eventually
 consistent, so the limits (120 calls a minute per token, 240 per user, 600 per credential, 20 failed sign-ins a minute per
@@ -359,9 +361,9 @@ Worker's key, and the endpoint closed by the next `cf:setup` run (ADR-0016, "Sta
 | `cf:setup`: "no cron trigger left" | The account has used its cron triggers (Free: 5). The code was uploaded, the hourly jobs were not scheduled | Delete a cron trigger of another Worker, upgrade, or run again with `--no-cron` |
 | Another Worker's rate limits seem to affect this one | Two Workers use the same Rate Limiting namespace id | `cf:setup` derives ids from the Worker name; set `--ratelimit-namespace-base` if two names collide or you deploy with plain `wrangler deploy` (the committed file's ids are placeholders) |
 | `503 unavailable` with `Retry-After` | The boot failed (a missing secret or binding, a bad variable, a key the ring lacks, D1 down) and is retried after a backoff | `npx wrangler tail <worker>` and read `boot failed`; fix and deploy; `/readyz` reports which check fails |
-| Error 1102 or "exceeded CPU" (Free) | The request used more than 10 ms of CPU, repeatedly | Use `LB_PLAN=paid` on the Paid plan; send fewer phrases to `check_search_queries`; lower `LB_CALL_BUDGET` so expensive tools are hidden |
+| Error 1102 or "exceeded CPU" (Free) | The request used more than 10 ms of CPU, repeatedly | Move to the Paid plan and set `LB_PLAN=paid`; on Free, lower `LB_CALL_BUDGET` so more of the costly tools are hidden |
 | `LB_BUDGET_EXHAUSTED` | The batch used up its upstream requests for one HTTP request | Send the remaining calls in another request |
-| A tool is missing from the list | Its cost is above the effective call budget (the plan ceiling counts) | `whoami` names it under `hiddenByBudget` |
+| `check_search_queries` or `diagnose_product_visibility` is missing | On Free the call budget ceiling is 8 and these cost 20 and 9; any tool above the effective call budget is hidden | `whoami` names them under `hiddenByBudget`; use `LB_PLAN=paid` to get them |
 | `429` with `Retry-After: 60` | A rate limit, or 20 failed sign-ins from one address in a minute | Wait; the binding's counts are per location and approximate |
 | Writes fail all at once, late in the day (Free) | D1's 100 000 rows written a day are used up | Lower the call rate, or go Paid; check usage in the dashboard (D1, Metrics) |
 | `POST /admin/v1/bootstrap` answers `409` or `401` | The owner exists (`409`) or the endpoint is gone (`401`). Right after `cf:setup` an old isolate can answer `409` for a few seconds | Nothing to do; the endpoint exists only while `LB_BOOTSTRAP_SECRET` is set |

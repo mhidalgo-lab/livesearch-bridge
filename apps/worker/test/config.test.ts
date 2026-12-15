@@ -18,7 +18,7 @@ describe('worker config', () => {
     expect(c.bootstrapSecret).toBeUndefined();
     expect(c.rateLimiter).toBe('binding');
     expect(c.auditRetentionDays).toBe(90);
-    expect(c.limits.callBudget).toBe(20);
+    expect(c.limits.callBudget).toBe(8);
     expect(c.concurrency).toBe(4);
     expect(c.limits.requestTimeoutMs).toBe(15_000);
     expect(c.masterKeys).toHaveLength(1);
@@ -34,7 +34,7 @@ describe('worker config', () => {
   });
 
   it('refuses a value above the plan preset instead of clamping it', () => {
-    expect(() => loadWorkerConfig(base({ LB_CALL_BUDGET: '21' }))).toThrow(/LB_CALL_BUDGET/);
+    expect(() => loadWorkerConfig(base({ LB_CALL_BUDGET: '9' }))).toThrow(/LB_CALL_BUDGET/);
     expect(() => loadWorkerConfig(base({ LB_CONCURRENCY: '5' }))).toThrow(/LB_CONCURRENCY/);
     expect(() => loadWorkerConfig(base({ LB_LIMITS_TIMEOUT_MS: '15001' }))).toThrow(/LB_LIMITS_TIMEOUT_MS/);
     expect(loadWorkerConfig(base({ LB_CALL_BUDGET: '5', LB_CONCURRENCY: '2' })).limits.callBudget).toBe(5);

@@ -45,6 +45,10 @@ interface RequestState {
   readonly argNames: ReadonlyMap<string, readonly string[]>;
   readonly usedToday: number;
   readonly pending: Promise<void>[];
+  /** The tools this request calls when it holds nothing but `tools/call` messages: only those are registered. */
+  readonly callOnly: ReadonlySet<string> | undefined;
+  /** The body holds a `completion/complete` request: only then are the prompt arguments built with completion. */
+  readonly completion: boolean;
 }
 
 /** Most JSON-RPC messages one HTTP request may carry (ADR-0015). */
@@ -72,6 +76,19 @@ function toolCalls(body: unknown): Array<{ tool: string; names: string[] }> {
     });
   }
   return out;
+}
+
+/** True when the body is one `tools/call` message or a batch of nothing else (so no prompt, resource or listing is needed). */
+function onlyToolCalls(body: unknown, calls: readonly unknown[]): boolean {
+  const count = Array.isArray(body) ? body.length : 1;
+  return calls.length > 0 && calls.length === count;
+}
+
+function asksForCompletion(body: unknown): boolean {
+  return (Array.isArray(body) ? body : [body]).some(
+    (m) =>
+      m !== null && typeof m === 'object' && (m as { method?: unknown }).method === 'completion/complete',
+  );
 }
 
 /** Only names the tool declares are recorded: the audit log never holds a caller-chosen string. */
@@ -166,6 +183,8 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
         tools: state.access.tools,
         contextFor: () => contextFor(state),
         onToolCall: (event) => observe(state, event),
+        ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
+        completion: state.completion,
       });
     },
     {
@@ -287,6 +306,9 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
       argNames,
       usedToday,
       pending: [],
+      // An unreadable body is built in full; the SDK then answers the parse error as before.
+      completion: !parsedOk || asksForCompletion(body),
+      callOnly: parsedOk && onlyToolCalls(body, calls) ? new Set(calls.map((x) => x.tool)) : undefined,
     };
 
     const request = new Request(c.req.url, { method: 'POST', headers: c.req.raw.headers, body: text });

@@ -49,7 +49,7 @@ describe('worker: a boot that fails answers 503 with Retry-After and never shows
       'a bootstrap secret that is too short',
       { LB_BOOTSTRAP_SECRET: `short-${crypto.randomUUID().slice(0, 8)}` },
     ],
-    ['a value above the plan preset', { LB_CALL_BUDGET: '21' }],
+    ['a value above the plan preset', { LB_CALL_BUDGET: '9' }],
   ])('%s', async (_label, vars) => {
     const w = await startWorker(vars);
     try {

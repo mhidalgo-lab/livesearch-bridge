@@ -108,7 +108,7 @@ A Worker has no local database file, so `admin init` cannot run against it. Inst
 | Setting | `free` | `paid` |
 |---|---|---|
 | Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 30 | 900 |
-| Call budget ceiling | 20 | 100 |
+| Call budget ceiling | 8 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
 | Response cache size (estimated heap; `LB_CACHE_MAX_BYTES` may lower it) | 16 MiB | 32 MiB |
@@ -152,13 +152,13 @@ overshoots: `takeUsage` is still one statement per attempt, and a call's attempt
   and D1 queries per invocation, not per tool call. It is taken before the rate limit and the quota are asked, so an
   attempt it refuses costs no D1 query. When it runs out, the remaining calls of the batch fail with
   `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. `serve` has no such ceiling.
-- Composite tools stay within the Free preset by their declared cost: `check_search_queries` 20, `diagnose_product_visibility`
-  9, `scan_listing_quality` and `diagnose_facet` 6, all at most the call budget of 20 and the ceiling of 30, so none is
-  hidden on Free. Two `check_search_queries` calls in one batch do not both fit the ceiling; the second reports its
-  phrases as not run. A test asserts that every tool's cost fits the Free preset. Their CPU is measured by P4-09
-  (`pnpm bench:cpu`): in Node, against the fake, `check_search_queries` with 20 phrases takes roughly two thirds to 85% of
-  Free's 10 ms; the figure on workerd is about three times the Node one (staging results below), so a lower cap
-  is proposed there.
+- Free's call budget ceiling is 8 (it was 20 until P4-10), chosen from the CPU measured on the platform (staging results
+  below): the composites whose work cannot fit Free's 10 ms are not offered there. `check_search_queries` (cost 20) and
+  `diagnose_product_visibility` (cost 9) are hidden on Free, and `whoami` names them; every other tool costs at most 6
+  (`scan_listing_quality` and `diagnose_facet` 6, `compare_search_scopes` 4) and stays. Paid hides none. A test pins the
+  hidden pair. The D1 arithmetic is unchanged: it depends on the request ceiling of 30, not on the call budget. On Free
+  a call can still spend up to 8 upstream requests, so one request fills its ceiling of 30 with four calls of the
+  most expensive tools.
 
 ### Rate limiting on Workers (P4-04)
 
@@ -285,6 +285,8 @@ are the committed baseline of `pnpm bench:cpu` (`scripts/bench/baseline.json`).
 | Scheduled run that found nothing to do (includes a boot) | 29 ms | | | |
 | Durable Object `take` RPC | 0 to 1 ms | | | |
 
+This is the first round, before the optimisation described below.
+
 Findings:
 
 - **Workerd costs about three times the Node baseline** for the same MCP request, so the Node benchmark is a regression
@@ -295,19 +297,61 @@ Findings:
   limit consistently. The measured medians are at that line, so Free is a plan for trying the server out and for a
   handful of users, not one to promise capacity on. This could not be pushed further on the staging account, because
   `limits.cpu_ms` can only be set on a paid plan (API code 100328), so the exact enforcement point is not measured.
-- The admin API costs 3.5 ms, so about 5 ms of an MCP request is the MCP layer itself (building the server and its 13 tool
-  schemas for each request, most likely). Caching that per isolate is the first optimisation to try; it is not done here.
+- The admin API costs 3.5 ms, so about 5 ms of an MCP request is the MCP layer. The optimisation of the same phase is
+  described below ("After the optimisation").
 - Tools that call upstream add to this. Nothing with a catalogue could be run, so `check_search_queries`,
   `diagnose_product_visibility` and the other composites are **not measured on the platform**. At the observed ratio of 3,
   their Node figures (`check_search_queries` with 20 phrases 8.6 ms, with 8 phrases 4.9 ms, `diagnose_product_visibility`
   3.9 ms) become roughly 26, 15 and 12 ms.
-- Proposed cap (decision for the owner, not applied): lower the Free preset's call budget ceiling from 20 to 8. That hides
-  `check_search_queries` (cost 20) and `diagnose_product_visibility` (cost 9) on Free, with the reason in `whoami`; every
-  other tool (cost at most 6) stays. The alternative is to keep them and document that on Free they can hit the CPU limit.
-  Paid has no such issue (30 s by default).
+- The cap, decided by the owner after these numbers: Free's call budget ceiling is 8, which hides `check_search_queries` and
+  `diagnose_product_visibility` on Free (see the presets). Paid has no such limit (30 s of CPU by default).
 - Wall time of an authenticated request is dominated by D1 round trips: `tools/list` p50 about 460 to 520 ms against
   `/healthz` at about 40 ms, three D1 queries on the path, so roughly 150 ms each from the test client's location. D1's
   location (`--location` at creation) matters more than anything the Worker does.
+
+#### After the optimisation (P4-10, second round)
+
+A CPU profile of the in-process path (`node --cpu-prof`, 400 requests) showed where the MCP layer goes. Building the
+server for each request was about a quarter of a `tools/list` and of a call in Node, and more than half of that building
+was `completableArguments`: a fresh set of zod schemas for every prompt argument, used only by a `completion/complete`
+request. The rest is the SDK's own handling, the web `Request`/`Response` objects, WebCrypto (the token hash and opening
+the credential), and the database. Two changes followed:
+
+- A request that holds nothing but `tools/call` messages registers only the tools it calls (no other tool, no prompts, no
+  resources): `buildMcpServer` went from 0.55 ms to 0.015 ms in Node. The tools are chosen from what the user is granted;
+  a name outside the grant stays unknown, and when none of the called names is granted the full server is built, so the
+  refusal is the same text as before.
+- Prompt arguments are built with completion only when the request is a `completion/complete`; the `completions`
+  capability is still declared, so `initialize` and `prompts/list` answer as before (`buildMcpServer` full: 0.55 to 0.17 ms).
+
+Nothing is cached across requests, so hard rule 3 is untouched: the per-isolate caches that already existed (the JSON
+Schema conversions of the tool definitions) are request-independent, and nothing keyed by a user or a token was added. The
+credential, which is opened for each request, is not cached, on purpose: that would keep storefront keys in memory between
+requests. `packages/http-app/test/slim-server.test.ts` checks that interleaved requests of differently granted users never
+see each other's tools and that an ungranted tool is refused exactly like an unknown one.
+
+Node (`pnpm bench:cpu`, the baseline was updated in the same commit because the figures dropped by about a fifth):
+`tools/list` 2.5 to 2.0 ms, `whoami` 3.3 to 2.7, `search_products` 2.8 to 2.1, `check_search_queries` with 20 phrases 8.6 to
+7.1, `diagnose_product_visibility` 3.9 to 4.3 (noise: it spends its time in upstream parsing).
+
+On the platform, same method and client, Free account, 30 samples per type (analytics p50 / p75 in ms; the sampled
+analytics hold fewer rows than were sent for some types, so the whole-millisecond `cpuTime` of `wrangler tail` is
+given too):
+
+| Request | Before p50 / p75 | After p50 / p75 | `wrangler tail` p50 before / after |
+|---|---|---|---|
+| Admin `GET /admin/v1/users` | 3.5 / 4.0 | 3.6 / 4.3 | 3 / 3 |
+| MCP `tools/list` | 8.3 / 10.7 | 7.1 / 9.4 | 8 / 7 |
+| MCP `whoami` (with its connection check, one upstream request) | 10.0 / 13.6 | 9.4 / 10.8 | 10 / 9 |
+| MCP `search_products`, upstream refused | 8.6 / 12.0 | 5.6 / 9.1 (12 sampled rows) | 8 / 8 |
+| Boot, first request of an isolate | 28 to 148, median about 55 | 34 to 123 (4 isolates) | |
+
+So the optimisation is worth about 1 to 1.5 ms of an MCP request (10 to 15 percent), less than the profile promised: on
+workerd the time is mostly the SDK, the web objects and WebCrypto that this server does not control. It does not bring the
+median under 10 ms with margin, and boots, which are not helped, stay at 30 to 120 ms. The Free cap of 8 stays the
+protection, and Paid stays the advice for a team. Further savings would need a lighter MCP path (answering `tools/list`
+without the SDK, or the SDK reusing a server across requests, which its stateless handler does not allow) and a cheaper
+boot; neither is attempted here.
 
 Rate limiter latency (`scripts/worker-limiter-latency.ts`, 60 samples each, 0.9 s apart, `tools/list` p50 and p95; the
 `/healthz` baseline is not comparable because `tools/list` also does the authentication and D1 work, so compare the two

@@ -1,28 +1,28 @@
 {
-  "calibrationMs": 8.337,
+  "calibrationMs": 8.073,
   "cpuMs": {
-    "tools/list": 2.496,
-    "whoami": 3.348,
-    "search_products": 2.776,
-    "get_search_suggestions": 3.322,
-    "get_facets": 3.025,
-    "list_search_attributes": 2.449,
-    "list_categories": 2.976,
-    "get_product": 2.112,
-    "get_product_variants": 2.198,
-    "compare_search_scopes": 3.066,
-    "check_search_queries (8 phrases)": 4.921,
-    "check_search_queries (20 phrases)": 8.565,
-    "scan_listing_quality": 2.304,
-    "diagnose_facet": 2.572,
-    "diagnose_product_visibility": 3.948
+    "tools/list": 1.807,
+    "whoami": 2.045,
+    "search_products": 1.813,
+    "get_search_suggestions": 2.393,
+    "get_facets": 2.164,
+    "list_search_attributes": 1.556,
+    "list_categories": 1.81,
+    "get_product": 2.447,
+    "get_product_variants": 2.161,
+    "compare_search_scopes": 2.67,
+    "check_search_queries (8 phrases)": 4.749,
+    "check_search_queries (20 phrases)": 12.935,
+    "scan_listing_quality": 3.154,
+    "diagnose_facet": 2.876,
+    "diagnose_product_visibility": 7.585
   },
   "bundle": {
-    "bytes": 1855014,
-    "gzipBytes": 364162
+    "bytes": 1720713,
+    "gzipBytes": 330316
   },
   "coldStartMs": {
-    "freshDatabase": 63,
-    "migratedDatabase": 83
+    "freshDatabase": 74,
+    "migratedDatabase": 57
   }
 }

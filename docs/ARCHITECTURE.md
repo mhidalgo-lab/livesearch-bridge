@@ -75,7 +75,7 @@ The Worker serves the same Hono app as `serve`; only the driver, the limiter and
 | Package | Runtime | Role |
 |---|---|---|
 | `packages/storage-d1` | web | `SqlDriver` over a D1 binding; `batch` is one D1 batch, which is one transaction |
-| `apps/worker` | web | `fetch` entry, `config.ts` (the `LB_*` table of ADR-0016), `plan.ts` (Free and Paid presets), `boot.ts`, `limiters.ts` (the one place the limiter and throttle are chosen), `wrangler.jsonc`. Private, never published. |
+| `apps/worker` | web | `fetch` entry, `config.ts` (the `LB_*` table of ADR-0016), `plan.ts` (Free and Paid presets), `boot.ts`, `limiters.ts` (the one place the limiter and throttle are chosen), `rate-limiter-do.ts` (the exact limiter's Durable Object), `wrangler.jsonc`. Private, never published. |
 
 ```
 Request ─▶ createWorker().fetch                               apps/worker/src/index.ts
@@ -91,8 +91,9 @@ Request ─▶ createWorker().fetch                               apps/worker/sr
 ```
 
 The Worker bundle is built by `wrangler deploy --dry-run` (`pnpm build`) without `nodejs_compat`; the tests run that
-bundle in Miniflare ([testing](dev/testing.md)). Until P4-04, the rate limiter and the failure throttle are the
-in-isolate ones, so limits are per isolate.
+bundle in Miniflare ([testing](dev/testing.md)). Rate limits and the failure throttle use the Rate
+Limiting bindings (per location, approximate) or, opt in, a SQLite-backed Durable Object (exact; ADR-0016); caches,
+pools and the key ring stay per isolate.
 
 ## Core modules
 

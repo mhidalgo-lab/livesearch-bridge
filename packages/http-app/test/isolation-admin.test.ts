@@ -44,10 +44,11 @@ function operations(): Op[] {
 }
 const OPS = operations();
 
-type Category = 'any' | 'self' | 'admin';
+// Every operation needs an admin-scope token, which only an owner or admin can hold (ADR-0014). 'any' operations
+// check no further role; 'admin' operations check the role again.
+type Category = 'any' | 'admin';
 function categoryOf(op: Op): Category {
   if (op.access === 'any role' || op.access === 'any authenticated caller') return 'any';
-  if (op.access.includes('members: own tokens') || op.access.includes('anyone for themselves')) return 'self';
   if (op.access.startsWith('owner or admin')) return 'admin';
   throw new Error(`${op.id}: access "${op.access}" has no rule in the isolation matrix. Add one.`);
 }
@@ -125,13 +126,20 @@ async function freshWorld(): Promise<World> {
 
 async function api(
   world: World,
-  who: string | { raw: string } | undefined,
+  who: string | { raw: string } | { mcp: string } | undefined,
   op: Op,
   subject = 'memberb',
 ): Promise<{ status: number; text: string; headers: Headers }> {
   const sample = SAMPLES[op.id] as Sample;
+  // A name is that user's admin token when they can hold one, otherwise their only (`mcp`) token.
   const token =
-    who === undefined ? undefined : typeof who === 'string' ? (world.tokens.get(who) as string) : who.raw;
+    who === undefined
+      ? undefined
+      : typeof who === 'string'
+        ? ((world.adminTokens.get(who) ?? world.tokens.get(who)) as string)
+        : 'mcp' in who
+          ? (world.tokens.get(who.mcp) as string)
+          : who.raw;
   const res = await world.h.request(
     `/admin/v1${fill(op.template, sample.params?.(subject) ?? {})}${sample.query ?? ''}`,
     {
@@ -182,12 +190,16 @@ describe('P3-14 admin API: no valid token, no answer', () => {
   });
   afterAll(() => w.h.close());
 
-  const callers: Array<[string, string | { raw: string } | undefined]> = [
+  const callers: Array<[string, string | { raw: string } | { mcp: string } | undefined]> = [
     ['no token', undefined],
     ['garbage token', { raw: 'lbt_garbage_notatoken' }],
     ['disabled user', 'disabled'],
     ['revoked token', 'revoked'],
     ['expired token', 'expired'],
+    // The tokens of agent configurations never reach the admin API, whoever owns them.
+    ['mcp token of a member', { mcp: 'membera' }],
+    ['mcp token of an admin', { mcp: 'admin' }],
+    ['mcp token of the owner', { mcp: 'owner' }],
   ];
   const cases = OPS.flatMap((op) =>
     callers.map(([label, who]) => [`${label} / ${op.method} ${op.template}`, op, who] as const),
@@ -213,70 +225,75 @@ describe('P3-14 admin API: no valid token, no answer', () => {
 });
 
 describe('P3-14 admin API: a member', () => {
-  // Everything but "works on themselves" must leave the data alone (checked), so one world serves them all.
+  // A member can hold no admin-scope token, so the admin API is closed to them whatever they try. Nothing changes.
   beforeAll(async () => {
     w = await freshWorld();
   });
   afterAll(() => w.h.close());
 
-  const adminOps = OPS.filter((o) => categoryOf(o) === 'admin');
-  it.each(adminOps.map((o) => [`${o.method} ${o.template}`, o] as const))(
-    'cannot call %s (403, nothing changes)',
+  it.each(OPS.map((o) => [`${o.method} ${o.template}`, o] as const))(
+    'cannot call %s with their only (mcp) token: 401, nothing changes',
     async (_l, op) => {
       const before = [await auditCount(w), await tokenState(w)];
       for (const who of ['membera', 'memberb']) {
-        const res = await api(w, who, op, 'membera');
-        expect(res.status).toBe(403);
-        expect(JSON.parse(res.text).error.code).toBe('LB_ADMIN_FORBIDDEN');
+        const res = await api(w, who, op, who);
+        expect(res.status).toBe(401);
+        expect(JSON.parse(res.text).error.code).toBe('unauthorized');
       }
       expect([await auditCount(w), await tokenState(w)]).toEqual(before);
     },
   );
 
-  const anyOps = OPS.filter((o) => categoryOf(o) === 'any');
-  it.each(anyOps.map((o) => [`${o.method} ${o.template}`, o] as const))('may call %s', async (_l, op) => {
-    expect((await api(w, 'membera', op)).status).toBe(200);
-  });
-
-  const selfOps = OPS.filter((o) => categoryOf(o) === 'self');
-  describe.each(selfOps.map((o) => [`${o.method} ${o.template}`, o] as const))('%s', (_l, op) => {
-    it('works on themselves', async () => {
-      const own = await freshWorld();
+  it('loses the admin API the moment an admin is demoted or disabled (admin tokens revoked in the same batch)', async () => {
+    for (const change of [{ role: 'member' }, { disabled: true }]) {
+      const world = await freshWorld();
       try {
-        const res = await api(own, 'membera', op, 'membera');
-        expect(res.status, res.text).toBe(op.status);
+        const op = OPS.find((o) => o.id === 'listUsers') as Op;
+        expect((await api(world, 'admin', op)).status).toBe(200);
+        const patched = await world.h.request('/admin/v1/users/admin', {
+          method: 'PATCH',
+          token: world.adminTokens.get('owner') as string,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(change),
+        });
+        expect(patched.status).toBe(200);
+        expect((await api(world, 'admin', op)).status).toBe(401);
+        const rows = await world.h.storage.listTokens('admin');
+        expect(rows.filter((t) => t.scope === 'admin').every((t) => t.revokedAt !== null)).toBe(true);
+        expect(rows.filter((t) => t.scope === 'mcp').every((t) => t.revokedAt === null)).toBe(true);
       } finally {
-        await own.h.close();
+        await world.h.close();
       }
+    }
+  });
+
+  it('cannot create an admin token for themselves or anyone: they have no way in, and an admin refuses it', async () => {
+    const res = await w.h.request('/admin/v1/users/membera/tokens', {
+      method: 'POST',
+      token: w.adminTokens.get('admin') as string,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'sneaky', scope: 'admin' }),
     });
-    it.each(['memberb', 'admin', 'owner', 'nobody-at-all'])(
-      'is 403 about %s, the same answer whether or not they exist',
-      async (subject) => {
-        const before = await tokenState(w);
-        const res = await api(w, 'membera', op, subject);
-        expect(res.status).toBe(403);
-        expect(JSON.parse(res.text).error.code).toBe('LB_ADMIN_FORBIDDEN');
-        expect(await tokenState(w)).toBe(before);
-      },
-    );
+    expect(res.status).toBe(400);
+    expect((await w.h.storage.listTokens('membera')).filter((t) => t.scope === 'admin')).toEqual([]);
+    const ok = await w.h.request('/admin/v1/users/membera/tokens', {
+      method: 'POST',
+      token: w.adminTokens.get('admin') as string,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'laptop' }),
+    });
+    expect(ok.status).toBe(201);
+    expect(((await ok.json()) as { scope: string }).scope).toBe('mcp');
   });
 
-  it('sees only their own workspaces in /me and only their own tokens', async () => {
-    const meA = JSON.parse((await api(w, 'membera', OPS.find((o) => o.id === 'getMe') as Op)).text);
-    const meB = JSON.parse((await api(w, 'memberb', OPS.find((o) => o.id === 'getMe') as Op)).text);
-    expect(meA.workspaces).toEqual(['ws-north']);
-    expect(meB.workspaces).toEqual(['ws-south']);
-    expect(meA.user.id).toBe('membera');
-    const listTokens = OPS.find((o) => o.id === 'listTokens') as Op;
-    const own = JSON.parse((await api(w, 'membera', listTokens, 'membera')).text);
-    expect(own.items.map((t: { userId: string }) => t.userId)).toEqual(['membera']);
-  });
-
-  it('cannot use the token of someone else after trying to revoke it', async () => {
-    const revoke = OPS.find((o) => o.id === 'revokeToken') as Op;
-    expect((await api(w, 'membera', revoke, 'memberb')).status).toBe(403);
-    const me = OPS.find((o) => o.id === 'getMe') as Op;
-    expect((await api(w, 'memberb', me)).status).toBe(200);
+  it('does not let an admin token reach /mcp', async () => {
+    const res = await w.h.request('/mcp/ws-north', {
+      method: 'POST',
+      token: w.adminTokens.get('owner') as string,
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: '{}',
+    });
+    expect(res.status).toBe(401);
   });
 });
 
@@ -286,7 +303,7 @@ describe('P3-14 admin API: admins and owners', () => {
   });
   afterAll(() => w.h.close());
 
-  const adminOps = OPS.filter((o) => categoryOf(o) !== 'any');
+  const adminOps = OPS;
   // The subject of a role-sensitive route is a plain member, so no owner-only rule applies.
   it.each(
     adminOps.flatMap((o) =>
@@ -307,7 +324,7 @@ describe('P3-14 admin API: admins and owners', () => {
     const as = (id: string, subject: string, body?: unknown, method = 'PATCH', path = '/users') =>
       w.h.request(`/admin/v1${path}${method === 'POST' ? '' : `/${subject}`}`, {
         method,
-        token: w.tokens.get(id) as string,
+        token: w.adminTokens.get(id) as string,
         ...(body === undefined
           ? {}
           : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
@@ -327,20 +344,20 @@ describe('P3-14 admin API: admins and owners', () => {
     // The admin can manage members, and the tokens of members but not of an owner.
     expect((await as('admin', 'memberb', { name: 'Fine' })).status).toBe(200);
     const tokensOf = (user: string) =>
-      w.h.request(`/admin/v1/users/${user}/tokens`, { token: w.tokens.get('admin') as string });
+      w.h.request(`/admin/v1/users/${user}/tokens`, { token: w.adminTokens.get('admin') as string });
     expect((await tokensOf('memberb')).status).toBe(200);
     expect((await tokensOf('owner')).status).toBe(403);
     const revokeAll = (user: string) =>
       w.h.request(`/admin/v1/users/${user}/tokens/revoke-all`, {
         method: 'POST',
-        token: w.tokens.get('admin') as string,
+        token: w.adminTokens.get('admin') as string,
       });
     expect((await revokeAll('owner')).status).toBe(403);
     expect((await w.h.storage.listTokens('owner')).every((t) => t.revokedAt === null)).toBe(true);
   });
 
   it('never demotes, disables or deletes the last owner, not even for an owner', async () => {
-    const owner = w.tokens.get('owner') as string;
+    const owner = w.adminTokens.get('owner') as string;
     const patch = (body: unknown) =>
       w.h.request('/admin/v1/users/owner', {
         method: 'PATCH',
@@ -355,7 +372,7 @@ describe('P3-14 admin API: admins and owners', () => {
   });
 
   it('never returns a key, a sealed value, a token hash or a token after creation', async () => {
-    const owner = w.tokens.get('owner') as string;
+    const owner = w.adminTokens.get('owner') as string;
     const created = await w.h.request('/admin/v1/users/memberb/tokens', {
       method: 'POST',
       token: owner,
@@ -368,7 +385,14 @@ describe('P3-14 admin API: admins and owners', () => {
     let dump = '';
     for (const op of OPS.filter((o) => o.method === 'GET'))
       dump += (await api(w, 'owner', op, 'memberb')).text;
-    for (const secret of [...Object.values(KEYS), ...sealed, ...hashes, ...[...w.tokens.values()], fresh]) {
+    for (const secret of [
+      ...Object.values(KEYS),
+      ...sealed,
+      ...hashes,
+      ...[...w.tokens.values()],
+      ...[...w.adminTokens.values()],
+      fresh,
+    ]) {
       expect(dump).not.toContain(secret);
     }
     expect(dump).toContain('…0001'); // the hint is there; the key is not

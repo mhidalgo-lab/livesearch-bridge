@@ -83,7 +83,7 @@ export interface Harness {
   readonly logLines: string[];
   readonly clock: { now(): number; advance(ms: number): void };
   setUpstreamKey(key: string | undefined): void;
-  addUser(id: string, role?: Role): Promise<string>;
+  addUser(id: string, role?: Role, scope?: 'mcp' | 'admin'): Promise<string>;
   /** A stored workspace with one scope on the fake store, granted to `userId`. */
   addWorkspace(name: string, userId: string, patch?: Partial<WorkspaceRow>): Promise<WorkspaceRow>;
   request(path: string, init?: RequestInit & { token?: string; host?: string | null }): Promise<Response>;
@@ -178,17 +178,20 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     setUpstreamKey: (key) => {
       upstreamKey = key;
     },
-    async addUser(id, role = 'member') {
-      await storage.createUser(
-        { id, email: null, name: id, role, disabledAt: null, createdAt: clock.now() },
-        noAudit(),
-      );
+    async addUser(id, role = 'member', scope = 'mcp') {
+      if ((await storage.getUser(id)) === undefined) {
+        await storage.createUser(
+          { id, email: null, name: id, role, disabledAt: null, createdAt: clock.now() },
+          noAudit(),
+        );
+      }
       const gen = await generateToken();
       await storage.createToken(
         {
-          id: `tok_${id}`,
+          id: scope === 'mcp' ? `tok_${id}` : `tok_${id}_${scope}`,
           userId: id,
           name: 'test',
+          scope,
           prefix: gen.prefix,
           hash: gen.hash,
           createdAt: clock.now(),

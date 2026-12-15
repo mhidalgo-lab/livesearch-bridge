@@ -338,12 +338,17 @@ describe('P3-14 audit rows', () => {
 
   it('shows the audit log through the API to an admin only, filtered as asked', async () => {
     const get = (who: string, path: string) =>
-      w.h.request(`/admin/v1${path}`, { token: w.tokens.get(who) as string });
+      w.h.request(`/admin/v1${path}`, { token: (w.adminTokens.get(who) ?? w.tokens.get(who)) as string });
+    // A member holds no admin token; their `mcp` token does not reach the admin API at all.
     for (const who of ['membera', 'memberb']) {
       const res = await get(who, '/audit');
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(401);
       expect(await res.text()).not.toContain('membera');
-      expect((await get(who, '/audit?userId=memberb')).status).toBe(403);
+      expect((await get(who, '/audit?userId=memberb')).status).toBe(401);
+    }
+    // Not even an owner's or admin's `mcp` token (what is in agent configurations) reaches it.
+    for (const who of ['admin', 'owner']) {
+      expect((await w.h.request('/admin/v1/audit', { token: w.tokens.get(who) as string })).status).toBe(401);
     }
     for (const who of ['admin', 'owner']) {
       const res = await get(who, '/audit?action=tool&userId=memberb');
@@ -481,11 +486,9 @@ describe('P3-14 pass-through requests cannot read stored credentials', () => {
 });
 
 describe('P3-14 logger redaction', () => {
-  // BUG: packages/core/src/redact.ts has no pattern for a bare device token (`lbt_{prefix}_{secret}`) or a sealed value
-  // (`v1.{kid}.{nonce}.{ciphertext}`) in free text; only `Bearer ...` and `name=value` shapes are masked. Nothing logs
-  // one today (the test above scans a full run), so this is a missing second line of defence, not a leak. Remove
-  // `.fails` when a pattern is added.
-  it.fails('masks a bare device token and a sealed value in a log message', async () => {
+  // The second line of defence: nothing logs a bare device token or sealed value today, and if something did, the
+  // redaction patterns of core would still mask it.
+  it('masks a bare device token and a sealed value in a log message', async () => {
     const { generateToken } = await import('@livesearch-bridge/auth');
     const { createLogger } = await import('@livesearch-bridge/core');
     const lines: string[] = [];

@@ -182,7 +182,8 @@ describe('authentication', () => {
   it('covers /admin/* too', async () => {
     const res = await h.request('/admin/v1/users');
     expect(res.status).toBe(401);
-    expect((await h.request('/admin/v1/users', { token })).status).toBe(404);
+    // An `mcp` token (all this harness holds) never reaches the admin surface.
+    expect((await h.request('/admin/v1/users', { token })).status).toBe(401);
   });
 
   it('refuses revoked, expired and disabled-user tokens', async () => {

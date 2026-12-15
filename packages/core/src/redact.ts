@@ -20,6 +20,10 @@ const FREE_TEXT_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.(?:[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|[A-Za-z0-9_-]*$)/g,
     '[REDACTED_JWT]',
   ],
+  // Device tokens of the team server (`lbt_{prefix}_{secret}`), bare in free text.
+  [/(?<![A-Za-z0-9_])lbt_[a-z2-7]{8}_[A-Za-z0-9_-]{43,200}/g, '[REDACTED_TOKEN]'],
+  // Sealed stored secrets (`v1.{kid}.{nonce}.{ciphertext}`): not a key, but never something to print.
+  [/(?<![A-Za-z0-9_.-])v1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,16384}/g, '[REDACTED_SEALED]'],
   // PEM private key bodies.
   [
     /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,20}PRIVATE KEY-----|$)/g,

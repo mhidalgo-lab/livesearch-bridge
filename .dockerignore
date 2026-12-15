@@ -16,3 +16,7 @@ docs
 eval-report*
 .idea
 .vscode
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

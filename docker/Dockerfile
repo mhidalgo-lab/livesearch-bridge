@@ -3,7 +3,9 @@
 #   docker build -f docker/Dockerfile -t livesearch-bridge .
 # Both base images are pinned by digest; Renovate keeps the digests and tags current.
 
-# ---- build: install, build and pack the CLI exactly as it is published, then install that tarball for production
+# ---- build: install from the lockfile, build, and deploy the CLI with only its production dependencies. The runtime
+# tree comes from pnpm-lock.yaml (every version and integrity hash pinned there), never from a fresh resolution. The CLI
+# bundles the workspace packages, so /app holds its built dist/ and the third-party packages it imports at runtime.
 # node:24-bookworm-slim
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 # Keep in step with "packageManager" in the root package.json.
@@ -14,13 +16,9 @@ WORKDIR /src
 COPY . .
 RUN pnpm install --frozen-lockfile \
  && pnpm build \
- && mkdir /pack \
- && pnpm --filter livesearch-bridge pack --pack-destination /pack \
- && mkdir -p /app /data \
- && cd /app \
- && echo '{"name":"livesearch-bridge-image","private":true}' > package.json \
- && npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock /pack/livesearch-bridge-*.tgz \
- && rm -rf /root/.npm
+ && pnpm --filter livesearch-bridge deploy --prod /app \
+ && mkdir -p /data \
+ && rm -rf /root/.npm /root/.cache
 
 # ---- runtime: distroless Node 24, no shell, non-root (uid 65532)
 # gcr.io/distroless/nodejs24-debian12:nonroot
@@ -42,6 +40,6 @@ USER 65532:65532
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["/nodejs/bin/node", "/app/node_modules/livesearch-bridge/dist/index.mjs", "healthcheck"]
-ENTRYPOINT ["/nodejs/bin/node", "/app/node_modules/livesearch-bridge/dist/index.mjs"]
+  CMD ["/nodejs/bin/node", "/app/dist/index.mjs", "healthcheck"]
+ENTRYPOINT ["/nodejs/bin/node", "/app/dist/index.mjs"]
 CMD ["serve"]

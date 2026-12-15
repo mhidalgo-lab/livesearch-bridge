@@ -19,3 +19,7 @@ eval-report*.md
 eval-report*.json
 *.tgz
 .claude/worktrees/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

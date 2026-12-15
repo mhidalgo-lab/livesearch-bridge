@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KeyRing, open, seal } from '@livesearch-bridge/auth';
+import { KeyRing, seal } from '@livesearch-bridge/auth';
 import { createSqlStorage } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

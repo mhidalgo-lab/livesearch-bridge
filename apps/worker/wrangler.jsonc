@@ -10,12 +10,12 @@
   "compatibility_flags": [],
   "workers_dev": true,
   "observability": { "enabled": true },
+  // No database id on purpose: the Deploy to Cloudflare button (and `wrangler deploy`) then provisions a D1 database
+  // by itself. `pnpm cf:setup` instead finds or creates the database by name and writes its id into the gitignored
+  // `wrangler.local.jsonc`, generated from this file. Never commit an account-specific id.
   "d1_databases": [
     {
-      "binding": "DB",
-      "database_name": "livesearch-bridge",
-      // Placeholder: `cf:setup` (P4-05) creates the database and writes its id. Never commit a real id.
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "binding": "DB"
     }
   ],
   // Plain variables (not secret). Defaults are the Free plan preset; see docs/adr/0016-worker-host.md for the table.

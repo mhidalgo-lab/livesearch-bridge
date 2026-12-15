@@ -54,10 +54,10 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P4-02: D1 adapter and shared migration runner](phase-4/P4-02-d1-adapter-and-shared-migration-runner.md) | done |
 | [P4-03: Workers plan presets and per-call budgets](phase-4/P4-03-workers-plan-presets-and-per-call-budgets.md) | todo |
 | [P4-04: Rate limiting on Workers](phase-4/P4-04-rate-limiting-on-workers.md) | todo |
-| [P4-05: Cloudflare setup script](phase-4/P4-05-cloudflare-setup-script.md) | todo |
+| [P4-05: Cloudflare setup script](phase-4/P4-05-cloudflare-setup-script.md) | done |
 | [P4-06: Worker test suite](phase-4/P4-06-worker-test-suite.md) | todo |
 | [P4-07: Scheduled jobs](phase-4/P4-07-scheduled-jobs.md) | todo |
-| [P4-08: Self-hosted to Worker migration](phase-4/P4-08-self-hosted-to-worker-migration.md) | todo |
+| [P4-08: Self-hosted to Worker migration](phase-4/P4-08-self-hosted-to-worker-migration.md) | done |
 | [P4-09: CPU benchmark and cold start](phase-4/P4-09-cpu-benchmark-and-cold-start.md) | todo |
 | [P4-10: Cloudflare docs, review and release 0.4.0](phase-4/P4-10-cloudflare-docs-review-and-release-0-4-0.md) | todo |
 | [P5-01: Identity providers and owner bootstrap](phase-5/P5-01-identity-providers-and-owner-bootstrap.md) | todo |

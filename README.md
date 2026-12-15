@@ -49,6 +49,18 @@ stores, views and customer groups, group names, storefront links), [troubleshoot
 For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
 [managing it](docs/guide/admin.md).
 
+### Team server on Cloudflare Workers
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mhidalgo-lab/livesearch-bridge/tree/main/apps/worker)
+
+The same server runs as a Worker on D1. The tested way is the script: `npx wrangler login`, `pnpm build`, then
+`pnpm cf:setup` (creates the database, generates and sets the secrets, deploys, creates the first owner, prints the
+tokens once and connect snippet, and removes the bootstrap secret; safe to run again). The button provisions the D1
+database and asks for the two secrets, but **does not create the first owner**: that still needs the script or one
+`curl` (see the guide), and the bootstrap secret must be deleted afterwards. Moving a database from `serve` to a
+Worker: `livesearch-bridge admin export` and `admin import`. All of it is in the
+[Cloudflare guide](docs/guide/cloudflare.md).
+
 ## Tools
 
 | Tool | What it answers |

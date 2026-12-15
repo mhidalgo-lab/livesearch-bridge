@@ -128,6 +128,13 @@ other than the first). Each job that did something, or failed, writes one audit 
 - `POST /admin/v1/bootstrap` with `{"import": <bundle>}` and header `LB-Transfer-Key` on an empty database opens the
   bundle and writes everything in one batch, re-sealing each credential under the Worker's first master key. Device
   tokens keep working. `livesearch-bridge admin import --url … --bundle … --key-file …` is the client for it.
+- Format (P4-08): a JSON envelope `{format: "livesearch-bridge-transfer", version: 1, alg: "AES-256-GCM", nonce,
+  ciphertext}` (base64url). The associated data is `livesearch-bridge-transfer:v1`. The plaintext holds `payloadVersion`
+  1 and the rows; each credential carries its key, and its status is reset to `unknown` on import. Revoked and expired
+  tokens are left out. The import is refused above 900 writes (D1 Free allows 1 000 statements an invocation), validates
+  everything before writing, and records `database.import` plus one `credential.create` row per credential.
+- `pnpm cf:setup --for-import` deploys an empty Worker for it; `admin import --local` does the same into an empty local
+  database.
 
 ### Tests (P4-06)
 

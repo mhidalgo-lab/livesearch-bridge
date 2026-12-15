@@ -4,6 +4,8 @@ export * from './admin/index.ts';
 export { createApp } from './app.ts';
 export { purgeExpiredAudit, utcDay } from './audit.ts';
 export {
+  allowedHostsFrom,
+  allowedOriginsFrom,
   ConfigError,
   type Env,
   endpointOverrideFrom,

@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node", "@cloudflare/workers-types"],
+    "lib": ["es2023"],
+    "declaration": false,
+    "isolatedDeclarations": false,
+    "resolveJsonModule": true,
+    "customConditions": [],
+    "paths": {
+      "@livesearch-bridge/core": ["../../packages/core/src/index.ts"],
+      "@livesearch-bridge/storage": ["../../packages/storage/src/index.ts"],
+      "@livesearch-bridge/storage-d1": ["../../packages/storage-d1/src/index.ts"],
+      "@livesearch-bridge/auth": ["../../packages/auth/src/index.ts"],
+      "@livesearch-bridge/http-app": ["../../packages/http-app/src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

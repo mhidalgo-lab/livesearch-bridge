@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+// Configuration of the Worker (ADR-0016): the `LB_*` variables and secrets of its environment. An unknown `LB_*` name
+// fails the boot, as on `serve`. Errors name the setting, never a value; master keys are reported by position only.
+import { MasterKeyError, parseMasterKeys } from '@livesearch-bridge/auth';
+import type { Limits } from '@livesearch-bridge/core';
+import {
+  allowedHostsFrom,
+  allowedOriginsFrom,
+  ConfigError,
+  type Env,
+  IGNORED_PREFIXES,
+  int,
+  limitsFrom,
+  list,
+  oneOf,
+} from '@livesearch-bridge/http-app';
+import { PLAN_NAMES, PLAN_PRESETS, type PlanPreset } from './plan.ts';
+
+export { ConfigError };
+
+export const WORKER_ENV_KEYS = [
+  'LB_MASTER_KEY',
+  'LB_BOOTSTRAP_SECRET',
+  'LB_PLAN',
+  'LB_ALLOWED_HOSTS',
+  'LB_ALLOWED_ORIGINS',
+  'LB_AUDIT_RETENTION_DAYS',
+  'LB_RATE_LIMITER',
+  'LB_RATE_LIMIT_PER_MINUTE',
+  'LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE',
+  'LB_CALL_BUDGET',
+  'LB_CONCURRENCY',
+  'LB_CACHE',
+  'LB_LOG_LEVEL',
+  'LB_LIMITS_DEFAULT_ROWS',
+  'LB_LIMITS_MAX_ROWS',
+  'LB_LIMITS_RESPONSE_BYTES',
+  'LB_LIMITS_TIMEOUT_MS',
+] as const;
+
+export const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
+
+export interface WorkerConfig {
+  readonly plan: PlanPreset;
+  /** Parsed master keys (the first seals). Never printed. */
+  readonly masterKeys: readonly Uint8Array[];
+  /** Set only while bootstrapping; mounts `POST /admin/v1/bootstrap`. */
+  readonly bootstrapSecret: string | undefined;
+  /** `Host` values accepted (lower case); `undefined`: any host the platform routes to the Worker. */
+  readonly allowedHosts: readonly string[] | undefined;
+  readonly allowedOrigins: readonly string[];
+  readonly auditRetentionDays: number;
+  readonly rateLimiter: 'binding' | 'durable-object';
+  /** MCP requests per minute per device token; per user it is twice that (Durable Object limiter). */
+  readonly rateLimitPerMinute: number;
+  /** Upstream requests per minute per stored credential (Durable Object limiter). */
+  readonly credentialRateLimitPerMinute: number;
+  /** Per-call limits, never above the plan preset. */
+  readonly limits: Limits;
+  readonly concurrency: number;
+  readonly cache: boolean;
+  readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+}
+
+function masterKeysFrom(env: Env): Uint8Array[] {
+  const text = env['LB_MASTER_KEY'];
+  if (text === undefined || text.trim() === '') {
+    throw new ConfigError(
+      'A master key is required: set the secret LB_MASTER_KEY (base64 of 32 random bytes; generate one with openssl rand -base64 32).',
+    );
+  }
+  try {
+    return parseMasterKeys(text);
+  } catch (error) {
+    // MasterKeyError messages name a position, never key material.
+    throw new ConfigError(
+      `LB_MASTER_KEY: ${error instanceof MasterKeyError ? error.message : 'the master key is not valid.'}`,
+    );
+  }
+}
+
+/** Reads the string settings of a Worker environment (bindings are objects and are not settings). */
+export function settingsOf(env: object): Env {
+  const out: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.startsWith('LB_')) out[key] = typeof value === 'string' ? value : undefined;
+  }
+  return out;
+}
+
+export function loadWorkerConfig(env: Env): WorkerConfig {
+  const unknown = Object.keys(env).filter(
+    (k) =>
+      k.startsWith('LB_') &&
+      !(WORKER_ENV_KEYS as readonly string[]).includes(k) &&
+      !IGNORED_PREFIXES.some((p) => k.startsWith(p)),
+  );
+  if (unknown.length > 0) {
+    throw new ConfigError(
+      `Unknown setting${unknown.length === 1 ? '' : 's'} ${unknown.join(', ')} for the Worker. Valid: ${WORKER_ENV_KEYS.join(', ')}.`,
+    );
+  }
+  const plan = PLAN_PRESETS[oneOf('LB_PLAN', env['LB_PLAN']?.trim().toLowerCase(), PLAN_NAMES, 'free')];
+
+  const bootstrapSecret = env['LB_BOOTSTRAP_SECRET']?.trim();
+  if (
+    bootstrapSecret !== undefined &&
+    bootstrapSecret !== '' &&
+    bootstrapSecret.length < MIN_BOOTSTRAP_SECRET_LENGTH
+  ) {
+    throw new ConfigError(`LB_BOOTSTRAP_SECRET must be at least ${MIN_BOOTSTRAP_SECRET_LENGTH} characters.`);
+  }
+
+  // The plan preset is the ceiling: a value above it fails the boot instead of being clamped, so what is configured
+  // is what runs. Unset means the preset itself (or core's own default where that is lower).
+  const limits = limitsFrom(env);
+  const requestTimeoutMs = int(
+    'LB_LIMITS_TIMEOUT_MS',
+    env['LB_LIMITS_TIMEOUT_MS'],
+    Math.min(limits.requestTimeoutMs, plan.upstreamTimeoutMs),
+    plan.upstreamTimeoutMs,
+    1_000,
+  );
+  const callBudget = int('LB_CALL_BUDGET', env['LB_CALL_BUDGET'], plan.callBudget, plan.callBudget);
+
+  const given = list(env['LB_ALLOWED_HOSTS']);
+  return {
+    plan,
+    masterKeys: masterKeysFrom(env),
+    bootstrapSecret: bootstrapSecret === '' ? undefined : bootstrapSecret,
+    allowedHosts: given === undefined ? undefined : allowedHostsFrom('LB_ALLOWED_HOSTS', given),
+    allowedOrigins: allowedOriginsFrom('LB_ALLOWED_ORIGINS', list(env['LB_ALLOWED_ORIGINS'])),
+    auditRetentionDays: int('LB_AUDIT_RETENTION_DAYS', env['LB_AUDIT_RETENTION_DAYS'], 90, 3650),
+    rateLimiter: oneOf(
+      'LB_RATE_LIMITER',
+      env['LB_RATE_LIMITER']?.trim().toLowerCase(),
+      ['binding', 'durable-object'] as const,
+      'binding',
+    ),
+    rateLimitPerMinute: int('LB_RATE_LIMIT_PER_MINUTE', env['LB_RATE_LIMIT_PER_MINUTE'], 120, 100_000),
+    credentialRateLimitPerMinute: int(
+      'LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE',
+      env['LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE'],
+      600,
+      1_000_000,
+    ),
+    limits: { ...limits, requestTimeoutMs, callBudget },
+    concurrency: int(
+      'LB_CONCURRENCY',
+      env['LB_CONCURRENCY'],
+      Math.min(5, plan.concurrency),
+      plan.concurrency,
+    ),
+    cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
+  };
+}

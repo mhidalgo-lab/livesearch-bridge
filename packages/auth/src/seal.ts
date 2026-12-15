@@ -89,7 +89,7 @@ export async function open(ring: KeyRing, kind: string, recordId: string, sealed
     throw new SealError('auth-failed');
   }
   try {
-    return new Secret(new TextDecoder('utf-8', { fatal: true }).decode(plain));
+    return new Secret(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(plain));
   } catch {
     throw new SealError('auth-failed');
   }

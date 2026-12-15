@@ -23,17 +23,20 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 let failures = 0;
-for (const pkg of readdirSync(join(ROOT, 'packages'))) {
-  const manifest = JSON.parse(readFileSync(join(ROOT, 'packages', pkg, 'package.json'), 'utf8')) as {
-    livesearchBridge?: { runtime?: string };
-  };
-  if (manifest.livesearchBridge?.runtime !== 'web') continue;
-  for (const file of walk(join(ROOT, 'packages', pkg, 'src'))) {
-    const text = readFileSync(file, 'utf8');
-    for (const [re, what] of FORBIDDEN) {
-      if (re.test(text)) {
-        console.error(`${file.slice(ROOT.length)}: ${what} in a web-runtime package (ADR-0004)`);
-        failures++;
+// Libraries under packages/ and hosts under apps/ (the Worker) can both be web runtime.
+for (const group of ['packages', 'apps']) {
+  for (const pkg of readdirSync(join(ROOT, group))) {
+    const manifest = JSON.parse(readFileSync(join(ROOT, group, pkg, 'package.json'), 'utf8')) as {
+      livesearchBridge?: { runtime?: string };
+    };
+    if (manifest.livesearchBridge?.runtime !== 'web') continue;
+    for (const file of walk(join(ROOT, group, pkg, 'src'))) {
+      const text = readFileSync(file, 'utf8');
+      for (const [re, what] of FORBIDDEN) {
+        if (re.test(text)) {
+          console.error(`${file.slice(ROOT.length)}: ${what} in a web-runtime package (ADR-0004)`);
+          failures++;
+        }
       }
     }
   }

@@ -92,3 +92,38 @@ export function endpointOverrideFrom(env: Env): string | undefined {
 /** Names the live test suite reads; ignored here so one environment can hold both. */
 /** Names used by the live suite and the repository scripts, never by the server. */
 export const IGNORED_PREFIXES = ['LB_LIVE_', 'LB_DENYLIST'];
+
+const ALLOWED_HOST_RE = /^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:[0-9]{1,5})?$/;
+
+/** Validated, lower-cased, de-duplicated `Host` values from the setting `name`. */
+export function allowedHostsFrom(name: string, given: readonly string[]): string[] {
+  const hosts = given.map((h) => h.toLowerCase());
+  for (const h of hosts) {
+    if (!ALLOWED_HOST_RE.test(h) || h.length > 255) {
+      throw new ConfigError(
+        `${name} entries must be host names or addresses, with the port when it is not the default (no wildcards, schemes or paths).`,
+      );
+    }
+  }
+  return [...new Set(hosts)];
+}
+
+/** Validated, de-duplicated origins (`https://app.example`) from the setting `name`; none when unset. */
+export function allowedOriginsFrom(name: string, given: readonly string[] | undefined): string[] {
+  const origins = given ?? [];
+  for (const o of origins) {
+    let ok = false;
+    try {
+      const url = new URL(o);
+      ok = (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === o;
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      throw new ConfigError(
+        `${name} entries must be origins such as https://app.example (scheme, host and optional port; no path, no trailing slash).`,
+      );
+    }
+  }
+  return [...new Set(origins)];
+}

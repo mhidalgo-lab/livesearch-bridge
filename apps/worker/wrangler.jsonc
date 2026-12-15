@@ -1,0 +1,29 @@
+// The team server as a Cloudflare Worker (ADR-0016). Deploy with `wrangler deploy` from this directory (or
+// `pnpm cf:setup`, P4-05). Secrets are never written here: set them with `wrangler secret put`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "livesearch-bridge",
+  "main": "src/index.ts",
+  // Bump deliberately; a new date can change runtime behaviour.
+  "compatibility_date": "2026-12-01",
+  // No "nodejs_compat": the Worker is web-runtime code only (ADR-0004), and `pnpm build` proves it bundles without it.
+  "compatibility_flags": [],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "livesearch-bridge",
+      // Placeholder: `cf:setup` (P4-05) creates the database and writes its id. Never commit a real id.
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  // Plain variables (not secret). Defaults are the Free plan preset; see docs/adr/0016-worker-host.md for the table.
+  "vars": {
+    "LB_PLAN": "free"
+  }
+  // Secrets, set with `wrangler secret put`:
+  //   LB_MASTER_KEY        required (comma-separated; the first key seals)
+  //   LB_BOOTSTRAP_SECRET  only while creating the first owner (P4-05)
+  // Rate limiting and Durable Object bindings arrive with P4-04.
+}

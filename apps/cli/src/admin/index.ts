@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `livesearch-bridge admin ...` and `livesearch-bridge rotate-keys` (P3-10, P3-03).
 import { readFileSync } from 'node:fs';
-import { generateToken, rotate } from '@livesearch-bridge/auth';
+import { rotate } from '@livesearch-bridge/auth';
 import {
   CORE_TOOLS,
   createLogger,
@@ -11,15 +11,6 @@ import {
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import { AlreadyInitialisedError, createFirstOwner, parseOwnerInput } from '@livesearch-bridge/http-app';
-import {
-  type DeviceTokenRow,
-  type GrantRow,
-  type NewAuditRow,
-  StorageConflictError,
-  type TokenScope,
-  type UserRow,
-  type WorkspaceRow,
-} from '@livesearch-bridge/storage';
 import type { Io } from '../main.ts';
 import { checkFlags, intFlag, parseAll, str, UsageError } from './args.ts';
 import { ApiError, localClient, remoteClient } from './client.ts';

@@ -8,12 +8,9 @@ import { readFileSync } from 'node:fs';
 import {
   API_KINDS,
   DEFAULT_GROUPS,
-  DEFAULT_LIMITS,
   ENVIRONMENT_TYPES,
   groupNameProblems,
-  HARD_LIMITS,
   isApiKey,
-  isLoopbackEndpoint,
   type Limits,
   OPTIMIZER_REGIONS,
   parseGroupNames,
@@ -77,6 +74,8 @@ export const ENV_KEYS = [
 ] as const;
 
 export {
+  allowedHostsFrom,
+  allowedOriginsFrom,
   ConfigError,
   type Env,
   endpointOverrideFrom,

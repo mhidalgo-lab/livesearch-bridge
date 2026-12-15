@@ -187,6 +187,14 @@ export interface AccessRows {
   readonly credentials: readonly CredentialRow[];
 }
 
+/** What a finished tool call adds to the day's counters of its workspace. */
+export interface ToolCallUsage {
+  readonly workspaceId: string;
+  readonly day: string;
+  readonly calls: number;
+  readonly upstreamRequests: number;
+}
+
 export interface DailyUsage {
   readonly workspaceId: string;
   /** `YYYY-MM-DD`, UTC. */
@@ -356,6 +364,12 @@ export interface Storage {
   /** Adds to today's counters and returns the new totals. */
   addUsage(workspaceId: string, day: string, calls: number, upstreamRequests: number): Promise<DailyUsage>;
   getUsage(workspaceId: string, day: string): Promise<DailyUsage>;
+  /**
+   * One finished tool call: the audit row and the day's counters in ONE batch (one D1 query, atomic: both or neither).
+   * Counts `calls` and `upstreamRequests` like `addUsage`; pass 0 upstream requests when the attempts were already
+   * counted one by one with `takeUsage` (a workspace with a quota).
+   */
+  recordToolCall(row: NewAuditRow, usage: ToolCallUsage): Promise<void>;
   /**
    * Atomically adds `n` upstream requests to the day's counter if the total stays at or below `quota`, and returns the
    * new totals; returns `undefined` (and changes nothing) when it would not fit. Concurrent takes never overshoot.

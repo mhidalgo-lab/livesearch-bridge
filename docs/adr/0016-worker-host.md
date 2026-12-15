@@ -17,7 +17,8 @@ Platform facts this ADR relies on (Cloudflare docs, December 2026; checked again
 |---|---|---|
 | CPU time per invocation | 10 ms | 30 s by default, configurable up to 5 min |
 | External subrequests (`fetch`) per invocation | 50 | 10 000 by default |
-| Subrequests to Cloudflare services (D1, Durable Objects) per invocation | 1 000 | as configured |
+| Subrequests to Cloudflare services (Durable Objects, KV, R2) per invocation | 1 000 | as configured |
+| D1 queries per invocation (a `batch` counts as one) | 50 | 1 000 |
 | Simultaneous open connections per invocation | 6 | 6 |
 | Cron triggers per account | 5 | 250 |
 
@@ -86,17 +87,53 @@ A Worker has no local database file, so `admin init` cannot run against it. Inst
 
 | Setting | `free` | `paid` |
 |---|---|---|
-| Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 40 | 1 000 |
+| Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 30 | 900 |
 | Call budget ceiling | 20 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
 
-- A tool whose declared cost exceeds the workspace's effective call budget is hidden, as it is everywhere
-  (ADR-0009); `whoami` lists the tools hidden by the budget or the plan, by name.
+The ceiling per HTTP request is not 50 (Free) or 10 000 (Paid), the external subrequest limits, because the server
+also writes to D1, and D1's own per-invocation limit (50 on Free, 1 000 on Paid) is the one that binds. The platform
+documents the two limits on different pages; the subrequest page's "1 000 subrequests to Cloudflare services" does not
+cover D1 queries. The arithmetic, for one HTTP request, one line per D1 query:
+
+| D1 queries | How many |
+|---|---|
+| Token lookup (token and user in one query), last-used update | 2 |
+| Access lookup (user, workspace, grant, scopes and credentials in one query) | 1 |
+| `whoami` reading today's usage (only when the request carries a `whoami` call) | 1 |
+| Audit row and daily counters of a finished call, written as one D1 batch | 1 per call, at most 10 calls (`MAX_BATCH_MESSAGES`) |
+| Daily quota, one atomic `takeUsage` per upstream attempt (a workspace that has a quota) | 1 per attempt |
+| The first refusal by the quota reads the day's total once; later attempts of the request fail from memory | 1 |
+
+Worst case on Free: 3 + 1 + 10 + 30 + 1 = **45** of 50, and at most 30 of 50 external subrequests (retries are
+attempts, so they count). On Paid: 3 + 1 + 10 + 900 + 1 = 915 of 1 000. `worstCaseD1Queries` in `apps/worker/src/plan.ts`
+computes it and a test keeps the preset honest, so changing a number or adding a query to the path of a request fails
+a test instead of a request in production. A workspace without a quota does not count attempts one by one: the finished
+call adds its attempts to the day in the same batch as its audit row, so its attempts cost no D1 query.
+
+Before this change the audit row and the counters were two queries per call and every attempt wrote its usage even
+without a quota, which would have made 10 calls of 4 attempts (the first draft's ceiling of 40) cost 3 + 1 + 20 + 40 = 64 queries: over
+the limit while staying under 50 external requests. Two changes brought it down: `Storage.recordToolCall` (the audit row and the counters in
+one batch) and counting attempts at the end of the call when there is no quota. The daily quota stays atomic and never
+overshoots: `takeUsage` is still one statement per attempt, and a call's attempts are not counted a second time.
+
+- A tool whose declared cost exceeds the effective call budget is hidden, as it is everywhere (ADR-0009); the
+  effective budget is the smallest of the workspace budget, the grant budget, the server's `LB_CALL_BUDGET` and, on a
+  Worker, the per-HTTP-request ceiling, so a tool that could never finish is not offered either. `whoami` lists the
+  tools hidden this way by name (`hiddenByBudget` in its structured result, and a note), on `serve`, on stdio and on a
+  Worker alike: the list comes from the same registry selection that hides them.
 - The per-HTTP-request ceiling is a second budget around the per-call ones, because the platform counts subrequests
-  per invocation, not per tool call. When it runs out, the remaining calls of the batch fail with `LB_BUDGET_EXHAUSTED`.
-- Composite tools (`check_search_queries`, `scan_listing_quality`, `diagnose_facet`, `diagnose_product_visibility`)
-  stay within the Free preset; their CPU per call is measured by P4-09.
+  and D1 queries per invocation, not per tool call. It is taken before the rate limit and the quota are asked, so an
+  attempt it refuses costs no D1 query. When it runs out, the remaining calls of the batch fail with
+  `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. `serve` has no such ceiling.
+- Composite tools stay within the Free preset by their declared cost: `check_search_queries` 20, `diagnose_product_visibility`
+  9, `scan_listing_quality` and `diagnose_facet` 6, all at most the call budget of 20 and the ceiling of 30, so none is
+  hidden on Free. Two `check_search_queries` calls in one batch do not both fit the ceiling; the second reports its
+  phrases as not run. A test asserts that every tool's cost fits the Free preset. Their CPU is measured by P4-09
+  (`pnpm bench:cpu`): in Node, against the fake, `check_search_queries` with 20 phrases takes roughly two thirds to 85% of
+  Free's 10 ms; the figure on workerd is checked on a staging Worker (P4-10), and a lower cap is the remedy if it
+  exceeds the limit.
 
 ### Rate limiting on Workers (P4-04)
 
@@ -141,4 +178,6 @@ with upstream requests routed to the fake.
   entry differ.
 - The binding limiter is approximate; teams that need exact shared limits pay for Durable Object requests.
 - The Free plan cannot run the most expensive composite calls in one batch; the error says why.
+- The Free ceiling (30) is lower than the platform's 50 external subrequests because D1 queries share the invocation's
+  budget of 50; a Worker that moves its audit trail elsewhere could raise it.
 - A Worker's audit log starts on the day of the move.

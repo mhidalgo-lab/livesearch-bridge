@@ -155,6 +155,11 @@ export interface ToolContext {
   readonly services: SharedServices;
   /** Names of the tools this caller holds; a composite may only read through these (fails closed when empty). */
   readonly grantedTools: readonly string[];
+  /**
+   * Tools the caller holds by name and group but is not offered, because their declared cost exceeds the effective
+   * call budget (or what the plan allows in one request). Sorted by name; our own names, `whoami` lists them.
+   */
+  readonly hiddenByBudget?: readonly string[];
   /** Set by the team server only (absent on stdio). */
   readonly tenant?: TenantInfo;
   /** Test-only upstream override (loopback only, checked by the host). */

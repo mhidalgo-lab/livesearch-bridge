@@ -3,6 +3,16 @@
 export * from './admin/index.ts';
 export { createApp } from './app.ts';
 export { purgeExpiredAudit, utcDay } from './audit.ts';
+export {
+  ConfigError,
+  type Env,
+  endpointOverrideFrom,
+  IGNORED_PREFIXES,
+  int,
+  limitsFrom,
+  list,
+  oneOf,
+} from './config.ts';
 export { type AppDeps, MAX_BODY_BYTES } from './deps.ts';
 export type { AppEnv, AppVariables, Principal } from './env.ts';
 export { httpError } from './http.ts';
@@ -14,6 +24,8 @@ export {
   type RateClass,
   type RateDecision,
   type RateLimiter,
+  type SyncRateLimiter,
   type TokenBucketOptions,
 } from './ratelimit.ts';
 export { type TenantLimiterDeps, tenantLimiters } from './tenant.ts';
+export { type AuthFailureThrottle, memoryFailureThrottle } from './throttle.ts';

@@ -42,6 +42,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Principal } from '../env.ts';
+import { BOOTSTRAP_ROUTE_DOC } from './bootstrap.ts';
 import {
   AdminCode,
   AdminError,
@@ -1260,7 +1261,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
 
   // ================= app
   const app = new Hono<AppEnv>();
-  const openapi = buildOpenApi(routes);
+  const openapi = buildOpenApi([...routes, BOOTSTRAP_ROUTE_DOC]);
   documents.set(app, openapi);
 
   app.use('*', async (c, next) => {

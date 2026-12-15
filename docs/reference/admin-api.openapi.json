@@ -269,6 +269,264 @@
         }
       }
     },
+    "/bootstrap": {
+      "post": {
+        "operationId": "bootstrap",
+        "summary": "Create the first owner of an empty database",
+        "description": "Exists only on a host started with a bootstrap secret (the Worker), and works only while the database has no users (409 afterwards). It is not behind a device token: send the secret in header `LB-Bootstrap-Secret`. Wrong or missing secrets count against the authentication failure throttle. Does what `admin init` does in one atomic batch and returns the two device tokens once. The `{\"import\": ...}` body is reserved for moving a `serve` database (not available yet; 400).\n\nAccess: bootstrap secret (no device token).",
+        "parameters": [
+          {
+            "name": "LB-Bootstrap-Secret",
+            "in": "header",
+            "required": true,
+            "description": "The host secret LB_BOOTSTRAP_SECRET.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "owner": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100,
+                            "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+$"
+                          },
+                          "email": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 254,
+                                "pattern": "^[^\\s@]{1,64}@[^\\s@]{1,190}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "workspace": {
+                            "description": "The first workspace. Default `default`.",
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "^[a-z][a-z0-9_-]*$"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "owner"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "import": {}
+                    },
+                    "required": [
+                      "import"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A bundle from `admin export` (not available yet)."
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "security": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "admin",
+                            "member"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "email",
+                        "role"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "adminToken": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        },
+                        "scope": {
+                          "type": "string",
+                          "enum": [
+                            "mcp",
+                            "admin"
+                          ]
+                        },
+                        "expiresAt": {
+                          "type": "number"
+                        },
+                        "token": {
+                          "type": "string",
+                          "description": "The device token. Shown once; it cannot be read again."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "prefix",
+                        "scope",
+                        "expiresAt",
+                        "token"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "mcpToken": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        },
+                        "scope": {
+                          "type": "string",
+                          "enum": [
+                            "mcp",
+                            "admin"
+                          ]
+                        },
+                        "expiresAt": {
+                          "type": "number"
+                        },
+                        "token": {
+                          "type": "string",
+                          "description": "The device token. Shown once; it cannot be read again."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "prefix",
+                        "scope",
+                        "expiresAt",
+                        "token"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "user",
+                    "workspace",
+                    "adminToken",
+                    "mcpToken"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bootstrap secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The database already has users (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts (Retry-After says when to retry).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/credentials": {
       "get": {
         "operationId": "listCredentials",

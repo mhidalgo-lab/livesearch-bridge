@@ -171,7 +171,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
       httpError(c, 429, 'rate_limited', 'Too many requests for this token or user. Try again shortly.', {
         'Retry-After': String(retryAfterSeconds),
       });
-    const first = deps.rateLimiter.takeAll(rateKeys, 1, now);
+    const first = await deps.rateLimiter.takeAll(rateKeys, 1, now);
     if (!first.ok) return refused(first.retryAfterSeconds);
 
     const contentType = c.req.header('content-type') ?? '';
@@ -196,7 +196,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
     }
     const calls = parsedOk ? toolCalls(body) : [];
     if (calls.length > 1) {
-      const more = deps.rateLimiter.takeAll(rateKeys, calls.length - 1, now);
+      const more = await deps.rateLimiter.takeAll(rateKeys, calls.length - 1, now);
       if (!more.ok) return refused(more.retryAfterSeconds);
     }
     const name = c.req.param('workspace');

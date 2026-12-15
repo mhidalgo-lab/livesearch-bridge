@@ -324,3 +324,27 @@ export const meView = z.object({
 
 export const idParams = z.object({ id: idParam });
 export const none = z.object({});
+
+// ---- bootstrap (ADR-0016): not behind a bearer token; the secret of the host is the credential
+export const bootstrapOwner = z.strictObject({
+  name: displayName,
+  email: email.nullable().optional(),
+  workspace: slugName.optional().describe('The first workspace. Default `default`.'),
+});
+export const bootstrapBody = z.union([
+  z.strictObject({ owner: bootstrapOwner }),
+  z.strictObject({ import: z.unknown() }).describe('A bundle from `admin export` (not available yet).'),
+]);
+const bootstrapToken = z.object({
+  id: z.string(),
+  prefix: z.string(),
+  scope: tokenScope,
+  expiresAt: z.number(),
+  token: z.string().describe('The device token. Shown once; it cannot be read again.'),
+});
+export const bootstrapResult = z.object({
+  user: z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), role: roleSchema }),
+  workspace: z.object({ id: z.string(), name: z.string() }),
+  adminToken: bootstrapToken,
+  mcpToken: bootstrapToken,
+});

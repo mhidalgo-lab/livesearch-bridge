@@ -30,9 +30,11 @@ import {
 import {
   type AppDeps,
   type AppEnv,
+  type AuthFailureThrottle,
   adminRoutes,
   createApp,
   createTokenBucketLimiter,
+  memoryFailureThrottle,
   type RateLimiter,
 } from '../src/index.ts';
 
@@ -62,7 +64,10 @@ export const noAudit = (): { audit: NewAuditRow } => ({
 
 export interface HarnessOptions {
   readonly rateLimiter?: RateLimiter;
-  readonly throttle?: FailureThrottle;
+  readonly throttle?: AuthFailureThrottle;
+  /** Mounts the bootstrap route (ADR-0016). */
+  readonly bootstrapSecret?: string;
+  readonly anyHost?: boolean;
   readonly cache?: boolean;
   readonly allowedOrigins?: readonly string[];
   readonly trustProxy?: boolean;
@@ -151,7 +156,8 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     rateLimiter:
       options.rateLimiter ??
       createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } }),
-    throttle: options.throttle ?? new FailureThrottle(),
+    throttle: options.throttle ?? memoryFailureThrottle(new FailureThrottle()),
+    ...(options.bootstrapSecret === undefined ? {} : { bootstrapSecret: options.bootstrapSecret }),
     version: 'test',
     ...(admin === undefined ? {} : { adminRoutes: admin }),
   });

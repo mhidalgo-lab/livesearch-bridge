@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FailureThrottle, KeyRing } from '@livesearch-bridge/auth';
+import type { KeyRing } from '@livesearch-bridge/auth';
 import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
 import type { Storage } from '@livesearch-bridge/storage';
 import type { Context, Hono } from 'hono';
 import type { AppEnv } from './env.ts';
 import type { RateLimiter } from './ratelimit.ts';
+import type { AuthFailureThrottle } from './throttle.ts';
 
 /** Everything `createApp` needs. The host (Node today, Workers in phase 4) supplies the platform pieces. */
 export interface AppDeps {
@@ -27,6 +28,8 @@ export interface AppDeps {
   readonly cache: boolean;
   /** `Host` header values (lower case, with the port) the server answers to. */
   readonly allowedHosts: readonly string[];
+  /** Skip the `Host` check: the platform already delivers only the names the app is bound to (Workers). */
+  readonly anyHost?: boolean;
   /** `Origin` values accepted; a request with any other `Origin` is refused. Empty: no browser origin. */
   readonly allowedOrigins: readonly string[];
   /** Take the client address from the last `X-Forwarded-For` hop (only behind a proxy that sets it). */
@@ -34,7 +37,12 @@ export interface AppDeps {
   /** The peer address from the platform's connection (used unless `trustProxy` finds a forwarded hop). */
   readonly clientAddress?: (c: Context<AppEnv>) => string | undefined;
   readonly rateLimiter: RateLimiter;
-  readonly throttle: FailureThrottle;
+  readonly throttle: AuthFailureThrottle;
+  /**
+   * Mounts `POST /admin/v1/bootstrap` (ADR-0016) when set: at least 32 characters, compared in constant time against
+   * the `LB-Bootstrap-Secret` header. Unset (the default, and always on `serve`): the route does not exist.
+   */
+  readonly bootstrapSecret?: string;
   readonly version: string;
   /** Routes mounted at `/admin/v1` behind the same bearer authentication (P3-09). */
   readonly adminRoutes?: Hono<AppEnv>;

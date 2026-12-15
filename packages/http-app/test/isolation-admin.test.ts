@@ -4,7 +4,7 @@
 // until it has a sample here, and then runs through the whole matrix.
 import { FailureThrottle } from '@livesearch-bridge/auth';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { adminOpenApi, createTokenBucketLimiter } from '../src/index.ts';
+import { adminOpenApi, createTokenBucketLimiter, memoryFailureThrottle } from '../src/index.ts';
 import { makeHarness } from './harness.ts';
 import { KEYS, seedWorld, type World } from './isolation-world.ts';
 
@@ -42,7 +42,11 @@ function operations(): Op[] {
   }
   return ops;
 }
-const OPS = operations();
+const ALL_OPS = operations();
+// Operations with their own credential (the bootstrap secret) are not behind a device token, so the token matrix below
+// does not apply to them; their own describe block at the end covers them.
+const PUBLIC_OPS = ALL_OPS.filter((o) => o.access.startsWith('bootstrap secret'));
+const OPS = ALL_OPS.filter((o) => !PUBLIC_OPS.includes(o));
 
 // Every operation needs an admin-scope token, which only an owner or admin can hold (ADR-0014). 'any' operations
 // check no further role; 'admin' operations check the role again.
@@ -113,7 +117,7 @@ let w: World;
 async function freshWorld(): Promise<World> {
   const h = await makeHarness({
     admin: true,
-    throttle: new FailureThrottle({ limit: 1_000_000 }),
+    throttle: memoryFailureThrottle(new FailureThrottle({ limit: 1_000_000 })),
     rateLimiter: createTokenBucketLimiter({
       perMinute: { token: 100_000, user: 100_000, credential: 100_000 },
     }),
@@ -173,6 +177,8 @@ describe('P3-14 admin API: the route table is covered', () => {
   });
 
   it('documents every route the app registers under /admin/v1 (no undocumented endpoint)', () => {
+    // The harness has no bootstrap secret, so that route must not exist; it is documented all the same.
+    expect(PUBLIC_OPS.map((o) => o.id)).toEqual(['bootstrap']);
     const registered = new Set(
       w.h.app.routes
         .filter((r) => r.path.startsWith('/admin/v1/') && r.method !== 'ALL')
@@ -396,5 +402,60 @@ describe('P3-14 admin API: admins and owners', () => {
       expect(dump).not.toContain(secret);
     }
     expect(dump).toContain('…0001'); // the hint is there; the key is not
+  });
+});
+
+describe('P3-14 admin API: the bootstrap route (ADR-0016)', () => {
+  const SECRET = `bootstrap-${crypto.randomUUID()}-${crypto.randomUUID()}`;
+  const call = (world: World, headers: Record<string, string>, token?: string) =>
+    world.h.request('/admin/v1/bootstrap', {
+      method: 'POST',
+      ...(token === undefined ? {} : { token }),
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ owner: { name: 'Second Owner' } }),
+    });
+
+  it('is registered only when the host passes a secret, and not behind the token middleware', async () => {
+    const without = await makeHarness({ admin: true });
+    const withSecret = await makeHarness({ admin: true, bootstrapSecret: SECRET });
+    try {
+      const has = (h: typeof without) => h.app.routes.some((r) => r.path === '/admin/v1/bootstrap');
+      expect(has(without)).toBe(false);
+      expect(has(withSecret)).toBe(true);
+      // Without a secret the path is just another admin path: 401 without a token.
+      expect((await without.request('/admin/v1/bootstrap', { method: 'POST' })).status).toBe(401);
+    } finally {
+      await without.close();
+      await withSecret.close();
+    }
+  });
+
+  it('answers 409 to every caller, with or without the right secret, once users exist, and writes nothing', async () => {
+    const world = await seedWorld(await makeHarness({ admin: true, bootstrapSecret: SECRET }));
+    try {
+      const before = [
+        await auditCount(world),
+        await tokenState(world),
+        (await world.h.storage.listUsers()).length,
+      ];
+      const callers: Array<string | undefined> = [
+        undefined,
+        world.adminTokens.get('owner'),
+        world.adminTokens.get('admin'),
+        world.tokens.get('membera'),
+      ];
+      for (const token of callers) {
+        for (const headers of [{}, { 'lb-bootstrap-secret': SECRET }, { 'lb-bootstrap-secret': 'wrong' }]) {
+          expect((await call(world, headers, token)).status).toBe(409);
+        }
+      }
+      expect([
+        await auditCount(world),
+        await tokenState(world),
+        (await world.h.storage.listUsers()).length,
+      ]).toEqual(before);
+    } finally {
+      await world.h.close();
+    }
   });
 });

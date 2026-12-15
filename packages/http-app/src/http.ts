@@ -9,7 +9,7 @@ import type { AppEnv } from './env.ts';
  */
 export function httpError(
   c: Context<AppEnv>,
-  status: 400 | 401 | 403 | 404 | 405 | 413 | 415 | 429 | 500 | 503,
+  status: 400 | 401 | 403 | 404 | 405 | 409 | 413 | 415 | 429 | 500 | 503,
   code: string,
   message: string,
   headers: Record<string, string> = {},

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { FailureThrottle } from '@livesearch-bridge/auth';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryFailureThrottle } from '../src/index.ts';
 import { type Harness, makeHarness } from './harness.ts';
 
 let h: Harness;
@@ -9,7 +10,7 @@ let token: string;
 beforeEach(async () => {
   h = await makeHarness({
     allowedOrigins: ['https://app.example'],
-    throttle: new FailureThrottle({ limit: 3 }),
+    throttle: memoryFailureThrottle(new FailureThrottle({ limit: 3 })),
   });
   token = await h.addUser('u1');
   await h.addWorkspace('main', 'u1');
@@ -289,7 +290,7 @@ describe('client address', () => {
     for (const trust of [true, false]) {
       const hh = await makeHarness({
         trustProxy: trust,
-        throttle: new FailureThrottle({ limit: 2 }),
+        throttle: memoryFailureThrottle(new FailureThrottle({ limit: 2 })),
         clientAddress: () => '10.0.0.1',
       });
       let blocked = 0;

@@ -5,14 +5,12 @@ import { generateToken, rotate } from '@livesearch-bridge/auth';
 import {
   CORE_TOOLS,
   createLogger,
-  DEFAULT_GROUPS,
-  DEFAULT_LIMITS,
   type FetchLike,
-  uuidV4,
+  systemClock,
   VERSION,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import { parseOwnerInput } from '@livesearch-bridge/http-app';
+import { AlreadyInitialisedError, createFirstOwner, parseOwnerInput } from '@livesearch-bridge/http-app';
 import {
   type DeviceTokenRow,
   type GrantRow,
@@ -186,112 +184,15 @@ async function init(
       'This database already has users, so init does nothing. Use the other admin commands.',
     );
     if ((await storage.listUsers()).length > 0) throw alreadyInitialised;
-    const now = Date.now();
-    const id = (): string => uuidV4(webCryptoRandom);
-    const requestId = id();
-    const owner: UserRow = {
-      id: id(),
-      email: input.value.email,
-      name: input.value.name,
-      role: 'owner',
-      disabledAt: null,
-      createdAt: now,
-    };
-    const workspace: WorkspaceRow = {
-      id: id(),
-      name: input.value.workspace,
-      mode: 'stored',
-      groups: [...DEFAULT_GROUPS],
-      tools: null,
-      callBudget: DEFAULT_LIMITS.callBudget,
-      dailyQuota: null,
-      defaultScope: null,
-      disabledAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const grant: GrantRow = {
-      id: id(),
-      workspaceId: workspace.id,
-      userId: owner.id,
-      scopes: null,
-      groups: null,
-      tools: null,
-      callBudget: null,
-      createdAt: now,
-    };
-    const makeToken = async (name: string, scope: TokenScope) => {
-      const generated = await generateToken((n) => webCryptoRandom.bytes(n));
-      const row: DeviceTokenRow = {
-        id: id(),
-        userId: owner.id,
-        name,
-        scope,
-        prefix: generated.prefix,
-        hash: generated.hash,
-        createdAt: now,
-        expiresAt: now + 90 * 86_400_000,
-        lastUsedAt: null,
-        revokedAt: null,
-      };
-      return { row, token: generated.token };
-    };
-    const adminToken = await makeToken('init admin', 'admin');
-    const mcpToken = await makeToken('init mcp', 'mcp');
-    const audited = (name: string, target: string, extra: Partial<NewAuditRow> = {}): NewAuditRow => ({
-      at: now,
-      requestId,
-      userId: owner.id,
-      tokenId: null,
-      workspaceId: null,
-      scopes: [],
-      action: 'admin',
-      name,
-      target,
-      argNames: [],
-      upstreamRequests: 0,
-      durationMs: 0,
-      outcome: 'ok',
-      keyFingerprint: null,
-      ...extra,
-    });
+    let result: Awaited<ReturnType<typeof createFirstOwner>>;
     try {
-      await storage.bootstrap({
-        user: owner,
-        workspace,
-        grant,
-        tokens: [adminToken.row, mcpToken.row],
-        audits: [
-          audited('user.create', owner.id),
-          audited('workspace.create', workspace.id, { workspaceId: workspace.id }),
-          audited('grant.create', grant.id, { workspaceId: workspace.id }),
-          audited('token.create', adminToken.row.id),
-          audited('token.create', mcpToken.row.id),
-        ],
-      });
+      // The same code as `POST /admin/v1/bootstrap` on a Worker: one atomic batch, nothing written on a lost race.
+      result = await createFirstOwner({ storage, clock: systemClock, random: webCryptoRandom }, input.value);
     } catch (error) {
-      // Someone initialised the database between the check and the write: nothing was written.
-      if (error instanceof StorageConflictError) throw alreadyInitialised;
+      if (error instanceof AlreadyInitialisedError) throw alreadyInitialised;
       throw error;
     }
-    const result = {
-      user: { id: owner.id, name: owner.name, email: owner.email, role: owner.role },
-      workspace: { id: workspace.id, name: workspace.name },
-      adminToken: {
-        id: adminToken.row.id,
-        prefix: adminToken.row.prefix,
-        scope: 'admin',
-        expiresAt: adminToken.row.expiresAt,
-        token: adminToken.token,
-      },
-      mcpToken: {
-        id: mcpToken.row.id,
-        prefix: mcpToken.row.prefix,
-        scope: 'mcp',
-        expiresAt: mcpToken.row.expiresAt,
-        token: mcpToken.token,
-      },
-    };
+    const { user: owner, workspace, adminToken, mcpToken } = result;
     out.result(result, () => [
       `Initialised ${plain(local.path)}.`,
       `Owner:     ${plain(owner.name)} (${owner.id})`,

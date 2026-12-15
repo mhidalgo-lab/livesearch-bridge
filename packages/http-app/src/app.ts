@@ -8,6 +8,7 @@ import { LATEST_VERSION, type TokenScope } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
+import { bootstrapRoute } from './admin/bootstrap.ts';
 import type { AppDeps } from './deps.ts';
 import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
@@ -93,7 +94,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use('*', async (c, next) => {
     if (c.req.path !== '/healthz') {
       const host = c.req.header('host')?.toLowerCase();
-      if (host === undefined || !allowedHosts.has(host)) {
+      if (deps.anyHost !== true && (host === undefined || !allowedHosts.has(host))) {
         return httpError(c, 403, 'forbidden', 'This host name is not allowed.');
       }
     }
@@ -118,6 +119,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // fails, so a flood of bad guesses never blocks a valid token (ADR-0015).
   // An `mcp` token reaches `/mcp/*` only and an `admin` token `/admin/*` only (ADR-0014): the wrong surface is the same
   // generic 401 as any other failure.
+  // The bootstrap route (ADR-0016) is registered before the admin middleware and is not behind a bearer token: its
+  // credential is the host's bootstrap secret.
+  if (deps.bootstrapSecret !== undefined)
+    app.route('/admin/v1/bootstrap', bootstrapRoute(deps, deps.bootstrapSecret));
   app.use('/mcp/*', bearerAuth(deps, 'mcp'));
   app.use('/admin/*', bearerAuth(deps, 'admin'));
 
@@ -166,8 +171,7 @@ function bearerAuth(deps: AppDeps, requiredScope: TokenScope): import('hono').Mi
     }
     // One generic answer for every reason (missing, malformed, unknown, expired, revoked, disabled).
     const client = c.get('clientAddress');
-    deps.throttle.record(client, now);
-    const wait = deps.throttle.isThrottled(client, now);
+    const wait = await deps.throttle.fail(client, now);
     if (wait > 0) {
       return httpError(c, 429, 'rate_limited', 'Too many failed attempts. Try again later.', {
         'Retry-After': String(wait),

@@ -5,7 +5,7 @@
 import { FailureThrottle } from '@livesearch-bridge/auth';
 import { CORE_TOOLS } from '@livesearch-bridge/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createTokenBucketLimiter } from '../src/index.ts';
+import { createTokenBucketLimiter, memoryFailureThrottle } from '../src/index.ts';
 import { FAKE_ENVIRONMENT_ID, GROUPS, type Harness, makeHarness, text } from './harness.ts';
 import {
   ALL_SCOPES,
@@ -37,7 +37,7 @@ const KEY_OF_SCOPE: Record<string, string> = {
 async function makeWorld(options: Parameters<typeof makeHarness>[0] = {}): Promise<World> {
   const h = await makeHarness({
     // Many of these requests are refusals from one address: the failure throttle and rate limits are not under test.
-    throttle: new FailureThrottle({ limit: 1_000_000 }),
+    throttle: memoryFailureThrottle(new FailureThrottle({ limit: 1_000_000 })),
     rateLimiter: createTokenBucketLimiter({
       perMinute: { token: 100_000, user: 100_000, credential: 100_000 },
     }),

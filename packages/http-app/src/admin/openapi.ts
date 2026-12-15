@@ -20,6 +20,10 @@ export interface RouteDoc {
   readonly body?: z.ZodType;
   readonly bodyOptional?: boolean;
   readonly response?: z.ZodType;
+  /** Not behind a device token: the route has its own credential (the bootstrap secret). */
+  readonly public?: boolean;
+  /** Request headers the route reads. */
+  readonly headerParams?: readonly { readonly name: string; readonly description: string }[];
 }
 
 type Json = Record<string, unknown>;
@@ -56,6 +60,13 @@ export function buildOpenApi(routes: readonly RouteDoc[]): Json {
     const parameters = [
       ...(r.params ? parametersOf(r.params, 'path') : []),
       ...(r.query ? parametersOf(r.query, 'query') : []),
+      ...(r.headerParams ?? []).map((h) => ({
+        name: h.name,
+        in: 'header',
+        required: true,
+        description: h.description,
+        schema: { type: 'string' },
+      })),
     ];
     const responses: Json = {
       [String(r.status)]:
@@ -66,10 +77,18 @@ export function buildOpenApi(routes: readonly RouteDoc[]): Json {
               content: { 'application/json': { schema: schemaOf(r.response, 'output') } },
             },
       '400': errorBody('Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.'),
-      '401': errorBody('No valid device token (LB_ADMIN_UNAUTHENTICATED).'),
-      '403': errorBody('The role does not allow this (LB_ADMIN_FORBIDDEN).'),
-      '404': errorBody('Unknown id (LB_NOT_FOUND).'),
-      '409': errorBody('Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).'),
+      ...(r.public === true
+        ? {
+            '401': errorBody('Missing or wrong bootstrap secret.'),
+            '409': errorBody('The database already has users (LB_ADMIN_CONFLICT).'),
+            '429': errorBody('Too many failed attempts (Retry-After says when to retry).'),
+          }
+        : {
+            '401': errorBody('No valid device token (LB_ADMIN_UNAUTHENTICATED).'),
+            '403': errorBody('The role does not allow this (LB_ADMIN_FORBIDDEN).'),
+            '404': errorBody('Unknown id (LB_NOT_FOUND).'),
+            '409': errorBody('Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).'),
+          }),
     };
     const entry = paths[path] ?? {};
     paths[path] = entry;
@@ -86,6 +105,7 @@ export function buildOpenApi(routes: readonly RouteDoc[]): Json {
             },
           }
         : {}),
+      ...(r.public === true ? { security: [] } : {}),
       responses,
     };
   }

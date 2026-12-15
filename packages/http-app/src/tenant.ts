@@ -35,7 +35,7 @@ export function tenantLimiters(deps: TenantLimiterDeps): LimiterSource {
     // charged to one bucket of the user (class `credential`, so the same per-minute limit) shared by all their keys.
     const keys = [`credential:${credentialId}`];
     if (deps.passThroughUserId !== undefined) keys.push(`credential:user:${deps.passThroughUserId}`);
-    const decision = deps.rate.takeAll(keys, 1, now);
+    const decision = await deps.rate.takeAll(keys, 1, now);
     if (!decision.ok) {
       throw new LbError(
         ErrorCode.UpstreamRateLimited,

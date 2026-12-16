@@ -163,7 +163,7 @@ export function defineAdminIsolationMatrix(target: Target): void {
         },
         noAudit(),
       );
-      for (const user of ['memberb', 'admin']) {
+      for (const user of ['memberb', 'admin', 'owner']) {
         await world.h.storage.createSession(
           {
             id: `ses-${user}`,
@@ -392,6 +392,47 @@ export function defineAdminIsolationMatrix(target: Target): void {
           if (world !== w) await world.h.close();
         }
       });
+
+      // P5-09: the owner boundary on every writer, generated from the route table. Every unsafe operation whose path
+      // names a user's record (the user, their tokens, sessions, identities, personal scopes) is called by an admin
+      // against the owner: it must be refused and must leave the owner's records as they were.
+      const userWriters = OPS.filter((o) => {
+        if (o.method === 'GET' || categoryOf(o) !== 'admin') return false;
+        const params = SAMPLES[o.id]?.params?.('SUBJECT') ?? {};
+        return Object.values(params).some((v) => v.includes('SUBJECT'));
+      });
+      it('finds the user-targeted writers in the route table', () => {
+        expect(userWriters.map((o) => o.id).sort()).toEqual(
+          expect.arrayContaining([
+            'updateUser',
+            'deleteUser',
+            'createToken',
+            'revokeAllTokens',
+            'revokeToken',
+          ]),
+        );
+      });
+      it.each(userWriters.map((o) => [`${o.method} ${o.template}`, o] as const))(
+        'an admin is refused %s on the owner and changes nothing',
+        async (_l, op) => {
+          const world = await freshWorld();
+          try {
+            const snapshot = async (): Promise<string> =>
+              JSON.stringify([
+                await world.h.storage.getUser('owner'),
+                await world.h.storage.listTokens('owner'),
+                await world.h.storage.listSessions('owner', 0),
+                await world.h.storage.listIdentities('owner'),
+              ]);
+            const before = await snapshot();
+            const res = await api(world, 'admin', op, 'owner');
+            expect([403, 404], `${op.id}: ${res.text}`).toContain(res.status);
+            expect(await snapshot()).toBe(before);
+          } finally {
+            await world.h.close();
+          }
+        },
+      );
 
       it('keeps the owner-only rules: an admin cannot create, change, disable or delete an owner or admin', async () => {
         const as = (id: string, subject: string, body?: unknown, method = 'PATCH', path = '/users') =>

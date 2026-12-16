@@ -25,11 +25,56 @@ const RULES: readonly (readonly [RegExp, string])[] = [
   [/\beval\s*\(|\bnew\s+Function\s*\(|\bset(Timeout|Interval)\s*\(\s*['"`]/g, 'dynamic code'],
 ];
 
+/**
+ * `source` with its comments replaced by spaces (newlines kept). A `//` or `/*` inside a string or template literal is
+ * not a comment, so a URL in a string cannot hide a later `raw(` on the same line. Quote strings end at a newline, so a
+ * stray quote in a regular expression cannot swallow the rest of the file; at worst a comment stays visible, which can
+ * only add findings, never hide one.
+ */
+export function blankComments(source: string): string {
+  let out = '';
+  let i = 0;
+  let quote: string | null = null;
+  const blank = (text: string): string => text.replace(/[^\n]/g, ' ');
+  while (i < source.length) {
+    const ch = source[i] as string;
+    const next = source[i + 1];
+    if (quote !== null) {
+      out += ch;
+      if (ch === '\\' && next !== undefined && next !== '\n') {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote || (ch === '\n' && quote !== '`')) quote = null;
+      i++;
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      out += ch;
+      i++;
+    } else if (ch === '/' && next === '/') {
+      const end = source.indexOf('\n', i);
+      const stop = end === -1 ? source.length : end;
+      out += blank(source.slice(i, stop));
+      i = stop;
+    } else if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      out += blank(source.slice(i, stop));
+      i = stop;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
 export function checkSource(file: string, source: string): Violation[] {
   const out: Violation[] = [];
   const lineOf = (index: number): number => source.slice(0, index).split('\n').length;
   // Comments may name the forbidden things (to explain the rule); blank them out, keeping line numbers.
-  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+  const code = blankComments(source);
   for (const [re, message] of RULES) {
     for (const m of code.matchAll(re)) out.push({ file, line: lineOf(m.index), message });
   }

@@ -41,7 +41,7 @@ describe('sign-in page', () => {
     expect(pageProblems(html)).toEqual([]);
   });
 
-  it('with token sign-in: a POST form to /auth/token with a password field, next and form_token', () => {
+  it('with token sign-in: a POST form to /auth/token with a password field, next and the _csrf token', () => {
     const html = page({ tokenSignIn: true });
     const [form] = forms(html);
     expect(form).toContain('method="post"');
@@ -50,9 +50,8 @@ describe('sign-in page', () => {
       /<input[^>]*type="password"[^>]*name="token"|<input[^>]*name="token"[^>]*type="password"/,
     );
     expect(form).toContain('name="next" value="/admin/users?cursor=a"');
-    expect(form).toContain('name="form_token" value="ft_1"');
+    expect(form).toContain('name="_csrf" value="ft_1"');
     expect(form).toContain('autocomplete="off"');
-    expect(form).not.toContain('_csrf');
   });
 
   it('a hostile next is neutralised everywhere it appears', () => {
@@ -97,7 +96,7 @@ describe('setup page', () => {
     expect(form).toMatch(/type="password"/);
     expect(form).toContain('name="code"');
     expect(form).toContain('autocomplete="off"');
-    expect(form).toContain('name="form_token" value="ft_2"');
+    expect(form).toContain('name="_csrf" value="ft_2"');
     expect(html).not.toMatch(/method="get"/i);
     // No link carries a code, and the page has no script that could read one from the address.
     expect(hrefs(html).filter((h) => /code|lbs_/i.test(h))).toEqual([]);
@@ -148,14 +147,14 @@ describe('reauth page', () => {
     tokenSignIn: false,
   };
 
-  it('posts to /auth/reauth with next, provider and form_token, and no token field', () => {
+  it('posts to /auth/reauth with next, provider and _csrf, and no token field', () => {
     const html = authPages.reauth(props);
     const [form] = forms(html);
     expect(form).toContain('action="/auth/reauth"');
     expect(form).toContain('method="post"');
     expect(form).toContain('name="next" value="/admin/users"');
     expect(form).toContain('name="provider" value="google"');
-    expect(form).toContain('name="form_token" value="ft_3"');
+    expect(form).toContain('name="_csrf" value="ft_3"');
     expect(form).not.toContain('type="password"');
     expect(html).toContain('Continue with Google');
     expect(pageProblems(html)).toEqual([]);

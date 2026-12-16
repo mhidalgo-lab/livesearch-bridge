@@ -101,6 +101,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         tools: CORE_TOOLS,
         rateLimiter,
         hardCallBudget: config.limits.callBudget,
+        ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
       });
     const app = createApp({
       storage,

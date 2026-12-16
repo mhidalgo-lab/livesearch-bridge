@@ -91,6 +91,8 @@ export interface AdminDeps {
    * `credential:user:{userId}`, like the same scope's tool calls (ADR-0018).
    */
   readonly rateLimiter?: RateLimiter;
+  /** The loopback test endpoint (`LB_TEST_ENDPOINT`): key and scope checks go where MCP tool calls go. */
+  readonly endpointOverride?: string;
 }
 
 /** A personal scope is checked at most this often: a check is one request to Live Search with the member's own key. */
@@ -425,6 +427,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     random,
     logger: deps.logger,
     ...(deps.probe === undefined ? {} : { probe: deps.probe }),
+    ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   };
 
   /** Where a credential check runs; undefined when there is nothing to check against. */
@@ -1814,8 +1817,12 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
    * personal scope claims first; creating a scope claims by inserting the row with its check time set.
    */
   async function claimProbe(row: MemberScopeRow): Promise<void> {
-    const won = await storage.claimCheck('member-scope', row.id, clock.now(), MEMBER_CHECK_MIN_INTERVAL_MS);
-    if (!won) throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+    if (!(await tryClaimProbe(row)))
+      throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+  }
+  /** The same claim without the refusal: a change is still saved when its check must wait (status stays unknown). */
+  function tryClaimProbe(row: MemberScopeRow): Promise<boolean> {
+    return storage.claimCheck('member-scope', row.id, clock.now(), MEMBER_CHECK_MIN_INTERVAL_MS);
   }
   /** Charges the probe to the scope's bucket and the user's shared bucket, as its tool calls are charged (429 when full). */
   async function chargeProbe(row: MemberScopeRow): Promise<void> {
@@ -2060,7 +2067,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const raw = checkedScope(row.name, body.config);
         // Nothing changed: nothing to save and nothing to probe (a patch is not a free way to reach the storefront).
         if (configJson(raw) === row.config) return { ...memberScopeView(row), check: null };
-        await claimProbe(row);
+        // A change is always saved (its status becomes unknown); it is checked only when the scope's check slot is free.
+        const claimed = await tryClaimProbe(row);
         await st.updateMemberScopeConfig(
           row.id,
           configJson(raw),
@@ -2068,7 +2076,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           audited('member-scope.update', row.id),
         );
         const next = (await st.getMemberScope(row.id)) as MemberScopeRow;
-        const check = await checkMine(next, raw, audited);
+        const check = claimed ? await checkMine(next, raw, audited) : null;
         return { ...memberScopeView((await st.getMemberScope(row.id)) as MemberScopeRow), check };
       },
     }),
@@ -2088,7 +2096,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, params, body, now, audited, storage: st }) {
         const row = await myScope(principal, params.id);
         const key = new Secret(body.key);
-        await claimProbe(row);
+        const claimed = await tryClaimProbe(row);
         await st.updateMemberScopeSecret(
           row.id,
           await seal(deps.ring, 'member-scope', row.id, body.key),
@@ -2097,7 +2105,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           audited('member-scope.set-key', row.id),
         );
         const next = (await st.getMemberScope(row.id)) as MemberScopeRow;
-        const check = await checkMine(next, memberScopeRaw(next), audited, 'member-scope.check', key);
+        const check = claimed
+          ? await checkMine(next, memberScopeRaw(next), audited, 'member-scope.check', key)
+          : null;
         return { ...memberScopeView((await st.getMemberScope(row.id)) as MemberScopeRow), check };
       },
     }),

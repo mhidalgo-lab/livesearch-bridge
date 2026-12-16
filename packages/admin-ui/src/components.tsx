@@ -212,8 +212,10 @@ export function Form(props: FormProps): JSX.Element {
 }
 
 export interface FieldProps {
-  /** Unique on the page; the control's `id` and `name`. */
+  /** The control's `name`, and its `id` unless `id` is given. */
   readonly name: string;
+  /** Unique on the page; defaults to `name`. Set it when two forms on one page share a field name. */
+  readonly id?: string;
   readonly label: string;
   readonly hint?: string | undefined;
   /** Validation message for this field (shown above the control, announced with it). */
@@ -236,21 +238,22 @@ const describedBy = (name: string, hint: unknown, error: unknown): string | unde
 };
 
 export function TextField(props: FieldProps): JSX.Element {
+  const id = props.id ?? props.name;
   return (
     <div class="field">
-      <label for={props.name}>{props.label}</label>
+      <label for={id}>{props.label}</label>
       {props.hint ? (
-        <p class="hint" id={`${props.name}-hint`}>
+        <p class="hint" id={`${id}-hint`}>
           {props.hint}
         </p>
       ) : null}
       {props.error ? (
-        <p class="error" id={`${props.name}-error`}>
+        <p class="error" id={`${id}-error`}>
           {props.error}
         </p>
       ) : null}
       <input
-        id={props.name}
+        id={id}
         name={props.name}
         type={props.type ?? 'text'}
         // A password field is never given a value, whatever the caller passes: a secret is never put back in a page.
@@ -264,7 +267,7 @@ export function TextField(props: FieldProps): JSX.Element {
         spellcheck={props.type === 'password' ? false : props.spellcheck}
         autocapitalize={props.type === 'password' ? 'off' : undefined}
         aria-invalid={props.error ? 'true' : undefined}
-        aria-describedby={describedBy(props.name, props.hint, props.error)}
+        aria-describedby={describedBy(id, props.hint, props.error)}
       />
     </div>
   );

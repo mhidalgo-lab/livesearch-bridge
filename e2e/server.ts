@@ -18,7 +18,6 @@ import { type BrowserIdp, type IdpUser, startIdp } from './idp.ts';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const CLI = join(ROOT, 'apps', 'cli', 'dist', 'index.mjs');
 /** Sends the admin checks' upstream requests to the fake Live Search (see the file). */
-const PRELOAD = join(ROOT, 'e2e', 'upstream-preload.mjs');
 
 /** Synthetic people of the outdoor store (the same one the unit tests use). */
 export const OWNER: IdpUser = { sub: 'owner-sub', email: 'olive.owner@example.com', name: 'Olive Hartwell' };
@@ -114,7 +113,7 @@ export async function startServer(options: StartOptions = {}): Promise<TestServe
   const adminToken = /ADMIN token[^\n]*\n(lbt_\S+)/.exec(init)?.[1];
   if (adminToken === undefined) throw new Error('admin init printed no admin token');
 
-  const child = spawn(process.execPath, ['--import', PRELOAD, CLI, 'serve'], {
+  const child = spawn(process.execPath, [CLI, 'serve'], {
     env: {
       ...baseEnv,
       LB_SERVE_HOST: '127.0.0.1',
@@ -128,7 +127,6 @@ export async function startServer(options: StartOptions = {}): Promise<TestServe
       // The one switch that allows a plain-http loopback identity provider. It also points every upstream request at
       // the fake Live Search that the same loopback server answers on /graphql (`server.idp.upstream`).
       LB_TEST_ENDPOINT: `${idp.issuer}/graphql`,
-      E2E_UPSTREAM_ORIGIN: idp.issuer,
       ...(options.tokenSignIn === true ? { LB_PANEL_TOKEN_SIGNIN: 'on' } : {}),
       ...options.env,
     },

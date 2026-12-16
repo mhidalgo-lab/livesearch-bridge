@@ -197,19 +197,28 @@ test('Test scope: Live Search accepts the key, refuses the environment, or shows
   const emptyId = await scope(emptyStore, { ...STOREFRONT_SCOPE, storeCode: 'no_such_store' });
   await signIn(page, server);
 
+  // Creating a scope checks its credential, and a credential is checked at most once every two seconds.
   await visit(page, server, `/admin/scopes/${goodId}`);
+  await page.waitForTimeout(2_100);
   const before = server.idp.upstream.requests.length;
   await page.getByRole('button', { name: 'Test scope' }).click();
   await expect(flash(page)).toContainText('Check passed: Live Search accepted the key');
   expect(server.idp.upstream.requests.length - before).toBe(1);
   expect(server.idp.upstream.requests.at(-1)?.headers['magento-environment-id']).toBe(FAKE_ENVIRONMENT_ID);
 
+  // A second test of the same credential at once is refused with a clear message, and nothing is sent upstream.
   await page.goto(`${server.base}/admin/scopes/${wrongId}`);
+  const sent = server.idp.upstream.requests.length;
+  await page.getByRole('button', { name: 'Test scope' }).click();
+  await expect(flash(page)).toContainText('checked a moment ago');
+  expect(server.idp.upstream.requests.length).toBe(sent);
+  await page.waitForTimeout(2_100);
   await page.getByRole('button', { name: 'Test scope' }).click();
   await expect(flash(page)).toContainText('HTTP 401');
   await expect(page.getByRole('alert').first()).toBeVisible();
 
   await page.goto(`${server.base}/admin/scopes/${emptyId}`);
+  await page.waitForTimeout(2_100);
   await page.getByRole('button', { name: 'Test scope' }).click();
   await expect(flash(page)).toContainText('sees no products');
   expect(await page.content()).not.toContain(FAKE_API_KEY);

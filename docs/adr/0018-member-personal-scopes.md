@@ -66,10 +66,12 @@ narrow them, so it cannot express "this key is mine and only mine".
 - **Every probe claims its slot first.** The 10-second spacing was a read followed by a probe, so parallel requests
   all passed it, and `PATCH` and `PUT .../key` probed with no spacing at all. Now each probe of a personal scope
   (create, `PATCH`, `PUT .../key`, `POST .../test`) first claims its slot with one conditional write of the scope's
-  check time (`UPDATE ... WHERE checked_at IS NULL OR checked_at <= ?`, one row changed); the losers get 409 and no
-  upstream request is made. Creating a scope inserts the row with its check time already set. A `PATCH` that does not
-  change the configuration saves and probes nothing. A change to the configuration or the key keeps the time of the
-  last check, so changes cannot be used to reset the spacing.
+  check time (`UPDATE ... WHERE checked_at IS NULL OR checked_at <= ?`, one row changed); no upstream request is made
+  without the slot. `POST .../test` answers 409 when it loses. `PATCH` and `PUT .../key` are saved either way (a
+  quick correction of a mistyped key is not refused): with the slot they probe, without it they answer `check: null`
+  and the status stays `unknown` until a later check. Creating a scope inserts the row with its check time already
+  set. A `PATCH` that does not change the configuration saves and probes nothing. A change to the configuration or the
+  key keeps the time of the last check, so changes cannot be used to reset the spacing.
 - **Probes are charged.** A probe takes one unit from `credential:member:{id}` and `credential:user:{userId}` of the
   server's rate limiter (429 `LB_ADMIN_RATE_LIMITED` when full). Tool calls with a personal scope are charged to the
   same two buckets, so holding several personal scopes does not multiply a person's share. A probe is not tied to a

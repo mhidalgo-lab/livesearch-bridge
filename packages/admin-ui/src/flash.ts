@@ -27,6 +27,8 @@ export type FlashCode =
   | 'check_unreachable'
   | 'check_failed'
   | 'check_needs_scope'
+  | 'check_too_soon'
+  | 'saved_check_later'
   | 'invalid'
   | 'not_found'
   | 'not_allowed'
@@ -73,6 +75,14 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
   check_needs_scope: {
     kind: 'error',
     text: 'No scope uses this credential yet. Name a scope to check it against.',
+  },
+  check_too_soon: {
+    kind: 'info',
+    text: 'This was checked a moment ago, so it was not checked again. Wait a few seconds and try again.',
+  },
+  saved_check_later: {
+    kind: 'success',
+    text: 'Saved. It was checked a moment ago, so the new settings are not checked yet: use Check now in a few seconds.',
   },
   invalid: { kind: 'error', text: 'Some of what you entered is not valid. Check it and try again.' },
   not_found: { kind: 'error', text: 'That item no longer exists.' },

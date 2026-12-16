@@ -24,6 +24,7 @@ import {
   TextField,
   Time,
 } from '../components.tsx';
+import type { FlashCode } from '../flash.ts';
 import { adminPath, type FormErrorSummary, formErrors, type UiKit, type VerifiedForm } from '../kit.ts';
 import { htmlResponse } from '../pages.tsx';
 import type { ApiResult, PanelContext } from '../types.ts';
@@ -132,6 +133,12 @@ const configFrom = (v: ScopeFormValues): Record<string, string> => {
 };
 
 const STATUS_TONE = { ok: 'ok', failed: 'error', unknown: 'muted' } as const;
+/** After a change: plain "Saved", or "saved, checked later" when the check had to wait (the API returns `check: null`). */
+const savedFlash = (result: { readonly body: unknown }): FlashCode => {
+  const body = result.body as { check?: unknown; status?: unknown } | null;
+  return body?.check === null && body.status === 'unknown' ? 'saved_check_later' : 'saved';
+};
+
 const STATUS_WORD = { ok: 'works', failed: 'failed', unknown: 'not checked' } as const;
 
 function ScopeFields(props: {
@@ -377,6 +384,7 @@ export function registerMe(ui: Hono, kit: UiKit): void {
           <Form action={`${ME}/tokens`} csrf={csrf} label="Create a device token">
             <TextField
               name="name"
+              id="token-name"
               label="Name"
               required
               maxlength={100}
@@ -664,7 +672,7 @@ export function registerMe(ui: Hono, kit: UiKit): void {
         { config: configFrom(values) },
         form,
       );
-      if (result.status === 200) return kit.redirect(scopePath(id), 'saved');
+      if (result.status === 200) return kit.redirect(scopePath(id), savedFlash(result));
       const errors = result.status === 400 ? formErrors(result.body) : null;
       const found = errors === null ? undefined : await findScope(c, id);
       if (errors === null || found === undefined) return kit.fail(c, result, scopePath(id));
@@ -683,7 +691,7 @@ export function registerMe(ui: Hono, kit: UiKit): void {
         form,
       );
       return result.status === 200
-        ? kit.redirect(scopePath(id), 'saved')
+        ? kit.redirect(scopePath(id), savedFlash(result))
         : kit.fail(c, result, scopePath(id));
     }),
   );
@@ -692,6 +700,7 @@ export function registerMe(ui: Hono, kit: UiKit): void {
     kit.form('member', async (c, form) => {
       const id = c.req.param('id') ?? '';
       const result = await kit.api(c, 'POST', adminPath`/admin/v1/me/scopes/${id}/test`, undefined, form);
+      if (result.status === 409) return kit.redirect(scopePath(id), 'check_too_soon');
       return result.status === 200
         ? kit.redirect(scopePath(id), 'checked')
         : kit.fail(c, result, scopePath(id));

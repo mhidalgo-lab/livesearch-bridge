@@ -133,7 +133,7 @@ describe('probes of a personal scope', () => {
     expect(upstream()).toBe(before);
   });
 
-  it('a patch that changes the configuration probes once; the next one inside the interval is refused and saves nothing', async () => {
+  it('a patch that changes the configuration probes once; the next one inside the interval is saved without a probe', async () => {
     const { as, id, upstream, h } = await withScope();
     h.clock.advance(11_000);
     const before = upstream();
@@ -142,23 +142,31 @@ describe('probes of a personal scope', () => {
     expect(first.body.check).not.toBeNull();
     expect(upstream()).toBe(before + 1);
     const second = await as('m1', 'PATCH', `/me/scopes/${id}`, { config: CONFIG });
-    expect(second.status).toBe(409);
+    expect(second.status).toBe(200);
+    expect(second.body.check).toBeNull();
+    expect(second.body.status).toBe('unknown');
     expect(upstream()).toBe(before + 1);
-    expect(JSON.parse((await h.storage.getMemberScope(id))!.config)).toMatchObject({ customerGroup: '1' });
+    expect(JSON.parse((await h.storage.getMemberScope(id))?.config ?? '{}')).toMatchObject({
+      customerGroup: '0',
+    });
+    // A change does not reset the interval: the explicit check still waits for it.
+    expect((await as('m1', 'POST', `/me/scopes/${id}/test`)).status).toBe(409);
     h.clock.advance(11_000);
-    expect((await as('m1', 'PATCH', `/me/scopes/${id}`, { config: CONFIG })).status).toBe(200);
+    expect((await as('m1', 'POST', `/me/scopes/${id}/test`)).status).toBe(200);
+    expect(upstream()).toBe(before + 2);
   });
 
-  it('replacing the key is paced the same way', async () => {
+  it('replacing the key is paced the same way: saved at once, probed only when the interval allows', async () => {
     const { as, id, upstream, h } = await withScope();
     h.clock.advance(11_000);
     const before = upstream();
-    expect((await as('m1', 'PUT', `/me/scopes/${id}/key`, { key: 'lb-test-key-new-cccc-0003' })).status).toBe(
-      200,
-    );
-    expect((await as('m1', 'PUT', `/me/scopes/${id}/key`, { key: 'lb-test-key-new-dddd-0004' })).status).toBe(
-      409,
-    );
+    const first = await as('m1', 'PUT', `/me/scopes/${id}/key`, { key: 'lb-test-key-new-cccc-0003' });
+    expect(first.status).toBe(200);
+    expect(first.body.check).not.toBeNull();
+    const second = await as('m1', 'PUT', `/me/scopes/${id}/key`, { key: 'lb-test-key-new-dddd-0004' });
+    expect(second.status).toBe(200);
+    expect(second.body.check).toBeNull();
+    expect(second.body.hint).toBe('…0004');
     expect(upstream()).toBe(before + 1);
   });
 

@@ -154,7 +154,9 @@ test('edit the settings and the scopes of a workspace', async ({ page, server })
   await settings.getByLabel('Tool allow-list (optional)').fill('not_a_tool');
   await settings.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByRole('alert').first()).toBeVisible();
-  // (The page shows the stored values again with the error; it does not keep the rejected text.)
+  // The rejected text stays in the form with the error, so it can be corrected; nothing was saved.
+  await expect(settings.getByLabel('Tool allow-list (optional)')).toHaveValue('not_a_tool');
+  await visit(page, server, `/admin/workspaces/${made.body.id}`);
   await expect(settings.getByLabel('Tool allow-list (optional)')).toHaveValue('whoami\nsearch_products');
 
   const scopeCard = page.getByRole('region', { name: 'Scopes' });

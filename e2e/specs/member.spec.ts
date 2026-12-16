@@ -302,9 +302,20 @@ test('personal scopes: not offered until a workspace allows them, then add, chec
     .getByRole('region', { name: 'Replace the key' })
     .getByRole('button', { name: 'Replace and check' })
     .click();
-  await expect(flash(page)).toContainText('Saved');
-  await expect(page.getByRole('region', { name: 'State' })).toContainText('failed');
+  // The scope was checked when it was added, under ten seconds ago: the new key is saved, and checked later.
+  await expect(flash(page)).toContainText('the new settings are not checked yet');
+  await expect(page.getByRole('region', { name: 'State' })).toContainText('not checked');
   expect(await page.content()).not.toContain('lb-test-wrong-key-0000');
+
+  // A check is allowed every ten seconds, and a key change does not reset that.
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(flash(page)).toContainText('checked a moment ago');
+  await page.waitForTimeout(10_500);
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(flash(page)).toContainText('Checked');
+  await expect(page.getByRole('region', { name: 'State' })).toContainText('failed');
+
+  await page.waitForTimeout(10_500);
   await page
     .getByRole('region', { name: 'Replace the key' })
     .getByLabel('New storefront API key')
@@ -313,12 +324,8 @@ test('personal scopes: not offered until a workspace allows them, then add, chec
     .getByRole('region', { name: 'Replace the key' })
     .getByRole('button', { name: 'Replace and check' })
     .click();
+  await expect(flash(page)).toContainText('Saved');
   await expect(page.getByRole('region', { name: 'State' })).toContainText('works');
-
-  // A check is allowed every ten seconds.
-  await page.waitForTimeout(10_500);
-  await page.getByRole('button', { name: 'Check now' }).click();
-  await expect(flash(page)).toContainText('Checked');
 
   // Save the configuration and delete the scope (the stored key goes with it).
   const config = page.getByRole('region', { name: 'Configuration' });
@@ -419,9 +426,9 @@ test("Connect without any workspace says so, and Account is the member's own", a
   await expect(page.getByRole('main')).toContainText('member');
 });
 
-// BUG (packages/admin-ui, screens/me.tsx): the device-token form and the personal-scope form both have a field `name`, so
-// the page has two elements with id="name" and the label "Name" of the scope form points at the token form's field.
-test.fixme('the form fields of My access have unique ids', async ({ page, server }) => {
+// The device-token form and the personal-scope form both post a field `name`: their ids must still differ, or a label
+// points at the other form's field.
+test('the form fields of My access have unique ids', async ({ page, server }) => {
   const m = await member(server, { memberScopes: true });
   await signInAs(page, server, asMember(m));
   await page.goto(`${server.base}/admin/me`);

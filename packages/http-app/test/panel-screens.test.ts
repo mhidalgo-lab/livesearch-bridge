@@ -516,7 +516,7 @@ describe('scopes', () => {
       ),
     ).toBe(true);
     // A second probe of the same credential straight away is refused (one at a time).
-    expect(flashOf(await w.post(`/admin/scopes/${s.scopeId}/test`, {}, w.owner))).toBe('conflict');
+    expect(flashOf(await w.post(`/admin/scopes/${s.scopeId}/test`, {}, w.owner))).toBe('check_too_soon');
     w.h.clock.advance(3_000);
     w.h.setUpstreamKey('wrong-key-value');
     const refused = await w.post(`/admin/scopes/${s.scopeId}/test`, {}, w.owner);

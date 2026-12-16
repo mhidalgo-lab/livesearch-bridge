@@ -592,6 +592,7 @@ export function registerScopes(ui: Hono, kit: UiKit): void {
       const back = `${BASE}/${encodeURIComponent(id)}`;
       const result = await kit.api(c, 'POST', adminPath`/admin/v1/scopes/${id}/test`, undefined, form);
       if (result.status === 400) return kit.redirect(back, 'check_needs_scope');
+      if (result.status === 409) return kit.redirect(back, 'check_too_soon');
       if (result.status !== 200) return kit.fail(c, result, back);
       return kit.redirect(back, checkFlash(bodyOf<ApiCheck>(result), 'check_failed'));
     }),

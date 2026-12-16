@@ -44,6 +44,8 @@ export interface ValidateDeps {
   readonly clock: Clock;
   readonly random: Random;
   readonly logger: Logger;
+  /** The loopback test endpoint (`LB_TEST_ENDPOINT`): checks go where MCP tool calls go. */
+  readonly endpointOverride?: string;
 }
 
 /** A probe may retry once or twice on a transient failure; it never gets more than this many requests. */
@@ -131,6 +133,7 @@ export async function checkKey(
     scopes: new ScopeSet([scope]),
     services: { fetch: deps.fetch, limiters: new LimiterPool(1) },
     grantedTools: [],
+    ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   });
   const checkedAt = deps.clock.now();
   try {

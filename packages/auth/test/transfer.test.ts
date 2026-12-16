@@ -29,9 +29,9 @@ describe('transfer bundle', () => {
     };
     expect(await code(bundle, generateTransferKey())).toBe('auth-failed');
     expect(await code(bundle, 'short')).toBe('bad-key');
-    expect(await code({ ...bundle, ciphertext: `${bundle.ciphertext.slice(0, -2)}AA` }, key)).toBe(
-      'auth-failed',
-    );
+    // Change the first character: it always alters the first byte (a fixed suffix can equal the real one).
+    const altered = `${bundle.ciphertext[0] === 'A' ? 'B' : 'A'}${bundle.ciphertext.slice(1)}`;
+    expect(await code({ ...bundle, ciphertext: altered }, key)).toBe('auth-failed');
     expect(await code({ ...bundle, version: 2 }, key)).toBe('unsupported');
     expect(await code({ ...bundle, format: 'x' }, key)).toBe('unsupported');
     expect(await code({ ...bundle, nonce: 'AA' }, key)).toBe('malformed');

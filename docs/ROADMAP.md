@@ -15,10 +15,10 @@
 | Phase | Theme | What you can do afterwards | Release | Status |
 |---|---|---|---|---|
 | 0 | Foundation | Docs, ADRs, storefront spike, schema snapshot; admin spike (P0-04) still open | — | storefront done |
-| 1 | Core + stdio MVP | `npx livesearch-bridge` with 8 read-only storefront tools, prompts, resource, CLI, plugin, evals, CI | 0.1 | built; release pending |
-| 2 | Storefront breadth and agent quality | Categories by name, suggestions, configurable selections, search quality checks, listing scans, facet diagnosis, customer-group comparison, storefront links, cache, completion; Commerce Optimizer and recommendations spikes | 0.2 | planned |
-| 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | built; release pending |
-| 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | built and verified on a staging Worker; release pending |
+| 1 | Core + stdio MVP | `npx livesearch-bridge` with 8 read-only storefront tools, prompts, resource, CLI, plugin, evals, CI | 0.1 | released (0.1.0) |
+| 2 | Storefront breadth and agent quality | Categories by name, suggestions, configurable selections, search quality checks, listing scans, facet diagnosis, customer-group comparison, storefront links, cache, completion; Commerce Optimizer and recommendations spikes | 0.2 | released (0.2.0) |
+| 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | released (0.3.0) |
+| 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | released (0.4.0) |
 | 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | planned |
 | 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | planned |
 | 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance, sync status | 0.7 | planned, after P0-04 |
@@ -77,3 +77,4 @@ Named here so the core is designed for them; not created until their phase: `pac
 | 2026-12-14 | Seven phase 2–10 decisions taken: admin read in parallel, spikes before Commerce Optimizer and recommendations, monitors with webhook (ADR needed), full panel, cache on, writes for synonyms then rules | pending-decisions/phase-2-plus.md |
 | 2026-12-14 | Phase 3 built: `serve`, admin API and CLI, pass-through, Docker image, isolation tests, security inventories, self-hosting guide with commands checked in CI. 0.3.0 release and sandbox verification pending | tasks/phase-3, docs/security/, docs/guide/self-hosting.md |
 | 2026-12-15 | Phase 4 built and verified on a staging Worker (Free account): `cf:setup`, bootstrap closing, export and import, scheduled run, both limiters, D1's 50-query limit confirmed. Workerd CPU is about 3 times the Node benchmark and above Free's 10 ms at the median, so Free is for trying it out; after a trimmed MCP build, Free's call-budget ceiling is 8 (two composites hidden there). 0.4.0 release pending | tasks/phase-4, ADR-0016, docs/guide/cloudflare.md |
+| 2026-12-16 | 0.4.0 released (phase 4: Cloudflare Worker host on D1, `cf:setup`, scheduled jobs, `admin export`/`import`): npm, GitHub Release, MCP Registry and the GHCR image | P4-10, apps/cli/CHANGELOG.md |

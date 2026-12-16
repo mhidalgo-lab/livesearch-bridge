@@ -82,6 +82,26 @@ Sensitive actions (creating tokens, changing credentials, roles, disabling users
 need a sign-in from the last 10 minutes: the API answers `403 LB_ADMIN_REAUTH_REQUIRED` and the panel sends the
 person through `/auth/reauth`. A device token is not asked: holding it is the proof.
 
+## Admin panel
+
+Owners and admins manage the server in the browser at `/admin` (members see only their own pages). Every screen works
+without JavaScript, every change goes through the admin API (the same rules, roles and audit rows as the CLI), and every
+form is protected against cross-site requests. Sensitive changes ask for a sign-in from the last 10 minutes and bring
+you back to the page afterwards.
+
+| Screen | What it does |
+|---|---|
+| Credentials | Add a storefront key (a password field; it is sealed and never shown again), replace it, check it, delete it. Lists show the last four characters and the status of the last check. |
+| Scopes | Create and edit data spaces. Choose the API kind first; the form explains the environment id, environment, website, store and store view codes and the customer group. **Test scope** runs the `whoami` probe (one upstream request) and tells whether Live Search accepts the key and whether the scope sees products. |
+| Workspaces | Create (mode, tool groups, tool allow-list, call budget, daily quota, scopes, default scope), edit, disable or enable, delete. The mode is chosen at creation. Each workspace page lists who has access and gives or removes it (a grant page narrows scopes, groups, tools and budget). |
+| Users | Add people, change roles, disable, enable, delete; see and end their sessions, unbind sign-in identities; owners create a setup code for an owner or admin (shown once, with a copy button). Only owners touch owners and admins; the last enabled owner is protected. |
+| Tokens | Every device token, filterable by user; create one for a user (the secret is shown once, on the page that creates it, never cached), revoke one, or revoke all of a user. Admins see and manage the tokens of members and their own. |
+
+Lists are paged by keyset (25 rows per page, Previous and Next links with opaque cursors): a page costs one bounded
+database query however many rows exist. The admin API pages the same way: `GET /admin/v1/{users,credentials,scopes,workspaces,grants,tokens}`
+take `limit` (1 to 200, default 50) and `cursor`, and answer `{ items, next, prev }`; without either parameter a list
+answers every row as before. A cursor that is not one of ours is a `400`.
+
 ## Users and tokens
 
 ```sh
@@ -98,7 +118,7 @@ livesearch-bridge admin users disable bo@example.com
 Roles: an **owner** does everything and is the only one who creates, promotes, demotes, disables or deletes owners and
 admins (and manages their tokens) or rotates the master key. An **admin** manages credentials, scopes, workspaces,
 grants, members and their tokens, and reads the audit log. A **member** manages nothing through the API, not even their
-own tokens: an owner or admin mints, lists and revokes those for them (until the panel of phase 5). The last enabled
+own tokens: an owner or admin mints, lists and revokes those for them (in the panel or here). The last enabled
 owner cannot be demoted, disabled or deleted, however many requests race. A role never grants tool access; a grant does.
 
 Every device token has a **scope**. `mcp` (the default) goes into an agent's MCP configuration and reaches `/mcp/*`

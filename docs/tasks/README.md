@@ -63,7 +63,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P5-01: Identity providers and owner bootstrap](phase-5/P5-01-identity-providers-and-owner-bootstrap.md) | done |
 | [P5-02: Admin sessions, roles, CSRF and re-authentication](phase-5/P5-02-admin-sessions-roles-csrf-and-re-authentication.md) | done |
 | [P5-03: Admin UI scaffold](phase-5/P5-03-admin-ui-scaffold.md) | done |
-| [P5-04: Admin screens](phase-5/P5-04-admin-screens.md) | todo |
+| [P5-04: Admin screens](phase-5/P5-04-admin-screens.md) | done |
 | [P5-05: Audit viewer and usage statistics](phase-5/P5-05-audit-viewer-and-usage-statistics.md) | todo |
 | [P5-06: Connect page](phase-5/P5-06-connect-page.md) | todo |
 | [P5-07: Member self-service](phase-5/P5-07-member-self-service.md) | todo |

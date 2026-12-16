@@ -95,7 +95,7 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
         ...(notice === undefined ? {} : { notice }),
       }),
       status,
-      false,
+      true,
     );
 
   /** A refused sign-in: one generic page, our reason code in the audit row. */

@@ -14,9 +14,10 @@
 # document that can use a browser feature.
 10063	IGNORE	(Permissions Policy Header Not Set)
 # 10055 (CSP: Failure to Define Directive with No Fallback, risk Medium): `form-action` is left out on purpose on the
-# sign-in pages (`/auth/login`, `/auth/setup`, `/auth/reauth`). Setup and re-authentication post to a route that answers
-# with a redirect to the identity provider, and Chromium applies `form-action` to the redirects that follow a form post,
-# so `'self'` would stop the sign-in (ADR-0017, packages/http-app/src/identity.ts). Everything else in the policy is
-# closed (`default-src 'none'`, no inline script or style, no framing, Trusted Types), and panel pages under `/admin`
-# keep `form-action 'self'` (asserted by e2e/specs/security.spec.ts). Delete this line if the sign-in pages regain it.
+# setup and re-authentication pages (`/auth/setup`, `/auth/reauth`) only. Their forms post to a route that answers with
+# a redirect to the identity provider, and Chromium applies `form-action` to the redirects that follow a form post, so
+# `'self'` would stop the sign-in (ADR-0017, packages/http-app/src/identity.ts). The sign-in page (`/auth/login`) and
+# the panel pages under `/admin` keep `form-action 'self'` (asserted by e2e/specs/security.spec.ts). Everything else in
+# the policy is closed (`default-src 'none'`, no inline script or style, no framing, Trusted Types). ZAP rules are per
+# rule id, so the ignore stays; delete this line if the setup and re-authentication pages regain `form-action`.
 10055	IGNORE	(CSP: Failure to Define Directive with No Fallback)

@@ -89,6 +89,8 @@ describe('the mounted admin panel', () => {
     const css = await h.request(`/admin/assets/${ASSETS.css.file}`);
     expect(css.status).toBe(200);
     expect(css.headers.get('content-type')).toMatch(/text\/css/);
+    expect(css.headers.get('cache-control')).toMatch(/immutable/);
+    expect(css.headers.get('cache-control')).not.toContain('no-store');
     const api = await h.request('/admin/v1/nope', { headers: { authorization: 'Bearer lbt_x_y' } });
     expect(api.status).toBe(401);
     const unknown = await h.request('/admin/nope');

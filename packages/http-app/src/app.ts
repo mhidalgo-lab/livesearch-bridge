@@ -54,7 +54,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     c.header('X-Request-Id', id);
     await next();
     const path = c.req.path;
-    const noStore = path.startsWith('/mcp/') || path.startsWith('/admin/') || path.startsWith('/auth/');
+    // The panel's fingerprinted assets keep their own immutable cache header.
+    const noStore =
+      path.startsWith('/mcp/') ||
+      (path.startsWith('/admin/') && !path.startsWith('/admin/assets/')) ||
+      path.startsWith('/auth/');
     const apply = (headers: Headers): void => {
       headers.set('X-Request-Id', id);
       headers.set('X-Content-Type-Options', 'nosniff');

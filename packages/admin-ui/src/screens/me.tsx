@@ -642,7 +642,7 @@ export function registerMe(ui: Hono, kit: UiKit): void {
         c,
         'POST',
         '/admin/v1/me/scopes',
-        { name: values.name, config: configFrom(values), key: form.fields.get('key') ?? '' },
+        { name: values.name, config: configFrom(values), key: (form.fields.get('key') ?? '').trim() },
         form,
       );
       if (result.status === 201) return kit.redirect(ME, 'created');
@@ -679,7 +679,7 @@ export function registerMe(ui: Hono, kit: UiKit): void {
         c,
         'PUT',
         adminPath`/admin/v1/me/scopes/${id}/key`,
-        { key: form.fields.get('key') ?? '' },
+        { key: (form.fields.get('key') ?? '').trim() },
         form,
       );
       return result.status === 200

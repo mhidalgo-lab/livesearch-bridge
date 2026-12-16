@@ -130,7 +130,8 @@ export function snippetsFor(input: SnippetInput): readonly Snippet[] {
     {
       client: 'windsurf',
       label: 'Windsurf',
-      where: '~/.codeium/windsurf/mcp_config.json (Cascade, MCP servers, View raw config).',
+      where:
+        "Windsurf: Cascade, MCP servers, View raw config. Check the client's documentation for the file location.",
       code: json({ mcpServers: { [name]: { serverUrl: input.url, headers: headerObject } } }),
       notes: [
         'Windsurf names the URL field serverUrl in this file. Its documentation moves, so check the current field names there if the server does not connect.',

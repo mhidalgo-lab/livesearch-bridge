@@ -23,6 +23,7 @@ import {
   Time,
 } from '../components.tsx';
 import { pagerLinks, readCursor, type UiKit } from '../kit.ts';
+import { PICKER_SIZE, readPicker } from './shared.tsx';
 
 const AUDIT = '/admin/audit';
 const PAGE_SIZE = 50;
@@ -106,14 +107,12 @@ export function registerAudit(ui: Hono, kit: UiKit): void {
       const cursor = readCursor(c);
       if (cursor !== null && /^\d{1,16}$/.test(cursor)) params.set('beforeId', cursor);
 
-      const [rows, users, workspaces] = await Promise.all([
+      const [rows, userList, workspaceList] = await Promise.all([
         kit.api(c, 'GET', `/admin/v1/audit?${params}`),
-        kit.api(c, 'GET', '/admin/v1/users'),
-        kit.api(c, 'GET', '/admin/v1/workspaces'),
+        readPicker<Named>(kit, c, '/admin/v1/users'),
+        readPicker<Named>(kit, c, '/admin/v1/workspaces'),
       ]);
       if (rows.status === 401 || rows.status === 403) return kit.fail(c, rows, AUDIT);
-      const userList = users.status === 200 ? asItems<Named>(users.body) : [];
-      const workspaceList = workspaces.status === 200 ? asItems<Named>(workspaces.body) : [];
       const userName = new Map(userList.map((u) => [u.id, u.name]));
       const workspaceName = new Map(workspaceList.map((w) => [w.id, w.name]));
 
@@ -141,6 +140,7 @@ export function registerAudit(ui: Hono, kit: UiKit): void {
                 { value: '', label: 'Anyone' },
                 ...userList.map((u) => ({ value: u.id, label: u.name })),
               ]}
+              hint={userList.length >= PICKER_SIZE ? 'The first 200 users, by id.' : undefined}
             />
             <SelectField
               name="workspace"
@@ -150,6 +150,7 @@ export function registerAudit(ui: Hono, kit: UiKit): void {
                 { value: '', label: 'Any workspace' },
                 ...workspaceList.map((w) => ({ value: w.id, label: w.name })),
               ]}
+              hint={workspaceList.length >= PICKER_SIZE ? 'The first 200 workspaces, by id.' : undefined}
             />
             <TextField
               name="tool"

@@ -21,6 +21,7 @@ import {
   bodyOf,
   checkFlash,
   confirmed,
+  field,
   optional,
   readOne,
   readPage,
@@ -121,7 +122,7 @@ export function registerCredentials(ui: Hono, kit: UiKit): void {
         '/admin/v1/credentials',
         {
           name,
-          key: form.fields.get('key') ?? '',
+          key: field(form, 'key'),
           ...(probe === undefined ? {} : { probe: { scope: probe } }),
         },
         form,
@@ -251,7 +252,7 @@ export function registerCredentials(ui: Hono, kit: UiKit): void {
         c,
         'PUT',
         adminPath`/admin/v1/credentials/${id}/key`,
-        { key: form.fields.get('key') ?? '', ...(probe === undefined ? {} : { probe: { scope: probe } }) },
+        { key: field(form, 'key'), ...(probe === undefined ? {} : { probe: { scope: probe } }) },
         form,
       );
       if (result.status !== 200) return kit.fail(c, result, back);

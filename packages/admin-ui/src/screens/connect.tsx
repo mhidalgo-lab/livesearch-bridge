@@ -60,7 +60,8 @@ function SnippetBlock(props: { readonly snippet: Snippet; readonly index: number
 const today = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 export function registerConnect(ui: Hono, kit: UiKit): void {
-  const mcpUrl = (workspace: string): string => `${kit.deps.publicUrl.replace(/\/+$/, '')}/mcp/${workspace}`;
+  const mcpUrl = (workspace: string): string =>
+    new URL(`/mcp/${encodeURIComponent(workspace)}`, kit.deps.publicUrl).href;
 
   async function options(c: Context): Promise<Option[] | null> {
     const result = await kit.api(c, 'GET', '/admin/v1/me/grants');

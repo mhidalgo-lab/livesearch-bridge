@@ -11,11 +11,13 @@ import {
   Card,
   DataTable,
   EmptyState,
+  FormErrors,
   Layout,
   QueryForm,
   SelectField,
 } from '../components.tsx';
 import type { UiKit } from '../kit.ts';
+import { PICKER_SIZE, readPicker } from './shared.tsx';
 
 const USAGE = '/admin/usage';
 const DAYS = 30;
@@ -75,16 +77,16 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
       const wanted = (c.req.query('workspace') ?? '').trim();
       const today = dayOf(kit.deps.now());
       const from = dayOf(kit.deps.now() - (DAYS - 1) * DAY_MS);
-      const workspaces = await kit.api(c, 'GET', '/admin/v1/workspaces');
-      if (workspaces.status === 401 || workspaces.status === 403) return kit.fail(c, workspaces, USAGE);
-      const list = workspaces.status === 200 ? asItems<WorkspaceItem>(workspaces.body) : [];
+      const list = await readPicker<WorkspaceItem>(kit, c, '/admin/v1/workspaces');
       const selected = list.find((w) => w.id === wanted);
+      const unknown = wanted !== '' && selected === undefined;
       const query = new URLSearchParams({ from, to: today });
       if (selected !== undefined) query.set('workspace', selected.id);
       const [daily, tools] = await Promise.all([
         kit.api(c, 'GET', `/admin/v1/usage?${query}`),
         kit.api(c, 'GET', `/admin/v1/usage/tools?${query}`),
       ]);
+      for (const r of [daily, tools]) if (r.status === 401 || r.status === 403) return kit.fail(c, r, USAGE);
       const picker = (
         <QueryForm action={USAGE} label="Choose a workspace">
           <SelectField
@@ -95,6 +97,7 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
               { value: '', label: 'All workspaces' },
               ...list.map((w) => ({ value: w.id, label: w.name })),
             ]}
+            hint={list.length >= PICKER_SIZE ? 'The first 200 workspaces, by id.' : undefined}
           />
           <Button>Show</Button>
         </QueryForm>
@@ -143,6 +146,7 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
           <p>
             {`Calls and upstream requests from ${from} to ${today} (UTC days). A workspace with a daily quota stops at the quota; the count restarts at 00:00 UTC.`}
           </p>
+          {unknown ? <FormErrors message="That workspace was not found; all workspaces are shown." /> : null}
           {picker}
           <Card id="usage-today" title="Today">
             <DataTable

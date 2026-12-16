@@ -125,6 +125,56 @@ the matrix does not understand, fails the test until it is covered. When you add
 Use `nodeTarget.make({ cache: true })` (or `makeHarness({ admin: true, cache: true })`) for the full app with the admin API mounted and the response cache on.
 Generate tokens at runtime (`generateToken`); never put a token-like literal in a test, since the secret scanner flags it.
 
+## Browser E2E and the ZAP baseline (P5-08)
+
+The panel is tested in a real browser, outside `pnpm test` (it needs Chromium and the built CLI).
+
+```sh
+pnpm build                                  # the specs start apps/cli/dist/index.mjs; they fail with a hint if it is missing
+pnpm exec playwright install chromium       # once (add --with-deps on a fresh Linux machine)
+pnpm e2e                                    # all specs, Chromium
+pnpm e2e signin                             # specs whose file name matches
+LB_E2E_BROWSERS=all pnpm e2e                # also Firefox and WebKit, for smoke.spec.ts
+pnpm e2e:zap                                # the ZAP baseline; needs Docker
+pnpm docs:screenshots                       # build, run the @screenshots specs, rewrite docs/guide/img/admin/*.png
+```
+
+What runs: `e2e/server.ts` makes a temporary SQLite database and a random master key, creates the owner with the real
+`livesearch-bridge admin init`, starts `serve` on a random loopback port with `LB_PUBLIC_URL` and a loopback fake OpenID
+Connect provider (`e2e/idp.ts`, built on the fake of the auth tests; `/authorize` answers at once with a code for a
+configurable test user, so the real redirect flow, PKCE and state run in the browser). The one switch that allows a
+plain-http loopback provider is `LB_TEST_ENDPOINT`. Setup codes come from `livesearch-bridge admin setup-code` against the
+same database. `e2e/fixtures.ts` gives every spec a `server` (one per worker, owner already bound), a `tokenServer`
+(`LB_PANEL_TOKEN_SIGNIN=on`) and a `page` that fails its test on any Content-Security-Policy violation the browser reports.
+Nothing real is contacted and no secret is needed.
+
+Specs are one file per area under `e2e/specs/`: `setup` (first owner, setup code, redirect), `signin` (sign-in and out,
+cookie flags, a refused person, a refusing provider), `token-signin`, `security` (cross-site form posts, CSRF layers,
+headers on every page and asset, Host header), `account`, `keyboard`, `mobile` (360 px, every page of the navigation),
+`smoke` (also in Firefox and WebKit) and `screenshots`. `visit()` in `e2e/helpers.ts` opens a page and checks its status,
+the security headers, that it fits the viewport and that it has no WCAG 2.1 A/AA violation (axe).
+
+**When you add a screen** (P5-04 to P5-07 and later): add a spec file for it (or a test in the area's file) using
+`visit()`, cover its forms (CSRF, a refused role, an invalid value) and its keyboard path, add its page to the 360 px
+check by giving it a navigation entry (`mobile.spec.ts` walks the navigation), and add a picture to
+`screenshots.spec.ts` with `shot(page, '<name>')`, then run `pnpm docs:screenshots` and reference the new
+`docs/guide/img/admin/<name>.png` from `docs/guide/admin.md`. Screenshots are taken at 1280 x 800, with times and ids
+replaced by fixed values and names from the synthetic outdoor-store people in `e2e/server.ts`; do not seed anything else.
+
+`pnpm e2e:zap` runs the OWASP ZAP baseline (passive) from the container image pinned by digest in `e2e/zap.ts` against
+that throwaway server only: `/`, `/auth/login` and `/admin` without a session, then `/admin` spidered with a real owner
+session (cookie obtained through the redirect flow, sent by ZAP's replacer; the spider is told to skip `/auth/logout`
+and not to post forms). The run fails on any alert of risk Medium or High that `.zap/rules.tsv` does not list with a
+reason, or if a report contains a secret of the run. Reports land in `zap-reports/` (gitignored). On Docker Desktop
+(Windows, macOS, WSL) the script starts a small relay container so the container's `localhost` reaches the server. To
+update ZAP, pull `ghcr.io/zaproxy/zaproxy:stable` and copy its digest into `ZAP_IMAGE`.
+
+CI (`.github/workflows/e2e.yml`, not a required check because it is path-filtered): on pull requests that touch
+`packages/admin-ui`, `packages/http-app`, `packages/auth`, `packages/storage*`, `apps/cli`, `e2e`, `.zap` or the workflow,
+on pushes to main, **every Monday**, and on demand. Two jobs: Chromium with the browser cache (the HTML report and traces
+are uploaded when it fails) and the ZAP baseline (the HTML reports are uploaded). A new ZAP finding in the weekly run
+means a ZAP update or a changed dependency: fix it, or add an IGNORE with a reason.
+
 ## The self-hosting guide
 
 `scripts/check-self-hosting.ts` extracts the fenced blocks marked `sh ci` from `docs/guide/self-hosting.md`, joins them

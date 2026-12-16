@@ -1,0 +1,22 @@
+# ZAP rules for `pnpm e2e:zap` (zap-baseline.py -c format: <rule id> TAB <IGNORE|WARN|FAIL> TAB <name>).
+# Only IGNORE lines are accepted findings. The scan fails on any other alert of risk Medium or High; Low and
+# Informational alerts are printed. Every line below needs a reason. Review the list when ZAP is updated, and when a
+# line stops matching anything, delete it.
+#
+# 10049 (Non-Storable Content / Storable and Cacheable Content): informational. Pages answer `Cache-Control: no-store` on
+# purpose (they carry CSRF tokens); the hashed script and stylesheet are immutable and cacheable on purpose.
+10049	IGNORE	(Non-Storable Content / Storable and Cacheable Content)
+# 10112 (Session Management Response Identified): informational; it just notes the session cookie. Its attributes
+# (HttpOnly, SameSite=Lax, host-only, __Host- over https) are asserted in a real browser by e2e/specs/signin.spec.ts.
+10112	IGNORE	(Session Management Response Identified)
+# 10063 (Permissions Policy Header Not Set, risk Low): reported for the script and stylesheet assets. Every HTML page
+# carries a closed `Permissions-Policy` (asserted by e2e/specs/security.spec.ts); a script or stylesheet is not a
+# document that can use a browser feature.
+10063	IGNORE	(Permissions Policy Header Not Set)
+# 10055 (CSP: Failure to Define Directive with No Fallback, risk Medium): `form-action` is left out on purpose on the
+# sign-in pages (`/auth/login`, `/auth/setup`, `/auth/reauth`). Setup and re-authentication post to a route that answers
+# with a redirect to the identity provider, and Chromium applies `form-action` to the redirects that follow a form post,
+# so `'self'` would stop the sign-in (ADR-0017, packages/http-app/src/identity.ts). Everything else in the policy is
+# closed (`default-src 'none'`, no inline script or style, no framing, Trusted Types), and panel pages under `/admin`
+# keep `form-action 'self'` (asserted by e2e/specs/security.spec.ts). Delete this line if the sign-in pages regain it.
+10055	IGNORE	(CSP: Failure to Define Directive with No Fallback)

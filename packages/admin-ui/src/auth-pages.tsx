@@ -124,7 +124,7 @@ function SignInPage(p: Parameters<AuthPageRenderer['signIn']>[0]): JSX.Element {
             aria-label="Sign in with an admin token"
           >
             <input type="hidden" name="next" value={next} />
-            <input type="hidden" name="form_token" value={p.formToken} />
+            <input type="hidden" name="_csrf" value={p.formToken} />
             <SecretField
               name="token"
               label="Admin token"
@@ -160,7 +160,7 @@ function SetupPage(p: Parameters<AuthPageRenderer['setup']>[0]): JSX.Element {
         <code>livesearch-bridge admin setup-code</code>.
       </p>
       <form method="post" action="/auth/setup" autocomplete="off" aria-label="Owner setup">
-        <input type="hidden" name="form_token" value={p.formToken} />
+        <input type="hidden" name="_csrf" value={p.formToken} />
         <SecretField
           name="code"
           label="Setup code"
@@ -197,7 +197,7 @@ function ReauthPage(p: Parameters<AuthPageRenderer['reauth']>[0]): JSX.Element {
       </p>
       <form method="post" action="/auth/reauth" autocomplete="off" aria-label="Sign in again">
         <input type="hidden" name="next" value={next} />
-        <input type="hidden" name="form_token" value={p.formToken} />
+        <input type="hidden" name="_csrf" value={p.formToken} />
         <input type="hidden" name="provider" value={p.provider.id} />
         {p.tokenSignIn || p.provider.kind === 'token' ? (
           <SecretField

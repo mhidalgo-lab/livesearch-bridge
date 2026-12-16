@@ -26,3 +26,6 @@ eval-report*.json
 .wrangler/
 wrangler.local.jsonc
 .dev.vars
+test-results/
+playwright-report/
+zap-reports/

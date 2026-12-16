@@ -72,6 +72,7 @@ export async function createFirstOwner(deps: FirstOwnerDeps, input: OwnerInput):
     callBudget: DEFAULT_LIMITS.callBudget,
     dailyQuota: null,
     defaultScope: null,
+    memberScopes: false,
     disabledAt: null,
     createdAt: now,
     updatedAt: now,

@@ -23,6 +23,7 @@ import {
   type DeviceTokenRow,
   type GrantRow,
   type ImportInput,
+  type MemberScopeRow,
   type NewAuditRow,
   type ScopeRow,
   type Storage,
@@ -72,6 +73,16 @@ const scopeRow = z.strictObject({
   createdAt: ms,
   updatedAt: ms,
 });
+/** A personal scope (ADR-0018) with its plain key: present only inside the sealed bundle. */
+const memberScopeRow = z.strictObject({
+  id: ID,
+  userId: ID,
+  name: S.slugName,
+  config: S.commerceScopeConfig,
+  key: S.keyText,
+  createdAt: ms,
+  updatedAt: ms,
+});
 const workspaceRow = z.strictObject({
   id: ID,
   name: S.slugName,
@@ -81,6 +92,8 @@ const workspaceRow = z.strictObject({
   callBudget: S.workspaceFields.callBudget,
   dailyQuota: S.workspaceFields.dailyQuota,
   defaultScope: S.workspaceFields.defaultScope,
+  /** Bundles written before personal scopes existed have no such field: off. */
+  memberScopes: S.workspaceFields.memberScopes.default(false),
   disabledAt: msOrNull,
   createdAt: ms,
   updatedAt: ms,
@@ -116,6 +129,7 @@ export const transferPayload = z.strictObject({
   users: z.array(userRow).min(1).max(300),
   credentials: z.array(credentialRow).max(300),
   scopes: z.array(scopeRow).max(300),
+  personalScopes: z.array(memberScopeRow).max(300).default([]),
   workspaces: z.array(workspaceRow).max(100),
   grants: z.array(grantRow).max(600),
   tokens: z.array(tokenRow).max(600),
@@ -126,6 +140,7 @@ const statementCount = (p: TransferPayload): number =>
   p.users.length +
   p.credentials.length * 2 + // the row and its audit row
   p.scopes.length +
+  p.personalScopes.length * 2 + // the row and its audit row
   p.workspaces.length +
   p.workspaces.reduce((n, w) => n + w.scopeIds.length, 0) +
   p.grants.length +
@@ -150,6 +165,9 @@ function consistencyProblem(p: TransferPayload): string | undefined {
     ['credential names', p.credentials.map((x) => x.name)],
     ['scope ids', p.scopes.map((x) => x.id)],
     ['scope names', p.scopes.map((x) => x.name)],
+    // Credentials and personal scopes share one id space (key rotation walks both by id).
+    ['credential and personal scope ids', [...p.credentials, ...p.personalScopes].map((x) => x.id)],
+    ['personal scope names (one per user)', p.personalScopes.map((x) => `${x.userId}/${x.name}`)],
     ['workspace ids', p.workspaces.map((x) => x.id)],
     ['workspace names', p.workspaces.map((x) => x.name)],
     ['grant ids', p.grants.map((x) => x.id)],
@@ -171,6 +189,19 @@ function consistencyProblem(p: TransferPayload): string | undefined {
   }
   if (p.grants.some((g) => !workspaces.has(g.workspaceId) || !users.has(g.userId))) {
     return 'A grant names a workspace or a user that is not in the bundle.';
+  }
+  const perUser = new Map<string, number>();
+  for (const m of p.personalScopes) {
+    if (!users.has(m.userId)) return 'A personal scope names a user that is not in the bundle.';
+    perUser.set(m.userId, (perUser.get(m.userId) ?? 0) + 1);
+  }
+  if ([...perUser.values()].some((n) => n > S.MAX_MEMBER_SCOPES_PER_USER)) {
+    return `personalScopes: a user holds more than ${S.MAX_MEMBER_SCOPES_PER_USER}.`;
+  }
+  for (const m of p.personalScopes) {
+    if (scopeProblems({ name: m.name, ...m.config } as never).length > 0) {
+      return 'A personal scope configuration is not valid.';
+    }
   }
   const live = new Map<string, number>();
   for (const [i, t] of p.tokens.entries()) {
@@ -257,6 +288,7 @@ export interface ExportResult {
     users: number;
     credentials: number;
     scopes: number;
+    personalScopes: number;
     workspaces: number;
     grants: number;
     tokens: number;
@@ -273,10 +305,11 @@ export async function exportBundle(
 ): Promise<ExportResult> {
   const { storage, ring } = deps;
   const now = deps.clock.now();
-  const [users, credentials, scopes, workspaces, grants, tokens] = await Promise.all([
+  const [users, credentials, scopes, memberScopes, workspaces, grants, tokens] = await Promise.all([
     storage.listUsers(),
     storage.listCredentials(),
     storage.listScopes(),
+    storage.listMemberScopes(),
     storage.listWorkspaces(),
     storage.listGrants(),
     storage.listTokens(),
@@ -302,6 +335,28 @@ export async function exportBundle(
       throw error;
     }
   }
+  const plainPersonal: TransferPayload['personalScopes'] = [];
+  for (const m of memberScopes) {
+    try {
+      const key = await open(ring, 'member-scope', m.id, m.sealed);
+      plainPersonal.push({
+        id: m.id,
+        userId: m.userId,
+        name: m.name,
+        config: JSON.parse(m.config) as never,
+        key: key.reveal(),
+        createdAt: m.createdAt,
+        updatedAt: m.updatedAt,
+      });
+    } catch (error) {
+      if (error instanceof SealError) {
+        throw new ExportError(
+          `A personal scope of a user cannot be opened with the configured master keys (${error.code}). Fix LB_MASTER_KEY (all keys, old ones too) and try again.`,
+        );
+      }
+      throw error;
+    }
+  }
   const candidate = {
     payloadVersion: PAYLOAD_VERSION,
     exportedAt: now,
@@ -322,6 +377,7 @@ export async function exportBundle(
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     })),
+    personalScopes: plainPersonal,
     workspaces: await Promise.all(
       workspaces.map(async (w) => ({
         id: w.id,
@@ -332,6 +388,7 @@ export async function exportBundle(
         callBudget: w.callBudget,
         dailyQuota: w.dailyQuota,
         defaultScope: w.defaultScope,
+        memberScopes: w.memberScopes,
         disabledAt: w.disabledAt,
         createdAt: w.createdAt,
         updatedAt: w.updatedAt,
@@ -382,6 +439,7 @@ export async function exportBundle(
       users: parsed.data.users.length,
       credentials: parsed.data.credentials.length,
       scopes: parsed.data.scopes.length,
+      personalScopes: parsed.data.personalScopes.length,
       workspaces: parsed.data.workspaces.length,
       grants: parsed.data.grants.length,
       tokens: parsed.data.tokens.length,
@@ -449,6 +507,23 @@ export async function importBundle(
       updatedAt: c.updatedAt,
     });
   }
+  const personal: MemberScopeRow[] = [];
+  for (const m of p.personalScopes) {
+    personal.push({
+      id: m.id,
+      userId: m.userId,
+      name: m.name,
+      config: JSON.stringify(m.config),
+      // Bound to the record id exactly like a personal scope created through the admin API.
+      sealed: await seal(deps.ring, 'member-scope', m.id, m.key),
+      hint: new Secret(m.key).hint(),
+      status: 'unknown',
+      statusCode: null,
+      checkedAt: null,
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+    });
+  }
   const users: UserRow[] = p.users;
   const scopes: ScopeRow[] = p.scopes.map((s) => ({
     id: s.id,
@@ -482,10 +557,15 @@ export async function importBundle(
     users,
     credentials,
     scopes,
+    memberScopes: personal,
     workspaces,
     grants,
     tokens,
-    audits: [audited('database.import', null), ...credentials.map((c) => audited('credential.create', c.id))],
+    audits: [
+      audited('database.import', null),
+      ...credentials.map((c) => audited('credential.create', c.id)),
+      ...personal.map((m) => audited('member-scope.create', m.id)),
+    ],
   };
   try {
     await deps.storage.importAll(input);
@@ -500,6 +580,7 @@ export async function importBundle(
       users: users.length,
       credentials: credentials.length,
       scopes: scopes.length,
+      personalScopes: personal.length,
       workspaces: workspaces.length,
       grants: grants.length,
       tokens: tokens.length,

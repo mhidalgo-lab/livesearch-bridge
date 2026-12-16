@@ -14,6 +14,8 @@ import { assetResponse } from './assets.ts';
 import { createUiKit, requestIdOf, type UiKit } from './kit.ts';
 import { errorPage, notFoundPage } from './pages.tsx';
 import { registerAccount } from './screens/account.tsx';
+import { registerConnect } from './screens/connect.tsx';
+import { registerMe } from './screens/me.tsx';
 import { registerOverview } from './screens/overview.tsx';
 import type { AdminUiDeps } from './types.ts';
 
@@ -24,6 +26,8 @@ export const ADMIN_UI_BASE: '/admin' = '/admin';
 function registerScreens(ui: Hono, kit: UiKit): void {
   registerOverview(ui, kit);
   registerAccount(ui, kit);
+  registerMe(ui, kit);
+  registerConnect(ui, kit);
 }
 
 /** The panel's routes, relative to {@link ADMIN_UI_BASE}. */

@@ -155,6 +155,7 @@ async function seed(path: string, key: Buffer): Promise<{ token: string; adminTo
       callBudget: 20,
       dailyQuota: null,
       defaultScope: null,
+      memberScopes: false,
       disabledAt: null,
       createdAt: now,
       updatedAt: now,

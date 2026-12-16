@@ -15,6 +15,7 @@ export type FlashCode =
   | 'created'
   | 'deleted'
   | 'revoked'
+  | 'checked'
   | 'disabled'
   | 'enabled'
   | 'signed_out_everywhere'
@@ -32,6 +33,7 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
   created: { kind: 'success', text: 'Created.' },
   deleted: { kind: 'success', text: 'Deleted.' },
   revoked: { kind: 'success', text: 'Revoked. It stopped working at once.' },
+  checked: { kind: 'info', text: 'Checked. The status is shown below.' },
   disabled: { kind: 'success', text: 'Disabled.' },
   enabled: { kind: 'success', text: 'Enabled.' },
   signed_out_everywhere: { kind: 'success', text: 'Every browser session of yours has ended.' },

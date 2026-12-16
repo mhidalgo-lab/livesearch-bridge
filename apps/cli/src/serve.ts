@@ -91,6 +91,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         random: webCryptoRandom,
         logger,
         tools: CORE_TOOLS,
+        hardCallBudget: config.limits.callBudget,
       });
     const app = createApp({
       storage,

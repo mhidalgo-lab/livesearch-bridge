@@ -2,6 +2,7 @@
 // P3-14: the admin API against every role. The list of endpoints comes from the route table (the same one the OpenAPI
 // document is built from) and from the routes the app actually registers, so a new endpoint fails the coverage test
 // until it has a sample here, and then runs through the whole matrix.
+import { seal } from '@livesearch-bridge/auth';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminOpenApi } from '../src/index.ts';
 import { noAudit, type Target, type TargetHarness } from './common.ts';
@@ -116,6 +117,18 @@ const SAMPLES: Record<string, Sample> = {
   createSetupCode: { body: { userId: 'admin' } },
   listMySessions: {},
   revokeMySession: { params: (u) => ({ id: `ses-${u}` }) },
+  listMyGrants: {},
+  listMyTokens: {},
+  createMyToken: { body: { name: 'laptop' } },
+  revokeMyToken: { params: (u) => ({ id: `tok-${u}` }) },
+  listMyScopes: {},
+  createMyScope: { body: { name: 'mine', config: SCOPE_CONFIG, key: 'lb-test-key-mine-0011' } },
+  updateMyScope: { params: () => ({ id: 'ms-memberb' }), body: { config: SCOPE_CONFIG } },
+  setMyScopeKey: { params: () => ({ id: 'ms-memberb' }), body: { key: 'lb-test-key-mine-0012' } },
+  testMyScope: { params: () => ({ id: 'ms-memberb' }) },
+  deleteMyScope: { params: () => ({ id: 'ms-memberb' }) },
+  listUserMemberScopes: { params: (u) => ({ id: u }) },
+  deleteMemberScope: { params: () => ({ id: 'ms-memberb' }) },
 };
 
 const fill = (template: string, params: Record<string, string>): string =>
@@ -130,6 +143,22 @@ export function defineAdminIsolationMatrix(target: Target): void {
       await world.setGrant('membera', 'ws-north', 'full');
       await world.setGrant('memberb', 'ws-south', 'full');
       const now = world.h.clock.now();
+      await world.h.storage.createMemberScope(
+        {
+          id: 'ms-memberb',
+          userId: 'memberb',
+          name: 'personal',
+          config: JSON.stringify({ ...SCOPE_CONFIG }),
+          sealed: await seal(world.h.ring, 'member-scope', 'ms-memberb', 'lb-test-key-personal-0013'),
+          hint: '0013',
+          status: 'unknown',
+          statusCode: null,
+          checkedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        noAudit(),
+      );
       for (const user of ['memberb', 'admin']) {
         await world.h.storage.createSession(
           {

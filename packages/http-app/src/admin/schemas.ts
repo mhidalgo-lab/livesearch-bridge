@@ -147,9 +147,14 @@ const commerceFields = {
   customerGroupNames: z.record(z.string().max(40), z.string().max(40)).optional(),
   storefront: storefront.optional(),
 };
-export const scopeConfig = z.discriminatedUnion('api', [
+const commerceScopeOptions = [
   z.strictObject({ api: z.literal('catalog-service'), ...commerceFields }),
   z.strictObject({ api: z.literal('search'), ...commerceFields }),
+] as const;
+/** The configuration of a personal scope (ADR-0018): Commerce scopes only, because those are the ones with a key. */
+export const commerceScopeConfig = z.discriminatedUnion('api', commerceScopeOptions);
+export const scopeConfig = z.discriminatedUnion('api', [
+  ...commerceScopeOptions,
   z.strictObject({
     api: z.literal('optimizer'),
     environment: environment.default(SCOPE_DEFAULTS.environment),
@@ -207,6 +212,9 @@ export const workspaceView = z.object({
   callBudget: z.number(),
   dailyQuota: z.number().nullable(),
   defaultScope: z.string().nullable(),
+  memberScopes: z
+    .boolean()
+    .describe('Members may add personal scopes with their own keys to this workspace (ADR-0018).'),
   disabled: z.boolean(),
   disabledAt: z.number().nullable(),
   scopes: z.array(z.string()),
@@ -220,6 +228,7 @@ export const workspaceFields = {
   callBudget: z.number().int().min(1).max(HARD_LIMITS.callBudget),
   dailyQuota: z.number().int().min(1).max(100_000_000).nullable(),
   defaultScope: slugName.nullable(),
+  memberScopes: z.boolean().describe('Only for a `stored` workspace.'),
 };
 export const workspaceCreate = z.strictObject({
   name: slugName,
@@ -229,6 +238,7 @@ export const workspaceCreate = z.strictObject({
   callBudget: workspaceFields.callBudget.default(DEFAULT_LIMITS.callBudget),
   dailyQuota: workspaceFields.dailyQuota.default(null),
   defaultScope: workspaceFields.defaultScope.default(null),
+  memberScopes: workspaceFields.memberScopes.default(false),
   scopes: z.array(slugName).max(100).default([]),
 });
 export const workspacePatch = z
@@ -239,6 +249,7 @@ export const workspacePatch = z
     callBudget: workspaceFields.callBudget.optional(),
     dailyQuota: workspaceFields.dailyQuota.optional(),
     defaultScope: workspaceFields.defaultScope.optional(),
+    memberScopes: workspaceFields.memberScopes.optional(),
     disabled: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
@@ -338,6 +349,54 @@ export const meView = z.object({
     .describe('The panel session of the request; null for a device token.'),
   workspaces: z.array(z.string()).describe('Names of the workspaces the user holds a grant on.'),
 });
+export const meTokenCreate = z.strictObject({
+  name: displayName,
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+});
+
+// ---- personal scopes and self-service (ADR-0018)
+/** Most personal scopes one user may hold. */
+export const MAX_MEMBER_SCOPES_PER_USER = 10;
+export const memberScopeView = z.object({
+  id: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  config: z.record(z.string(), z.unknown()),
+  hint: z.string().describe('The last four characters of the key.'),
+  status: z.enum(['unknown', 'ok', 'failed']),
+  statusCode: z.string().nullable(),
+  checkedAt: z.number().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export const memberScopeWithCheck = memberScopeView.extend({ check: checkResult.nullable() });
+export const memberScopeCreate = z.strictObject({
+  name: slugName,
+  config: commerceScopeConfig,
+  key: keyText,
+});
+export const memberScopePatch = z.strictObject({ config: commerceScopeConfig });
+export const memberScopeKeyBody = z.strictObject({ key: keyText });
+export const myGrantView = z.object({
+  workspace: z.string(),
+  mode: z.enum(['stored', 'pass-through']),
+  available: z
+    .boolean()
+    .describe('False when the workspace is disabled or nothing is left to serve after the narrowing.'),
+  groups: z.array(z.string()),
+  tools: z.array(z.string()),
+  hiddenByBudget: z.array(z.string()),
+  callBudget: z.number().nullable(),
+  dailyQuota: z.number().nullable(),
+  scopes: z.array(z.string()).describe('The workspace scopes you may use, after your grant.'),
+  defaultScope: z.string().nullable(),
+  memberScopes: z.boolean().describe('The workspace allows personal scopes.'),
+  personalScopes: z.array(z.string()).describe('Your personal scopes offered in this workspace.'),
+  skippedPersonal: z
+    .array(z.string())
+    .describe('Your personal scopes left out here because a workspace scope has the same name.'),
+  mcpPath: z.string().describe('Append to the public URL of the server: `/mcp/{workspace}`.'),
+});
 
 // ---- sessions, identities, setup codes (ADR-0017)
 export const sessionView = z.object({
@@ -409,6 +468,7 @@ export const bootstrapImportResult = z.object({
     users: z.number(),
     credentials: z.number(),
     scopes: z.number(),
+    personalScopes: z.number(),
     workspaces: z.number(),
     grants: z.number(),
     tokens: z.number(),

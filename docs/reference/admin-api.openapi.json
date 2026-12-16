@@ -540,6 +540,9 @@
                             "scopes": {
                               "type": "number"
                             },
+                            "personalScopes": {
+                              "type": "number"
+                            },
                             "workspaces": {
                               "type": "number"
                             },
@@ -554,6 +557,7 @@
                             "users",
                             "credentials",
                             "scopes",
+                            "personalScopes",
                             "workspaces",
                             "grants",
                             "tokens"
@@ -3475,6 +3479,1524 @@
         }
       }
     },
+    "/me/grants": {
+      "get": {
+        "operationId": "listMyGrants",
+        "summary": "Your workspaces with what you are offered in each",
+        "description": "For every grant: the effective groups, tools, call budget, workspace scopes after the grant, your personal scopes (when the workspace allows them) and the MCP path.\n\nAccess: any role, with a panel session (a device token is refused).",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspace": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "stored",
+                              "pass-through"
+                            ]
+                          },
+                          "available": {
+                            "type": "boolean",
+                            "description": "False when the workspace is disabled or nothing is left to serve after the narrowing."
+                          },
+                          "groups": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "hiddenByBudget": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "callBudget": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "dailyQuota": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "The workspace scopes you may use, after your grant."
+                          },
+                          "defaultScope": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "memberScopes": {
+                            "type": "boolean",
+                            "description": "The workspace allows personal scopes."
+                          },
+                          "personalScopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Your personal scopes offered in this workspace."
+                          },
+                          "skippedPersonal": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Your personal scopes left out here because a workspace scope has the same name."
+                          },
+                          "mcpPath": {
+                            "type": "string",
+                            "description": "Append to the public URL of the server: `/mcp/{workspace}`."
+                          }
+                        },
+                        "required": [
+                          "workspace",
+                          "mode",
+                          "available",
+                          "groups",
+                          "tools",
+                          "hiddenByBudget",
+                          "callBudget",
+                          "dailyQuota",
+                          "scopes",
+                          "defaultScope",
+                          "memberScopes",
+                          "personalScopes",
+                          "skippedPersonal",
+                          "mcpPath"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/scopes": {
+      "get": {
+        "operationId": "listMyScopes",
+        "summary": "Your personal scopes (name, hint and last check; never the key)",
+        "description": "Access: any role, with a panel session (a device token is refused).",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "config": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          },
+                          "hint": {
+                            "type": "string",
+                            "description": "The last four characters of the key."
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "ok",
+                              "failed"
+                            ]
+                          },
+                          "statusCode": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "checkedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "updatedAt": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "name",
+                          "config",
+                          "hint",
+                          "status",
+                          "statusCode",
+                          "checkedAt",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMyScope",
+        "summary": "Add a personal scope with your own storefront key, and check it",
+        "description": "Usable only by you, and only in workspaces that allow personal scopes (ADR-0018). The key travels in the body only and is stored sealed; nobody can read it back, not even an owner. The scope never replaces a workspace scope of the same name. A failed check still saves the scope, with status `failed`. At most 10 per user. Commerce scopes only (`catalog-service` or `search`).\n\nAccess: any role, with a panel session (a device token is refused). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "pattern": "^[a-z][a-z0-9_-]*$"
+                  },
+                  "config": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "api": {
+                            "type": "string",
+                            "const": "catalog-service"
+                          },
+                          "environment": {
+                            "default": "production",
+                            "type": "string",
+                            "enum": [
+                              "production",
+                              "sandbox"
+                            ]
+                          },
+                          "environmentId": {
+                            "type": "string",
+                            "minLength": 8,
+                            "maxLength": 64
+                          },
+                          "websiteCode": {
+                            "default": "base",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeCode": {
+                            "default": "main_website_store",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeViewCode": {
+                            "default": "default",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "customerGroup": {
+                            "default": "0",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "customerGroupNames": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "maxLength": 40
+                            },
+                            "additionalProperties": {
+                              "type": "string",
+                              "maxLength": 40
+                            }
+                          },
+                          "storefront": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "productPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "searchPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "categoryPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "api",
+                          "environmentId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "api": {
+                            "type": "string",
+                            "const": "search"
+                          },
+                          "environment": {
+                            "default": "production",
+                            "type": "string",
+                            "enum": [
+                              "production",
+                              "sandbox"
+                            ]
+                          },
+                          "environmentId": {
+                            "type": "string",
+                            "minLength": 8,
+                            "maxLength": 64
+                          },
+                          "websiteCode": {
+                            "default": "base",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeCode": {
+                            "default": "main_website_store",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeViewCode": {
+                            "default": "default",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "customerGroup": {
+                            "default": "0",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "customerGroupNames": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "maxLength": 40
+                            },
+                            "additionalProperties": {
+                              "type": "string",
+                              "maxLength": 40
+                            }
+                          },
+                          "storefront": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "productPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "searchPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "categoryPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "api",
+                          "environmentId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 512,
+                    "pattern": "^[\\x21-\\x7e]+$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "config",
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "config": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "hint": {
+                      "type": "string",
+                      "description": "The last four characters of the key."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "statusCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "check": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ok": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "unknown",
+                                "ok",
+                                "failed"
+                              ]
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "checkedAt": {
+                              "type": "number"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "description": "The scope the check ran against (our own label)."
+                            },
+                            "productsVisible": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "ok",
+                            "status",
+                            "code",
+                            "message",
+                            "checkedAt",
+                            "scope"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "userId",
+                    "name",
+                    "config",
+                    "hint",
+                    "status",
+                    "statusCode",
+                    "checkedAt",
+                    "createdAt",
+                    "updatedAt",
+                    "check"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/scopes/{id}": {
+      "patch": {
+        "operationId": "updateMyScope",
+        "summary": "Change the configuration of a personal scope, and check it",
+        "description": "The name and the key do not change here. The configuration is replaced as a whole.\n\nAccess: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "api": {
+                            "type": "string",
+                            "const": "catalog-service"
+                          },
+                          "environment": {
+                            "default": "production",
+                            "type": "string",
+                            "enum": [
+                              "production",
+                              "sandbox"
+                            ]
+                          },
+                          "environmentId": {
+                            "type": "string",
+                            "minLength": 8,
+                            "maxLength": 64
+                          },
+                          "websiteCode": {
+                            "default": "base",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeCode": {
+                            "default": "main_website_store",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeViewCode": {
+                            "default": "default",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "customerGroup": {
+                            "default": "0",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "customerGroupNames": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "maxLength": 40
+                            },
+                            "additionalProperties": {
+                              "type": "string",
+                              "maxLength": 40
+                            }
+                          },
+                          "storefront": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "productPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "searchPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "categoryPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "api",
+                          "environmentId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "api": {
+                            "type": "string",
+                            "const": "search"
+                          },
+                          "environment": {
+                            "default": "production",
+                            "type": "string",
+                            "enum": [
+                              "production",
+                              "sandbox"
+                            ]
+                          },
+                          "environmentId": {
+                            "type": "string",
+                            "minLength": 8,
+                            "maxLength": 64
+                          },
+                          "websiteCode": {
+                            "default": "base",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeCode": {
+                            "default": "main_website_store",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "storeViewCode": {
+                            "default": "default",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "customerGroup": {
+                            "default": "0",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "customerGroupNames": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "maxLength": 40
+                            },
+                            "additionalProperties": {
+                              "type": "string",
+                              "maxLength": 40
+                            }
+                          },
+                          "storefront": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "productPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "searchPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "categoryPath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "api",
+                          "environmentId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "config": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "hint": {
+                      "type": "string",
+                      "description": "The last four characters of the key."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "statusCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "check": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ok": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "unknown",
+                                "ok",
+                                "failed"
+                              ]
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "checkedAt": {
+                              "type": "number"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "description": "The scope the check ran against (our own label)."
+                            },
+                            "productsVisible": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "ok",
+                            "status",
+                            "code",
+                            "message",
+                            "checkedAt",
+                            "scope"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "userId",
+                    "name",
+                    "config",
+                    "hint",
+                    "status",
+                    "statusCode",
+                    "checkedAt",
+                    "createdAt",
+                    "updatedAt",
+                    "check"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMyScope",
+        "summary": "Delete a personal scope and its sealed key",
+        "description": "Access: any role, with a panel session (a device token is refused). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/scopes/{id}/key": {
+      "put": {
+        "operationId": "setMyScopeKey",
+        "summary": "Replace the key of a personal scope, and check it",
+        "description": "Access: any role, with a panel session (a device token is refused). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 512,
+                    "pattern": "^[\\x21-\\x7e]+$"
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "config": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "hint": {
+                      "type": "string",
+                      "description": "The last four characters of the key."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "statusCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "check": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ok": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "unknown",
+                                "ok",
+                                "failed"
+                              ]
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "checkedAt": {
+                              "type": "number"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "description": "The scope the check ran against (our own label)."
+                            },
+                            "productsVisible": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "ok",
+                            "status",
+                            "code",
+                            "message",
+                            "checkedAt",
+                            "scope"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "userId",
+                    "name",
+                    "config",
+                    "hint",
+                    "status",
+                    "statusCode",
+                    "checkedAt",
+                    "createdAt",
+                    "updatedAt",
+                    "check"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/scopes/{id}/test": {
+      "post": {
+        "operationId": "testMyScope",
+        "summary": "Check a personal scope now with one minimal search (cost 1)",
+        "description": "Uses your own key. At most once every 10 seconds per scope. The answer is our own code and sentence, never the key or upstream text.\n\nAccess: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "code": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "number"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "description": "The scope the check ran against (our own label)."
+                    },
+                    "productsVisible": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status",
+                    "code",
+                    "message",
+                    "checkedAt",
+                    "scope"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/me/sessions": {
       "get": {
         "operationId": "listMySessions",
@@ -3630,6 +5152,436 @@
         "operationId": "revokeMySession",
         "summary": "End one of your own panel sessions",
         "description": "Access: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/tokens": {
+      "get": {
+        "operationId": "listMyTokens",
+        "summary": "Your own device tokens (prefix, name and dates; never the token)",
+        "description": "Access: any role, with a panel session (a device token is refused).",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "mcp",
+                              "admin"
+                            ],
+                            "description": "`mcp` for agent configurations, `admin` for the admin API and CLI."
+                          },
+                          "prefix": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "expiresAt": {
+                            "type": "number"
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "revokedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "name",
+                          "scope",
+                          "prefix",
+                          "createdAt",
+                          "expiresAt",
+                          "lastUsedAt",
+                          "revokedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMyToken",
+        "summary": "Create an `mcp` device token for yourself",
+        "description": "For your own agent configuration: it reaches `/mcp/*` only, with exactly your access. The token is in the response once and cannot be read again. At most 20 live tokens per user. An `admin` token is never created here.\n\nAccess: any role, with a panel session (a device token is refused). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+$"
+                  },
+                  "expiresInDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "mcp",
+                        "admin"
+                      ],
+                      "description": "`mcp` for agent configurations, `admin` for the admin API and CLI."
+                    },
+                    "prefix": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "expiresAt": {
+                      "type": "number"
+                    },
+                    "lastUsedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "revokedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The device token. Shown once; it cannot be read again."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "userId",
+                    "name",
+                    "scope",
+                    "prefix",
+                    "createdAt",
+                    "expiresAt",
+                    "lastUsedAt",
+                    "revokedAt",
+                    "token"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/tokens/{id}": {
+      "delete": {
+        "operationId": "revokeMyToken",
+        "summary": "Revoke one of your own device tokens",
+        "description": "Access: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/member-scopes/{id}": {
+      "delete": {
+        "operationId": "deleteMemberScope",
+        "summary": "Delete a user's personal scope",
+        "description": "Access: owner or admin (owner for owners and admins).",
         "parameters": [
           {
             "name": "id",
@@ -5962,6 +7914,159 @@
         }
       }
     },
+    "/users/{id}/member-scopes": {
+      "get": {
+        "operationId": "listUserMemberScopes",
+        "summary": "List a user's personal scopes (name, hint and status; never the key)",
+        "description": "For oversight only: an owner or admin sees that a personal scope exists and its state, never its key, and cannot change it. They can delete it.\n\nAccess: owner or admin (owner for owners and admins).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "config": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          },
+                          "hint": {
+                            "type": "string",
+                            "description": "The last four characters of the key."
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "ok",
+                              "failed"
+                            ]
+                          },
+                          "statusCode": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "checkedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "updatedAt": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "name",
+                          "config",
+                          "hint",
+                          "status",
+                          "statusCode",
+                          "checkedAt",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/{id}/sessions": {
       "get": {
         "operationId": "listUserSessions",
@@ -6590,6 +8695,10 @@
                               "null"
                             ]
                           },
+                          "memberScopes": {
+                            "type": "boolean",
+                            "description": "Members may add personal scopes with their own keys to this workspace (ADR-0018)."
+                          },
                           "disabled": {
                             "type": "boolean"
                           },
@@ -6621,6 +8730,7 @@
                           "callBudget",
                           "dailyQuota",
                           "defaultScope",
+                          "memberScopes",
                           "disabled",
                           "disabledAt",
                           "scopes",
@@ -6786,6 +8896,11 @@
                       }
                     ]
                   },
+                  "memberScopes": {
+                    "default": false,
+                    "type": "boolean",
+                    "description": "Only for a `stored` workspace."
+                  },
                   "scopes": {
                     "default": [],
                     "maxItems": 100,
@@ -6860,6 +8975,10 @@
                         "null"
                       ]
                     },
+                    "memberScopes": {
+                      "type": "boolean",
+                      "description": "Members may add personal scopes with their own keys to this workspace (ADR-0018)."
+                    },
                     "disabled": {
                       "type": "boolean"
                     },
@@ -6891,6 +9010,7 @@
                     "callBudget",
                     "dailyQuota",
                     "defaultScope",
+                    "memberScopes",
                     "disabled",
                     "disabledAt",
                     "scopes",
@@ -7026,6 +9146,10 @@
                         "null"
                       ]
                     },
+                    "memberScopes": {
+                      "type": "boolean",
+                      "description": "Members may add personal scopes with their own keys to this workspace (ADR-0018)."
+                    },
                     "disabled": {
                       "type": "boolean"
                     },
@@ -7057,6 +9181,7 @@
                     "callBudget",
                     "dailyQuota",
                     "defaultScope",
+                    "memberScopes",
                     "disabled",
                     "disabledAt",
                     "scopes",
@@ -7210,6 +9335,10 @@
                       }
                     ]
                   },
+                  "memberScopes": {
+                    "type": "boolean",
+                    "description": "Only for a `stored` workspace."
+                  },
                   "disabled": {
                     "type": "boolean"
                   }
@@ -7274,6 +9403,10 @@
                         "null"
                       ]
                     },
+                    "memberScopes": {
+                      "type": "boolean",
+                      "description": "Members may add personal scopes with their own keys to this workspace (ADR-0018)."
+                    },
                     "disabled": {
                       "type": "boolean"
                     },
@@ -7305,6 +9438,7 @@
                     "callBudget",
                     "dailyQuota",
                     "defaultScope",
+                    "memberScopes",
                     "disabled",
                     "disabledAt",
                     "scopes",
@@ -7536,6 +9670,10 @@
                         "null"
                       ]
                     },
+                    "memberScopes": {
+                      "type": "boolean",
+                      "description": "Members may add personal scopes with their own keys to this workspace (ADR-0018)."
+                    },
                     "disabled": {
                       "type": "boolean"
                     },
@@ -7567,6 +9705,7 @@
                     "callBudget",
                     "dailyQuota",
                     "defaultScope",
+                    "memberScopes",
                     "disabled",
                     "disabledAt",
                     "scopes",

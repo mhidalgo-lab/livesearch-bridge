@@ -196,6 +196,7 @@ export async function seedWorld(h: TargetHarness): Promise<World> {
       callBudget: 20,
       dailyQuota: null,
       defaultScope: null,
+      memberScopes: false,
       disabledAt: spec.disabled ? now : null,
       createdAt: now,
       updatedAt: now,

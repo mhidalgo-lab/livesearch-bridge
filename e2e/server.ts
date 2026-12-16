@@ -2,7 +2,8 @@
 // The system under test: the built `livesearch-bridge serve` (apps/cli/dist, run `pnpm build` first) on a temporary
 // SQLite database and a random master key, a browser-facing fake OpenID Connect provider (e2e/idp.ts), all on loopback.
 // The first owner is made with the real `admin init` command and setup codes with `admin setup-code`, against the same
-// database. Nothing real, no network. The upstream (Live Search) is never called by the panel.
+// database. Nothing real, no network. The upstream (Live Search) is the synthetic outdoor store of the core test harness,
+// answered on loopback by the same server as the identity provider (`server.idp.upstream`).
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -10,11 +11,14 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { type BrowserIdp, type IdpUser, startIdp } from './idp.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const CLI = join(ROOT, 'apps', 'cli', 'dist', 'index.mjs');
+/** Sends the admin checks' upstream requests to the fake Live Search (see the file). */
+const PRELOAD = join(ROOT, 'e2e', 'upstream-preload.mjs');
 
 /** Synthetic people of the outdoor store (the same one the unit tests use). */
 export const OWNER: IdpUser = { sub: 'owner-sub', email: 'olive.owner@example.com', name: 'Olive Hartwell' };
@@ -34,6 +38,11 @@ export interface TestServer {
   readonly adminToken: string;
   /** A fresh one-use setup code from `livesearch-bridge admin setup-code`. */
   setupCode(): string;
+  /**
+   * Makes every live panel session look as if its last sign-in was `minutes` ago (default 20: past the 10 minutes after
+   * which sensitive actions ask to sign in again). Changes the database file directly.
+   */
+  ageSessions(minutes?: number): void;
   /** Everything the server wrote to stderr so far (structured logs: must never hold a secret). */
   logs(): string;
   stop(): Promise<void>;
@@ -105,7 +114,7 @@ export async function startServer(options: StartOptions = {}): Promise<TestServe
   const adminToken = /ADMIN token[^\n]*\n(lbt_\S+)/.exec(init)?.[1];
   if (adminToken === undefined) throw new Error('admin init printed no admin token');
 
-  const child = spawn(process.execPath, [CLI, 'serve'], {
+  const child = spawn(process.execPath, ['--import', PRELOAD, CLI, 'serve'], {
     env: {
       ...baseEnv,
       LB_SERVE_HOST: '127.0.0.1',
@@ -116,8 +125,10 @@ export async function startServer(options: StartOptions = {}): Promise<TestServe
       LB_OIDC_CLIENT_SECRET: idp.clientSecret,
       LB_OIDC_LABEL: PROVIDER_LABEL,
       LB_LOGIN_AUTO_PROVISION: 'off',
-      // The one switch that allows a plain-http loopback identity provider; the panel never calls the upstream.
-      LB_TEST_ENDPOINT: idp.issuer,
+      // The one switch that allows a plain-http loopback identity provider. It also points every upstream request at
+      // the fake Live Search that the same loopback server answers on /graphql (`server.idp.upstream`).
+      LB_TEST_ENDPOINT: `${idp.issuer}/graphql`,
+      E2E_UPSTREAM_ORIGIN: idp.issuer,
       ...(options.tokenSignIn === true ? { LB_PANEL_TOKEN_SIGNIN: 'on' } : {}),
       ...options.env,
     },
@@ -144,6 +155,15 @@ export async function startServer(options: StartOptions = {}): Promise<TestServe
         encoding: 'utf8',
       });
       return (JSON.parse(out) as { code: string }).code;
+    },
+    ageSessions(minutes = 20) {
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        db.prepare('UPDATE sessions SET auth_at = auth_at - ?').run(minutes * 60_000);
+      } finally {
+        db.close();
+      }
     },
     logs: () => stderr,
     async stop() {

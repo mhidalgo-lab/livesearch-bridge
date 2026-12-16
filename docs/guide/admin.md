@@ -118,6 +118,47 @@ you back to the page afterwards.
 | Users | Add people, change roles, disable, enable, delete; see and end their sessions, unbind sign-in identities; owners create a setup code for an owner or admin (shown once, with a copy button). Only owners touch owners and admins; the last enabled owner is protected. |
 | Tokens | Every device token, filterable by user; create one for a user (the secret is shown once, on the page that creates it, never cached), revoke one, or revoke all of a user. Admins see and manage the tokens of members and their own. |
 
+Credentials: the list shows only the last four characters and the result of the last check; a credential has its own
+page to check, replace and delete.
+
+![The credentials list](img/admin/credentials.png)
+
+![One credential: status, check, replace and delete](img/admin/credential.png)
+
+Scopes: choose the API kind first, then fill in the form for that kind. **Test scope** answers on the scope page.
+
+![The scopes list](img/admin/scopes.png)
+
+![Choosing the API kind of a new scope](img/admin/scope-new.png)
+
+![The form of a Live Search scope](img/admin/scope-form.png)
+
+![A scope after Test scope](img/admin/scope.png)
+
+Workspaces and grants:
+
+![The workspaces list](img/admin/workspaces.png)
+
+![A new workspace](img/admin/workspace-new.png)
+
+![A workspace with the people who have access](img/admin/workspace.png)
+
+![A grant, which can only narrow the workspace](img/admin/grant.png)
+
+Users: sessions and sign-in identities are on the user's page.
+
+![The users list](img/admin/users.png)
+
+![One user with sessions and identities](img/admin/user.png)
+
+![A setup code, shown once](img/admin/setup-code.png)
+
+Tokens:
+
+![The tokens list](img/admin/tokens.png)
+
+![A new token, shown once](img/admin/token-created.png)
+
 Lists are paged by keyset (25 rows per page, Previous and Next links with opaque cursors): a page costs one bounded
 database query however many rows exist. The admin API pages the same way: `GET /admin/v1/{users,credentials,scopes,workspaces,grants,tokens}`
 take `limit` (1 to 200, default 50) and `cursor`, and answer `{ items, next, prev }`; without either parameter a list
@@ -203,6 +244,12 @@ every 10 seconds at most. Up to 10 per person. A workspace scope with the same n
 and deleting need a recent sign-in. An owner or admin can see that a person has personal scopes and delete one
 (`GET /users/{id}/member-scopes`, `DELETE /member-scopes/{id}`), but nobody can read a key.
 
+![My access](img/admin/me.png)
+
+![Connect, with the snippets for each client and a placeholder for the token](img/admin/connect.png)
+
+![Connect after creating a token: the token is filled in once](img/admin/connect-token.png)
+
 ## Workspaces and grants
 
 ```sh
@@ -238,6 +285,8 @@ arguments (never their values), the scopes, upstream requests, duration, and the
 The same filters exist on `GET /admin/v1/audit` (`name`, `outcome`, `errorsOnly`, with `userId`, `workspaceId`,
 `action`, `since`, `until`, `beforeId`).
 
+![The audit log filtered to one tool, with a row opened](img/admin/audit.png)
+
 ## Usage
 
 **Usage** (`/admin/usage`, owners and admins) shows, for the last 30 UTC days, the calls and upstream requests of each
@@ -245,6 +294,8 @@ workspace per day next to its daily quota (a bar and the percentage), today's us
 day). Choose one workspace or all of them. The numbers come from `GET /admin/v1/usage` and `GET /admin/v1/usage/tools`
 (`workspace`, `from`, `to`; at most 90 days). Per-tool counts start from the day the server was upgraded to this version;
 earlier days only have the totals. Per-tool rows are purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`).
+
+![Usage per workspace, day and tool](img/admin/usage.png)
 
 ## Rotating the master key
 

@@ -5,8 +5,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, type Response } from '@playwright/test';
-import { PROVIDER_LABEL, type TestServer } from './server.ts';
+import { expect, type Locator, type Page, type Response } from '@playwright/test';
+import { OWNER, PROVIDER_LABEL, type TestServer } from './server.ts';
 
 /** The cookie names without a TLS public URL (with one they carry a `__Host-` prefix). */
 export const SESSION_COOKIE = 'lb_session';
@@ -110,6 +110,53 @@ export async function signIn(page: Page, server: TestServer): Promise<void> {
   await expect(page).toHaveURL(`${server.base}/admin`);
 }
 
+const changedProviders = new Set<TestServer>();
+
+/** Puts the fake provider back to the owner on every server a test changed (the fixtures call it after each test). */
+export function restoreProviderUsers(): void {
+  for (const server of changedProviders) server.idp.user = { ...OWNER };
+  changedProviders.clear();
+}
+
+/**
+ * Signs in as another person: the fake provider vouches for `person` (their email matches the user an admin added) until
+ * the test ends, so a later re-authentication in the same test is theirs too.
+ */
+export async function signInAs(
+  page: Page,
+  server: TestServer,
+  person: { sub: string; name: string; email: string },
+  landing = '/admin',
+): Promise<void> {
+  changedProviders.add(server);
+  server.idp.user = { ...person };
+  await page.goto(`${server.base}/auth/login`);
+  await page.getByRole('link', { name: `Continue with ${PROVIDER_LABEL}` }).click();
+  await expect(page).toHaveURL(`${server.base}${landing}`);
+}
+
+let counter = 0;
+/** A name that no other test of this run used (lowercase letters, digits and dashes: valid for every panel name field). */
+export function uniqueName(prefix: string): string {
+  counter += 1;
+  return `${prefix}-${Date.now().toString(36).slice(-4)}${counter}`;
+}
+
+/** The message bar a redirect after a change shows (success, info or error). */
+export const flash = (page: Page): Locator => page.locator('.flash');
+
+/** Opens the disclosure `summary` inside `scope` and presses the real button that confirms the action. */
+export async function confirmAction(scope: Locator, summary: string, button: string): Promise<void> {
+  await scope.locator('summary').getByText(summary, { exact: true }).click();
+  await scope.getByRole('button', { name: button, exact: true }).click();
+}
+
+/** After a sensitive change was refused for an old sign-in, the panel sends the person to the provider: go through it. */
+export async function reauthenticate(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/auth\/reauth/);
+  await page.getByRole('button', { name: /continue|sign in/i }).click();
+}
+
 /** The panel's main navigation links, as `{ label, href }`, from whichever page is open. */
 export async function navLinks(page: Page): Promise<{ label: string; href: string }[]> {
   return page
@@ -141,7 +188,7 @@ const FIXED_ID = '0b6f2f1e-3c1d-4a52-9c1e-5d8a7b4e9a10';
  * run (times, session and request ids) are replaced in the DOM first. Names and emails come from the synthetic
  * outdoor-store people in `server.ts`. A screen's spec calls `shot` once per picture the admin guide shows.
  */
-export async function shot(page: Page, name: string): Promise<void> {
+export async function shot(page: Page, name: string, options: { fullPage?: boolean } = {}): Promise<void> {
   if (!SCREENSHOTS_ON) return;
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
   await page.evaluate(
@@ -157,6 +204,7 @@ export async function shot(page: Page, name: string): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({
     path: join(SCREENSHOT_DIR, `${name}.png`),
+    fullPage: options.fullPage === true,
     animations: 'disabled',
     caret: 'hide',
     scale: 'css',

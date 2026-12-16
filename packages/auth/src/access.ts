@@ -13,13 +13,14 @@ import {
 import type {
   AccessRows,
   CredentialRow,
+  MemberScopeRow,
   ScopeRow,
   UserRow,
   WorkspaceMode,
   WorkspaceRow,
 } from '@livesearch-bridge/storage';
 import type { KeyRing } from './keyring.ts';
-import { open } from './seal.ts';
+import { open, SealError } from './seal.ts';
 
 export interface GrantedScope {
   readonly scope: ScopeRow;
@@ -34,6 +35,13 @@ export interface EffectiveAccess {
   readonly mode: WorkspaceMode;
   /** Granted scopes by name; empty for pass-through workspaces (scopes come with each request). */
   readonly scopes: readonly GrantedScope[];
+  /**
+   * The user's own personal scopes offered here (ADR-0018), by name: only in a stored workspace that allows them, and
+   * never one named like a workspace scope the user has. Grant narrowing of scopes does not apply to them.
+   */
+  readonly personalScopes: readonly MemberScopeRow[];
+  /** Names of personal scopes left out because a workspace scope of the same name is available to the user. */
+  readonly skippedPersonal: readonly string[];
   /** Default scope name; null for pass-through workspaces. */
   readonly defaultScope: string | null;
   readonly groups: readonly string[];
@@ -116,6 +124,8 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
   const hiddenByBudget = registry.hiddenByBudget({ ...selection, maxCost: budget }).map((t) => t.name);
 
   let scopes: GrantedScope[] = [];
+  let personalScopes: MemberScopeRow[] = [];
+  let skippedPersonal: string[] = [];
   let defaultScope: string | null = null;
   if (workspace.mode === 'stored') {
     const credentials = new Map(rows.credentials.map((c) => [c.id, c]));
@@ -128,8 +138,17 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
         const credential = credentials.get(scope.credentialId);
         return credential === undefined ? [] : [{ scope, credential }];
       });
-    if (scopes.length === 0) return DENIED;
-    const first = (scopes[0] as GrantedScope).scope.name;
+    // Personal scopes (ADR-0018): added to what the grant leaves, never shadowing a workspace scope of the same name.
+    if (workspace.memberScopes) {
+      const taken = new Set(scopes.map((s) => s.scope.name));
+      const own = rows.memberScopes
+        .filter((m) => m.userId === user.id)
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      personalScopes = own.filter((m) => !taken.has(m.name));
+      skippedPersonal = own.filter((m) => taken.has(m.name)).map((m) => m.name);
+    }
+    if (scopes.length === 0 && personalScopes.length === 0) return DENIED;
+    const first = (scopes[0]?.scope.name ?? personalScopes[0]?.name) as string;
     defaultScope =
       workspace.defaultScope !== null && scopes.some((s) => s.scope.name === workspace.defaultScope)
         ? workspace.defaultScope
@@ -144,6 +163,8 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
       grantId: grant.id,
       mode: workspace.mode,
       scopes: Object.freeze(scopes),
+      personalScopes: Object.freeze(personalScopes),
+      skippedPersonal: Object.freeze(skippedPersonal),
       defaultScope,
       groups: Object.freeze(groups),
       tools: Object.freeze(tools),
@@ -166,46 +187,85 @@ export class ScopeBuildError extends Error {
   }
 }
 
+/** A stored configuration as a validated core scope without key; throws `ScopeBuildError` (our own message). */
+function rawFromConfig(name: string, stored: string): RawScope {
+  let config: unknown;
+  try {
+    config = JSON.parse(stored);
+  } catch {
+    throw new ScopeBuildError(name, `The stored configuration of scope "${name}" is not valid JSON.`);
+  }
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw new ScopeBuildError(name, `The stored configuration of scope "${name}" is not an object.`);
+  }
+  const { apiKey: _k, credentialId: _c, ...rest } = config as Record<string, unknown>;
+  const raw = { ...rest, name } as unknown as RawScope;
+  if (raw.api !== 'optimizer' && raw.api !== 'catalog-service' && raw.api !== 'search') {
+    throw new ScopeBuildError(name, `Scope "${name}" has an unknown API kind.`);
+  }
+  const problems = scopeProblems(raw);
+  if (problems.length > 0) {
+    throw new ScopeBuildError(name, `Scope "${name}" is invalid: ${problems.join('; ')}.`);
+  }
+  return raw;
+}
+
+/** The limiter and response-cache identity of a personal scope: distinct per scope, so users never share either. */
+export const memberCredentialId = (id: string): string => `member:${id}`;
+export const isMemberCredentialId = (credentialId: string): boolean => credentialId.startsWith('member:');
+
+export interface BuildScopesOptions {
+  /**
+   * A personal scope that cannot be built (a broken configuration, a key the ring cannot open) is left out of the
+   * set and reported here with our own reason code: it is the member's own, so it must not take the workspace down.
+   */
+  readonly onSkippedPersonal?: (name: string, reason: 'invalid' | 'key') => void;
+}
+
 /**
  * Core scopes for a stored workspace: the stored configuration, validated with core's rules, plus the opened key.
- * `credentialId` is the credential row id (limiter scoping), or `scope:{id}` for a scope without a credential.
+ * `credentialId` is the credential row id (limiter scoping), or `scope:{id}` for a scope without a credential. A
+ * personal scope (ADR-0018) is `member:{id}`, so its limiter, rate-limit key and cache entries are its own.
  */
-export async function buildScopes(access: EffectiveAccess, ring: KeyRing): Promise<ScopeSet> {
-  if (access.mode !== 'stored' || access.scopes.length === 0) {
+export async function buildScopes(
+  access: EffectiveAccess,
+  ring: KeyRing,
+  options: BuildScopesOptions = {},
+): Promise<ScopeSet> {
+  if (access.mode !== 'stored' || (access.scopes.length === 0 && access.personalScopes.length === 0)) {
     throw new ScopeBuildError('', 'This workspace has no stored scopes.');
   }
   const built: StoreScope[] = [];
   for (const { scope: row, credential } of access.scopes) {
-    let config: unknown;
-    try {
-      config = JSON.parse(row.config);
-    } catch {
-      throw new ScopeBuildError(
-        row.name,
-        `The stored configuration of scope "${row.name}" is not valid JSON.`,
-      );
-    }
-    if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-      throw new ScopeBuildError(
-        row.name,
-        `The stored configuration of scope "${row.name}" is not an object.`,
-      );
-    }
-    const { apiKey: _k, credentialId: _c, ...rest } = config as Record<string, unknown>;
-    const raw = { ...rest, name: row.name } as unknown as RawScope;
-    if (raw.api !== 'optimizer' && raw.api !== 'catalog-service' && raw.api !== 'search') {
-      throw new ScopeBuildError(row.name, `Scope "${row.name}" has an unknown API kind.`);
-    }
-    const problems = scopeProblems(raw);
-    if (problems.length > 0) {
-      throw new ScopeBuildError(row.name, `Scope "${row.name}" is invalid: ${problems.join('; ')}.`);
-    }
+    const raw = rawFromConfig(row.name, row.config);
     if (raw.api === 'optimizer') {
       built.push({ ...raw, credentialId: `scope:${row.id}` } as StoreScope);
     } else if (credential === undefined) {
     } else {
       const apiKey = await open(ring, 'storefront-key', credential.id, credential.sealed);
       built.push({ ...raw, apiKey, credentialId: credential.id } as CommerceScope);
+    }
+  }
+  for (const row of access.personalScopes) {
+    let raw: RawScope;
+    try {
+      raw = rawFromConfig(row.name, row.config);
+    } catch (error) {
+      if (!(error instanceof ScopeBuildError)) throw error;
+      options.onSkippedPersonal?.(row.name, 'invalid');
+      continue;
+    }
+    // A personal scope always has a key; a Commerce Optimizer scope needs none, so it is not a personal scope.
+    if (raw.api === 'optimizer') {
+      options.onSkippedPersonal?.(row.name, 'invalid');
+      continue;
+    }
+    try {
+      const apiKey = await open(ring, 'member-scope', row.id, row.sealed);
+      built.push({ ...raw, apiKey, credentialId: memberCredentialId(row.id) } as CommerceScope);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      options.onSkippedPersonal?.(row.name, 'key');
     }
   }
   if (built.length === 0) throw new ScopeBuildError('', 'This workspace has no usable scopes.');

@@ -22,6 +22,7 @@ import {
   createTokenBucketLimiter,
   memoryFailureThrottle,
   purgeExpiredAudit,
+  purgeStaleState,
 } from '@livesearch-bridge/http-app';
 import { createSqlStorage } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
@@ -81,6 +82,13 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     if (check.malformed > 0) logger.warn('stored secrets in an unknown format', { count: check.malformed });
 
     const fetch = options.fetch ?? outboundFetch;
+    const rateLimiter = createTokenBucketLimiter({
+      perMinute: {
+        token: config.rateLimitPerMinute,
+        user: config.rateLimitPerMinute * 2,
+        credential: config.credentialRateLimitPerMinute,
+      },
+    });
     const admin =
       options.adminRoutes ??
       adminRoutes({
@@ -91,6 +99,9 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         random: webCryptoRandom,
         logger,
         tools: CORE_TOOLS,
+        rateLimiter,
+        hardCallBudget: config.limits.callBudget,
+        ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
       });
     const app = createApp({
       storage,
@@ -107,20 +118,23 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       allowedOrigins: config.allowedOrigins,
       trustProxy: config.trustProxy,
       clientAddress: (c) => getConnInfo(c).remote.address,
-      rateLimiter: createTokenBucketLimiter({
-        perMinute: {
-          token: config.rateLimitPerMinute,
-          user: config.rateLimitPerMinute * 2,
-          credential: config.credentialRateLimitPerMinute,
-        },
-      }),
+      rateLimiter,
       throttle: memoryFailureThrottle(new FailureThrottle()),
       version: VERSION,
       adminRoutes: admin,
+      ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
     });
 
     const purge = (): void => {
+      purgeStaleState(storage, Date.now(), config.auditRetentionDays).then(
+        (r) => {
+          if (r.usage + r.toolUsage + r.sessions + r.loginTransactions + r.setupCodes > 0)
+            logger.info('stale rows purged', { ...r });
+        },
+        (error: unknown) =>
+          logger.error('stale purge failed', { error: error instanceof Error ? error.name : typeof error }),
+      );
       purgeExpiredAudit(storage, Date.now(), config.auditRetentionDays).then(
         (n) => {
           if (n > 0) logger.info('audit rows purged', { rows: n, retentionDays: config.auditRetentionDays });
@@ -157,6 +171,19 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     }
     if (config.masterKeyFileOpen) {
       logger.warn('LB_MASTER_KEY_FILE is readable by group or other users; restrict it with chmod 600');
+    }
+    if (config.identitySecretFileOpen) {
+      logger.warn(
+        'a LB_*_CLIENT_SECRET_FILE is readable by group or other users; restrict it with chmod 600',
+      );
+    }
+    for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
+    if (config.identity !== undefined) {
+      logger.info('sign-in is on', {
+        publicUrl: config.identity.publicUrl,
+        providers: config.identity.providers.map((p) => p.kind),
+        tokenSignIn: config.identity.tokenSignIn,
+      });
     }
     if (config.endpointOverride !== undefined) {
       logger.warn(

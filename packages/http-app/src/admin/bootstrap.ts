@@ -2,7 +2,13 @@
 // First owner of an empty database (ADR-0014, ADR-0016). `createFirstOwner` is the one implementation: the CLI's
 // `admin init` (local database) and `POST /admin/v1/bootstrap` (a host without a local file, the Worker) both call it,
 // so the rules and the one atomic batch are the same. The route is mounted only when the host sets a bootstrap secret.
-import { constantTimeEqual, generateToken, hashToken, tokenExpiry } from '@livesearch-bridge/auth';
+import {
+  constantTimeEqual,
+  generateToken,
+  hashToken,
+  issueSetupCode,
+  tokenExpiry,
+} from '@livesearch-bridge/auth';
 import { type Clock, DEFAULT_GROUPS, DEFAULT_LIMITS, type Random, uuidV4 } from '@livesearch-bridge/core';
 import {
   type DeviceTokenRow,
@@ -28,7 +34,7 @@ import { importBundle } from './transfer.ts';
 export type FirstOwnerResult = z.infer<typeof S.bootstrapResult>;
 
 export interface FirstOwnerDeps {
-  readonly storage: Pick<Storage, 'bootstrap'>;
+  readonly storage: Pick<Storage, 'bootstrap' | 'createSetupCode'>;
   readonly clock: Clock;
   readonly random: Random;
 }
@@ -66,6 +72,7 @@ export async function createFirstOwner(deps: FirstOwnerDeps, input: OwnerInput):
     callBudget: DEFAULT_LIMITS.callBudget,
     dailyQuota: null,
     defaultScope: null,
+    memberScopes: false,
     disabledAt: null,
     createdAt: now,
     updatedAt: now,
@@ -134,6 +141,25 @@ export async function createFirstOwner(deps: FirstOwnerDeps, input: OwnerInput):
     if (error instanceof StorageConflictError) throw new AlreadyInitialisedError();
     throw error;
   }
+  // A setup code for the new owner, to bind a sign-in identity once the panel is configured (ADR-0017). It is
+  // best-effort: the tokens are already written and must not be lost to a failure here.
+  let setupCode: FirstOwnerResult['setupCode'] = null;
+  try {
+    const codeId = id();
+    const issued = await issueSetupCode(
+      { storage: deps.storage, random: deps.random },
+      {
+        id: codeId,
+        now,
+        userId: owner.id,
+        createdBy: owner.id,
+        audit: audited('setup-code.create', codeId),
+      },
+    );
+    setupCode = { code: issued.code, expiresAt: issued.expiresAt };
+  } catch {
+    setupCode = null;
+  }
   const view = (t: typeof adminToken, scope: TokenScope) => ({
     id: t.row.id,
     prefix: t.row.prefix,
@@ -146,6 +172,7 @@ export async function createFirstOwner(deps: FirstOwnerDeps, input: OwnerInput):
     workspace: { id: workspace.id, name: workspace.name },
     adminToken: view(adminToken, 'admin'),
     mcpToken: view(mcpToken, 'mcp'),
+    setupCode,
   };
 }
 

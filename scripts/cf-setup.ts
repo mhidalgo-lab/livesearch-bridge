@@ -720,6 +720,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         tokens = { admin: result.adminToken, mcp: result.mcpToken };
         secrets.push(result.adminToken, result.mcpToken);
         reportTokens(tokens);
+        if (result.setupCode !== undefined) {
+          secrets.push(result.setupCode);
+          say('');
+          say(
+            'SETUP CODE (one use, 30 minutes; binds a sign-in identity to the owner at <url>/auth/setup once LB_PUBLIC_URL and a provider are configured; ignore it if you use only device tokens):',
+          );
+          deps.out(result.setupCode);
+        }
       } else if (result.kind === 'initialised') {
         if (result.possiblyLost) {
           warn('');
@@ -819,7 +827,12 @@ export function connectSnippet(base: string, workspace: string): string[] {
 }
 
 type BootstrapOutcome =
-  | { readonly kind: 'created'; readonly adminToken: string; readonly mcpToken: string }
+  | {
+      readonly kind: 'created';
+      readonly adminToken: string;
+      readonly mcpToken: string;
+      readonly setupCode?: string;
+    }
   /** `possiblyLost`: an earlier attempt of this call got no clear answer, so it may have created the owner. */
   | { readonly kind: 'initialised'; readonly possiblyLost: boolean }
   | { readonly kind: 'failed'; readonly message: string };
@@ -863,7 +876,13 @@ export async function bootstrap(
       continue;
     }
     if (response.status === 201) {
-      let body: { adminToken?: { token?: string }; mcpToken?: { token?: string } } | undefined;
+      let body:
+        | {
+            adminToken?: { token?: string };
+            mcpToken?: { token?: string };
+            setupCode?: { code?: string } | null;
+          }
+        | undefined;
       try {
         body = (await response.json()) as typeof body;
       } catch {
@@ -875,7 +894,13 @@ export async function bootstrap(
           message: `The Worker created the owner (HTTP 201) but its answer could not be read, so the tokens are lost. ${LOST_TOKENS_HINT}`,
         };
       }
-      return { kind: 'created', adminToken: body.adminToken.token, mcpToken: body.mcpToken.token };
+      const setupCode = body.setupCode?.code;
+      return {
+        kind: 'created',
+        adminToken: body.adminToken.token,
+        mcpToken: body.mcpToken.token,
+        ...(typeof setupCode === 'string' ? { setupCode } : {}),
+      };
     }
     await response.body?.cancel();
     if (response.status === 409) return { kind: 'initialised', possiblyLost: ambiguous };

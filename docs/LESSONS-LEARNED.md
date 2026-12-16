@@ -164,6 +164,35 @@ use. Removing both cut Node CPU by a fifth but the platform by a tenth: the rest
 a server cannot cache away. Do the cheap structural wins, measure on the platform, and let a cap (here Free's call budget of
 8) carry what optimisation cannot. *Applied:* `callOnly` and `completion` in `buildMcpServer`.
 
+## Identity and admin panel (phase 5)
+
+**L-070 A form test that posts its own field names proves nothing about the page.** Unit tests posted `_csrf` to the
+sign-in routes while the rendered pages sent `form_token`, so every setup, token sign-in and re-authentication form would
+have been refused in a real browser. The browser suite found it on its first run. *Applied:* E2E specs drive the rendered
+forms; panel tests in `http-app` render the real admin-ui pages instead of a stub.
+
+**L-071 Server-side JSX does not run where sources run.** Node strips types but cannot load `.tsx`, so importing the panel
+eagerly broke every script and test that runs sources with `--conditions=source`. Loading the panel on the first sign-in or
+panel request fixed that, and keeps MCP requests on the Worker from paying for the panel. *Applied:* `loadUi` in
+`http-app/src/identity.ts`.
+
+**L-072 Count queries per page, not per route.** One panel page may call several admin API routes in process, and on the
+Worker they all share the invocation's 50 D1 queries. A route that loads access once per grant, or scope names once per
+workspace, is fine alone and too expensive inside a page. *Applied:* query-count tests for the heaviest pages and routes.
+
+**L-073 Every way to become someone needs the same freshness.** The re-authentication list covered roles and tokens but not
+"create a user with this email" or "change an email"; with sign-in binding by email, those were a quiet way for a stale admin
+session to mint a durable identity. Review the list against every path that ends in a binding. *Applied:* ADR-0017
+amendments.
+
+**L-074 A rate limit read before the work and written after it is a suggestion.** "Once every 10 seconds" checked
+`checked_at` and wrote it after the probe, so parallel requests and other routes that also probed all passed. Claim the slot
+atomically first. *Applied:* conditional update before every personal-scope probe.
+
+**L-075 Parallel agents need a contract and reserved numbers.** Wave 2 of phase 5 ran four builders at once; what kept the
+merges small was an ADR written first, interface signatures given to both sides, and migration versions reserved per
+branch. The conflicts that remained were in shared tables (task index, threat-model row numbers, a required new field).
+
 ## Supply chain and release
 
 **L-030 Pin everything, wait before upgrading.** Exact versions, a minimum release age, SHA-pinned actions.

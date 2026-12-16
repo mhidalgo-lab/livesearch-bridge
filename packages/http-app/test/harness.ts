@@ -25,9 +25,11 @@ import {
   type AppDeps,
   type AppEnv,
   type AuthFailureThrottle,
+  type AuthPageRenderer,
   adminRoutes,
   createApp,
   createTokenBucketLimiter,
+  identityFrom,
   memoryFailureThrottle,
   type RateLimiter,
 } from '../src/index.ts';
@@ -65,6 +67,12 @@ export interface HarnessOptions {
   /** Mount the real admin API at `/admin/v1` (same storage, key ring and loopback upstream as the rest). */
   readonly admin?: boolean;
   readonly clientAddress?: AppDeps['clientAddress'];
+  /** `LB_*` sign-in settings (ADR-0017); the panel and `/auth` exist when they name a provider or token sign-in. */
+  readonly identityEnv?: Readonly<Record<string, string>>;
+  /** The fetch identity requests use (a fake provider). */
+  readonly identityFetch?: FetchLike;
+  readonly panel?: Hono<AppEnv>;
+  readonly authPages?: AuthPageRenderer;
 }
 
 export interface Harness extends Seeders {
@@ -121,6 +129,9 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   };
   const logLines: string[] = [];
   const logger: Logger = createLogger({ level: 'debug', sink: (line) => logLines.push(line) });
+  const rateLimiter =
+    options.rateLimiter ??
+    createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } });
   const admin =
     options.adminRoutes ??
     (options.admin === true
@@ -132,8 +143,10 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           random: webCryptoRandom,
           logger,
           tools: CORE_TOOLS,
+          rateLimiter,
         })
       : undefined);
+  const identity = options.identityEnv === undefined ? undefined : identityFrom(options.identityEnv);
   const app = createApp({
     storage,
     ring,
@@ -151,13 +164,15 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     allowedOrigins: options.allowedOrigins ?? [],
     trustProxy: options.trustProxy ?? false,
     ...(options.clientAddress === undefined ? {} : { clientAddress: options.clientAddress }),
-    rateLimiter:
-      options.rateLimiter ??
-      createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } }),
+    rateLimiter,
     throttle: options.throttle ?? memoryFailureThrottle(new FailureThrottle()),
     ...(options.bootstrapSecret === undefined ? {} : { bootstrapSecret: options.bootstrapSecret }),
     version: 'test',
     ...(admin === undefined ? {} : { adminRoutes: admin }),
+    ...(identity === undefined ? {} : { identity }),
+    ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
+    ...(options.panel === undefined ? {} : { panel: options.panel }),
+    ...(options.authPages === undefined ? {} : { authPages: options.authPages }),
   });
 
   const clients: Client[] = [];

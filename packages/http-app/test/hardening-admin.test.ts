@@ -260,6 +260,7 @@ describe('finding: token prefix collision', () => {
       c.set('requestId', 'r');
       c.set('principal', {
         user: (await storage.getUser('u1')) as never,
+        via: 'token',
         token: { id: 't', scope: 'admin' } as never,
       });
       await next();

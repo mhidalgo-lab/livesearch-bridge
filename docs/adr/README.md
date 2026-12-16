@@ -20,3 +20,5 @@ See ADR-0001 for when an ADR is needed.
 | [0014](0014-access-model.md) | Access model for the team server |
 | [0015](0015-team-server.md) | Team server: storage, sealed keys, device tokens, HTTP surface |
 | [0016](0016-worker-host.md) | Worker host: D1, bootstrap, plan presets, limits on Workers |
+| [0017](0017-identity-sessions-and-admin-panel.md) | Identity, browser sessions and the admin panel |
+| [0018](0018-member-personal-scopes.md) | Members bring personal scopes with their own keys |

@@ -10,6 +10,7 @@
       "**",
       "!**/dist",
       "!**/coverage",
+      "!packages/admin-ui/src/assets.generated.ts",
       "!**/test/fixtures/**/*.json",
       "!**/*.md",
       "!docs/reference/admin-api.openapi.json",

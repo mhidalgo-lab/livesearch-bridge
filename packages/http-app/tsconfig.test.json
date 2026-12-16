@@ -10,6 +10,7 @@
     "paths": {
       "@livesearch-bridge/core": ["../core/src/index.ts"],
       "@livesearch-bridge/auth": ["../auth/src/index.ts"],
+      "@livesearch-bridge/admin-ui": ["../admin-ui/src/index.ts"],
       "@livesearch-bridge/storage": ["../storage/src/index.ts"],
       "@livesearch-bridge/storage-sqlite": ["../storage-sqlite/src/index.ts"]
     }

@@ -40,7 +40,7 @@ export interface UserRow {
   readonly createdAt: number;
 }
 
-/** A sign-in subject (phase 5). Created by phase 5; the table exists from phase 3 so migrations stay linear. */
+/** A sign-in subject (ADR-0017): the pair (provider, subject) of an identity provider, bound to one user. */
 export interface IdentityRow {
   readonly id: string;
   readonly userId: string;
@@ -100,7 +100,31 @@ export interface WorkspaceRow {
   readonly dailyQuota: number | null;
   /** Default scope name; null = first scope by name. Ignored in pass-through mode. */
   readonly defaultScope: string | null;
+  /** Members may add personal scopes with their own keys here (ADR-0018). Only meaningful in `stored` mode. */
+  readonly memberScopes: boolean;
   readonly disabledAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/**
+ * A scope a member brought with their own storefront key (ADR-0018): usable only by that user, in workspaces that
+ * allow it. The key is sealed with the key ring, kind `member-scope`, bound to this row's id.
+ */
+export interface MemberScopeRow {
+  readonly id: string;
+  readonly userId: string;
+  /** Unique per user; the scope-name pattern. */
+  readonly name: string;
+  /** The scope without its key, as JSON (same rules as `ScopeRow.config`). Never optimizer: those need no key. */
+  readonly config: string;
+  /** `v1.{kid}.{nonce}.{ciphertext}`. Never returned by the admin API. */
+  readonly sealed: string;
+  /** The last four characters of the key. */
+  readonly hint: string;
+  readonly status: CredentialStatus;
+  readonly statusCode: string | null;
+  readonly checkedAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -136,6 +160,57 @@ export interface DeviceTokenRow {
   readonly revokedAt: number | null;
 }
 
+/** A browser session (ADR-0017). The cookie secret is never stored: only its SHA-256, lower-case hex. */
+export interface SessionRow {
+  readonly id: string;
+  readonly userId: string;
+  /** SHA-256 of the cookie secret, lower-case hex. Never returned by the admin API. */
+  readonly hash: string;
+  /** The per-session CSRF synchronizer secret. Only the session's own pages get it. */
+  readonly csrf: string;
+  /** The provider the person signed in with: `google`, `github`, `cf-access`, `oidc` or `token`. */
+  readonly provider: string;
+  readonly createdAt: number;
+  readonly lastSeenAt: number;
+  /** The last real authentication (sign-in or re-authentication). */
+  readonly authAt: number;
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+  /** For a `token` session, the device token it was minted from: it ends when that token is revoked or expires. */
+  readonly tokenId: string | null;
+}
+
+/** A sign-in in flight (ADR-0017). Consumed once by the callback. */
+export interface LoginTransactionRow {
+  /** SHA-256 of `state`, lower-case hex. */
+  readonly stateHash: string;
+  readonly provider: string;
+  /** The PKCE verifier and the nonce, sealed with the key ring (kind `login`). */
+  readonly sealed: string;
+  /** SHA-256 of the binding cookie's value. */
+  readonly bindingHash: string;
+  /** A same-origin path to return to after sign-in. */
+  readonly next: string;
+  /** SHA-256 of the setup code the sign-in carries, if any. */
+  readonly setupHash: string | null;
+  /** The user being re-authenticated, if this is a re-authentication. */
+  readonly reauthUserId: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/** A one-time code that binds an identity to an owner or admin (ADR-0017). Only its SHA-256 is stored. */
+export interface SetupCodeRow {
+  readonly id: string;
+  readonly hash: string;
+  /** The user the code binds; null = the first owner (no users yet) or the only owner without an identity. */
+  readonly userId: string | null;
+  readonly createdBy: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly usedAt: number | null;
+}
+
 export type AuditAction = 'tool' | 'admin' | 'auth';
 
 export interface AuditRow {
@@ -160,14 +235,23 @@ export interface AuditRow {
   readonly outcome: string;
   /** First 8 hex characters of a pass-through key fingerprint; null otherwise. */
   readonly keyFingerprint: string | null;
+  /** The browser session that made the request, when there was one. */
+  readonly sessionId: string | null;
 }
 
-export type NewAuditRow = Omit<AuditRow, 'id'>;
+/** An audit row to write. `sessionId` may be left out (null) by writers that have no session. */
+export type NewAuditRow = Omit<AuditRow, 'id' | 'sessionId'> & { readonly sessionId?: string | null };
 
 export interface AuditQuery {
   readonly userId?: string;
   readonly workspaceId?: string;
   readonly action?: AuditAction;
+  /** Exact `name`: a tool name for `action: 'tool'`, an admin action otherwise. */
+  readonly name?: string;
+  /** Exact outcome: `ok` or an `LB_*` code. */
+  readonly outcome?: string;
+  /** Only rows whose outcome is not `ok`. Combined with `outcome`, both must hold. */
+  readonly errorsOnly?: boolean;
   readonly since?: number;
   readonly until?: number;
   /** Rows with id below this (paging backwards); newest first. */
@@ -185,6 +269,8 @@ export interface AccessRows {
   readonly scopes: readonly ScopeRow[];
   /** Credentials of those scopes, by id. */
   readonly credentials: readonly CredentialRow[];
+  /** The user's own personal scopes; loaded only when the workspace is `stored` and allows them (ADR-0018). */
+  readonly memberScopes: readonly MemberScopeRow[];
 }
 
 /** What a finished tool call adds to the day's counters of its workspace. */
@@ -203,6 +289,23 @@ export interface DailyUsage {
   readonly upstreamRequests: number;
 }
 
+/** Calls and upstream requests of one tool in one workspace on one day. */
+export interface ToolUsageRow {
+  readonly workspaceId: string;
+  /** `YYYY-MM-DD`, UTC. */
+  readonly day: string;
+  readonly tool: string;
+  readonly calls: number;
+  readonly upstreamRequests: number;
+}
+
+/** A range of days (inclusive, `YYYY-MM-DD`), optionally of one workspace. */
+export interface UsageRange {
+  readonly workspaceId?: string;
+  readonly fromDay: string;
+  readonly toDay: string;
+}
+
 /** A change and the audit row that records it, written together (ADR-0015: the audit row goes first). */
 export interface Audited {
   readonly audit: NewAuditRow;
@@ -211,10 +314,13 @@ export interface Audited {
 /**
  * Makes a user change refuse, in SQL and in the same batch as the audit row, when it would leave the server
  * without an enabled owner (ADR-0014). Refusal throws `StorageGuardError`. Demoting to member or disabling a user
- * also revokes the user's admin-scope tokens in that batch.
+ * also revokes the user's admin-scope tokens in that batch. Disabling a user, or changing the role to `admin` or
+ * `member`, also revokes the user's sessions in that batch (ADR-0017).
  */
 export interface KeepOwner {
   readonly keepOwner?: boolean;
+  /** Change only while the user still has this role (the caller's authorization check cannot be raced). */
+  readonly expectRole?: Role;
 }
 
 /**
@@ -240,10 +346,74 @@ export interface ImportInput {
   readonly users: readonly UserRow[];
   readonly credentials: readonly CredentialRow[];
   readonly scopes: readonly ScopeRow[];
+  readonly memberScopes: readonly MemberScopeRow[];
   readonly workspaces: ReadonlyArray<{ readonly row: WorkspaceRow; readonly scopeIds: readonly string[] }>;
   readonly grants: readonly GrantRow[];
   readonly tokens: readonly DeviceTokenRow[];
+  /** Sign-in identities of the users (never sessions, login transactions or setup codes). */
+  readonly identities: readonly IdentityRow[];
   readonly audits: readonly NewAuditRow[];
+}
+
+export interface ConsumeSetupCodeInput {
+  readonly hash: string;
+  readonly now: number;
+  readonly identity: IdentityRow;
+  /** The first owner to create (its id is `identity.userId`). Allowed only while the database has no user. */
+  readonly newUser?: UserRow;
+  /** Without `newUser`, the identity binds to the existing user `identity.userId` (an enabled owner or admin). */
+  readonly audit: NewAuditRow;
+}
+
+export type SealedKind = 'storefront-key' | 'member-scope';
+
+/** A stored sealed value with the id of its record (credentials and personal scopes share one id space). */
+export interface SealedRow {
+  readonly id: string;
+  readonly sealed: string;
+  readonly kind?: SealedKind;
+}
+
+/** One page of sessions: the last row of the previous page (keyset), and the page size (default 50, at most 200). */
+export interface SessionPage {
+  readonly after?: { readonly createdAt: number; readonly id: string };
+  readonly limit?: number;
+}
+
+/**
+ * One page of a list, by keyset (the unique key of the list's order, not an offset): rows after `after` (ascending), or
+ * the rows just before `before` (still returned in ascending order). Default 50, at most 200. One bounded query: the
+ * cost of a page does not grow with the table.
+ */
+export interface KeysetPage {
+  readonly after?: string;
+  readonly before?: string;
+  readonly limit?: number;
+}
+
+export const PAGE_DEFAULT = 50;
+export const PAGE_MAX = 200;
+
+/** The page key of a user: users are listed by `(created_at, id)`, and the key joins both as `{createdAt}:{id}`. */
+export const userPageKey = (u: { readonly createdAt: number; readonly id: string }): string =>
+  `${u.createdAt}:${u.id}`;
+
+/** A page of rows in ascending key order; `more` tells whether rows remain in the direction the page was read. */
+export interface PageResult<T> {
+  readonly items: T[];
+  readonly more: boolean;
+}
+
+/** A grant with the names of its user and workspace (one joined query, no lookups per row). */
+export interface GrantListRow extends GrantRow {
+  readonly userName: string;
+  readonly workspaceName: string;
+}
+
+/** A device token with its user's name and role. */
+export interface TokenListRow extends DeviceTokenRow {
+  readonly userName: string;
+  readonly userRole: Role;
 }
 
 /**
@@ -273,8 +443,14 @@ export interface Storage {
   deleteUser(id: string, a: Audited, options?: KeepOwner): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
   listUsers(): Promise<UserRow[]>;
+  /** A page of users ordered by id. */
+  listUsersPage(page?: KeysetPage): Promise<PageResult<UserRow>>;
+  /** Lookup by lower-case email (sign-in). */
+  findUserByEmail(email: string): Promise<UserRow | undefined>;
   /** Enabled (not disabled) owners, for the last-owner guard. */
   countOwners(): Promise<number>;
+  /** Enabled owners and admins that hold no identity for `provider`, oldest first (setup-code binding). */
+  listPrivilegedWithoutIdentity(provider: string): Promise<UserRow[]>;
 
   // credentials
   createCredential(row: CredentialRow, a: Audited): Promise<void>;
@@ -292,11 +468,17 @@ export interface Storage {
   getCredential(id: string): Promise<CredentialRow | undefined>;
   getCredentialByName(name: string): Promise<CredentialRow | undefined>;
   listCredentials(): Promise<CredentialRow[]>;
-  /** A page of sealed values for rotation, ordered by id, after `afterId`. */
-  listSealedPage(afterId: string | null, limit: number): Promise<Array<Pick<CredentialRow, 'id' | 'sealed'>>>;
+  /** A page of credentials ordered by name. */
+  listCredentialsPage(page?: KeysetPage): Promise<PageResult<CredentialRow>>;
   /**
-   * Re-sealed values in one batch; each row only if its sealed value is still `previous` (no lost update). Returns
-   * how many were written. With `audit`, its row is the first statement of the same batch.
+   * A page of sealed values for rotation, ordered by id, after `afterId`: credentials and personal scopes together.
+   * `kind` is the AAD kind the value was sealed as; a row without one is a `storefront-key`.
+   */
+  listSealedPage(afterId: string | null, limit: number): Promise<SealedRow[]>;
+  /**
+   * Re-sealed values in one batch (credentials and personal scopes, by id); each row only if its sealed value is
+   * still `previous` (no lost update). Returns how many were written. With `audit`, its row is the first statement
+   * of the same batch.
    */
   resealCredentials(
     rows: ReadonlyArray<{ id: string; previous: string; sealed: string }>,
@@ -316,6 +498,41 @@ export interface Storage {
   getScope(id: string): Promise<ScopeRow | undefined>;
   getScopeByName(name: string): Promise<ScopeRow | undefined>;
   listScopes(): Promise<ScopeRow[]>;
+  /** A page of scopes ordered by name. */
+  listScopesPage(page?: KeysetPage): Promise<PageResult<ScopeRow>>;
+
+  // personal scopes (ADR-0018)
+  /**
+   * With `cap`, the insert (and its audit row) happens only while the user holds fewer than `cap` personal scopes,
+   * checked in the same batch (no count-then-insert race); otherwise `StorageGuardError`.
+   */
+  createMemberScope(row: MemberScopeRow, a: Audited, cap?: number): Promise<void>;
+  /**
+   * Claims the right to run one check (an upstream probe) of a personal scope or a stored credential: sets
+   * `checked_at` to `now` only if it is unset or at least `minIntervalMs` old, in one conditional statement.
+   * True when this caller won; parallel callers cannot both win.
+   */
+  claimCheck(
+    kind: 'member-scope' | 'credential',
+    id: string,
+    now: number,
+    minIntervalMs: number,
+  ): Promise<boolean>;
+  /** Replaces the configuration and resets the check status (the time of the last check stays: it paces probes). */
+  updateMemberScopeConfig(id: string, config: string, now: number, a: Audited): Promise<void>;
+  /** Replaces the sealed value and hint (a new key), resets the status. */
+  updateMemberScopeSecret(id: string, sealed: string, hint: string, now: number, a: Audited): Promise<void>;
+  setMemberScopeStatus(
+    id: string,
+    status: CredentialStatus,
+    code: string | null,
+    at: number,
+    a: Audited,
+  ): Promise<void>;
+  deleteMemberScope(id: string, a: Audited): Promise<void>;
+  getMemberScope(id: string): Promise<MemberScopeRow | undefined>;
+  /** One user's personal scopes by name, or every user's (export) by user then name. */
+  listMemberScopes(userId?: string): Promise<MemberScopeRow[]>;
 
   // workspaces
   createWorkspace(row: WorkspaceRow, scopeIds: readonly string[], a: Audited): Promise<void>;
@@ -324,7 +541,14 @@ export interface Storage {
     patch: Partial<
       Pick<
         WorkspaceRow,
-        'mode' | 'groups' | 'tools' | 'callBudget' | 'dailyQuota' | 'defaultScope' | 'disabledAt'
+        | 'mode'
+        | 'groups'
+        | 'tools'
+        | 'callBudget'
+        | 'dailyQuota'
+        | 'defaultScope'
+        | 'memberScopes'
+        | 'disabledAt'
       >
     >,
     now: number,
@@ -336,6 +560,13 @@ export interface Storage {
   getWorkspaceByName(name: string): Promise<WorkspaceRow | undefined>;
   listWorkspaces(): Promise<WorkspaceRow[]>;
   workspaceScopeIds(id: string): Promise<string[]>;
+  /** A page of workspaces ordered by name. */
+  listWorkspacesPage(page?: KeysetPage): Promise<PageResult<WorkspaceRow>>;
+  /**
+   * Scope names of every workspace whose name lies in `from..to` (inclusive), by workspace id, names sorted: the scope
+   * names of one page of workspaces in one query (two bound values, whatever the page size).
+   */
+  workspaceScopeNamesBetween(from: string, to: string): Promise<Record<string, string[]>>;
 
   // grants
   createGrant(row: GrantRow, a: Audited): Promise<void>;
@@ -347,10 +578,17 @@ export interface Storage {
   deleteGrant(id: string, a: Audited): Promise<void>;
   getGrant(id: string): Promise<GrantRow | undefined>;
   listGrants(filter?: { workspaceId?: string; userId?: string }): Promise<GrantRow[]>;
+  /** A page of grants ordered by id, with user and workspace names, optionally of one workspace or user. */
+  listGrantsPage(
+    filter?: { workspaceId?: string; userId?: string },
+    page?: KeysetPage,
+  ): Promise<PageResult<GrantListRow>>;
 
   /** One round trip (ADR-0014). Undefined when the user, workspace or grant is missing. Disabled rows are returned
    * as they are: the resolver decides. */
   loadAccess(userId: string, workspaceName: string): Promise<AccessRows | undefined>;
+  /** `loadAccess` for every workspace the user has a grant on, by workspace name, at most `limit`: one query. */
+  loadAllAccess(userId: string, limit: number): Promise<AccessRows[]>;
 
   /** The first owner of a new database, atomically. Throws `StorageConflictError` if any user exists. */
   bootstrap(input: BootstrapInput): Promise<void>;
@@ -361,7 +599,15 @@ export interface Storage {
   importAll(input: ImportInput): Promise<void>;
 
   // device tokens
-  createToken(row: DeviceTokenRow, a: Audited): Promise<void>;
+  /**
+   * With `userRole`, writes only while the user still has that role; with `cap`, only while the user holds fewer than
+   * `cap` live tokens (both checked in the same batch). Otherwise throws `StorageGuardError`.
+   */
+  createToken(
+    row: DeviceTokenRow,
+    a: Audited,
+    options?: { readonly userRole?: Role; readonly cap?: number },
+  ): Promise<void>;
   getToken(id: string): Promise<DeviceTokenRow | undefined>;
   /** The token and its user in one query; undefined if the prefix is unknown. */
   findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;
@@ -371,7 +617,74 @@ export interface Storage {
   /** Revokes every live token of the user; returns how many. */
   revokeAllTokens(userId: string, now: number, a: Audited): Promise<number>;
   listTokens(userId?: string): Promise<DeviceTokenRow[]>;
+  /**
+   * A page of device tokens ordered by id, with the user's name and role. `memberOrSelf` limits the list to tokens of
+   * members and of that user (what an admin may manage).
+   */
+  listTokensPage(
+    filter?: { userId?: string; memberOrSelf?: string },
+    page?: KeysetPage,
+  ): Promise<PageResult<TokenListRow>>;
   countLiveTokens(userId: string, now: number): Promise<number>;
+
+  // identities (ADR-0017)
+  /** The identity and its user in one query; undefined when the pair is unknown. */
+  findIdentity(
+    provider: string,
+    subject: string,
+  ): Promise<{ identity: IdentityRow; user: UserRow } | undefined>;
+  getIdentity(id: string): Promise<IdentityRow | undefined>;
+  listIdentities(userId: string): Promise<IdentityRow[]>;
+  /**
+   * Binds an identity to an enabled user and writes the audit row, in one batch. Throws `StorageConflictError` when
+   * the pair is taken or the user already has an identity for the provider, and `StorageGuardError` when the user is
+   * missing or disabled.
+   */
+  bindIdentity(row: IdentityRow, a: Audited): Promise<void>;
+  /** Creates a user and binds their first identity, with the audit row, in one batch (auto-provisioning). */
+  provisionUser(user: UserRow, identity: IdentityRow, a: Audited): Promise<void>;
+  deleteIdentity(id: string, a: Audited): Promise<void>;
+
+  // setup codes (ADR-0017)
+  /** Stores a new code (the audit row first) and drops codes that expired more than a day ago. */
+  createSetupCode(row: SetupCodeRow, a: Audited): Promise<void>;
+  /** The code with this hash if it is neither used nor expired at `now`. */
+  findUsableSetupCode(hash: string, now: number): Promise<SetupCodeRow | undefined>;
+  /**
+   * Uses the code and, in the same batch, creates the first owner (`user`, only while no user exists) or binds the
+   * identity to the existing user `userId` (an enabled owner or admin), and writes the audit row. Throws
+   * `StorageGuardError` when the code is used, expired or unknown or the target no longer qualifies; nothing is
+   * written then. `StorageConflictError` when the identity or email is taken.
+   */
+  consumeSetupCode(input: ConsumeSetupCodeInput): Promise<void>;
+
+  // sessions (ADR-0017)
+  /**
+   * Stores the session and the audit row; first revokes the user's oldest live sessions so at most `cap` stay live,
+   * the new one included. Returns how many were revoked.
+   */
+  createSession(row: SessionRow, cap: number, now: number, a: Audited): Promise<number>;
+  /**
+   * The live (not revoked) session and its user in one query. Expiry is the caller's decision, except for a `token`
+   * session: it is live only while its token is neither revoked nor expired at `now` and its user is an owner or admin.
+   */
+  findSessionByHash(hash: string, now: number): Promise<{ session: SessionRow; user: UserRow } | undefined>;
+  getSession(id: string): Promise<SessionRow | undefined>;
+  /** Sets last-seen only if it is older than `minIntervalMs` (at most one write a minute per session). */
+  touchSession(id: string, now: number, minIntervalMs: number): Promise<void>;
+  /** Records a fresh authentication on a live session. */
+  setSessionAuthAt(id: string, now: number, a: Audited): Promise<void>;
+  revokeSession(id: string, now: number, a: Audited): Promise<void>;
+  /** Revokes every live session of the user, except `exceptId`; returns how many. */
+  revokeUserSessions(userId: string, now: number, a: Audited, exceptId?: string): Promise<number>;
+  /** Live sessions of a user, newest first, one page by keyset. */
+  listSessions(userId: string, now: number, page?: SessionPage): Promise<SessionRow[]>;
+
+  // login transactions (ADR-0017)
+  /** Stores a transaction and drops those that expired. */
+  insertLoginTransaction(row: LoginTransactionRow, now: number): Promise<void>;
+  /** Deletes the transaction with this state hash and returns it; exactly one caller gets it. Undefined when unknown, used or expired. */
+  consumeLoginTransaction(stateHash: string, now: number): Promise<LoginTransactionRow | undefined>;
 
   // audit
   appendAudit(row: NewAuditRow): Promise<void>;
@@ -394,9 +707,27 @@ export interface Storage {
   /**
    * One finished tool call: the audit row and the day's counters in ONE batch (one D1 query, atomic: both or neither).
    * Counts `calls` and `upstreamRequests` like `addUsage`; pass 0 upstream requests when the attempts were already
-   * counted one by one with `takeUsage` (a workspace with a quota).
+   * counted one by one with `takeUsage` (a workspace with a quota). The same batch adds one call and the row's own
+   * `upstreamRequests` to the per-tool counters of `row.name`.
    */
   recordToolCall(row: NewAuditRow, usage: ToolCallUsage): Promise<void>;
+  /** Daily totals of a range of days, oldest day first. At most 10 000 rows. */
+  listUsage(range: UsageRange): Promise<DailyUsage[]>;
+  /** Per-tool totals of a range of days, oldest day first. At most 10 000 rows. The same batch as `recordToolCall` writes them. */
+  listToolUsage(range: UsageRange): Promise<ToolUsageRow[]>;
+  /** Deletes daily totals (`usage`) of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
+  purgeUsage(beforeDay: string, limit?: number): Promise<number>;
+  /**
+   * Deletes sign-in state that can no longer be used: sessions expired or revoked before `now - graceMs`, login
+   * transactions expired before `now`, and setup codes used or expired before `now - graceMs`. At most `limit` rows
+   * of each kind (default 1000), so a job's query count stays bounded; returns how many of each.
+   */
+  purgeAuthState(
+    now: number,
+    options?: { readonly graceMs?: number; readonly limit?: number },
+  ): Promise<{ sessions: number; loginTransactions: number; setupCodes: number }>;
+  /** Deletes per-tool rows of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
+  purgeToolUsage(beforeDay: string, limit?: number): Promise<number>;
   /**
    * Atomically adds `n` upstream requests to the day's counter if the total stays at or below `quota`, and returns the
    * new totals; returns `undefined` (and changes nothing) when it would not fit. Concurrent takes never overshoot.

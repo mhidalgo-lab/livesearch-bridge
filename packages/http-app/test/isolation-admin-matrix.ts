@@ -2,9 +2,10 @@
 // P3-14: the admin API against every role. The list of endpoints comes from the route table (the same one the OpenAPI
 // document is built from) and from the routes the app actually registers, so a new endpoint fails the coverage test
 // until it has a sample here, and then runs through the whole matrix.
+import { seal } from '@livesearch-bridge/auth';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminOpenApi } from '../src/index.ts';
-import type { Target, TargetHarness } from './common.ts';
+import { noAudit, type Target, type TargetHarness } from './common.ts';
 import { KEYS, seedWorld, type World } from './isolation-world.ts';
 
 interface Op {
@@ -34,7 +35,7 @@ function operations(): Op[] {
         method: method.toUpperCase(),
         template,
         id: def.operationId,
-        access: def.description.split('Access:')[1]?.trim().replace(/\.$/, '') ?? '',
+        access: (def.description.split('Access:')[1] ?? '').trim().split(/\.(?: |$)/)[0] ?? '',
         status,
       });
     }
@@ -49,10 +50,12 @@ const OPS = ALL_OPS.filter((o) => !PUBLIC_OPS.includes(o));
 
 // Every operation needs an admin-scope token, which only an owner or admin can hold (ADR-0014). 'any' operations
 // check no further role; 'admin' operations check the role again.
-type Category = 'any' | 'admin';
+// 'me' operations are for a signed-in panel session of any role; a device token is refused (ADR-0017).
+type Category = 'any' | 'admin' | 'me';
 function categoryOf(op: Op): Category {
-  if (op.access === 'any role' || op.access === 'any authenticated caller') return 'any';
-  if (op.access.startsWith('owner or admin')) return 'admin';
+  if (op.access.startsWith('any role, with a panel session')) return 'me';
+  if (op.access.startsWith('any role') || op.access === 'any authenticated caller') return 'any';
+  if (op.access.startsWith('owner or admin') || op.access === 'owner') return 'admin';
   throw new Error(`${op.id}: access "${op.access}" has no rule in the isolation matrix. Add one.`);
 }
 
@@ -76,6 +79,8 @@ const SAMPLES: Record<string, Sample> = {
   getMe: {},
   getOpenApi: {},
   queryAudit: { query: '?limit=5' },
+  getUsage: {},
+  getToolUsage: {},
   listUsers: {},
   createUser: { body: { name: 'New Person', role: 'member' } },
   getUser: { params: (u) => ({ id: u }) },
@@ -83,6 +88,7 @@ const SAMPLES: Record<string, Sample> = {
   deleteUser: { params: (u) => ({ id: u }) },
   listTokens: { params: (u) => ({ id: u }) },
   createToken: { params: (u) => ({ id: u }), body: { name: 'laptop' } },
+  listAllTokens: { query: '?limit=5' },
   revokeAllTokens: { params: (u) => ({ id: u }) },
   revokeToken: { params: (u) => ({ id: `tok-${u}` }) },
   listCredentials: {},
@@ -95,6 +101,7 @@ const SAMPLES: Record<string, Sample> = {
   createScope: { body: { name: 'extra-scope', config: SCOPE_CONFIG, credentialId: 'cr-north' } },
   getScope: { params: () => ({ id: 'sc-north-a' }) },
   updateScope: { params: () => ({ id: 'sc-north-a' }), body: { config: SCOPE_CONFIG } },
+  testScope: { params: () => ({ id: 'sc-north-a' }) },
   deleteScope: { params: () => ({ id: 'sc-spare-d' }) },
   listWorkspaces: {},
   createWorkspace: { body: { name: 'extra-ws' } },
@@ -107,6 +114,25 @@ const SAMPLES: Record<string, Sample> = {
   getGrant: { params: () => ({ id: 'gr-membera-ws-north' }) },
   updateGrant: { params: () => ({ id: 'gr-membera-ws-north' }), body: { callBudget: 5 } },
   deleteGrant: { params: () => ({ id: 'gr-membera-ws-north' }) },
+  listUserSessions: { params: (u) => ({ id: u }) },
+  revokeSession: { params: (u) => ({ id: `ses-${u}` }) },
+  listUserIdentities: { params: (u) => ({ id: u }) },
+  deleteIdentity: { params: (u) => ({ id: `idn-${u}` }) },
+  createSetupCode: { body: { userId: 'admin' } },
+  listMySessions: {},
+  revokeMySession: { params: (u) => ({ id: `ses-${u}` }) },
+  listMyGrants: {},
+  listMyTokens: {},
+  createMyToken: { body: { name: 'laptop' } },
+  revokeMyToken: { params: (u) => ({ id: `tok-${u}` }) },
+  listMyScopes: {},
+  createMyScope: { body: { name: 'mine', config: SCOPE_CONFIG, key: 'lb-test-key-mine-0011' } },
+  updateMyScope: { params: () => ({ id: 'ms-memberb' }), body: { config: SCOPE_CONFIG } },
+  setMyScopeKey: { params: () => ({ id: 'ms-memberb' }), body: { key: 'lb-test-key-mine-0012' } },
+  testMyScope: { params: () => ({ id: 'ms-memberb' }) },
+  deleteMyScope: { params: () => ({ id: 'ms-memberb' }) },
+  listUserMemberScopes: { params: (u) => ({ id: u }) },
+  deleteMemberScope: { params: () => ({ id: 'ms-memberb' }) },
 };
 
 const fill = (template: string, params: Record<string, string>): string =>
@@ -120,6 +146,47 @@ export function defineAdminIsolationMatrix(target: Target): void {
       const world = await seedWorld(await target.make());
       await world.setGrant('membera', 'ws-north', 'full');
       await world.setGrant('memberb', 'ws-south', 'full');
+      const now = world.h.clock.now();
+      await world.h.storage.createMemberScope(
+        {
+          id: 'ms-memberb',
+          userId: 'memberb',
+          name: 'personal',
+          config: JSON.stringify({ ...SCOPE_CONFIG }),
+          sealed: await seal(world.h.ring, 'member-scope', 'ms-memberb', 'lb-test-key-personal-0013'),
+          hint: '0013',
+          status: 'unknown',
+          statusCode: null,
+          checkedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        noAudit(),
+      );
+      for (const user of ['memberb', 'admin', 'owner']) {
+        await world.h.storage.createSession(
+          {
+            id: `ses-${user}`,
+            userId: user,
+            hash: `${user}`.padEnd(64, '0'),
+            csrf: 'c'.repeat(43),
+            provider: 'github',
+            createdAt: now,
+            lastSeenAt: now,
+            authAt: now,
+            expiresAt: now + 3_600_000,
+            revokedAt: null,
+            tokenId: null,
+          },
+          5,
+          now,
+          noAudit(),
+        );
+        await world.h.storage.bindIdentity(
+          { id: `idn-${user}`, userId: user, provider: 'github', subject: `sub-${user}`, createdAt: now },
+          noAudit(),
+        );
+      }
       return world;
     }
 
@@ -313,16 +380,59 @@ export function defineAdminIsolationMatrix(target: Target): void {
         adminOps.flatMap((o) =>
           ['admin', 'owner'].map((who) => [`${who} ${o.method} ${o.template}`, o, who] as const),
         ),
-      )('%s succeeds', async (_l, op, who) => {
+      )('%s succeeds (a device token is refused on panel-only routes)', async (_l, op, who) => {
         // Reads share the world; a change gets a world of its own, so one test cannot spoil the next.
         const world = op.method === 'GET' ? w : await freshWorld();
         try {
           const res = await api(world, who, op, 'memberb');
-          expect(res.status, res.text).toBe(op.status);
+          // The self-service routes are for panel sessions: a device token gets 403, even an owner's.
+          const ownerOnly = op.access === 'owner' && who !== 'owner';
+          expect(res.status, res.text).toBe(categoryOf(op) === 'me' || ownerOnly ? 403 : op.status);
         } finally {
           if (world !== w) await world.h.close();
         }
       });
+
+      // P5-09: the owner boundary on every writer, generated from the route table. Every unsafe operation whose path
+      // names a user's record (the user, their tokens, sessions, identities, personal scopes) is called by an admin
+      // against the owner: it must be refused and must leave the owner's records as they were.
+      const userWriters = OPS.filter((o) => {
+        if (o.method === 'GET' || categoryOf(o) !== 'admin') return false;
+        const params = SAMPLES[o.id]?.params?.('SUBJECT') ?? {};
+        return Object.values(params).some((v) => v.includes('SUBJECT'));
+      });
+      it('finds the user-targeted writers in the route table', () => {
+        expect(userWriters.map((o) => o.id).sort()).toEqual(
+          expect.arrayContaining([
+            'updateUser',
+            'deleteUser',
+            'createToken',
+            'revokeAllTokens',
+            'revokeToken',
+          ]),
+        );
+      });
+      it.each(userWriters.map((o) => [`${o.method} ${o.template}`, o] as const))(
+        'an admin is refused %s on the owner and changes nothing',
+        async (_l, op) => {
+          const world = await freshWorld();
+          try {
+            const snapshot = async (): Promise<string> =>
+              JSON.stringify([
+                await world.h.storage.getUser('owner'),
+                await world.h.storage.listTokens('owner'),
+                await world.h.storage.listSessions('owner', 0),
+                await world.h.storage.listIdentities('owner'),
+              ]);
+            const before = await snapshot();
+            const res = await api(world, 'admin', op, 'owner');
+            expect([403, 404], `${op.id}: ${res.text}`).toContain(res.status);
+            expect(await snapshot()).toBe(before);
+          } finally {
+            await world.h.close();
+          }
+        },
+      );
 
       it('keeps the owner-only rules: an admin cannot create, change, disable or delete an owner or admin', async () => {
         const as = (id: string, subject: string, body?: unknown, method = 'PATCH', path = '/users') =>

@@ -3,19 +3,26 @@
 // Imported only by tests; the only module of this package that depends on vitest.
 import { describe, expect, it } from 'vitest';
 import { LATEST_VERSION, MIGRATIONS, migrate } from '../migrations.ts';
+import { auditQuerySql } from '../sql-storage.ts';
 import type {
   Audited,
   CredentialRow,
   DeviceTokenRow,
   GrantRow,
+  IdentityRow,
+  LoginTransactionRow,
+  MemberScopeRow,
   NewAuditRow,
   ScopeRow,
+  SessionRow,
+  SetupCodeRow,
   SqlDriver,
   Storage,
   UserRow,
   WorkspaceRow,
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
+import { pagingContract } from './contract-paging.ts';
 
 export interface ContractTarget {
   /** A storage over a fresh, EMPTY (not migrated) database. */
@@ -94,7 +101,23 @@ const workspace = (id: string, over: Partial<WorkspaceRow> = {}): WorkspaceRow =
   callBudget: 30,
   dailyQuota: null,
   defaultScope: null,
+  memberScopes: false,
   disabledAt: null,
+  createdAt: T0,
+  updatedAt: T0,
+  ...over,
+});
+
+const memberScope = (id: string, userId: string, over: Partial<MemberScopeRow> = {}): MemberScopeRow => ({
+  id,
+  userId,
+  name: `mine-${id}`,
+  config: JSON.stringify({ api: 'search', environmentId: `env-${id}` }),
+  sealed: `v1.k1.n-${id}.m-${id}`,
+  hint: 'wxyz',
+  status: 'unknown',
+  statusCode: null,
+  checkedAt: null,
   createdAt: T0,
   updatedAt: T0,
   ...over,
@@ -123,6 +146,54 @@ const token = (id: string, userId: string, over: Partial<DeviceTokenRow> = {}): 
   expiresAt: T0 + 90 * 86_400_000,
   lastUsedAt: null,
   revokedAt: null,
+  ...over,
+});
+
+const identity = (id: string, userId: string, over: Partial<IdentityRow> = {}): IdentityRow => ({
+  id,
+  userId,
+  provider: 'google',
+  subject: `sub-${id}`,
+  createdAt: T0,
+  ...over,
+});
+
+const session = (id: string, userId: string, over: Partial<SessionRow> = {}): SessionRow => ({
+  id,
+  userId,
+  hash: id.padEnd(64, '0'),
+  csrf: `csrf-${id}`,
+  provider: 'google',
+  createdAt: T0,
+  lastSeenAt: T0,
+  authAt: T0,
+  expiresAt: T0 + 12 * 3_600_000,
+  revokedAt: null,
+  tokenId: null,
+  ...over,
+});
+
+const setupCode = (id: string, over: Partial<SetupCodeRow> = {}): SetupCodeRow => ({
+  id,
+  hash: id.padEnd(64, '1'),
+  userId: null,
+  createdBy: null,
+  createdAt: T0,
+  expiresAt: T0 + 30 * 60_000,
+  usedAt: null,
+  ...over,
+});
+
+const transaction = (n: string, over: Partial<LoginTransactionRow> = {}): LoginTransactionRow => ({
+  stateHash: n.padEnd(64, '2'),
+  provider: 'google',
+  sealed: `v1.k1.n-${n}.c-${n}`,
+  bindingHash: n.padEnd(64, '3'),
+  next: '/admin',
+  setupHash: null,
+  reauthUserId: null,
+  createdAt: T0,
+  expiresAt: T0 + 600_000,
   ...over,
 });
 
@@ -216,9 +287,14 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'device_tokens',
                   'grants',
                   'identities',
+                  'login_transactions',
+                  'member_scopes',
                   'schema_version',
                   'scopes',
+                  'sessions',
                   'settings',
+                  'setup_codes',
+                  'tool_usage',
                   'usage',
                   'users',
                   'workspace_scopes',
@@ -615,6 +691,193 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
       });
     });
 
+    describe('personal scopes (ADR-0018)', () => {
+      test('create, read, list per user, update config and key, status, delete; each change writes its audit row', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'zeta' }), audit('member-scope.create'));
+        await s.createMemberScope(memberScope('m2', 'u1', { name: 'alpha' }), audit('member-scope.create'));
+        await s.createMemberScope(memberScope('m3', 'u2', { name: 'zeta' }), audit('member-scope.create'));
+        expect(await s.getMemberScope('m1')).toEqual(memberScope('m1', 'u1', { name: 'zeta' }));
+        expect((await s.listMemberScopes('u1')).map((m) => m.id)).toEqual(['m2', 'm1']);
+        expect((await s.listMemberScopes('u2')).map((m) => m.id)).toEqual(['m3']);
+        expect((await s.listMemberScopes()).map((m) => m.id)).toEqual(['m2', 'm1', 'm3']);
+        await s.setMemberScopeStatus('m1', 'failed', 'LB_UPSTREAM_AUTH', T0 + 5, audit('member-scope.check'));
+        expect(await s.getMemberScope('m1')).toMatchObject({
+          status: 'failed',
+          statusCode: 'LB_UPSTREAM_AUTH',
+          checkedAt: T0 + 5,
+        });
+        await s.updateMemberScopeConfig('m1', '{"api":"search"}', T0 + 6, audit('member-scope.update'));
+        expect(await s.getMemberScope('m1')).toMatchObject({
+          config: '{"api":"search"}',
+          status: 'unknown',
+          statusCode: null,
+          // The time of the last check stays: it paces the next probe.
+          checkedAt: T0 + 5,
+          updatedAt: T0 + 6,
+        });
+        await s.updateMemberScopeSecret('m1', 'v1.k2.n.new', 'new1', T0 + 7, audit('member-scope.set-key'));
+        expect(await s.getMemberScope('m1')).toMatchObject({ sealed: 'v1.k2.n.new', hint: 'new1' });
+        expect(await auditCount(s)).toBe(2 + 3 + 3);
+        await s.deleteMemberScope('m1', audit('member-scope.delete'));
+        expect(await s.getMemberScope('m1')).toBeUndefined();
+        await expect(s.deleteMemberScope('m1', audit('d'))).rejects.toBeInstanceOf(StorageNotFoundError);
+        await expect(s.setMemberScopeStatus('nope', 'ok', null, T0, audit('d'))).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        );
+      });
+
+      test('a capped create refuses at the cap inside the batch, leaving no audit row; claimCheck is atomic', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'a' }), audit('a'), 2);
+        await s.createMemberScope(memberScope('m2', 'u1', { name: 'b' }), audit('a'), 2);
+        const before = await auditCount(s);
+        await expect(
+          s.createMemberScope(memberScope('m3', 'u1', { name: 'c' }), audit('a'), 2),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await auditCount(s)).toBe(before);
+        expect(await s.getMemberScope('m3')).toBeUndefined();
+        // Another user is not affected by the first user's count.
+        await s.createMemberScope(memberScope('m4', 'u2', { name: 'a' }), audit('a'), 2);
+        // Racing creates at the cap: exactly one lands.
+        await s.deleteMemberScope('m2', audit('d'));
+        const raced = await Promise.allSettled(
+          ['x', 'y', 'z'].map((n) =>
+            s.createMemberScope(memberScope(`r-${n}`, 'u1', { name: n }), audit('a'), 2),
+          ),
+        );
+        expect((await s.listMemberScopes('u1')).length).toBe(2);
+        expect(raced.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+
+        // claimCheck: a winner sets the time; others inside the interval lose; later ones win again.
+        await s.setMemberScopeStatus('m1', 'ok', null, T0 - 60_000, audit('c'));
+        expect(await s.claimCheck('member-scope', 'm1', T0, 10_000)).toBe(true);
+        expect(await s.claimCheck('member-scope', 'm1', T0 + 5_000, 10_000)).toBe(false);
+        expect((await s.getMemberScope('m1'))?.checkedAt).toBe(T0);
+        expect(await s.claimCheck('member-scope', 'm1', T0 + 10_000, 10_000)).toBe(true);
+        expect(await s.claimCheck('member-scope', 'ghost', T0, 10_000)).toBe(false);
+        const first = await Promise.all(
+          [1, 2, 3, 4].map(() => s.claimCheck('member-scope', 'm1', T0 + 60_000, 10_000)),
+        );
+        expect(first.filter(Boolean)).toHaveLength(1);
+        // Never-checked rows can be claimed.
+        await s.createMemberScope(memberScope('m5', 'u2', { name: 'fresh' }), audit('a'));
+        expect(await s.claimCheck('member-scope', 'm5', T0, 10_000)).toBe(true);
+      });
+
+      test('a capped token create refuses at the live-token cap, counting only live tokens', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createToken(token('t1', 'u1', { prefix: 'p1' }), audit('a'), { cap: 2 });
+        await s.createToken(token('t2', 'u1', { prefix: 'p2' }), audit('a'), { cap: 2 });
+        const before = await auditCount(s);
+        await expect(
+          s.createToken(token('t3', 'u1', { prefix: 'p3' }), audit('a'), { cap: 2 }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await auditCount(s)).toBe(before);
+        await s.revokeToken('t1', T0 + 1, audit('r'));
+        await s.createToken(token('t4', 'u1', { prefix: 'p4' }), audit('a'), { cap: 2 });
+        const raced = await Promise.allSettled(
+          ['a', 'b', 'c'].map((n) =>
+            s.createToken(token(`r${n}`, 'u1', { prefix: `q${n}` }), audit('a'), { cap: 3 }),
+          ),
+        );
+        expect(raced.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      });
+
+      test('loadAllAccess returns every granted workspace in one query, by workspace name, up to the limit', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        for (const w of ['c', 'a', 'b']) {
+          await s.createWorkspace(workspace(w, { memberScopes: true }), [], audit('a'));
+          await s.createGrant(grant(`g1${w}`, w, 'u1'), audit('a'));
+        }
+        await s.createGrant(grant('g2a', 'a', 'u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'mine' }), audit('a'));
+        const all = await s.loadAllAccess('u1', 50);
+        expect(all.map((r) => r.workspace.name)).toEqual(['ws-a', 'ws-b', 'ws-c']);
+        expect(all.every((r) => r.user.id === 'u1' && r.grant.userId === 'u1')).toBe(true);
+        expect(all[0]?.memberScopes.map((m) => m.id)).toEqual(['m1']);
+        expect(await s.loadAllAccess('u1', 2)).toHaveLength(2);
+        expect(await s.loadAllAccess('ghost', 50)).toEqual([]);
+        expect(await s.loadAccess('u1', 'ws-b')).toEqual(all[1]);
+      });
+
+      test('a name is unique per user, not across users', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'same' }), audit('a'));
+        await s.createMemberScope(memberScope('m2', 'u2', { name: 'same' }), audit('a'));
+        await expect(
+          s.createMemberScope(memberScope('m3', 'u1', { name: 'same' }), audit('a')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+      });
+
+      test('deleting the user deletes their personal scopes', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1'), audit('a'));
+        await s.deleteUser('u1', audit('user.delete'));
+        expect(await s.getMemberScope('m1')).toBeUndefined();
+      });
+
+      test('loadAccess returns only the callers own scopes, and only for a stored workspace that allows them', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createWorkspace(workspace('on', { memberScopes: true }), [], audit('a'));
+        await s.createWorkspace(workspace('off'), [], audit('a'));
+        await s.createWorkspace(
+          workspace('pt', { mode: 'pass-through', memberScopes: true }),
+          [],
+          audit('a'),
+        );
+        for (const w of ['on', 'off', 'pt']) {
+          await s.createGrant(grant(`g1${w}`, w, 'u1'), audit('a'));
+          await s.createGrant(grant(`g2${w}`, w, 'u2'), audit('a'));
+        }
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'b' }), audit('a'));
+        await s.createMemberScope(memberScope('m2', 'u1', { name: 'a' }), audit('a'));
+        await s.createMemberScope(memberScope('m3', 'u2'), audit('a'));
+        expect((await s.loadAccess('u1', 'ws-on'))?.memberScopes.map((m) => m.id)).toEqual(['m2', 'm1']);
+        expect((await s.loadAccess('u2', 'ws-on'))?.memberScopes.map((m) => m.id)).toEqual(['m3']);
+        expect((await s.loadAccess('u1', 'ws-off'))?.memberScopes).toEqual([]);
+        expect((await s.loadAccess('u1', 'ws-pt'))?.memberScopes).toEqual([]);
+      });
+
+      test('the workspace switch is stored and updated', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(false);
+        await s.updateWorkspace('w1', { memberScopes: true }, T0 + 1, audit('workspace.update'));
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(true);
+        expect((await s.listWorkspaces())[0]?.memberScopes).toBe(true);
+        await s.updateWorkspace('w1', { memberScopes: false }, T0 + 2, audit('workspace.update'));
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(false);
+      });
+
+      test('sealed pages and re-sealing cover personal scopes with their kind', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createCredential(credential('c2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1'), audit('a'));
+        await s.createMemberScope(memberScope('m3', 'u1', { name: 'other' }), audit('a'));
+        const page = await s.listSealedPage(null, 10);
+        expect(page.map((r) => [r.id, r.kind])).toEqual([
+          ['c2', 'storefront-key'],
+          ['m1', 'member-scope'],
+          ['m3', 'member-scope'],
+        ]);
+        expect((await s.listSealedPage('c2', 1)).map((r) => r.id)).toEqual(['m1']);
+        const written = await s.resealCredentials([
+          { id: 'm1', previous: 'v1.k1.n-m1.m-m1', sealed: 'v1.k2.n.m1' },
+          { id: 'c2', previous: 'v1.k1.n-c2.c-c2', sealed: 'v1.k2.n.c2' },
+          { id: 'm3', previous: 'changed-meanwhile', sealed: 'v1.k2.n.m3' },
+        ]);
+        expect(written).toBe(2);
+        expect((await s.getMemberScope('m1'))?.sealed).toBe('v1.k2.n.m1');
+        expect((await s.getMemberScope('m3'))?.sealed).toBe('v1.k1.n-m3.m-m3');
+        expect((await s.getCredential('c2'))?.sealed).toBe('v1.k2.n.c2');
+      });
+    });
+
     describe('cascades', () => {
       test('deleting a user removes grants, tokens and identities, and keeps the audit rows', async (s, d) => {
         await s.createUser(user('u1'), audit('a'));
@@ -772,6 +1035,67 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(new Set([...page1, ...page2].map((r) => r.id)).size).toBe(10);
       });
 
+      test('filters by tool name, outcome and errors only, and combines them', async (s) => {
+        const rows: Array<[string, string, string]> = [
+          ['tool', 'search_products', 'ok'],
+          ['tool', 'search_products', 'LB_UPSTREAM_AUTH'],
+          ['tool', 'get_schema', 'LB_BUDGET_EXHAUSTED'],
+          ['tool', 'get_schema', 'ok'],
+          ['admin', 'user.create', 'ok'],
+        ];
+        for (const [i, [action, name, outcome]] of rows.entries()) {
+          await s.appendAudit(newAuditRow(i + 1, { action: action as 'tool' | 'admin', name, outcome }));
+        }
+        const names = async (q: Parameters<Storage['queryAudit']>[0]): Promise<string[]> =>
+          (await s.queryAudit(q)).map((r) => `${r.name}:${r.outcome}`);
+        expect(await names({ name: 'get_schema' })).toEqual([
+          'get_schema:ok',
+          'get_schema:LB_BUDGET_EXHAUSTED',
+        ]);
+        expect(await names({ outcome: 'ok' })).toHaveLength(3);
+        expect(await names({ outcome: 'LB_UPSTREAM_AUTH' })).toEqual(['search_products:LB_UPSTREAM_AUTH']);
+        expect(await names({ errorsOnly: true })).toEqual([
+          'get_schema:LB_BUDGET_EXHAUSTED',
+          'search_products:LB_UPSTREAM_AUTH',
+        ]);
+        expect(await names({ errorsOnly: true, name: 'search_products' })).toEqual([
+          'search_products:LB_UPSTREAM_AUTH',
+        ]);
+        // `outcome: ok` together with errorsOnly matches nothing.
+        expect(await names({ errorsOnly: true, outcome: 'ok' })).toEqual([]);
+        expect(await names({ action: 'tool', name: 'user.create' })).toEqual([]);
+        // Paging keeps the filter.
+        const first = await s.queryAudit({ name: 'search_products', limit: 1 });
+        const next = await s.queryAudit({
+          name: 'search_products',
+          limit: 1,
+          beforeId: first[0]?.id as number,
+        });
+        expect([first[0]?.outcome, next[0]?.outcome]).toEqual(['LB_UPSTREAM_AUTH', 'ok']);
+      });
+
+      test('filtered pages use an index (query plan), not a table scan', async (_s, d) => {
+        const cases: Array<[string, Parameters<Storage['queryAudit']>[0], RegExp]> = [
+          ['name', { name: 'x' }, /audit_name/],
+          ['outcome', { outcome: 'LB_X' }, /audit_outcome/],
+          ['errors only', { errorsOnly: true }, /audit_errors/],
+          ['user', { userId: 'u' }, /audit_user/],
+          ['workspace', { workspaceId: 'w' }, /audit_workspace/],
+          ['action', { action: 'tool' }, /audit_action/],
+          ['name with a cursor', { name: 'x', beforeId: 500 }, /audit_name/],
+        ];
+        for (const [label, query, index] of cases) {
+          const { sql, params } = auditQuerySql(query);
+          const plan = await d.all<{ detail: string }>({
+            sql: `EXPLAIN QUERY PLAN ${sql}`,
+            params: params ?? [],
+          });
+          const detail = plan.map((p) => p.detail).join(' | ');
+          expect(detail, label).toMatch(index);
+          expect(detail, label).not.toMatch(/SCAN audit(?! USING)/);
+        }
+      });
+
       test('default limit 100, maximum 1000', async (s) => {
         for (let n = 0; n < 150; n++) await s.appendAudit(newAuditRow(n));
         expect((await s.queryAudit({})).length).toBe(100);
@@ -898,8 +1222,9 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           users: [user('o1', { role: 'owner' }), user('u2')],
           credentials: [credential('c1')],
           scopes: [scope('s1', { credentialId: 'c1' }), scope('s2')],
+          memberScopes: [memberScope('m1', 'u2')],
           workspaces: [
-            { row: workspace('w1'), scopeIds: ['s1', 's2', 's1'] },
+            { row: workspace('w1', { memberScopes: true }), scopeIds: ['s1', 's2', 's1'] },
             { row: workspace('w2'), scopeIds: [] },
           ],
           grants: [grant('g1', 'w1', 'o1'), grant('g2', 'w1', 'u2', { scopes: ['scope-s1'] })],
@@ -907,17 +1232,22 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             token('t1', 'o1', { scope: 'admin', lastUsedAt: T0 + 5 }),
             token('t2', 'u2', { prefix: 'PREFIXT2' }),
           ],
+          identities: [identity('i1', 'o1'), identity('i2', 'u2', { provider: 'github' })],
           audits: [audit('database.import').audit],
         };
         await s.importAll(input);
         expect((await s.listUsers()).map((u) => u.id).sort()).toEqual(['o1', 'u2']);
         expect((await s.getCredential('c1'))?.sealed).toBe('v1.k1.n-c1.c-c1');
+        expect((await s.getMemberScope('m1'))?.sealed).toBe('v1.k1.n-m1.m-m1');
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(true);
         expect((await s.workspaceScopeIds('w1')).sort()).toEqual(['s1', 's2']);
         expect(await s.workspaceScopeIds('w2')).toEqual([]);
         expect((await s.listGrants()).map((g) => g.id).sort()).toEqual(['g1', 'g2']);
         expect((await s.getGrant('g2'))?.scopes).toEqual(['scope-s1']);
         expect((await s.getToken('t1'))?.lastUsedAt).toBe(T0 + 5);
         expect((await s.findTokenByPrefix('PREFIXT2'))?.user.id).toBe('u2');
+        expect((await s.findIdentity('google', 'sub-i1'))?.user.id).toBe('o1');
+        expect((await s.listIdentities('u2')).map((i) => i.provider)).toEqual(['github']);
         expect(await auditCount(s)).toBe(1);
         expect(await s.getSetting('bootstrap')).toBeUndefined();
         await expect(s.importAll({ ...input, claim: 'claim-2' })).rejects.toBeInstanceOf(
@@ -932,9 +1262,11 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           users: [user('o1', { role: 'owner' })],
           credentials: [],
           scopes: [],
+          memberScopes: [],
           workspaces: [],
           grants: [],
           tokens: [],
+          identities: [],
           audits: [audit('database.import').audit],
         };
         await s.createUser(user('u0'), audit('a'));
@@ -950,9 +1282,11 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             users: [user('o1', { role: 'owner' })],
             credentials: [credential('c1'), credential('c2', { name: 'cred-c1' })],
             scopes: [],
+            memberScopes: [],
             workspaces: [],
             grants: [],
             tokens: [],
+            identities: [],
             audits: [audit('database.import').audit],
           }),
         ).rejects.toBeInstanceOf(StorageConflictError);
@@ -1018,6 +1352,435 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
       });
     });
 
+    describe('identities, sessions, setup codes and login transactions (ADR-0017)', () => {
+      test('identities: bind, find with the user, list, delete; one per provider and user', async (s) => {
+        await s.createUser(user('u1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('u2', { disabledAt: T0 }), audit('a'));
+        await s.bindIdentity(identity('i1', 'u1'), audit('identity.bind', { target: 'i1' }));
+        const found = await s.findIdentity('google', 'sub-i1');
+        expect(found?.identity).toEqual(identity('i1', 'u1'));
+        expect(found?.user.id).toBe('u1');
+        expect(await s.findIdentity('google', 'nope')).toBeUndefined();
+        expect(await s.findIdentity('github', 'sub-i1')).toBeUndefined();
+        // Same pair, or a second identity of the same provider for the user: conflicts, audit row rolled back.
+        const before = await auditCount(s);
+        await expect(
+          s.bindIdentity(identity('i2', 'u1', { subject: 'other' }), audit('dup')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        await s.createUser(user('u3'), audit('a'));
+        await expect(
+          s.bindIdentity(identity('i3', 'u3', { subject: 'sub-i1' }), audit('dup')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await auditCount(s)).toBe(before + 1); // only the createUser row
+        // A second provider is fine; a disabled or missing user is refused and writes nothing.
+        await s.bindIdentity(identity('i4', 'u1', { provider: 'github' }), audit('identity.bind'));
+        await expect(s.bindIdentity(identity('i5', 'u2'), audit('x'))).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        await expect(s.bindIdentity(identity('i6', 'ghost'), audit('x'))).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        expect((await s.listIdentities('u1')).map((i) => i.id)).toEqual(['i1', 'i4']);
+        expect((await s.getIdentity('i4'))?.provider).toBe('github');
+        await s.deleteIdentity('i4', audit('identity.delete'));
+        expect(await s.getIdentity('i4')).toBeUndefined();
+        await expect(s.deleteIdentity('i4', audit('x'))).rejects.toBeInstanceOf(StorageNotFoundError);
+        // Deleting the user removes their identities.
+        await s.deleteUser('u1', audit('user.delete'));
+        expect(await s.findIdentity('google', 'sub-i1')).toBeUndefined();
+      });
+
+      test('provisionUser creates the user and the identity together, or neither', async (s) => {
+        await s.provisionUser(user('u1'), identity('i1', 'u1'), audit('user.provision'));
+        expect((await s.findIdentity('google', 'sub-i1'))?.user.email).toBe('u1@example.test');
+        expect(await s.findUserByEmail('u1@example.test')).toMatchObject({ id: 'u1' });
+        expect(await s.findUserByEmail('none@example.test')).toBeUndefined();
+        const before = await auditCount(s);
+        await expect(
+          s.provisionUser(user('u2'), identity('i2', 'u2', { subject: 'sub-i1' }), audit('x')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getUser('u2')).toBeUndefined();
+        expect(await auditCount(s)).toBe(before);
+      });
+
+      test('listPrivilegedWithoutIdentity lists enabled owners and admins that lack the provider', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner', createdAt: T0 + 1 }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin', createdAt: T0 + 2 }), audit('a'));
+        await s.createUser(user('m1', { createdAt: T0 + 3 }), audit('a'));
+        await s.createUser(user('d1', { role: 'owner', disabledAt: T0, createdAt: T0 + 4 }), audit('a'));
+        await s.bindIdentity(identity('i1', 'o1'), audit('b'));
+        expect((await s.listPrivilegedWithoutIdentity('google')).map((u) => u.id)).toEqual(['o2', 'a1']);
+        expect((await s.listPrivilegedWithoutIdentity('github')).map((u) => u.id)).toEqual([
+          'o1',
+          'o2',
+          'a1',
+        ]);
+      });
+
+      test('sessions: create, find with the user, touch at most once a minute, revoke', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        const row = session('s1', 'u1');
+        expect(await s.createSession(row, 5, T0, audit('login.ok', { target: 's1' }))).toBe(0);
+        const found = await s.findSessionByHash(row.hash, T0);
+        expect(found?.session).toEqual(row);
+        expect(found?.user.id).toBe('u1');
+        expect(await s.findSessionByHash('f'.repeat(64), T0)).toBeUndefined();
+        await s.touchSession('s1', T0 + 30_000, 60_000);
+        expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0);
+        await s.touchSession('s1', T0 + 61_000, 60_000);
+        expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0 + 61_000);
+        await s.setSessionAuthAt('s1', T0 + 70_000, audit('reauth.ok'));
+        expect((await s.getSession('s1'))?.authAt).toBe(T0 + 70_000);
+        await s.revokeSession('s1', T0 + 80_000, audit('session.revoke'));
+        expect(await s.findSessionByHash(row.hash, T0)).toBeUndefined();
+        expect((await s.getSession('s1'))?.revokedAt).toBe(T0 + 80_000);
+        await expect(s.revokeSession('ghost', T0, audit('x'))).rejects.toBeInstanceOf(StorageNotFoundError);
+        // A revoked session cannot be touched back to life.
+        await s.touchSession('s1', T0 + 200_000, 60_000);
+        expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0 + 61_000);
+        await expect(s.createSession(session('s2', 'ghost'), 5, T0, audit('x'))).rejects.toBeInstanceOf(
+          StorageConflictError,
+        );
+      });
+
+      test('at most 5 live sessions: the sixth revokes the oldest, in one batch with the new one', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createSession(session('o1', 'u2'), 5, T0, audit('x'));
+        for (let i = 1; i <= 5; i++) {
+          const evicted = await s.createSession(
+            session(`s${i}`, 'u1', { createdAt: T0 + i, expiresAt: T0 + 3_600_000 }),
+            5,
+            T0 + i,
+            audit('login.ok'),
+          );
+          expect(evicted).toBe(0);
+        }
+        expect(
+          await s.createSession(session('s6', 'u1', { createdAt: T0 + 6 }), 5, T0 + 6, audit('login.ok')),
+        ).toBe(1);
+        expect((await s.getSession('s1'))?.revokedAt).toBe(T0 + 6);
+        expect((await s.listSessions('u1', T0 + 7)).map((x) => x.id)).toEqual(['s6', 's5', 's4', 's3', 's2']);
+        // An expired session does not count against the cap.
+        expect(
+          await s.createSession(
+            session('s7', 'u1', { createdAt: T0 + 3_700_000 }),
+            5,
+            T0 + 3_700_000,
+            audit('x'),
+          ),
+        ).toBe(0);
+        // Another user's sessions are untouched.
+        expect((await s.getSession('o1'))?.revokedAt).toBeNull();
+      });
+
+      test('revokeUserSessions ends every live session, optionally except one', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        for (const id of ['s1', 's2', 's3']) await s.createSession(session(id, 'u1'), 5, T0, audit('x'));
+        expect(await s.revokeUserSessions('u1', T0 + 1, audit('logout.all'), 's2')).toBe(2);
+        expect((await s.listSessions('u1', T0 + 2)).map((x) => x.id)).toEqual(['s2']);
+        expect(await s.revokeUserSessions('u1', T0 + 3, audit('logout.all'))).toBe(1);
+        expect(await s.listSessions('u1', T0 + 4)).toEqual([]);
+      });
+
+      test('listSessions pages by keyset, newest first, live only', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        for (let i = 1; i <= 5; i++) {
+          await s.createSession(
+            session(`s${i}`, 'u1', { createdAt: T0 + (i <= 3 ? 1 : i) }),
+            10,
+            T0,
+            audit('x'),
+          );
+        }
+        await s.revokeSession('s5', T0 + 10, audit('x'));
+        const first = await s.listSessions('u1', T0 + 20, { limit: 2 });
+        expect(first.map((x) => x.id)).toEqual(['s4', 's3']);
+        const last = first[first.length - 1] as SessionRow;
+        const second = await s.listSessions('u1', T0 + 20, {
+          limit: 2,
+          after: { createdAt: last.createdAt, id: last.id },
+        });
+        expect(second.map((x) => x.id)).toEqual(['s2', 's1']);
+      });
+
+      test('disabling or demoting a user revokes their sessions in the same batch', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        for (const u of ['o1', 'o2', 'a1']) await s.createSession(session(`s-${u}`, u), 5, T0, audit('x'));
+        await s.updateUser('a1', { role: 'member' }, audit('user.update'), { keepOwner: true });
+        expect((await s.getSession('s-a1'))?.revokedAt).not.toBeNull();
+        await s.updateUser('o2', { disabledAt: T0 + 5 }, audit('user.update'), { keepOwner: true });
+        expect((await s.getSession('s-o2'))?.revokedAt).not.toBeNull();
+        // A refused change (the last owner) leaves the sessions alone.
+        await expect(
+          s.updateUser('o1', { role: 'member' }, audit('user.update'), { keepOwner: true }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect((await s.getSession('s-o1'))?.revokedAt).toBeNull();
+        // Renaming alone keeps them.
+        await s.createSession(session('s-o1b', 'o1'), 5, T0, audit('x'));
+        await s.updateUser('o1', { name: 'New' }, audit('user.update'));
+        expect((await s.getSession('s-o1b'))?.revokedAt).toBeNull();
+        // Deleting the user removes the sessions.
+        await s.deleteUser('a1', audit('user.delete'));
+        expect(await s.getSession('s-a1')).toBeUndefined();
+      });
+
+      test('a token session ends with its token: revoked, revoked in bulk, expired, or the user demoted', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.createToken(token('t1', 'o1', { scope: 'admin', expiresAt: T0 + 60_000 }), audit('x'));
+        await s.createToken(token('t2', 'o1', { scope: 'admin', prefix: 'PREFIXT2' }), audit('x'));
+        await s.createToken(token('t3', 'o2', { scope: 'admin', prefix: 'PREFIXT3' }), audit('x'));
+        const mk = async (id: string, userId: string, tokenId: string | null) => {
+          const row = session(id, userId, { provider: 'token', tokenId });
+          await s.createSession(row, 5, T0, audit('x'));
+          return row.hash;
+        };
+        const h1 = await mk('s1', 'o1', 't1');
+        const h2 = await mk('s2', 'o1', 't2');
+        const h3 = await mk('s3', 'o2', 't3');
+        const plain = await mk('s4', 'o1', null);
+        expect(await s.findSessionByHash(h1, T0 + 1)).toBeDefined();
+        // Expired token: the session is not found, though its own lifetime has not ended.
+        expect(await s.findSessionByHash(h1, T0 + 60_000)).toBeUndefined();
+        // Revoking the token revokes its sessions in the same batch.
+        await s.revokeToken('t2', T0 + 5, audit('token.revoke'));
+        expect(await s.findSessionByHash(h2, T0 + 6)).toBeUndefined();
+        expect((await s.getSession('s2'))?.revokedAt).toBe(T0 + 5);
+        expect(await s.findSessionByHash(plain, T0 + 6)).toBeDefined();
+        // Revoking all of a user's tokens too.
+        expect(await s.revokeAllTokens('o2', T0 + 7, audit('token.revoke-all'))).toBe(1);
+        expect(await s.findSessionByHash(h3, T0 + 8)).toBeUndefined();
+        expect((await s.getSession('s3'))?.revokedAt).toBe(T0 + 7);
+        // A user who is no longer owner or admin (a member) cannot use a token session even if one survived.
+        await s.createToken(token('t5', 'o1', { scope: 'admin', prefix: 'PREFIXT5' }), audit('x'));
+        const h5 = await mk('s5', 'o1', 't5');
+        await s.updateUser('o1', { role: 'member' }, audit('user.update'));
+        expect(await s.findSessionByHash(h5, T0 + 9)).toBeUndefined();
+      });
+
+      test('updateUser revokes sessions only when the role really changes', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        await s.createToken(token('t1', 'a1', { scope: 'admin' }), audit('x'));
+        await s.createSession(session('s-a1', 'a1'), 5, T0, audit('x'));
+        // Same role, repeated: nothing is revoked.
+        await s.updateUser('a1', { role: 'admin', name: 'Renamed' }, audit('user.update'));
+        expect((await s.getSession('s-a1'))?.revokedAt).toBeNull();
+        expect((await s.getToken('t1'))?.revokedAt).toBeNull();
+        await s.updateUser('a1', { role: 'member' }, audit('user.update'));
+        expect((await s.getSession('s-a1'))?.revokedAt).not.toBeNull();
+        expect((await s.getToken('t1'))?.revokedAt).not.toBeNull();
+      });
+
+      test('expectRole refuses a change or a token when the role moved meanwhile, and writes nothing', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('m1', { role: 'member' }), audit('a'));
+        await s.createSession(session('s-m1', 'm1'), 5, T0, audit('x'));
+        await s.updateUser('m1', { role: 'admin' }, audit('user.update'));
+        const before = await auditCount(s);
+        // The caller still believes the target is a member.
+        await expect(
+          s.updateUser('m1', { name: 'Late' }, audit('user.update'), { expectRole: 'member' }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(
+          s.createToken(token('t1', 'm1'), audit('token.create'), { userRole: 'member' }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await s.getToken('t1')).toBeUndefined();
+        expect((await s.getUser('m1'))?.name).not.toBe('Late');
+        expect(await auditCount(s)).toBe(before);
+        // With the right role both go through.
+        await s.updateUser('m1', { name: 'Now' }, audit('user.update'), { expectRole: 'admin' });
+        await s.createToken(token('t2', 'm1', { prefix: 'PREFIXT2' }), audit('token.create'), {
+          userRole: 'admin',
+        });
+        expect((await s.getToken('t2'))?.userId).toBe('m1');
+      });
+
+      test('purgeAuthState deletes dead sessions, login transactions and setup codes, a bounded number at a time', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        const DAY = 86_400_000;
+        const now = T0 + 10 * DAY;
+        await s.createSession(session('old', 'o1', { expiresAt: T0 + 1 }), 5, T0, audit('x'));
+        await s.createSession(session('gone', 'o1', { revokedAt: T0 + 2 }), 5, T0, audit('x'));
+        await s.createSession(session('live', 'o1', { expiresAt: now + DAY }), 5, T0, audit('x'));
+        const tx = (n: string, expiresAt: number) => ({
+          stateHash: n.padEnd(64, '0'),
+          provider: 'google',
+          sealed: 'sealed',
+          bindingHash: 'b'.repeat(64),
+          next: '/admin',
+          setupHash: null,
+          reauthUserId: null,
+          createdAt: T0,
+          expiresAt,
+        });
+        await s.insertLoginTransaction(tx('a', T0 + 600_000), T0);
+        await s.insertLoginTransaction(tx('b', now + 600_000), T0);
+        await s.createSetupCode(setupCode('c-old', { expiresAt: T0 + 1 }), audit('x'));
+        await s.createSetupCode(setupCode('c-live', { expiresAt: now + DAY }), audit('x'));
+        await s.createSetupCode(setupCode('c-used', { expiresAt: now + DAY, usedAt: T0 + 5 }), audit('x'));
+        expect(await s.purgeAuthState(now, { limit: 1 })).toEqual({
+          sessions: 1,
+          loginTransactions: 1,
+          setupCodes: 1,
+        });
+        expect(await s.purgeAuthState(now)).toEqual({ sessions: 1, loginTransactions: 0, setupCodes: 1 });
+        expect(await s.getSession('live')).toBeDefined();
+        expect(await s.getSession('old')).toBeUndefined();
+        expect(await s.getSession('gone')).toBeUndefined();
+        expect(await s.consumeLoginTransaction('b'.padEnd(64, '0'), now)).toBeDefined();
+        expect((await s.findUsableSetupCode(setupCode('c-live').hash, now))?.id).toBe('c-live');
+        expect(await s.purgeAuthState(now)).toEqual({ sessions: 0, loginTransactions: 0, setupCodes: 0 });
+      });
+
+      test('purgeUsage deletes old days in bounded chunks and keeps the rest', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        for (const day of ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']) {
+          await s.addUsage('w1', day, 1, 1);
+        }
+        expect(await s.purgeUsage('2026-01-03', 1)).toBe(1);
+        expect(await s.purgeUsage('2026-01-03')).toBe(1);
+        expect(await s.purgeUsage('2026-01-03')).toBe(0);
+        expect((await s.getUsage('w1', '2026-01-03')).calls).toBe(1);
+      });
+
+      test('setup codes: create, find usable, expire', async (s) => {
+        await s.createSetupCode(setupCode('c1'), audit('setup-code.create'));
+        expect((await s.findUsableSetupCode(setupCode('c1').hash, T0 + 1))?.id).toBe('c1');
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 30 * 60_000)).toBeUndefined();
+        expect(await s.findUsableSetupCode('0'.repeat(64), T0)).toBeUndefined();
+        await expect(
+          s.createSetupCode(setupCode('c2', { hash: setupCode('c1').hash }), audit('x')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+      });
+
+      test('a setup code creates the first owner once, with the identity and the audit row, atomically', async (s) => {
+        await s.createSetupCode(setupCode('c1'), audit('setup-code.create'));
+        const owner = user('u1', { role: 'owner' });
+        const input = {
+          hash: setupCode('c1').hash,
+          now: T0 + 5,
+          identity: identity('i1', 'u1'),
+          newUser: owner,
+          audit: audit('setup.bound', { userId: 'u1' }).audit,
+        };
+        await s.consumeSetupCode(input);
+        expect(await s.getUser('u1')).toMatchObject({ role: 'owner' });
+        expect((await s.findIdentity('google', 'sub-i1'))?.user.id).toBe('u1');
+        expect((await s.queryAudit({ limit: 10 })).some((r) => r.name === 'setup.bound')).toBe(true);
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 6)).toBeUndefined();
+        // Reuse fails and writes nothing.
+        const before = await auditCount(s);
+        await expect(
+          s.consumeSetupCode({
+            hash: input.hash,
+            now: input.now,
+            audit: input.audit,
+            identity: identity('i2', 'u1', { provider: 'github' }),
+          }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await auditCount(s)).toBe(before);
+        expect(await s.listIdentities('u1')).toHaveLength(1);
+      });
+
+      test('a setup code binds an existing owner or admin; not a member, a disabled user or another named user', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        await s.createUser(user('m1'), audit('a'));
+        await s.createUser(user('d1', { role: 'admin', disabledAt: T0 }), audit('a'));
+        const consume = (code: string, userId: string, now = T0 + 1) =>
+          s.consumeSetupCode({
+            hash: setupCode(code).hash,
+            now,
+            identity: identity(`i-${code}`, userId),
+            audit: audit('setup.bound', { userId }).audit,
+          });
+        await s.createSetupCode(setupCode('c1'), audit('x'));
+        await s.createSetupCode(setupCode('c2', { userId: 'a1' }), audit('x'));
+        await s.createSetupCode(setupCode('c3'), audit('x'));
+        await s.createSetupCode(setupCode('c4', { expiresAt: T0 + 5 }), audit('x'));
+        await expect(consume('c1', 'm1')).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(consume('c1', 'd1')).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(consume('c1', 'ghost')).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(consume('c2', 'o1')).rejects.toBeInstanceOf(StorageGuardError); // names a1
+        await expect(consume('c4', 'o1', T0 + 10)).rejects.toBeInstanceOf(StorageGuardError); // expired
+        // A first-owner creation is refused when users exist.
+        await expect(
+          s.consumeSetupCode({
+            hash: setupCode('c1').hash,
+            now: T0 + 1,
+            identity: identity('i-x', 'u9'),
+            newUser: user('u9', { role: 'owner' }),
+            audit: audit('x').audit,
+          }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        // Nothing above used the codes up.
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 2)).toBeDefined();
+        await consume('c1', 'o1');
+        await consume('c2', 'a1');
+        expect((await s.listIdentities('a1')).map((i) => i.id)).toEqual(['i-c2']);
+        // A unique violation (provider already bound for the user) rolls back the claim too.
+        await expect(consume('c3', 'o1')).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.findUsableSetupCode(setupCode('c3').hash, T0 + 2)).toBeDefined();
+      });
+
+      test('two concurrent uses of one setup code: exactly one wins', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.createSetupCode(setupCode('c1'), audit('x'));
+        const attempt = (userId: string) =>
+          s
+            .consumeSetupCode({
+              hash: setupCode('c1').hash,
+              now: T0 + 1,
+              identity: identity(`i-${userId}`, userId),
+              audit: audit('setup.bound').audit,
+            })
+            .then(
+              () => 'ok',
+              () => 'refused',
+            );
+        const results = await Promise.all([attempt('o1'), attempt('o2')]);
+        expect(results.filter((r) => r === 'ok')).toHaveLength(1);
+        expect((await s.listIdentities('o1')).length + (await s.listIdentities('o2')).length).toBe(1);
+      });
+
+      test('login transactions are consumed once, and not after they expire', async (s) => {
+        await s.insertLoginTransaction(transaction('a'), T0);
+        await s.insertLoginTransaction(
+          transaction('b', { setupHash: 'h'.repeat(64), reauthUserId: 'u1' }),
+          T0,
+        );
+        const results = await Promise.all([
+          s.consumeLoginTransaction(transaction('a').stateHash, T0 + 1),
+          s.consumeLoginTransaction(transaction('a').stateHash, T0 + 1),
+        ]);
+        expect(results.filter((r) => r !== undefined)).toEqual([transaction('a')]);
+        expect(await s.consumeLoginTransaction(transaction('a').stateHash, T0 + 2)).toBeUndefined();
+        expect(await s.consumeLoginTransaction(transaction('b').stateHash, T0 + 600_000)).toBeUndefined();
+        await expect(s.insertLoginTransaction(transaction('c'), T0)).resolves.toBeUndefined();
+        await expect(s.insertLoginTransaction(transaction('c'), T0)).rejects.toBeInstanceOf(
+          StorageConflictError,
+        );
+        // Inserting drops expired rows.
+        await s.insertLoginTransaction(transaction('d'), T0 + 700_000);
+        const rows = await s.consumeLoginTransaction(transaction('c').stateHash, T0 + 1);
+        expect(rows).toBeUndefined();
+      });
+
+      test('audit rows keep the session id', async (s) => {
+        await s.appendAudit(newAuditRow(1, { sessionId: 's1' }));
+        await s.appendAudit(newAuditRow(2));
+        const rows = await s.queryAudit({ limit: 10 });
+        expect(rows.map((r) => r.sessionId)).toEqual([null, 's1']);
+      });
+    });
+
     describe('usage', () => {
       test('adds, reads and starts from zero', async (s) => {
         await s.createWorkspace(workspace('w1'), [], audit('a'));
@@ -1064,6 +1827,112 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await auditCount(s)).toBe(before + 2);
       });
 
+      test('recordToolCall counts per tool, in the same batch, from the audit row', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        await s.createWorkspace(workspace('w2'), [], audit('b'));
+        const day = '2026-01-01';
+        const call = (tool: string, up: number) =>
+          newAuditRow(1, { action: 'tool', name: tool, upstreamRequests: up });
+        // With a quota the day's upstream count is added one by one (0 here); the per-tool count still has the real number.
+        await s.recordToolCall(call('search_products', 2), {
+          workspaceId: 'w1',
+          day,
+          calls: 1,
+          upstreamRequests: 0,
+        });
+        await s.recordToolCall(call('search_products', 3), {
+          workspaceId: 'w1',
+          day,
+          calls: 1,
+          upstreamRequests: 3,
+        });
+        await s.recordToolCall(call('get_schema', 1), {
+          workspaceId: 'w1',
+          day,
+          calls: 1,
+          upstreamRequests: 1,
+        });
+        await s.recordToolCall(call('get_schema', 1), {
+          workspaceId: 'w2',
+          day: '2026-01-02',
+          calls: 1,
+          upstreamRequests: 1,
+        });
+        const key = (r: {
+          workspaceId: string;
+          day: string;
+          tool: string;
+          calls: number;
+          upstreamRequests: number;
+        }) => `${r.workspaceId} ${r.day} ${r.tool} ${r.calls}/${r.upstreamRequests}`;
+        expect((await s.listToolUsage({ fromDay: day, toDay: '2026-01-31' })).map(key)).toEqual([
+          'w1 2026-01-01 get_schema 1/1',
+          'w1 2026-01-01 search_products 2/5',
+          'w2 2026-01-02 get_schema 1/1',
+        ]);
+        expect(
+          (await s.listToolUsage({ workspaceId: 'w2', fromDay: day, toDay: '2026-01-31' })).map(key),
+        ).toEqual(['w2 2026-01-02 get_schema 1/1']);
+        expect(await s.listToolUsage({ fromDay: '2026-02-01', toDay: '2026-02-28' })).toEqual([]);
+        expect(await s.listUsage({ workspaceId: 'w1', fromDay: day, toDay: day })).toEqual([
+          { workspaceId: 'w1', day, calls: 3, upstreamRequests: 4 },
+        ]);
+        expect((await s.listUsage({ fromDay: day, toDay: '2026-01-02' })).map((u) => u.workspaceId)).toEqual([
+          'w1',
+          'w2',
+        ]);
+        // A failing batch leaves no per-tool row either.
+        await expect(
+          s.recordToolCall(call('x', 1), { workspaceId: 'ghost', day, calls: 1, upstreamRequests: 1 }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect((await s.listToolUsage({ fromDay: day, toDay: day })).some((r) => r.tool === 'x')).toBe(false);
+      });
+
+      test('range reads are served by the day and workspace indexes', async (_s, d) => {
+        for (const sql of [
+          "SELECT * FROM tool_usage WHERE day >= '2026-01-01' AND day <= '2026-01-31' ORDER BY day, workspace_id, tool",
+          "SELECT * FROM usage WHERE day >= '2026-01-01' AND day <= '2026-01-31' ORDER BY day, workspace_id",
+          "SELECT * FROM tool_usage WHERE workspace_id = 'w' AND day >= '2026-01-01' AND day <= '2026-01-31'",
+        ]) {
+          const plan = await d.all<{ detail: string }>({ sql: `EXPLAIN QUERY PLAN ${sql}` });
+          expect(plan.map((p) => p.detail).join(' | ')).toMatch(/SEARCH/);
+        }
+      });
+
+      test('purgeToolUsage deletes old days in bounded chunks', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        for (const day of ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']) {
+          for (const tool of ['a', 'b']) {
+            await s.recordToolCall(newAuditRow(1, { action: 'tool', name: tool }), {
+              workspaceId: 'w1',
+              day,
+              calls: 1,
+              upstreamRequests: 0,
+            });
+          }
+        }
+        expect(await s.purgeToolUsage('2026-01-03', 3)).toBe(3);
+        expect(await s.purgeToolUsage('2026-01-03', 3)).toBe(1);
+        expect(await s.purgeToolUsage('2026-01-03')).toBe(0);
+        expect(
+          (await s.listToolUsage({ fromDay: '2026-01-01', toDay: '2026-01-31' })).map((r) => r.day),
+        ).toEqual(['2026-01-03', '2026-01-03', '2026-01-04', '2026-01-04']);
+        // The daily totals are not touched by this purge.
+        expect(await s.listUsage({ fromDay: '2026-01-01', toDay: '2026-01-31' })).toHaveLength(4);
+      });
+
+      test('deleting a workspace removes its per-tool rows', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        await s.recordToolCall(newAuditRow(1, { action: 'tool', name: 't' }), {
+          workspaceId: 'w1',
+          day: '2026-01-01',
+          calls: 1,
+          upstreamRequests: 0,
+        });
+        await s.deleteWorkspace('w1', audit('workspace.delete'));
+        expect(await s.listToolUsage({ fromDay: '2026-01-01', toDay: '2026-01-01' })).toEqual([]);
+      });
+
       test('takeUsage never overshoots the quota: 50 concurrent takes against 10 let exactly 10 through', async (s) => {
         await s.createWorkspace(workspace('w1'), [], audit('a'));
         const results = await Promise.all(
@@ -1079,5 +1948,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await expect(s.takeUsage('ghost', '2026-01-01', 1, 10)).rejects.toBeInstanceOf(StorageConflictError);
       });
     });
+
+    pagingContract(withStorage);
   });
 }

@@ -4,6 +4,7 @@ import type {
   AccessRows,
   CredentialRow,
   GrantRow,
+  MemberScopeRow,
   ScopeRow,
   UserRow,
   WorkspaceRow,
@@ -57,6 +58,7 @@ const workspace = (over: Partial<WorkspaceRow> = {}): WorkspaceRow => ({
   callBudget: 5,
   dailyQuota: 500,
   defaultScope: 's_b',
+  memberScopes: false,
   disabledAt: null,
   createdAt: 0,
   updatedAt: 0,
@@ -79,6 +81,7 @@ const rows = (w: WorkspaceRow, g: GrantRow): AccessRows => ({
   grant: g,
   scopes,
   credentials,
+  memberScopes: [],
 });
 
 const inGroups = (...g: string[]) => CORE_TOOLS.filter((t) => g.includes(t.group)).map((t) => t.name);
@@ -253,7 +256,7 @@ describe('resolveAccess other rules', () => {
 
   it('pass-through workspaces have no stored scopes but still check groups, tools and budget', () => {
     const w = workspace({ mode: 'pass-through', defaultScope: 's_b' });
-    const r = resolveAccess({ ...rows(w, grant()), scopes: [], credentials: [] }, deps);
+    const r = resolveAccess({ ...rows(w, grant()), scopes: [], credentials: [], memberScopes: [] }, deps);
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.access.mode).toBe('pass-through');
@@ -296,6 +299,7 @@ describe('buildScopes', () => {
         grant: grant(),
         scopes: all,
         credentials: [credRow('cr_s_a', sealedA), credRow('cr_s_b', sealedB)],
+        memberScopes: [],
       },
       deps,
     );
@@ -319,6 +323,7 @@ describe('buildScopes', () => {
       grant: grant(),
       scopes,
       credentials: [credRow('cr_s_a', sealed)],
+      memberScopes: [],
     });
     const r = resolveAccess(rows([scopeRow('s_a', 'cr_s_a'), scopeRow('s_keyless', null)]), deps);
     if (!r.ok) throw new Error('expected access');
@@ -339,6 +344,7 @@ describe('buildScopes', () => {
         grant: grant({ scopes: ['s_a'] }),
         scopes: [scopeRow('s_a', 'cr_s_a', { ...commerceConfig, apiKey: 'planted', credentialId: 'other' })],
         credentials: [credRow('cr_s_a', sealed)],
+        memberScopes: [],
       },
       deps,
     );
@@ -359,6 +365,7 @@ describe('buildScopes', () => {
           grant: grant({ scopes: ['s_a'] }),
           scopes: [scopeRow('s_a', 'cr_s_a', config)],
           credentials: [credRow('cr_s_a', sealed)],
+          memberScopes: [],
         },
         deps,
       );
@@ -379,6 +386,7 @@ describe('buildScopes', () => {
         grant: grant({ scopes: ['s_a'] }),
         scopes: [{ ...scopeRow('s_a', 'cr_s_a'), config: '{nope' }],
         credentials: [credRow('cr_s_a')],
+        memberScopes: [],
       },
       deps,
     );
@@ -389,10 +397,161 @@ describe('buildScopes', () => {
   it('refuses pass-through workspaces', async () => {
     const ring = await KeyRing.fromKeys([rawKey()]);
     const r = resolveAccess(
-      { user, workspace: workspace({ mode: 'pass-through' }), grant: grant(), scopes: [], credentials: [] },
+      {
+        user,
+        workspace: workspace({ mode: 'pass-through' }),
+        grant: grant(),
+        scopes: [],
+        credentials: [],
+        memberScopes: [],
+      },
       deps,
     );
     if (!r.ok) throw new Error('expected access');
     await expect(buildScopes(r.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
+  });
+});
+
+describe('personal scopes (ADR-0018)', () => {
+  const rawKey = () => crypto.getRandomValues(new Uint8Array(32));
+  const mine = (name: string, over: Partial<MemberScopeRow> = {}): MemberScopeRow => ({
+    id: `ms_${name}`,
+    userId: 'u1',
+    name,
+    config: JSON.stringify(commerceConfig),
+    sealed: 'x',
+    hint: 'abcd',
+    status: 'unknown',
+    statusCode: null,
+    checkedAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  });
+  const withMine = (w: WorkspaceRow, g: GrantRow, own: MemberScopeRow[]): AccessRows => ({
+    ...rows(w, g),
+    memberScopes: own,
+  });
+  const allowing = () => workspace({ memberScopes: true });
+
+  it('adds the personal scopes to the workspace scopes, by name', () => {
+    const r = resolveAccess(withMine(allowing(), grant(), [mine('zz'), mine('aa')]), deps);
+    expect(r.ok && r.access.scopes.map((s) => s.scope.name)).toEqual(['s_a', 's_b', 's_c']);
+    expect(r.ok && r.access.personalScopes.map((m) => m.name)).toEqual(['aa', 'zz']);
+    expect(r.ok && r.access.skippedPersonal).toEqual([]);
+  });
+
+  it('ignores them when the workspace does not allow them', () => {
+    const r = resolveAccess(withMine(workspace(), grant(), [mine('aa')]), deps);
+    expect(r.ok && r.access.personalScopes).toEqual([]);
+  });
+
+  it('ignores them in a pass-through workspace', () => {
+    const w = workspace({ mode: 'pass-through', memberScopes: true, defaultScope: null });
+    const r = resolveAccess({ ...withMine(w, grant(), [mine('aa')]), scopes: [], credentials: [] }, deps);
+    expect(r.ok && r.access.personalScopes).toEqual([]);
+    expect(r.ok && r.access.scopes).toEqual([]);
+  });
+
+  it('never shadows a workspace scope the user has: the workspace wins and the name is reported', () => {
+    const r = resolveAccess(withMine(allowing(), grant(), [mine('s_a'), mine('aa')]), deps);
+    expect(r.ok && r.access.personalScopes.map((m) => m.name)).toEqual(['aa']);
+    expect(r.ok && r.access.skippedPersonal).toEqual(['s_a']);
+  });
+
+  it('offers the name when the grant narrows the workspace scope away from the user', () => {
+    const r = resolveAccess(withMine(allowing(), grant({ scopes: ['s_b'] }), [mine('s_a')]), deps);
+    expect(r.ok && r.access.scopes.map((s) => s.scope.name)).toEqual(['s_b']);
+    expect(r.ok && r.access.personalScopes.map((m) => m.name)).toEqual(['s_a']);
+  });
+
+  it('grant narrowing of scopes does not hide them, even an empty narrowing', () => {
+    const r = resolveAccess(withMine(allowing(), grant({ scopes: ['zzz'] }), [mine('aa')]), deps);
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.access.scopes).toEqual([]);
+    expect(r.ok && r.access.personalScopes.map((m) => m.name)).toEqual(['aa']);
+    expect(r.ok && r.access.defaultScope).toBe('aa');
+    // ...while the same grant without a personal scope is refused.
+    expect(resolveAccess(rows(allowing(), grant({ scopes: ['zzz'] })), deps).ok).toBe(false);
+  });
+
+  it('groups, tools and budget still apply', () => {
+    expect(
+      resolveAccess(withMine(allowing(), grant({ groups: ['diagnostics'] }), [mine('aa')]), deps).ok,
+    ).toBe(false);
+    expect(resolveAccess(withMine(allowing(), grant({ callBudget: 0 }), [mine('aa')]), deps).ok).toBe(false);
+  });
+
+  it('never takes a row of another user, and a disabled user gets nothing', () => {
+    const r = resolveAccess(withMine(allowing(), grant(), [mine('theirs', { userId: 'u2' })]), deps);
+    expect(r.ok && r.access.personalScopes).toEqual([]);
+    const off = resolveAccess(
+      { ...withMine(allowing(), grant(), [mine('aa')]), user: { ...user, disabledAt: 1 } },
+      deps,
+    );
+    expect(off).toEqual({ ok: false });
+  });
+
+  it('the workspace default stays the default; without one the first workspace scope leads', () => {
+    const r = resolveAccess(withMine(allowing(), grant(), [mine('aa')]), deps);
+    expect(r.ok && r.access.defaultScope).toBe('s_b');
+  });
+
+  it('builds them with their own key, kind and credential id, and skips what cannot be opened', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const good = mine('good', { sealed: await seal(ring, 'member-scope', 'ms_good', 'personal-key-0001') });
+    const wrongKind = mine('wrongkind', {
+      sealed: await seal(ring, 'storefront-key', 'ms_wrongkind', 'personal-key-0002'),
+    });
+    const moved = mine('moved', {
+      sealed: await seal(ring, 'member-scope', 'other-id', 'personal-key-0003'),
+    });
+    const broken = mine('broken', { sealed: good.sealed, config: '{nope' });
+    const optimizer = mine('opt', {
+      sealed: good.sealed,
+      config: JSON.stringify({
+        environment: 'sandbox',
+        api: 'optimizer',
+        region: 'na1',
+        tenantId: 'tenant-one',
+        viewId: 'view1',
+      }),
+    });
+    const sealedA = await seal(ring, 'storefront-key', 'cr_s_a', 'key-for-a-0001');
+    const r = resolveAccess(
+      {
+        ...withMine(allowing(), grant({ scopes: ['s_a'] }), [good, wrongKind, moved, broken, optimizer]),
+        credentials: [credRow('cr_s_a', sealedA)],
+      },
+      deps,
+    );
+    if (!r.ok) throw new Error('expected access');
+    const skipped: string[] = [];
+    const set = await buildScopes(r.access, ring, {
+      onSkippedPersonal: (n, why) => skipped.push(`${n}:${why}`),
+    });
+    expect(set.names()).toEqual(['s_a', 'good']);
+    expect(skipped.sort()).toEqual(['broken:invalid', 'moved:key', 'opt:invalid', 'wrongkind:key']);
+    const g = set.get('good');
+    expect(g.credentialId).toBe('member:ms_good');
+    expect('apiKey' in g && g.apiKey?.reveal()).toBe('personal-key-0001');
+    expect(set.get('s_a').credentialId).toBe('cr_s_a');
+  });
+
+  it('a workspace with only personal scopes can be built; one with none usable cannot', async () => {
+    const ring = await KeyRing.fromKeys([rawKey()]);
+    const good = mine('good', { sealed: await seal(ring, 'member-scope', 'ms_good', 'personal-key-0001') });
+    const only = resolveAccess(
+      { ...withMine(allowing(), grant(), [good]), scopes: [], credentials: [] },
+      deps,
+    );
+    if (!only.ok) throw new Error('expected access');
+    expect((await buildScopes(only.access, ring)).names()).toEqual(['good']);
+    const bad = resolveAccess(
+      { ...withMine(allowing(), grant(), [mine('bad')]), scopes: [], credentials: [] },
+      deps,
+    );
+    if (!bad.ok) throw new Error('expected access');
+    await expect(buildScopes(bad.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
   });
 });

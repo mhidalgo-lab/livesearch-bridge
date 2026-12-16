@@ -11,7 +11,7 @@ export async function storedKeysOpen(
   storage: Pick<Storage, 'listSealedPage'>,
   ring: KeyRing,
 ): Promise<boolean> {
-  const tried = new Set<string>();
+  const tried = new Set<string>(); // key id and kind: both kinds are opened once per key id
   let after: string | null = null;
   for (;;) {
     const page = await storage.listSealedPage(after, PAGE);
@@ -23,10 +23,11 @@ export async function storedKeysOpen(
         return false; // malformed row
       }
       if (!ring.has(kid)) return false;
-      if (tried.has(kid)) continue;
-      tried.add(kid);
+      const kind = row.kind ?? 'storefront-key';
+      if (tried.has(`${kid}/${kind}`)) continue;
+      tried.add(`${kid}/${kind}`);
       try {
-        await open(ring, 'storefront-key', row.id, row.sealed);
+        await open(ring, kind, row.id, row.sealed);
       } catch (error) {
         if (error instanceof SealError) return false;
         throw error;

@@ -60,14 +60,14 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P4-08: Self-hosted to Worker migration](phase-4/P4-08-self-hosted-to-worker-migration.md) | done |
 | [P4-09: CPU benchmark and cold start](phase-4/P4-09-cpu-benchmark-and-cold-start.md) | done |
 | [P4-10: Cloudflare docs, review and release 0.4.0](phase-4/P4-10-cloudflare-docs-review-and-release-0-4-0.md) | done |
-| [P5-01: Identity providers and owner bootstrap](phase-5/P5-01-identity-providers-and-owner-bootstrap.md) | todo |
-| [P5-02: Admin sessions, roles, CSRF and re-authentication](phase-5/P5-02-admin-sessions-roles-csrf-and-re-authentication.md) | todo |
-| [P5-03: Admin UI scaffold](phase-5/P5-03-admin-ui-scaffold.md) | todo |
-| [P5-04: Admin screens](phase-5/P5-04-admin-screens.md) | todo |
-| [P5-05: Audit viewer and usage statistics](phase-5/P5-05-audit-viewer-and-usage-statistics.md) | todo |
-| [P5-06: Connect page](phase-5/P5-06-connect-page.md) | todo |
-| [P5-07: Member self-service](phase-5/P5-07-member-self-service.md) | todo |
-| [P5-08: Browser E2E and DAST baseline](phase-5/P5-08-browser-e2e-and-dast-baseline.md) | todo |
+| [P5-01: Identity providers and owner bootstrap](phase-5/P5-01-identity-providers-and-owner-bootstrap.md) | done |
+| [P5-02: Admin sessions, roles, CSRF and re-authentication](phase-5/P5-02-admin-sessions-roles-csrf-and-re-authentication.md) | done |
+| [P5-03: Admin UI scaffold](phase-5/P5-03-admin-ui-scaffold.md) | done |
+| [P5-04: Admin screens](phase-5/P5-04-admin-screens.md) | done |
+| [P5-05: Audit viewer and usage statistics](phase-5/P5-05-audit-viewer-and-usage-statistics.md) | done |
+| [P5-06: Connect page](phase-5/P5-06-connect-page.md) | done |
+| [P5-07: Member self-service](phase-5/P5-07-member-self-service.md) | done |
+| [P5-08: Browser E2E and DAST baseline](phase-5/P5-08-browser-e2e-and-dast-baseline.md) | done |
 | [P5-09: Admin security review, docs and release 0.5.0](phase-5/P5-09-admin-security-review-docs-and-release-0-5-0.md) | todo |
 | [P6-01: OAuth 2.1 authorization server](phase-6/P6-01-oauth-2-1-authorization-server.md) | todo |
 | [P6-02: Protected resource metadata per workspace](phase-6/P6-02-protected-resource-metadata-per-workspace.md) | todo |

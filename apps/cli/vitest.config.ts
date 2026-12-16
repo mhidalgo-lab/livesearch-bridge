@@ -5,7 +5,7 @@ import { defineProject } from 'vitest/config';
 export default defineProject({
   resolve: {
     alias: Object.fromEntries(
-      ['core', 'storage', 'storage-sqlite', 'auth', 'http-app'].map((name) => [
+      ['core', 'storage', 'storage-sqlite', 'auth', 'admin-ui', 'http-app'].map((name) => [
         `@livesearch-bridge/${name}`,
         fileURLToPath(new URL(`../../packages/${name}/src/index.ts`, import.meta.url)),
       ]),

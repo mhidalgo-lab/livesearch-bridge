@@ -10,7 +10,7 @@ export default defineConfig({
   clean: true,
   // The workspace packages are private: bundle them from their sources. Third-party packages stay dependencies.
   alias: Object.fromEntries(
-    ['core', 'storage', 'storage-sqlite', 'auth', 'http-app'].map((name) => [
+    ['core', 'storage', 'storage-sqlite', 'auth', 'admin-ui', 'http-app'].map((name) => [
       `@livesearch-bridge/${name}`,
       fileURLToPath(new URL(`../../packages/${name}/src/index.ts`, import.meta.url)),
     ]),

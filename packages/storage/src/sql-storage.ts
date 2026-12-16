@@ -14,19 +14,37 @@ import type {
   CredentialStatus,
   DailyUsage,
   DeviceTokenRow,
+  GrantListRow,
   GrantRow,
+  IdentityRow,
+  KeysetPage,
+  LoginTransactionRow,
+  MemberScopeRow,
   NewAuditRow,
+  PageResult,
   RunResult,
   ScopeRow,
+  SealedKind,
+  SealedRow,
+  SessionRow,
+  SetupCodeRow,
   SqlDriver,
   SqlStatement,
   SqlValue,
   Storage,
+  TokenListRow,
   ToolCallUsage,
+  UsageRange,
   UserRow,
   WorkspaceRow,
 } from './types.ts';
-import { StorageConflictError, StorageGuardError, StorageNotFoundError } from './types.ts';
+import {
+  PAGE_DEFAULT,
+  PAGE_MAX,
+  StorageConflictError,
+  StorageGuardError,
+  StorageNotFoundError,
+} from './types.ts';
 
 type Row = Record<string, SqlValue>;
 
@@ -53,7 +71,21 @@ const WORKSPACE = [
   'call_budget',
   'daily_quota',
   'default_scope',
+  'member_scopes',
   'disabled_at',
+  'created_at',
+  'updated_at',
+] as const;
+const MEMBER_SCOPE = [
+  'id',
+  'user_id',
+  'name',
+  'config',
+  'sealed',
+  'hint',
+  'status',
+  'status_code',
+  'checked_at',
   'created_at',
   'updated_at',
 ] as const;
@@ -95,7 +127,38 @@ const AUDIT = [
   'duration_ms',
   'outcome',
   'key_fingerprint',
+  'session_id',
 ] as const;
+const IDENTITY = ['id', 'user_id', 'provider', 'subject', 'created_at'] as const;
+const SESSION = [
+  'id',
+  'user_id',
+  'hash',
+  'csrf',
+  'provider',
+  'created_at',
+  'last_seen_at',
+  'auth_at',
+  'expires_at',
+  'revoked_at',
+  'token_id',
+] as const;
+const LOGIN_TRANSACTION = [
+  'state_hash',
+  'provider',
+  'sealed',
+  'binding_hash',
+  'next',
+  'setup_hash',
+  'reauth_user_id',
+  'created_at',
+  'expires_at',
+] as const;
+const SETUP_CODE = ['id', 'hash', 'user_id', 'created_by', 'created_at', 'expires_at', 'used_at'] as const;
+/** Dead sessions, expired setup codes: kept this long, then dropped by the next write of their kind. */
+const DEAD_ROW_GRACE_MS = 86_400_000;
+const SESSION_PAGE_DEFAULT = 50;
+const SESSION_PAGE_MAX = 200;
 const AUDIT_INSERT = AUDIT.slice(1);
 /** Audit rows deleted per statement, so a purge never holds the database for long. */
 const PURGE_CHUNK = 5000;
@@ -155,6 +218,49 @@ const scopeFrom = (r: Row): ScopeRow => ({
   updatedAt: num(r['updated_at']),
 });
 
+const memberScopeFrom = (r: Row): MemberScopeRow => ({
+  id: str(r['id']),
+  userId: str(r['user_id']),
+  name: str(r['name']),
+  config: str(r['config']),
+  sealed: str(r['sealed']),
+  hint: str(r['hint']),
+  status: str(r['status']) as CredentialStatus,
+  statusCode: strOrNull(r['status_code']),
+  checkedAt: numOrNull(r['checked_at']),
+  createdAt: num(r['created_at']),
+  updatedAt: num(r['updated_at']),
+});
+
+const workspaceParams = (w: WorkspaceRow): SqlValue[] => [
+  w.id,
+  w.name,
+  w.mode,
+  json(w.groups),
+  jsonOrNull(w.tools),
+  w.callBudget,
+  w.dailyQuota,
+  w.defaultScope,
+  w.memberScopes ? 1 : 0,
+  w.disabledAt,
+  w.createdAt,
+  w.updatedAt,
+];
+
+const memberScopeParams = (m: MemberScopeRow): SqlValue[] => [
+  m.id,
+  m.userId,
+  m.name,
+  m.config,
+  m.sealed,
+  m.hint,
+  m.status,
+  m.statusCode,
+  m.checkedAt,
+  m.createdAt,
+  m.updatedAt,
+];
+
 const workspaceFrom = (r: Row): WorkspaceRow => ({
   id: str(r['id']),
   name: str(r['name']),
@@ -164,6 +270,7 @@ const workspaceFrom = (r: Row): WorkspaceRow => ({
   callBudget: num(r['call_budget']),
   dailyQuota: numOrNull(r['daily_quota']),
   defaultScope: strOrNull(r['default_scope']),
+  memberScopes: num(r['member_scopes']) === 1,
   disabledAt: numOrNull(r['disabled_at']),
   createdAt: num(r['created_at']),
   updatedAt: num(r['updated_at']),
@@ -193,6 +300,50 @@ const tokenFrom = (r: Row, p = ''): DeviceTokenRow => ({
   revokedAt: numOrNull(r[`${p}revoked_at`]),
 });
 
+const identityFrom = (r: Row, p = ''): IdentityRow => ({
+  id: str(r[`${p}id`]),
+  userId: str(r[`${p}user_id`]),
+  provider: str(r[`${p}provider`]),
+  subject: str(r[`${p}subject`]),
+  createdAt: num(r[`${p}created_at`]),
+});
+
+const sessionFrom = (r: Row, p = ''): SessionRow => ({
+  id: str(r[`${p}id`]),
+  userId: str(r[`${p}user_id`]),
+  hash: str(r[`${p}hash`]),
+  csrf: str(r[`${p}csrf`]),
+  provider: str(r[`${p}provider`]),
+  createdAt: num(r[`${p}created_at`]),
+  lastSeenAt: num(r[`${p}last_seen_at`]),
+  authAt: num(r[`${p}auth_at`]),
+  expiresAt: num(r[`${p}expires_at`]),
+  revokedAt: numOrNull(r[`${p}revoked_at`]),
+  tokenId: strOrNull(r[`${p}token_id`]),
+});
+
+const loginTransactionFrom = (r: Row): LoginTransactionRow => ({
+  stateHash: str(r['state_hash']),
+  provider: str(r['provider']),
+  sealed: str(r['sealed']),
+  bindingHash: str(r['binding_hash']),
+  next: str(r['next']),
+  setupHash: strOrNull(r['setup_hash']),
+  reauthUserId: strOrNull(r['reauth_user_id']),
+  createdAt: num(r['created_at']),
+  expiresAt: num(r['expires_at']),
+});
+
+const setupCodeFrom = (r: Row): SetupCodeRow => ({
+  id: str(r['id']),
+  hash: str(r['hash']),
+  userId: strOrNull(r['user_id']),
+  createdBy: strOrNull(r['created_by']),
+  createdAt: num(r['created_at']),
+  expiresAt: num(r['expires_at']),
+  usedAt: numOrNull(r['used_at']),
+});
+
 const auditFrom = (r: Row): AuditRow => ({
   id: num(r['id']),
   at: num(r['at']),
@@ -209,6 +360,7 @@ const auditFrom = (r: Row): AuditRow => ({
   durationMs: num(r['duration_ms']),
   outcome: str(r['outcome']),
   keyFingerprint: strOrNull(r['key_fingerprint']),
+  sessionId: strOrNull(r['session_id']),
 });
 
 const auditParams = (a: NewAuditRow): SqlValue[] => [
@@ -226,6 +378,7 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
   a.durationMs,
   a.outcome,
   a.keyFingerprint,
+  a.sessionId ?? null,
 ];
 
 // ---- statements ----------------------------------------------------------------------------------------------
@@ -236,6 +389,24 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
  */
 const OWNER_KEPT = `((SELECT COUNT(*) FROM users WHERE role = 'owner' AND disabled_at IS NULL AND id <> ?) >= 1
   OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'owner' AND disabled_at IS NULL))`;
+
+/** The guard of a change to a user: keep an owner (`keepOwner`) and/or the role the caller checked (`expectRole`). */
+function userGuard(
+  id: string,
+  options?: { readonly keepOwner?: boolean; readonly expectRole?: string },
+): { sql: string; params: SqlValue[] } | undefined {
+  const parts: string[] = [];
+  const params: SqlValue[] = [];
+  if (options?.keepOwner) {
+    parts.push(OWNER_KEPT);
+    params.push(id, id);
+  }
+  if (options?.expectRole !== undefined) {
+    parts.push('EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)');
+    params.push(id, options.expectRole);
+  }
+  return parts.length === 0 ? undefined : { sql: parts.join(' AND '), params };
+}
 
 /**
  * The audit insert. With `existsIn`, it only writes when that row exists (updates and deletes of a missing id) and,
@@ -259,6 +430,25 @@ function auditStatement(
   };
 }
 
+/** An audit row written only while `cond` holds (the same condition as the change it records). */
+function guardedAudit(a: Audited, cond: { sql: string; params: SqlValue[] }): SqlStatement {
+  return {
+    sql: `INSERT INTO audit (${AUDIT_INSERT.join(', ')}) SELECT ${marks(AUDIT_INSERT.length)} WHERE ${cond.sql}`,
+    params: [...auditParams(a.audit), ...cond.params],
+  };
+}
+function conditionalInsert(
+  table: string,
+  cols: readonly string[],
+  params: SqlValue[],
+  cond: { sql: string; params: SqlValue[] },
+): SqlStatement {
+  return {
+    sql: `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${marks(cols.length)} WHERE ${cond.sql}`,
+    params: [...params, ...cond.params],
+  };
+}
+
 /** Adds to a day's counters, creating the row on first use. */
 function usageUpsert(u: ToolCallUsage): SqlStatement {
   return {
@@ -268,6 +458,55 @@ function usageUpsert(u: ToolCallUsage): SqlStatement {
             upstream_requests = upstream_requests + excluded.upstream_requests`,
     params: [u.workspaceId, u.day, u.calls, u.upstreamRequests],
   };
+}
+
+/** Adds one finished call to the per-tool counters of its workspace and day. */
+function toolUsageUpsert(u: ToolCallUsage, tool: string, upstreamRequests: number): SqlStatement {
+  return {
+    sql: `INSERT INTO tool_usage (workspace_id, day, tool, calls, upstream_requests) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (workspace_id, day, tool) DO UPDATE SET
+            calls = calls + excluded.calls,
+            upstream_requests = upstream_requests + excluded.upstream_requests`,
+    params: [u.workspaceId, u.day, tool, u.calls, upstreamRequests],
+  };
+}
+
+/** The statement behind `queryAudit` (exported so a test can ask the database for its query plan). */
+export function auditQuerySql(q: AuditQuery): SqlStatement {
+  const where: string[] = [];
+  const params: SqlValue[] = [];
+  const add = (clause: string, value: SqlValue | undefined): void => {
+    if (value === undefined) return;
+    where.push(clause);
+    params.push(value);
+  };
+  add('user_id = ?', q.userId);
+  add('workspace_id = ?', q.workspaceId);
+  add('action = ?', q.action);
+  add('name = ?', q.name);
+  add('outcome = ?', q.outcome);
+  if (q.errorsOnly === true) where.push("outcome <> 'ok'");
+  add('at >= ?', q.since);
+  add('at < ?', q.until);
+  add('id < ?', q.beforeId);
+  // 1001: the admin API reads one row more than its page (at most 1000) to know whether another page exists.
+  const limit = Math.min(1001, Math.max(1, Math.floor(q.limit ?? 100)));
+  return {
+    sql: `SELECT ${AUDIT.join(', ')} FROM audit${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+    params: [...params, limit],
+  };
+}
+
+const USAGE_RANGE_LIMIT = 10_000;
+
+function usageRangeWhere(r: UsageRange): { where: string; params: SqlValue[] } {
+  const params: SqlValue[] = [r.fromDay, r.toDay];
+  let where = 'day >= ? AND day <= ?';
+  if (r.workspaceId !== undefined) {
+    where += ' AND workspace_id = ?';
+    params.push(r.workspaceId);
+  }
+  return { where, params };
 }
 
 function updateStatement(
@@ -303,6 +542,96 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return convertError(error);
     }
   }
+  /** One keyset page: one bounded query on the unique, indexed `key` column. */
+  async function keyset<T>(
+    q: {
+      readonly select: string;
+      readonly from: string;
+      readonly key: string;
+      /** A composite order: the bound is `{first}:{second}` and the order is these two columns (the key is unused). */
+      readonly composite?: { readonly first: string; readonly second: string };
+      readonly where?: readonly string[];
+      readonly params?: readonly SqlValue[];
+      readonly map: (r: Row) => T;
+    },
+    page: KeysetPage = {},
+  ): Promise<PageResult<T>> {
+    const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(page.limit ?? PAGE_DEFAULT)));
+    const backwards = page.after === undefined && page.before !== undefined;
+    const bound = page.after ?? page.before;
+    const where = [...(q.where ?? [])];
+    const params: SqlValue[] = [...(q.params ?? [])];
+    const op = backwards ? '<' : '>';
+    const dir = backwards ? ' DESC' : '';
+    let order = `${q.key}${dir}`;
+    if (q.composite !== undefined) {
+      const { first, second } = q.composite;
+      order = `${first}${dir}, ${second}${dir}`;
+      if (bound !== undefined) {
+        const at = bound.indexOf(':');
+        const stamp = Number(bound.slice(0, at));
+        if (at < 1 || !Number.isSafeInteger(stamp))
+          throw new RangeError('A composite page key is malformed.');
+        where.push(`(${first} ${op} ? OR (${first} = ? AND ${second} ${op} ?))`);
+        params.push(stamp, stamp, bound.slice(at + 1));
+      }
+    } else if (bound !== undefined) {
+      where.push(`${q.key} ${op} ?`);
+      params.push(bound);
+    }
+    const rows = await all({
+      sql: `SELECT ${q.select} FROM ${q.from}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} LIMIT ?`,
+      params: [...params, limit + 1],
+    });
+    const more = rows.length > limit;
+    const kept = rows.slice(0, limit).map(q.map);
+    return { items: backwards ? kept.reverse() : kept, more };
+  }
+
+  /**
+   * One query: the three rows by join, the scopes and their credentials as JSON arrays (parsed here), for each
+   * workspace the user holds a grant on that matches `where`, ordered by workspace name.
+   */
+  async function accessQuery(where: string, params: SqlValue[], limit: number): Promise<AccessRows[]> {
+    const rows = await all({
+      sql: `SELECT
+            ${jsonObject(USER, 'u')} AS user_json,
+            ${jsonObject(WORKSPACE, 'w')} AS workspace_json,
+            ${jsonObject(GRANT, 'g')} AS grant_json,
+            (SELECT json_group_array(${jsonObject(SCOPE, 's')})
+               FROM (SELECT s.* FROM workspace_scopes ws JOIN scopes s ON s.id = ws.scope_id
+                      WHERE ws.workspace_id = w.id ORDER BY s.name) s) AS scopes_json,
+            (SELECT json_group_array(${jsonObject(CREDENTIAL, 'c')})
+               FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
+                       JOIN scopes s ON s.id = ws.scope_id
+                       JOIN credentials c ON c.id = s.credential_id
+                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json,
+            (SELECT json_group_array(${jsonObject(MEMBER_SCOPE, 'm')})
+               FROM (SELECT m.* FROM member_scopes m
+                      WHERE m.user_id = u.id AND w.member_scopes = 1 AND w.mode = 'stored'
+                      ORDER BY m.name) m) AS member_scopes_json
+          FROM users u
+          JOIN grants g ON g.user_id = u.id
+          JOIN workspaces w ON w.id = g.workspace_id
+          WHERE ${where}
+          ORDER BY w.name
+          LIMIT ?`,
+      params: [...params, limit],
+    });
+    return rows.map((r) => {
+      const parse = (k: string): Row => JSON.parse(str(r[k])) as Row;
+      const parseList = (k: string): Row[] => JSON.parse(str(r[k])) as Row[];
+      return {
+        user: userFrom(parse('user_json')),
+        workspace: workspaceFrom(parse('workspace_json')),
+        grant: grantFrom(parse('grant_json')),
+        scopes: parseList('scopes_json').map(scopeFrom),
+        credentials: parseList('credentials_json').map(credentialFrom),
+        memberScopes: parseList('member_scopes_json').map(memberScopeFrom),
+      };
+    });
+  }
+
   async function run(statement: SqlStatement): Promise<RunResult> {
     try {
       return await driver.run(statement);
@@ -390,24 +719,54 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (patch.email !== undefined) sets.push(['email', patch.email]);
       if (patch.role !== undefined) sets.push(['role', patch.role]);
       if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
-      const guard = options?.keepOwner ? { sql: OWNER_KEPT, params: [id, id] as SqlValue[] } : undefined;
-      const statements: SqlStatement[] = [
+      const guard = userGuard(id, options);
+      const disables = patch.disabledAt !== undefined && patch.disabledAt !== null;
+      const statements: SqlStatement[] = [];
+      // Before the change, while the stored role is still the old one: only a role that really changes signs the
+      // user out (ADR-0017) and drops their admin tokens (ADR-0014). The guard repeats here, so a refused change
+      // (the last owner, a concurrent role change) revokes nothing.
+      const changes = (to: string): string =>
+        `EXISTS (SELECT 1 FROM users WHERE id = ? AND role <> '${to}')${guard ? ` AND ${guard.sql}` : ''}`;
+      const changeParams = (): SqlValue[] => [id, ...(guard?.params ?? [])];
+      if (patch.role === 'member' || patch.role === 'admin') {
+        statements.push({
+          sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
+                  AND ${changes(patch.role)}`,
+          params: [a.audit.at, id, ...changeParams()],
+        });
+      }
+      if (patch.role === 'member') {
+        statements.push({
+          sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
+                  AND ${changes('member')}`,
+          params: [a.audit.at, id, ...changeParams()],
+        });
+      }
+      statements.push(
         guard === undefined
           ? updateStatement('users', id, sets)
           : updateStatement('users', id, sets, `id = ? AND ${guard.sql}`, [id, ...guard.params]),
-      ];
-      if (patch.role === 'member' || (patch.disabledAt !== undefined && patch.disabledAt !== null)) {
-        // A member or disabled user holds no admin token (ADR-0014); in the same batch, after the change took hold.
-        statements.push({
-          sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
-                  AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (role = 'member' OR disabled_at IS NOT NULL))`,
-          params: [a.audit.at, id, id],
-        });
+      );
+      if (disables) {
+        // A disabled user holds no admin token and no session; after the change took hold (a refused guard leaves
+        // an enabled user, whose sessions stay).
+        statements.push(
+          {
+            sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
+            params: [a.audit.at, id, id],
+          },
+          {
+            sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
+            params: [a.audit.at, id, id],
+          },
+        );
       }
       await changeExisting('users', id, a, statements, guard);
     },
     async deleteUser(id, a, options) {
-      const guard = options?.keepOwner ? { sql: OWNER_KEPT, params: [id, id] as SqlValue[] } : undefined;
+      const guard = userGuard(id, options);
       await changeExisting(
         'users',
         id,
@@ -426,6 +785,19 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
     async listUsers() {
       const rows = await all({ sql: `SELECT ${USER.join(', ')} FROM users ORDER BY created_at, id` });
+      return rows.map((r) => userFrom(r));
+    },
+    async findUserByEmail(email) {
+      const r = await one({ sql: `SELECT ${USER.join(', ')} FROM users WHERE email = ?`, params: [email] });
+      return r && userFrom(r);
+    },
+    async listPrivilegedWithoutIdentity(provider) {
+      const rows = await all({
+        sql: `SELECT ${list(USER, 'u')} FROM users u WHERE u.disabled_at IS NULL AND u.role IN ('owner', 'admin')
+                AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND i.provider = ?)
+                ORDER BY u.created_at, u.id`,
+        params: [provider],
+      });
       return rows.map((r) => userFrom(r));
     },
     async countOwners() {
@@ -498,20 +870,31 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
     async listSealedPage(afterId, limit) {
       const rows = await all({
-        sql: 'SELECT id, sealed FROM credentials WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?',
+        sql: `SELECT id, sealed, kind FROM (
+                SELECT id, sealed, 'storefront-key' AS kind FROM credentials
+                UNION ALL
+                SELECT id, sealed, 'member-scope' AS kind FROM member_scopes
+              ) WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?`,
         params: [afterId, afterId, Math.max(1, Math.floor(limit))],
       });
-      return rows.map((r) => ({ id: str(r['id']), sealed: str(r['sealed']) }));
+      return rows.map(
+        (r): SealedRow => ({
+          id: str(r['id']),
+          sealed: str(r['sealed']),
+          kind: str(r['kind']) as SealedKind,
+        }),
+      );
     },
     async resealCredentials(rows, audit) {
       if (rows.length === 0) return 0;
       const results = await batch([
         ...(audit === undefined ? [] : [auditStatement({ audit })]),
-        ...rows.map(
-          (r): SqlStatement => ({
-            sql: 'UPDATE credentials SET sealed = ? WHERE id = ? AND sealed = ?',
+        // Credentials and personal scopes share one id space (random ids): the statement of the other table changes nothing.
+        ...rows.flatMap((r): SqlStatement[] =>
+          ['credentials', 'member_scopes'].map((table) => ({
+            sql: `UPDATE ${table} SET sealed = ? WHERE id = ? AND sealed = ?`,
             params: [r.sealed, r.id, r.previous],
-          }),
+          })),
         ),
       ]);
       return results.slice(audit === undefined ? 0 : 1).reduce((n, r) => n + r.changes, 0);
@@ -552,22 +935,89 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return rows.map(scopeFrom);
     },
 
+    // ---- personal scopes (ADR-0018)
+    async createMemberScope(m, a, cap) {
+      if (cap === undefined) {
+        await create(a, [insert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))]);
+        return;
+      }
+      // The cap is part of both statements, so two creates racing past a count made earlier cannot both land.
+      const under = {
+        sql: '(SELECT COUNT(*) FROM member_scopes WHERE user_id = ?) < ?',
+        params: [m.userId, cap] as SqlValue[],
+      };
+      const results = await batch([
+        guardedAudit(a, under),
+        conditionalInsert('member_scopes', MEMBER_SCOPE, memberScopeParams(m), under),
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) throw new StorageGuardError('the personal scope cap is reached');
+    },
+    async claimCheck(kind, id, now, minIntervalMs) {
+      const table = kind === 'member-scope' ? 'member_scopes' : 'credentials';
+      const r = await run({
+        sql: `UPDATE ${table} SET checked_at = ? WHERE id = ? AND (checked_at IS NULL OR checked_at <= ?)`,
+        params: [now, id, now - minIntervalMs],
+      });
+      return r.changes === 1;
+    },
+    async updateMemberScopeConfig(id, config, now, a) {
+      await changeExisting('member_scopes', id, a, [
+        updateStatement('member_scopes', id, [
+          ['config', config],
+          ['status', 'unknown'],
+          ['status_code', null],
+          ['updated_at', now],
+        ]),
+      ]);
+    },
+    async updateMemberScopeSecret(id, sealed, hint, now, a) {
+      await changeExisting('member_scopes', id, a, [
+        updateStatement('member_scopes', id, [
+          ['sealed', sealed],
+          ['hint', hint],
+          ['status', 'unknown'],
+          ['status_code', null],
+          ['updated_at', now],
+        ]),
+      ]);
+    },
+    async setMemberScopeStatus(id, status, code, at, a) {
+      await changeExisting('member_scopes', id, a, [
+        updateStatement('member_scopes', id, [
+          ['status', status],
+          ['status_code', code],
+          ['checked_at', at],
+        ]),
+      ]);
+    },
+    async deleteMemberScope(id, a) {
+      await changeExisting('member_scopes', id, a, [
+        { sql: 'DELETE FROM member_scopes WHERE id = ?', params: [id] },
+      ]);
+    },
+    async getMemberScope(id) {
+      const r = await one({
+        sql: `SELECT ${MEMBER_SCOPE.join(', ')} FROM member_scopes WHERE id = ?`,
+        params: [id],
+      });
+      return r && memberScopeFrom(r);
+    },
+    async listMemberScopes(userId) {
+      const rows = await all(
+        userId === undefined
+          ? { sql: `SELECT ${MEMBER_SCOPE.join(', ')} FROM member_scopes ORDER BY user_id, name` }
+          : {
+              sql: `SELECT ${MEMBER_SCOPE.join(', ')} FROM member_scopes WHERE user_id = ? ORDER BY name`,
+              params: [userId],
+            },
+      );
+      return rows.map(memberScopeFrom);
+    },
+
     // ---- workspaces
     async createWorkspace(w, scopeIds, a) {
       await create(a, [
-        insert('workspaces', WORKSPACE, [
-          w.id,
-          w.name,
-          w.mode,
-          json(w.groups),
-          jsonOrNull(w.tools),
-          w.callBudget,
-          w.dailyQuota,
-          w.defaultScope,
-          w.disabledAt,
-          w.createdAt,
-          w.updatedAt,
-        ]),
+        insert('workspaces', WORKSPACE, [...workspaceParams(w)]),
         ...uniqueIds(scopeIds).map((s) =>
           insert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, s]),
         ),
@@ -581,6 +1031,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (patch.callBudget !== undefined) sets.push(['call_budget', patch.callBudget]);
       if (patch.dailyQuota !== undefined) sets.push(['daily_quota', patch.dailyQuota]);
       if (patch.defaultScope !== undefined) sets.push(['default_scope', patch.defaultScope]);
+      if (patch.memberScopes !== undefined) sets.push(['member_scopes', patch.memberScopes ? 1 : 0]);
       if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
       sets.push(['updated_at', now]);
       await changeExisting('workspaces', id, a, [updateStatement('workspaces', id, sets)]);
@@ -677,36 +1128,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
 
     async loadAccess(userId, workspaceName): Promise<AccessRows | undefined> {
-      // One query: the three rows by join, the scopes and their credentials as JSON arrays (parsed here).
-      const r = await one({
-        sql: `SELECT
-            ${jsonObject(USER, 'u')} AS user_json,
-            ${jsonObject(WORKSPACE, 'w')} AS workspace_json,
-            ${jsonObject(GRANT, 'g')} AS grant_json,
-            (SELECT json_group_array(${jsonObject(SCOPE, 's')})
-               FROM (SELECT s.* FROM workspace_scopes ws JOIN scopes s ON s.id = ws.scope_id
-                      WHERE ws.workspace_id = w.id ORDER BY s.name) s) AS scopes_json,
-            (SELECT json_group_array(${jsonObject(CREDENTIAL, 'c')})
-               FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
-                       JOIN scopes s ON s.id = ws.scope_id
-                       JOIN credentials c ON c.id = s.credential_id
-                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json
-          FROM users u
-          JOIN workspaces w ON w.name = ?
-          JOIN grants g ON g.user_id = u.id AND g.workspace_id = w.id
-          WHERE u.id = ?`,
-        params: [workspaceName, userId],
-      });
-      if (!r) return undefined;
-      const parse = (k: string): Row => JSON.parse(str(r[k])) as Row;
-      const parseList = (k: string): Row[] => JSON.parse(str(r[k])) as Row[];
-      return {
-        user: userFrom(parse('user_json')),
-        workspace: workspaceFrom(parse('workspace_json')),
-        grant: grantFrom(parse('grant_json')),
-        scopes: parseList('scopes_json').map(scopeFrom),
-        credentials: parseList('credentials_json').map(credentialFrom),
-      };
+      const rows = await accessQuery('w.name = ? AND u.id = ?', [workspaceName, userId], 1);
+      return rows[0];
+    },
+    async loadAllAccess(userId, limit) {
+      return accessQuery('u.id = ?', [userId], limit);
     },
 
     async bootstrap(input) {
@@ -731,19 +1157,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           return guardedInsert('audit', cols, auditParams(row));
         }),
         guardedInsert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
-        guardedInsert('workspaces', WORKSPACE, [
-          w.id,
-          w.name,
-          w.mode,
-          json(w.groups),
-          jsonOrNull(w.tools),
-          w.callBudget,
-          w.dailyQuota,
-          w.defaultScope,
-          w.disabledAt,
-          w.createdAt,
-          w.updatedAt,
-        ]),
+        guardedInsert('workspaces', WORKSPACE, [...workspaceParams(w)]),
         guardedInsert('grants', GRANT, [
           g.id,
           g.workspaceId,
@@ -807,23 +1221,12 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             c.updatedAt,
           ]),
         ),
+        ...input.memberScopes.map((m) => guardedInsert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))),
         ...input.scopes.map((s) =>
           guardedInsert('scopes', SCOPE, [s.id, s.name, s.config, s.credentialId, s.createdAt, s.updatedAt]),
         ),
         ...input.workspaces.flatMap(({ row: w, scopeIds }) => [
-          guardedInsert('workspaces', WORKSPACE, [
-            w.id,
-            w.name,
-            w.mode,
-            json(w.groups),
-            jsonOrNull(w.tools),
-            w.callBudget,
-            w.dailyQuota,
-            w.defaultScope,
-            w.disabledAt,
-            w.createdAt,
-            w.updatedAt,
-          ]),
+          guardedInsert('workspaces', WORKSPACE, [...workspaceParams(w)]),
           ...uniqueIds(scopeIds).map((sid) =>
             guardedInsert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, sid]),
           ),
@@ -854,6 +1257,9 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             t.revokedAt,
           ]),
         ),
+        ...input.identities.map((i) =>
+          guardedInsert('identities', IDENTITY, [i.id, i.userId, i.provider, i.subject, i.createdAt]),
+        ),
         { sql: `DELETE FROM settings WHERE key = 'bootstrap' AND value = ?`, params: [input.claim] },
       ]);
       if ((results[0]?.changes ?? 0) === 0) {
@@ -862,21 +1268,45 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
 
     // ---- device tokens
-    async createToken(t, a) {
-      await create(a, [
-        insert('device_tokens', TOKEN, [
-          t.id,
-          t.userId,
-          t.name,
-          t.scope,
-          t.prefix,
-          t.hash,
-          t.createdAt,
-          t.expiresAt,
-          t.lastUsedAt,
-          t.revokedAt,
-        ]),
+    async createToken(t, a, options) {
+      const values: SqlValue[] = [
+        t.id,
+        t.userId,
+        t.name,
+        t.scope,
+        t.prefix,
+        t.hash,
+        t.createdAt,
+        t.expiresAt,
+        t.lastUsedAt,
+        t.revokedAt,
+      ];
+      const conditions: string[] = [];
+      const params: SqlValue[] = [];
+      // The caller checked the user's role: write only while the user still has it (no race with a promotion).
+      if (options?.userRole !== undefined) {
+        conditions.push('EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)');
+        params.push(t.userId, options.userRole);
+      }
+      // The live-token cap, checked inside the insert so parallel creates cannot pass the count together.
+      if (options?.cap !== undefined) {
+        conditions.push(
+          '(SELECT COUNT(*) FROM device_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?',
+        );
+        params.push(t.userId, t.createdAt, options.cap);
+      }
+      if (conditions.length === 0) {
+        await create(a, [insert('device_tokens', TOKEN, values)]);
+        return;
+      }
+      const cond = { sql: conditions.join(' AND '), params };
+      const results = await batch([
+        guardedAudit(a, cond),
+        conditionalInsert('device_tokens', TOKEN, values, cond),
       ]);
+      if ((results[0]?.changes ?? 0) === 0) {
+        throw new StorageGuardError(`user ${t.userId}: the role changed or the live token cap is reached`);
+      }
     },
     async getToken(id) {
       const r = await one({
@@ -905,6 +1335,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           sql: 'UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
           params: [now, id],
         },
+        // A session minted by this token ends with it (ADR-0017).
+        {
+          sql: 'UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE token_id = ?',
+          params: [now, id],
+        },
       ]);
     },
     async revokeAllTokens(userId, now, a) {
@@ -912,6 +1347,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         auditStatement(a),
         {
           sql: 'UPDATE device_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
+          params: [now, userId],
+        },
+        {
+          sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?)
+                  WHERE token_id IN (SELECT id FROM device_tokens WHERE user_id = ?)`,
           params: [now, userId],
         },
       ]);
@@ -932,30 +1372,325 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return num(r?.['n']);
     },
 
+    // ---- identities
+    async findIdentity(provider, subject) {
+      const r = await one({
+        sql: `SELECT ${list(IDENTITY, 'i', 'i_')}, ${list(USER, 'u', 'u_')}
+                FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?`,
+        params: [provider, subject],
+      });
+      return r && { identity: identityFrom(r, 'i_'), user: userFrom(r, 'u_') };
+    },
+    async getIdentity(id) {
+      const r = await one({
+        sql: `SELECT ${IDENTITY.join(', ')} FROM identities WHERE id = ?`,
+        params: [id],
+      });
+      return r && identityFrom(r);
+    },
+    async listIdentities(userId) {
+      const rows = await all({
+        sql: `SELECT ${IDENTITY.join(', ')} FROM identities WHERE user_id = ? ORDER BY created_at, id`,
+        params: [userId],
+      });
+      return rows.map((r) => identityFrom(r));
+    },
+    async bindIdentity(row, a) {
+      const enabled = `EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL)`;
+      const results = await batch([
+        auditStatement(a, { table: 'users', id: row.userId }, { sql: enabled, params: [row.userId] }),
+        {
+          sql: `INSERT INTO identities (${IDENTITY.join(', ')}) SELECT ${marks(IDENTITY.length)} WHERE ${enabled}`,
+          params: [row.id, row.userId, row.provider, row.subject, row.createdAt, row.userId],
+        },
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) throw new StorageGuardError(`user ${row.userId} cannot be bound`);
+    },
+    async provisionUser(u, row, a) {
+      await create(a, [
+        insert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
+        insert('identities', IDENTITY, [row.id, row.userId, row.provider, row.subject, row.createdAt]),
+      ]);
+    },
+    async deleteIdentity(id, a) {
+      await changeExisting('identities', id, a, [
+        { sql: 'DELETE FROM identities WHERE id = ?', params: [id] },
+      ]);
+    },
+
+    // ---- setup codes
+    async createSetupCode(c, a) {
+      await create(a, [
+        { sql: 'DELETE FROM setup_codes WHERE expires_at < ?', params: [a.audit.at - DEAD_ROW_GRACE_MS] },
+        insert('setup_codes', SETUP_CODE, [
+          c.id,
+          c.hash,
+          c.userId,
+          c.createdBy,
+          c.createdAt,
+          c.expiresAt,
+          c.usedAt,
+        ]),
+      ]);
+    },
+    async findUsableSetupCode(hash, now) {
+      const r = await one({
+        sql: `SELECT ${SETUP_CODE.join(', ')} FROM setup_codes WHERE hash = ? AND used_at IS NULL AND expires_at > ?`,
+        params: [hash, now],
+      });
+      return r && setupCodeFrom(r);
+    },
+    async consumeSetupCode(input) {
+      const { identity: ident, newUser: u } = input;
+      // The claim (the code marked used by this identity's id) is the first statement and holds only while the
+      // code is usable and the target still qualifies; every later statement runs only while the claim is there.
+      const target =
+        u !== undefined
+          ? `user_id IS NULL AND NOT EXISTS (SELECT 1 FROM users)`
+          : `(user_id IS NULL OR user_id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL AND role IN ('owner', 'admin'))`;
+      const targetParams: SqlValue[] = u !== undefined ? [] : [ident.userId, ident.userId];
+      const claimed = `EXISTS (SELECT 1 FROM setup_codes WHERE hash = ? AND used_by = ?)`;
+      const guarded = (table: string, cols: readonly string[], params: SqlValue[]): SqlStatement => ({
+        sql: `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${marks(cols.length)} WHERE ${claimed}`,
+        params: [...params, input.hash, ident.id],
+      });
+      const results = await batch([
+        {
+          sql: `UPDATE setup_codes SET used_at = ?, used_by = ? WHERE hash = ? AND used_at IS NULL AND expires_at > ? AND ${target}`,
+          params: [input.now, ident.id, input.hash, input.now, ...targetParams],
+        },
+        guarded('audit', AUDIT_INSERT, auditParams(input.audit)),
+        ...(u === undefined
+          ? []
+          : [guarded('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt])]),
+        guarded('identities', IDENTITY, [
+          ident.id,
+          ident.userId,
+          ident.provider,
+          ident.subject,
+          ident.createdAt,
+        ]),
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) throw new StorageGuardError('the setup code cannot be used');
+    },
+
+    // ---- sessions
+    async createSession(row, cap, now, a) {
+      const results = await batch([
+        auditStatement(a),
+        {
+          sql: `UPDATE sessions SET revoked_at = ? WHERE id IN (
+                  SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+                  ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?)`,
+          params: [now, row.userId, now, Math.max(0, cap - 1)],
+        },
+        {
+          sql: 'DELETE FROM sessions WHERE user_id = ? AND (expires_at < ? OR revoked_at < ?)',
+          params: [row.userId, now - DEAD_ROW_GRACE_MS, now - DEAD_ROW_GRACE_MS],
+        },
+        insert('sessions', SESSION, [
+          row.id,
+          row.userId,
+          row.hash,
+          row.csrf,
+          row.provider,
+          row.createdAt,
+          row.lastSeenAt,
+          row.authAt,
+          row.expiresAt,
+          row.revokedAt,
+          row.tokenId,
+        ]),
+      ]);
+      return results[1]?.changes ?? 0;
+    },
+    async findSessionByHash(hash, now) {
+      const r = await one({
+        sql: `SELECT ${list(SESSION, 's', 's_')}, ${list(USER, 'u', 'u_')}
+                FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.revoked_at IS NULL
+                AND (s.token_id IS NULL OR EXISTS (
+                  SELECT 1 FROM device_tokens t WHERE t.id = s.token_id AND t.revoked_at IS NULL
+                    AND t.expires_at > ? AND u.role IN ('owner', 'admin')))`,
+        params: [hash, now],
+      });
+      return r && { session: sessionFrom(r, 's_'), user: userFrom(r, 'u_') };
+    },
+    async getSession(id) {
+      const r = await one({ sql: `SELECT ${SESSION.join(', ')} FROM sessions WHERE id = ?`, params: [id] });
+      return r && sessionFrom(r);
+    },
+    async touchSession(id, now, minIntervalMs) {
+      await run({
+        sql: 'UPDATE sessions SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL AND last_seen_at <= ?',
+        params: [now, id, now - minIntervalMs],
+      });
+    },
+    async setSessionAuthAt(id, now, a) {
+      await changeExisting('sessions', id, a, [
+        { sql: 'UPDATE sessions SET auth_at = ? WHERE id = ? AND revoked_at IS NULL', params: [now, id] },
+      ]);
+    },
+    async revokeSession(id, now, a) {
+      await changeExisting('sessions', id, a, [
+        {
+          sql: 'UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
+          params: [now, id],
+        },
+      ]);
+    },
+    async revokeUserSessions(userId, now, a, exceptId) {
+      const results = await batch([
+        auditStatement(a),
+        {
+          sql: `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL${exceptId === undefined ? '' : ' AND id <> ?'}`,
+          params: exceptId === undefined ? [now, userId] : [now, userId, exceptId],
+        },
+      ]);
+      return results[1]?.changes ?? 0;
+    },
+    async listSessions(userId, now, page = {}) {
+      const limit = Math.min(SESSION_PAGE_MAX, Math.max(1, Math.floor(page.limit ?? SESSION_PAGE_DEFAULT)));
+      const after = page.after;
+      const rows = await all({
+        sql: `SELECT ${SESSION.join(', ')} FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?${
+          after === undefined ? '' : ' AND (created_at < ? OR (created_at = ? AND id < ?))'
+        } ORDER BY created_at DESC, id DESC LIMIT ?`,
+        params: [
+          userId,
+          now,
+          ...(after === undefined ? [] : [after.createdAt, after.createdAt, after.id]),
+          limit,
+        ],
+      });
+      return rows.map((r) => sessionFrom(r));
+    },
+
+    // ---- paged lists (keyset on a unique, indexed key; one bounded query each)
+    listUsersPage: (page) =>
+      keyset(
+        {
+          select: USER.join(', '),
+          from: 'users',
+          key: 'id',
+          composite: { first: 'created_at', second: 'id' },
+          map: (r) => userFrom(r),
+        },
+        page,
+      ),
+    listCredentialsPage: (page) =>
+      keyset(
+        { select: CREDENTIAL.join(', '), from: 'credentials', key: 'name', map: (r) => credentialFrom(r) },
+        page,
+      ),
+    listScopesPage: (page) =>
+      keyset({ select: SCOPE.join(', '), from: 'scopes', key: 'name', map: (r) => scopeFrom(r) }, page),
+    listWorkspacesPage: (page) =>
+      keyset(
+        { select: WORKSPACE.join(', '), from: 'workspaces', key: 'name', map: (r) => workspaceFrom(r) },
+        page,
+      ),
+    async workspaceScopeNamesBetween(from, to) {
+      const rows = await all({
+        sql: `SELECT w.id AS workspace_id, s.name AS scope_name FROM workspaces w
+                JOIN workspace_scopes ws ON ws.workspace_id = w.id JOIN scopes s ON s.id = ws.scope_id
+                WHERE w.name >= ? AND w.name <= ? ORDER BY w.name, s.name`,
+        params: [from, to],
+      });
+      const out: Record<string, string[]> = {};
+      for (const r of rows) {
+        const id = str(r['workspace_id']);
+        const names = out[id] ?? [];
+        names.push(str(r['scope_name']));
+        out[id] = names;
+      }
+      return out;
+    },
+    listGrantsPage(filter, page) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      if (filter?.workspaceId !== undefined) {
+        where.push('g.workspace_id = ?');
+        params.push(filter.workspaceId);
+      }
+      if (filter?.userId !== undefined) {
+        where.push('g.user_id = ?');
+        params.push(filter.userId);
+      }
+      return keyset<GrantListRow>(
+        {
+          select: `${list(GRANT, 'g')}, u.name AS user_name, w.name AS workspace_name`,
+          from: 'grants g JOIN users u ON u.id = g.user_id JOIN workspaces w ON w.id = g.workspace_id',
+          key: 'g.id',
+          where,
+          params,
+          map: (r) => ({
+            ...grantFrom(r),
+            userName: str(r['user_name']),
+            workspaceName: str(r['workspace_name']),
+          }),
+        },
+        page,
+      );
+    },
+    listTokensPage(filter, page) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      if (filter?.userId !== undefined) {
+        where.push('t.user_id = ?');
+        params.push(filter.userId);
+      }
+      if (filter?.memberOrSelf !== undefined) {
+        where.push("(u.role = 'member' OR u.id = ?)");
+        params.push(filter.memberOrSelf);
+      }
+      return keyset<TokenListRow>(
+        {
+          select: `${list(TOKEN, 't')}, u.name AS user_name, u.role AS user_role`,
+          from: 'device_tokens t JOIN users u ON u.id = t.user_id',
+          key: 't.id',
+          where,
+          params,
+          map: (r) => ({
+            ...tokenFrom(r),
+            userName: str(r['user_name']),
+            userRole: str(r['user_role']) as TokenListRow['userRole'],
+          }),
+        },
+        page,
+      );
+    },
+
+    // ---- login transactions
+    async insertLoginTransaction(row, now) {
+      await batch([
+        { sql: 'DELETE FROM login_transactions WHERE expires_at <= ?', params: [now] },
+        insert('login_transactions', LOGIN_TRANSACTION, [
+          row.stateHash,
+          row.provider,
+          row.sealed,
+          row.bindingHash,
+          row.next,
+          row.setupHash,
+          row.reauthUserId,
+          row.createdAt,
+          row.expiresAt,
+        ]),
+      ]);
+    },
+    async consumeLoginTransaction(stateHash, now) {
+      const r = await one({
+        sql: `DELETE FROM login_transactions WHERE state_hash = ? AND expires_at > ? RETURNING ${LOGIN_TRANSACTION.join(', ')}`,
+        params: [stateHash, now],
+      });
+      return r && loginTransactionFrom(r);
+    },
+
     // ---- audit
     async appendAudit(row) {
       await run(auditStatement({ audit: row }));
     },
     async queryAudit(q: AuditQuery) {
-      const where: string[] = [];
-      const params: SqlValue[] = [];
-      const add = (clause: string, value: SqlValue | undefined): void => {
-        if (value === undefined) return;
-        where.push(clause);
-        params.push(value);
-      };
-      add('user_id = ?', q.userId);
-      add('workspace_id = ?', q.workspaceId);
-      add('action = ?', q.action);
-      add('at >= ?', q.since);
-      add('at < ?', q.until);
-      add('id < ?', q.beforeId);
-      const limit = Math.min(1000, Math.max(1, Math.floor(q.limit ?? 100)));
-      const rows = await all({
-        sql: `SELECT ${AUDIT.join(', ')} FROM audit${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
-        params: [...params, limit],
-      });
-      return rows.map(auditFrom);
+      return (await all(auditQuerySql(q))).map(auditFrom);
     },
     async purgeAudit(before, audit, options = {}) {
       const size = Math.max(1, Math.floor(options.chunk ?? PURGE_CHUNK));
@@ -991,7 +1726,77 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return { workspaceId, day, calls: num(r?.['calls']), upstreamRequests: num(r?.['upstream_requests']) };
     },
     async recordToolCall(row, usage) {
-      await batch([auditStatement({ audit: row }), usageUpsert(usage)]);
+      await batch([
+        auditStatement({ audit: row }),
+        usageUpsert(usage),
+        toolUsageUpsert(usage, row.name, row.upstreamRequests),
+      ]);
+    },
+    async listUsage(range) {
+      const { where, params } = usageRangeWhere(range);
+      const rows = await all({
+        sql: `SELECT workspace_id, day, calls, upstream_requests FROM usage WHERE ${where} ORDER BY day, workspace_id LIMIT ?`,
+        params: [...params, USAGE_RANGE_LIMIT],
+      });
+      return rows.map((r) => ({
+        workspaceId: str(r['workspace_id']),
+        day: str(r['day']),
+        calls: num(r['calls']),
+        upstreamRequests: num(r['upstream_requests']),
+      }));
+    },
+    async listToolUsage(range) {
+      const { where, params } = usageRangeWhere(range);
+      const rows = await all({
+        sql: `SELECT workspace_id, day, tool, calls, upstream_requests FROM tool_usage WHERE ${where} ORDER BY day, workspace_id, tool LIMIT ?`,
+        params: [...params, USAGE_RANGE_LIMIT],
+      });
+      return rows.map((r) => ({
+        workspaceId: str(r['workspace_id']),
+        day: str(r['day']),
+        tool: str(r['tool']),
+        calls: num(r['calls']),
+        upstreamRequests: num(r['upstream_requests']),
+      }));
+    },
+    async purgeUsage(beforeDay, limit = PURGE_CHUNK) {
+      const r = await run({
+        sql: 'DELETE FROM usage WHERE rowid IN (SELECT rowid FROM usage WHERE day < ? LIMIT ?)',
+        params: [beforeDay, Math.max(1, Math.floor(limit))],
+      });
+      return r.changes;
+    },
+    async purgeAuthState(now, options = {}) {
+      const grace = options.graceMs ?? DEAD_ROW_GRACE_MS;
+      const limit = Math.max(1, Math.floor(options.limit ?? PURGE_CHUNK));
+      const dead = now - grace;
+      // One batch: three bounded deletes, each walking an index or a small table.
+      const results = await batch([
+        {
+          sql: 'DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? OR revoked_at < ? LIMIT ?)',
+          params: [dead, dead, limit],
+        },
+        {
+          sql: 'DELETE FROM login_transactions WHERE state_hash IN (SELECT state_hash FROM login_transactions WHERE expires_at <= ? LIMIT ?)',
+          params: [now, limit],
+        },
+        {
+          sql: 'DELETE FROM setup_codes WHERE id IN (SELECT id FROM setup_codes WHERE expires_at < ? OR used_at < ? LIMIT ?)',
+          params: [dead, dead, limit],
+        },
+      ]);
+      return {
+        sessions: results[0]?.changes ?? 0,
+        loginTransactions: results[1]?.changes ?? 0,
+        setupCodes: results[2]?.changes ?? 0,
+      };
+    },
+    async purgeToolUsage(beforeDay, limit = PURGE_CHUNK) {
+      const r = await run({
+        sql: 'DELETE FROM tool_usage WHERE rowid IN (SELECT rowid FROM tool_usage WHERE day < ? LIMIT ?)',
+        params: [beforeDay, Math.max(1, Math.floor(limit))],
+      });
+      return r.changes;
     },
     async takeUsage(workspaceId, day, n, quota): Promise<DailyUsage | undefined> {
       // One statement, so the check and the increment are atomic. The first-insert case is guarded by the SELECT's

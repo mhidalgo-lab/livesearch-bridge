@@ -144,3 +144,57 @@ describe('loadServeConfig', () => {
     }
   });
 });
+
+describe('sign-in settings (ADR-0017)', () => {
+  const github = {
+    ...base,
+    LB_PUBLIC_URL: 'https://bridge.example.com',
+    LB_GITHUB_CLIENT_ID: 'id',
+    LB_GITHUB_CLIENT_SECRET: 'secret',
+  };
+
+  it('is off without a provider, and on with one, accepting the public host', () => {
+    expect(loadServeConfig(base).identity).toBeUndefined();
+    const c = loadServeConfig(github);
+    expect(c.identity?.providers.map((p) => p.kind)).toEqual(['github']);
+    expect(c.allowedHosts).toContain('bridge.example.com');
+    expect(c.defaultHosts).toBe(true);
+  });
+
+  it('reads a client secret from a file, never both, and flags an open file', () => {
+    const { LB_GITHUB_CLIENT_SECRET: _drop, ...rest } = github;
+    const env = { ...rest, LB_GITHUB_CLIENT_SECRET_FILE: '/run/secrets/gh' };
+    const c = loadServeConfig(
+      env,
+      () => 'from-file',
+      () => 0o644,
+    );
+    expect(c.identity?.providers).toHaveLength(1);
+    expect(c.identitySecretFileOpen).toBe(true);
+    expect(
+      loadServeConfig(
+        env,
+        () => 'from-file',
+        () => 0o600,
+      ).identitySecretFileOpen,
+    ).toBe(false);
+    expect(() => loadServeConfig({ ...github, LB_GITHUB_CLIENT_SECRET_FILE: '/x' }, () => 'v')).toThrow(
+      /not both/,
+    );
+    expect(() =>
+      loadServeConfig(env, () => {
+        throw new Error('no');
+      }),
+    ).toThrow(/LB_GITHUB_CLIENT_SECRET_FILE/);
+  });
+
+  it('names the setting when the configuration is wrong, never a value', () => {
+    expect(() => loadServeConfig({ ...base, LB_LOGIN_ALLOW_EMAILS: 'a@example.com' })).toThrow(ConfigError);
+    expect(() => loadServeConfig({ ...github, LB_LOGIN_AUTO_PROVISION: 'member' })).toThrow(
+      /LB_LOGIN_AUTO_PROVISION/,
+    );
+    expect(() => loadServeConfig({ ...github, LB_PUBLIC_URL: 'http://bridge.example.com' })).toThrow(
+      /LB_PUBLIC_URL/,
+    );
+  });
+});

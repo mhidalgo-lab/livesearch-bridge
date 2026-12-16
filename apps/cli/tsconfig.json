@@ -12,7 +12,8 @@
       "@livesearch-bridge/storage": ["../../packages/storage/src/index.ts"],
       "@livesearch-bridge/storage-sqlite": ["../../packages/storage-sqlite/src/index.ts"],
       "@livesearch-bridge/auth": ["../../packages/auth/src/index.ts"],
-      "@livesearch-bridge/http-app": ["../../packages/http-app/src/index.ts"]
+      "@livesearch-bridge/http-app": ["../../packages/http-app/src/index.ts"],
+      "@livesearch-bridge/admin-ui": ["../../packages/admin-ui/src/index.ts"]
     }
   },
   "include": ["src", "test"]

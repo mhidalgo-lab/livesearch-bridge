@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { KeyRing } from '@livesearch-bridge/auth';
+import type { IdentitySettings, KeyRing } from '@livesearch-bridge/auth';
 import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
 import type { Storage } from '@livesearch-bridge/storage';
 import type { Context, Hono } from 'hono';
 import type { AppEnv } from './env.ts';
+import type { AuthPageRenderer } from './identity-pages.ts';
 import type { RateLimiter } from './ratelimit.ts';
 import type { AuthFailureThrottle } from './throttle.ts';
 
@@ -57,6 +58,23 @@ export interface AppDeps {
   readonly version: string;
   /** Routes mounted at `/admin/v1` behind the same bearer authentication (P3-09). */
   readonly adminRoutes?: Hono<AppEnv>;
+  /**
+   * Sign-in and panel settings (ADR-0017). The `/auth/*` routes and the session middleware of `/admin` exist only when
+   * this is set. Parse them with `identityFrom`.
+   */
+  readonly identity?: IdentitySettings;
+  /**
+   * The fetch identity requests go through (default: `fetch`). The app wraps it with the allow-list built from the
+   * configured providers, so it is only ever called for their hosts; tests pass a fake provider here.
+   */
+  readonly identityFetch?: FetchLike;
+  /**
+   * The panel (`packages/admin-ui`), mounted at `/admin` behind the session middleware, after `/admin/v1`. Its routes
+   * are relative to `/admin`. Mounted only together with `identity`.
+   */
+  readonly panel?: Hono<AppEnv>;
+  /** Renders the sign-in pages; default: the minimal built-in pages. */
+  readonly authPages?: AuthPageRenderer;
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }

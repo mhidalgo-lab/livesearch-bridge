@@ -1,0 +1,120 @@
+# The panel in a real browser (Playwright) and an OWASP ZAP baseline scan (P5-08). Neither job is a required check (a
+# path-filtered workflow cannot be: it would never report on a pull request that does not touch these paths). They run on
+# pull requests and pushes to main that touch the panel, sign-in, the CLI or the E2E files, every Monday, and on demand.
+# No secrets: the identity provider and every key are loopback fakes made at run time, and the ZAP scan only ever targets
+# that throw-away server. Run them locally with `pnpm e2e` and `pnpm e2e:zap` (docs/dev/testing.md).
+name: E2E and ZAP
+
+on:
+  pull_request:
+    paths:
+      - 'packages/admin-ui/**'
+      - 'packages/http-app/**'
+      - 'packages/auth/**'
+      - 'packages/core/**'
+      - 'packages/storage/**'
+      - 'packages/storage-sqlite/**'
+      - 'apps/cli/**'
+      - 'e2e/**'
+      - '.zap/**'
+      - 'package.json'
+      - 'scripts/gen-admin-assets.ts'
+      - 'tsconfig.base.json'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/e2e.yml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Browser E2E (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # setup-node first: pnpm/action-setup runs on the node on PATH.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      # The specs start the built CLI.
+      - run: pnpm build
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache browsers
+        id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system libraries
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 15
+      - name: Install the system libraries only (browser restored from the cache)
+        if: steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium
+        timeout-minutes: 15
+      - name: Run the browser tests
+        run: pnpm e2e
+        env:
+          CI: 'true'
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report
+          # The HTML report and the traces of the failures (they hold only fake data and loopback addresses).
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  zap:
+    name: ZAP baseline (loopback)
+    # A hosted runner: the scan runs ZAP from its container image (pinned by digest in e2e/zap.ts) on the host network
+    # with a bind-mounted report directory, which needs the Docker daemon on the machine that runs the job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Scan (fails on an unreviewed Medium or High alert)
+        run: pnpm e2e:zap
+        timeout-minutes: 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: zap-reports
+          path: zap-reports/*.html
+          if-no-files-found: ignore
+          retention-days: 14

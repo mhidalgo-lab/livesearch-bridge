@@ -22,7 +22,9 @@ import {
   type CredentialRow,
   type DeviceTokenRow,
   type GrantRow,
+  type IdentityRow,
   type ImportInput,
+  type MemberScopeRow,
   type NewAuditRow,
   type ScopeRow,
   type Storage,
@@ -34,8 +36,11 @@ import { z } from 'zod';
 import { AdminError, fromZod, invalid } from './errors.ts';
 import * as S from './schemas.ts';
 
-/** Format version of the plaintext inside the sealed bundle (the envelope has its own, bound as associated data). */
-export const PAYLOAD_VERSION = 1;
+/**
+ * Format version of the plaintext inside the sealed bundle (the envelope has its own, bound as associated data).
+ * Version 2 adds `identities`; a version 1 bundle has none and still imports (the people sign in again with a setup code).
+ */
+export const PAYLOAD_VERSION = 2;
 /**
  * Most statements one import may write. D1 counts every statement of a batch against the 1 000 queries an invocation of
  * the Free plan may make; the rest is headroom for the claim, the audit rows and the migration check.
@@ -72,6 +77,16 @@ const scopeRow = z.strictObject({
   createdAt: ms,
   updatedAt: ms,
 });
+/** A personal scope (ADR-0018) with its plain key: present only inside the sealed bundle. */
+const memberScopeRow = z.strictObject({
+  id: ID,
+  userId: ID,
+  name: S.slugName,
+  config: S.commerceScopeConfig,
+  key: S.keyText,
+  createdAt: ms,
+  updatedAt: ms,
+});
 const workspaceRow = z.strictObject({
   id: ID,
   name: S.slugName,
@@ -81,6 +96,8 @@ const workspaceRow = z.strictObject({
   callBudget: S.workspaceFields.callBudget,
   dailyQuota: S.workspaceFields.dailyQuota,
   defaultScope: S.workspaceFields.defaultScope,
+  /** Bundles written before personal scopes existed have no such field: off. */
+  memberScopes: S.workspaceFields.memberScopes.default(false),
   disabledAt: msOrNull,
   createdAt: ms,
   updatedAt: ms,
@@ -110,15 +127,26 @@ const tokenRow = z.strictObject({
   revokedAt: msOrNull,
 });
 
+/** A sign-in identity (ADR-0017): which provider account is bound to a user. Never a session or a login in flight. */
+const identityRow = z.strictObject({
+  id: ID,
+  userId: ID,
+  provider: z.string().min(1).max(64),
+  subject: z.string().min(1).max(512),
+  createdAt: ms,
+});
+
 export const transferPayload = z.strictObject({
-  payloadVersion: z.literal(PAYLOAD_VERSION),
+  payloadVersion: z.union([z.literal(1), z.literal(PAYLOAD_VERSION)]),
   exportedAt: ms,
   users: z.array(userRow).min(1).max(300),
   credentials: z.array(credentialRow).max(300),
   scopes: z.array(scopeRow).max(300),
+  personalScopes: z.array(memberScopeRow).max(300).default([]),
   workspaces: z.array(workspaceRow).max(100),
   grants: z.array(grantRow).max(600),
   tokens: z.array(tokenRow).max(600),
+  identities: z.array(identityRow).max(600).default([]),
 });
 export type TransferPayload = z.infer<typeof transferPayload>;
 
@@ -126,10 +154,12 @@ const statementCount = (p: TransferPayload): number =>
   p.users.length +
   p.credentials.length * 2 + // the row and its audit row
   p.scopes.length +
+  p.personalScopes.length * 2 + // the row and its audit row
   p.workspaces.length +
   p.workspaces.reduce((n, w) => n + w.scopeIds.length, 0) +
   p.grants.length +
   p.tokens.length +
+  p.identities.length +
   3;
 
 /** Cross-record rules (unique values, references, an enabled owner). Returns our own sentence or undefined. */
@@ -150,12 +180,18 @@ function consistencyProblem(p: TransferPayload): string | undefined {
     ['credential names', p.credentials.map((x) => x.name)],
     ['scope ids', p.scopes.map((x) => x.id)],
     ['scope names', p.scopes.map((x) => x.name)],
+    // Credentials and personal scopes share one id space (key rotation walks both by id).
+    ['credential and personal scope ids', [...p.credentials, ...p.personalScopes].map((x) => x.id)],
+    ['personal scope names (one per user)', p.personalScopes.map((x) => `${x.userId}/${x.name}`)],
     ['workspace ids', p.workspaces.map((x) => x.id)],
     ['workspace names', p.workspaces.map((x) => x.name)],
     ['grant ids', p.grants.map((x) => x.id)],
     ['token ids', p.tokens.map((x) => x.id)],
     ['token prefixes', p.tokens.map((x) => x.prefix)],
     ['token hashes', p.tokens.map((x) => x.hash)],
+    ['identity ids', p.identities.map((x) => x.id)],
+    ['identities (one per provider and subject)', p.identities.map((x) => `${x.provider}/${x.subject}`)],
+    ['identities (one per user and provider)', p.identities.map((x) => `${x.userId}/${x.provider}`)],
     ['grants (one per user and workspace)', p.grants.map((x) => `${x.workspaceId}/${x.userId}`)],
   ];
   for (const [what, values] of checks) if (dup(values)) return `The bundle repeats ${what}.`;
@@ -171,6 +207,22 @@ function consistencyProblem(p: TransferPayload): string | undefined {
   }
   if (p.grants.some((g) => !workspaces.has(g.workspaceId) || !users.has(g.userId))) {
     return 'A grant names a workspace or a user that is not in the bundle.';
+  }
+  if (p.identities.some((i) => !users.has(i.userId))) {
+    return 'An identity names a user that is not in the bundle.';
+  }
+  const perUser = new Map<string, number>();
+  for (const m of p.personalScopes) {
+    if (!users.has(m.userId)) return 'A personal scope names a user that is not in the bundle.';
+    perUser.set(m.userId, (perUser.get(m.userId) ?? 0) + 1);
+  }
+  if ([...perUser.values()].some((n) => n > S.MAX_MEMBER_SCOPES_PER_USER)) {
+    return `personalScopes: a user holds more than ${S.MAX_MEMBER_SCOPES_PER_USER}.`;
+  }
+  for (const m of p.personalScopes) {
+    if (scopeProblems({ name: m.name, ...m.config } as never).length > 0) {
+      return 'A personal scope configuration is not valid.';
+    }
   }
   const live = new Map<string, number>();
   for (const [i, t] of p.tokens.entries()) {
@@ -257,15 +309,18 @@ export interface ExportResult {
     users: number;
     credentials: number;
     scopes: number;
+    personalScopes: number;
     workspaces: number;
     grants: number;
     tokens: number;
+    identities: number;
   };
 }
 
 /**
  * Reads every row a move needs from a local database, opens the credentials with the local key ring and seals the lot
- * under a fresh transfer key. Revoked and expired device tokens are left out; the audit log is not exported.
+ * under a fresh transfer key. Revoked and expired device tokens are left out; the audit log is not exported, nor are
+ * sessions, logins in flight or setup codes (people sign in again; their identities move, so they can).
  */
 export async function exportBundle(
   deps: { readonly storage: Storage; readonly ring: KeyRing; readonly clock: Clock },
@@ -273,14 +328,17 @@ export async function exportBundle(
 ): Promise<ExportResult> {
   const { storage, ring } = deps;
   const now = deps.clock.now();
-  const [users, credentials, scopes, workspaces, grants, tokens] = await Promise.all([
-    storage.listUsers(),
-    storage.listCredentials(),
-    storage.listScopes(),
-    storage.listWorkspaces(),
-    storage.listGrants(),
-    storage.listTokens(),
-  ]);
+  const [users, credentials, scopes, memberScopes, workspaces, grants, tokens, identityLists] =
+    await Promise.all([
+      storage.listUsers(),
+      storage.listCredentials(),
+      storage.listScopes(),
+      storage.listMemberScopes(),
+      storage.listWorkspaces(),
+      storage.listGrants(),
+      storage.listTokens(),
+      storage.listUsers().then((all) => Promise.all(all.map((u) => storage.listIdentities(u.id)))),
+    ]);
   const plainCredentials: TransferPayload['credentials'] = [];
   for (const c of credentials) {
     try {
@@ -297,6 +355,28 @@ export async function exportBundle(
       if (error instanceof SealError) {
         throw new ExportError(
           `Credential "${c.name}" cannot be opened with the configured master keys (${error.code}). Fix LB_MASTER_KEY (all keys, old ones too) and try again.`,
+        );
+      }
+      throw error;
+    }
+  }
+  const plainPersonal: TransferPayload['personalScopes'] = [];
+  for (const m of memberScopes) {
+    try {
+      const key = await open(ring, 'member-scope', m.id, m.sealed);
+      plainPersonal.push({
+        id: m.id,
+        userId: m.userId,
+        name: m.name,
+        config: JSON.parse(m.config) as never,
+        key: key.reveal(),
+        createdAt: m.createdAt,
+        updatedAt: m.updatedAt,
+      });
+    } catch (error) {
+      if (error instanceof SealError) {
+        throw new ExportError(
+          `A personal scope of a user cannot be opened with the configured master keys (${error.code}). Fix LB_MASTER_KEY (all keys, old ones too) and try again.`,
         );
       }
       throw error;
@@ -322,6 +402,7 @@ export async function exportBundle(
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     })),
+    personalScopes: plainPersonal,
     workspaces: await Promise.all(
       workspaces.map(async (w) => ({
         id: w.id,
@@ -332,6 +413,7 @@ export async function exportBundle(
         callBudget: w.callBudget,
         dailyQuota: w.dailyQuota,
         defaultScope: w.defaultScope,
+        memberScopes: w.memberScopes,
         disabledAt: w.disabledAt,
         createdAt: w.createdAt,
         updatedAt: w.updatedAt,
@@ -362,6 +444,13 @@ export async function exportBundle(
         lastUsedAt: t.lastUsedAt,
         revokedAt: t.revokedAt,
       })),
+    identities: identityLists.flat().map((i) => ({
+      id: i.id,
+      userId: i.userId,
+      provider: i.provider,
+      subject: i.subject,
+      createdAt: i.createdAt,
+    })),
   };
   // The same schema and rules the importer applies, so a database the Worker would refuse is refused here, early.
   const parsed = transferPayload.safeParse(candidate);
@@ -382,9 +471,11 @@ export async function exportBundle(
       users: parsed.data.users.length,
       credentials: parsed.data.credentials.length,
       scopes: parsed.data.scopes.length,
+      personalScopes: parsed.data.personalScopes.length,
       workspaces: parsed.data.workspaces.length,
       grants: parsed.data.grants.length,
       tokens: parsed.data.tokens.length,
+      identities: parsed.data.identities.length,
     },
   };
 }
@@ -449,6 +540,23 @@ export async function importBundle(
       updatedAt: c.updatedAt,
     });
   }
+  const personal: MemberScopeRow[] = [];
+  for (const m of p.personalScopes) {
+    personal.push({
+      id: m.id,
+      userId: m.userId,
+      name: m.name,
+      config: JSON.stringify(m.config),
+      // Bound to the record id exactly like a personal scope created through the admin API.
+      sealed: await seal(deps.ring, 'member-scope', m.id, m.key),
+      hint: new Secret(m.key).hint(),
+      status: 'unknown',
+      statusCode: null,
+      checkedAt: null,
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+    });
+  }
   const users: UserRow[] = p.users;
   const scopes: ScopeRow[] = p.scopes.map((s) => ({
     id: s.id,
@@ -461,6 +569,7 @@ export async function importBundle(
   const workspaces = p.workspaces.map(({ scopeIds, ...row }) => ({ row: row as WorkspaceRow, scopeIds }));
   const grants: GrantRow[] = p.grants;
   const tokens: DeviceTokenRow[] = p.tokens;
+  const identities: IdentityRow[] = p.identities;
   const audited = (name: string, target: string | null): NewAuditRow => ({
     at: now,
     requestId,
@@ -482,10 +591,16 @@ export async function importBundle(
     users,
     credentials,
     scopes,
+    memberScopes: personal,
     workspaces,
     grants,
     tokens,
-    audits: [audited('database.import', null), ...credentials.map((c) => audited('credential.create', c.id))],
+    identities,
+    audits: [
+      audited('database.import', null),
+      ...credentials.map((c) => audited('credential.create', c.id)),
+      ...personal.map((m) => audited('member-scope.create', m.id)),
+    ],
   };
   try {
     await deps.storage.importAll(input);
@@ -500,9 +615,11 @@ export async function importBundle(
       users: users.length,
       credentials: credentials.length,
       scopes: scopes.length,
+      personalScopes: personal.length,
       workspaces: workspaces.length,
       grants: grants.length,
       tokens: tokens.length,
+      identities: identities.length,
     },
     sealedUnder: deps.ring.sealingKid,
   };

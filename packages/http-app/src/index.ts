@@ -2,7 +2,7 @@
 
 export * from './admin/index.ts';
 export { createApp } from './app.ts';
-export { purgeExpiredAudit, utcDay } from './audit.ts';
+export { purgeExpiredAudit, purgeStaleState, type StalePurged, utcDay } from './audit.ts';
 export {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -10,14 +10,23 @@ export {
   type Env,
   endpointOverrideFrom,
   IGNORED_PREFIXES,
+  identityFrom,
   int,
   limitsFrom,
   list,
   oneOf,
 } from './config.ts';
+export { CSRF_FIELD } from './csrf.ts';
 export { type AppDeps, DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';
-export type { AppEnv, AppVariables, Principal } from './env.ts';
+export type { AppEnv, AppVariables, PanelContext, Principal } from './env.ts';
 export { httpError } from './http.ts';
+export {
+  type AuthPageRenderer,
+  type AuthProviderLink,
+  builtInAuthPages,
+  escapeHtml,
+} from './identity-pages.ts';
+export { type AdminApiResult, callAdminApi } from './internal-calls.ts';
 export { clientKey } from './ip.ts';
 export {
   AUDIT_PURGE_JOB,

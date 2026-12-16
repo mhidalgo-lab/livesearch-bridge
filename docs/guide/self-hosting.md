@@ -286,6 +286,24 @@ appends the client address, or accept that the throttle then sees one address.
 Check from outside: `curl -fsS https://livesearch.example.com/healthz`; a request with a wrong `Host`, sent straight to
 the port, gets `403`.
 
+## Sign-in and the panel
+
+To let people sign in with a browser, put the server behind TLS (see above), set `LB_PUBLIC_URL` to the public origin,
+register `{LB_PUBLIC_URL}/auth/callback/{provider}` at the provider, and set the provider's variables
+([settings](configuration.md#sign-in-and-the-panel-serve-and-the-worker)). The public host is accepted automatically
+(you do not need it in `LB_SERVE_ALLOWED_HOSTS`). Keep client secrets in files:
+
+```
+LB_PUBLIC_URL=https://bridge.example.com
+LB_GITHUB_CLIENT_ID=Iv1.example
+LB_GITHUB_CLIENT_SECRET_FILE=/run/secrets/lb-github-secret   # mode 0600
+```
+
+Then bind the first owner with `livesearch-bridge admin setup-code` and `/auth/setup`
+([how](admin.md#signing-in-to-the-panel)). The panel and the sign-in pages send their own security headers; a reverse
+proxy must not add `Cache-Control` or CSP changes to `/admin` and `/auth`, and must forward `Host` and `Origin` as the
+browser sent them.
+
 ## Backups
 
 The state is one SQLite file in WAL mode. **Do not copy the `.db` file while the server runs**: recent writes live in
@@ -431,6 +449,7 @@ A one-off `livesearch-bridge admin ...` command also applies pending migrations 
 - [ ] `LB_SERVE_ALLOWED_HOSTS` set to your public name; `LB_TRUST_PROXY=true` only behind the proxy.
 - [ ] Port bound to loopback (or a private network); TLS at the proxy; `/healthz` reachable from the monitor.
 - [ ] Backups run, are encrypted, and a restore has been tested; the master key is backed up elsewhere.
+- [ ] If sign-in is on: `LB_PUBLIC_URL` is the real `https:` origin, client secrets are in files, `LB_LOGIN_ALLOW_*` is set, and token sign-in stays off unless you need it.
 - [ ] Admin-scope tokens are kept for admin work only (never in an agent configuration); members get `mcp` tokens, minted
       by an admin (90 days by default), and grants.
 - [ ] Logs go to the platform's collector; nothing secret is in them ([logging](../security/logging.md)).

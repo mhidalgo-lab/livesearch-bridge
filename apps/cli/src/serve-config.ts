@@ -4,8 +4,15 @@
 // database. An unknown LB_* name fails startup. Errors never contain key material: master keys are reported by
 // position only.
 import { readFileSync, statSync } from 'node:fs';
-import { MasterKeyError, parseMasterKeys } from '@livesearch-bridge/auth';
+import {
+  IDENTITY_SECRET_NAMES,
+  IDENTITY_SETTING_NAMES,
+  type IdentitySettings,
+  MasterKeyError,
+  parseMasterKeys,
+} from '@livesearch-bridge/auth';
 import { HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
+import { identityFrom } from '@livesearch-bridge/http-app';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -40,7 +47,10 @@ export const SERVE_ENV_KEYS = [
   'LB_LIMITS_RESPONSE_BYTES',
   'LB_LIMITS_TIMEOUT_MS',
   'LB_TEST_ENDPOINT',
-] as const;
+  // Sign-in and the panel (ADR-0017): the settings, and the three client secrets that also come from a file.
+  ...(IDENTITY_SETTING_NAMES as readonly string[]),
+  ...(IDENTITY_SECRET_NAMES as readonly string[]).map((n) => `${n}_FILE`),
+] as readonly string[];
 
 export interface ServeConfig {
   readonly host: string;
@@ -66,6 +76,10 @@ export interface ServeConfig {
   readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
+  /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
+  readonly identity: IdentitySettings | undefined;
+  /** True when a `LB_*_CLIENT_SECRET_FILE` is readable by group or other (POSIX); `serve` warns. */
+  readonly identitySecretFileOpen: boolean;
 }
 
 const HOST_RE = /^[A-Za-z0-9.:[\]-]{1,255}$/;
@@ -78,9 +92,7 @@ export function isLoopbackHost(host: string): boolean {
 function checkUnknownEnv(env: Env): void {
   const unknown = Object.keys(env).filter(
     (k) =>
-      k.startsWith('LB_') &&
-      !(SERVE_ENV_KEYS as readonly string[]).includes(k) &&
-      !IGNORED_PREFIXES.some((p) => k.startsWith(p)),
+      k.startsWith('LB_') && !SERVE_ENV_KEYS.includes(k) && !IGNORED_PREFIXES.some((p) => k.startsWith(p)),
   );
   if (unknown.length > 0) {
     throw new ConfigError(
@@ -145,6 +157,29 @@ function fileMode(path: string): number | undefined {
   }
 }
 
+/** The identity settings, with each `<secret>_FILE` read into the secret it stands for. Never both forms of one secret. */
+function identityEnv(
+  env: Env,
+  readFile: (path: string) => string,
+  modeOf: (path: string) => number | undefined,
+): { env: Env; open: boolean } {
+  const out: Record<string, string | undefined> = { ...env };
+  let open = false;
+  for (const name of IDENTITY_SECRET_NAMES) {
+    const file = (env[`${name}_FILE`] ?? '').trim();
+    if (file === '') continue;
+    if ((env[name] ?? '').trim() !== '') throw new ConfigError(`Set ${name} or ${name}_FILE, not both.`);
+    try {
+      out[name] = readFile(file);
+    } catch {
+      throw new ConfigError(`${name}_FILE points at a file that cannot be read.`);
+    }
+    const mode = modeOf(file);
+    if (mode !== undefined && (mode & 0o077) !== 0) open = true;
+  }
+  return { env: out, open };
+}
+
 export function loadServeConfig(
   env: Env,
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8').trim(),
@@ -164,6 +199,12 @@ export function loadServeConfig(
     HARD_LIMITS.callBudget,
     HARD_LIMITS.callBudget,
   );
+  const ident = identityEnv(env, readFile, modeOf);
+  const identity = identityFrom(ident.env, { allowLoopbackIdp: endpointOverrideFrom(env) !== undefined });
+  // The panel's own host is always accepted, so setting LB_PUBLIC_URL is enough behind a reverse proxy.
+  const publicHost = identity === undefined ? undefined : new URL(identity.publicUrl).host.toLowerCase();
+  const allowedHosts =
+    publicHost === undefined || hosts.includes(publicHost) ? hosts : [...hosts, publicHost];
   const keyFile = (env['LB_MASTER_KEY_FILE'] ?? '').trim();
   const mode = keyFile === '' ? undefined : modeOf(keyFile);
   return {
@@ -171,7 +212,7 @@ export function loadServeConfig(
     port,
     dbPath,
     masterKeys: masterKeys(env, readFile),
-    allowedHosts: hosts,
+    allowedHosts,
     defaultHosts: isDefault,
     allowedOrigins: allowedOriginsFrom('LB_SERVE_ALLOWED_ORIGINS', list(env['LB_SERVE_ALLOWED_ORIGINS'])),
     trustProxy: bool('LB_TRUST_PROXY', env['LB_TRUST_PROXY']),
@@ -189,5 +230,7 @@ export function loadServeConfig(
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     endpointOverride: endpointOverrideFrom(env),
+    identity,
+    identitySecretFileOpen: ident.open,
   };
 }

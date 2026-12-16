@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Configuration of the Worker (ADR-0016): the `LB_*` variables and secrets of its environment. An unknown `LB_*` name
 // fails the boot, as on `serve`. Errors name the setting, never a value; master keys are reported by position only.
-import { MasterKeyError, parseMasterKeys } from '@livesearch-bridge/auth';
+import {
+  IDENTITY_SETTING_NAMES,
+  type IdentitySettings,
+  MasterKeyError,
+  parseMasterKeys,
+} from '@livesearch-bridge/auth';
 import type { Limits } from '@livesearch-bridge/core';
 import {
   allowedHostsFrom,
@@ -9,6 +14,7 @@ import {
   ConfigError,
   type Env,
   IGNORED_PREFIXES,
+  identityFrom,
   int,
   limitsFrom,
   list,
@@ -37,7 +43,9 @@ export const WORKER_ENV_KEYS = [
   'LB_LIMITS_MAX_ROWS',
   'LB_LIMITS_RESPONSE_BYTES',
   'LB_LIMITS_TIMEOUT_MS',
-] as const;
+  // Sign-in and the panel (ADR-0017). The client secrets are Worker secrets, like LB_MASTER_KEY; there are no `_FILE` forms.
+  ...(IDENTITY_SETTING_NAMES as readonly string[]),
+] as readonly string[];
 
 /** 256 bits as base64url (43 characters): the bootstrap route compares before it throttles, so guesses are not rate limited. */
 export const MIN_BOOTSTRAP_SECRET_LENGTH = 43;
@@ -64,6 +72,8 @@ export interface WorkerConfig {
   /** Most estimated heap bytes of the response cache: the plan preset, or `LB_CACHE_MAX_BYTES` when lower. */
   readonly cacheMaxBytes: number;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
+  readonly identity: IdentitySettings | undefined;
 }
 
 function masterKeysFrom(env: Env): Uint8Array[] {
@@ -103,9 +113,7 @@ export function settingsOf(env: object): Env {
 export function loadWorkerConfig(env: Env): WorkerConfig {
   const unknown = Object.keys(env).filter(
     (k) =>
-      k.startsWith('LB_') &&
-      !(WORKER_ENV_KEYS as readonly string[]).includes(k) &&
-      !IGNORED_PREFIXES.some((p) => k.startsWith(p)),
+      k.startsWith('LB_') && !WORKER_ENV_KEYS.includes(k) && !IGNORED_PREFIXES.some((p) => k.startsWith(p)),
   );
   if (unknown.length > 0) {
     throw new ConfigError(
@@ -136,11 +144,20 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
   const callBudget = int('LB_CALL_BUDGET', env['LB_CALL_BUDGET'], plan.callBudget, plan.callBudget);
 
   const given = list(env['LB_ALLOWED_HOSTS']);
+  const identity = identityFrom(env);
+  // The panel's own host is always accepted, so setting LB_PUBLIC_URL is enough with a custom allow-list (as in
+  // `serve`); unset, every host is accepted and nothing is added.
+  const listed = given === undefined ? undefined : allowedHostsFrom('LB_ALLOWED_HOSTS', given);
+  const publicHost = identity === undefined ? undefined : new URL(identity.publicUrl).host.toLowerCase();
+  const allowedHosts =
+    listed === undefined || publicHost === undefined || listed.includes(publicHost)
+      ? listed
+      : [...listed, publicHost];
   return {
     plan,
     masterKeys: masterKeysFrom(env),
     bootstrapSecret: bootstrapSecret === '' ? undefined : bootstrapSecret,
-    allowedHosts: given === undefined ? undefined : allowedHostsFrom('LB_ALLOWED_HOSTS', given),
+    allowedHosts,
     allowedOrigins: allowedOriginsFrom('LB_ALLOWED_ORIGINS', list(env['LB_ALLOWED_ORIGINS'])),
     auditRetentionDays: int('LB_AUDIT_RETENTION_DAYS', env['LB_AUDIT_RETENTION_DAYS'], 90, 3650),
     rateLimiter: oneOf(
@@ -172,5 +189,6 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     ),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
+    identity,
   };
 }

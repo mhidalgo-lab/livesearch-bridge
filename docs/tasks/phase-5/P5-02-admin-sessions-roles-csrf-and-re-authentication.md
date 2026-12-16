@@ -1,7 +1,7 @@
 ---
 id: P5-02
 title: Admin sessions, roles, CSRF and re-authentication
-status: todo
+status: done
 depends: [P5-01]
 adr: ADR-0004
 ---
@@ -12,6 +12,6 @@ Sessions for people, separate from device tokens.
 
 ## Acceptance
 
-- [ ] Owner, admin and member roles; only owners create, demote or disable administrators; at least one owner always remains
-- [ ] CSRF protection on every form; re-authentication for sensitive actions; cap on live sessions per user
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Owner, admin and member roles; only owners create, demote or disable administrators; at least one owner always remains
+- [x] CSRF protection on every form; re-authentication for sensitive actions; cap on live sessions per user
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

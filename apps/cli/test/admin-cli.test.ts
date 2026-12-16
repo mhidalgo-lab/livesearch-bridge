@@ -73,6 +73,24 @@ async function admin(
 
 const SCOPE_FLAGS = ['--api', 'search', '--environment-id', FAKE_ENVIRONMENT_ID];
 
+describe('admin setup-code', () => {
+  it('prints a one-time code for an owner, once, and refuses a member', async () => {
+    await admin(['init', '--name', 'Ada', '--email', 'ada@example.com', '--json']);
+    const made = await admin(['setup-code', '--minutes', '10', '--json']);
+    expect(made.code).toBe(0);
+    expect(made.json.code).toMatch(/^lbs_[A-Za-z0-9_-]{43}$/);
+    expect(made.json.expiresAt - Date.now()).toBeLessThanOrEqual(10 * 60_000);
+    const forUser = await admin(['setup-code', '--user', 'ada@example.com', '--json']);
+    expect(forUser.code).toBe(0);
+    expect(forUser.json.userId).toBeTruthy();
+    const human = await admin(['setup-code']);
+    expect(human.out).toMatch(/lbs_/);
+    expect(human.out).toMatch(/\/auth\/setup/);
+    const bad = await admin(['setup-code', '--minutes', '1']);
+    expect(bad.code).toBe(2);
+  });
+});
+
 describe('admin init', () => {
   it('creates the owner, a workspace, a grant and a device token, once', async () => {
     const r = await admin([
@@ -93,6 +111,7 @@ describe('admin init', () => {
     expect(r.json.adminToken).toMatchObject({ scope: 'admin' });
     expect(r.json.mcpToken).toMatchObject({ scope: 'mcp' });
     expect(r.json.adminToken.token).not.toBe(r.json.mcpToken.token);
+    expect(r.json.setupCode.code).toMatch(/^lbs_[A-Za-z0-9_-]{43}$/);
 
     const second = await admin(['init']);
     expect(second.code).toBe(2);
@@ -107,6 +126,7 @@ describe('admin init', () => {
     expect(tokens.every((t) => /^[0-9a-f]{64}$/.test(t.hash))).toBe(true);
     expect((await storage.queryAudit({ action: 'admin' })).map((a) => a.name).sort()).toEqual([
       'grant.create',
+      'setup-code.create',
       'token.create',
       'token.create',
       'user.create',

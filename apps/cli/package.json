@@ -46,6 +46,7 @@
     "runtime": "node"
   },
   "devDependencies": {
+    "@livesearch-bridge/admin-ui": "workspace:*",
     "@livesearch-bridge/auth": "workspace:*",
     "@livesearch-bridge/core": "workspace:*",
     "@livesearch-bridge/http-app": "workspace:*",

@@ -5,9 +5,13 @@
 
 import {
   generateToken,
+  isRecentAuth,
+  issueSetupCode,
   type KeyRing,
   MAX_LIVE_TOKENS_PER_USER,
+  memberCredentialId,
   open,
+  resolveAccess,
   SealError,
   seal,
   tokenExpiry,
@@ -30,18 +34,24 @@ import {
   type CredentialRow,
   type DeviceTokenRow,
   type GrantRow,
+  type IdentityRow,
+  type MemberScopeRow,
   type NewAuditRow,
   type Role,
   type ScopeRow,
+  type SessionRow,
   type Storage,
   StorageConflictError,
   StorageGuardError,
   type UserRow,
+  userPageKey,
   type WorkspaceRow,
 } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Principal } from '../env.ts';
+import { internalCalls } from '../internal-calls.ts';
+import type { RateLimiter } from '../ratelimit.ts';
 import { BOOTSTRAP_ROUTE_DOC } from './bootstrap.ts';
 import {
   AdminCode,
@@ -51,11 +61,13 @@ import {
   fromZod,
   invalid,
   notFound,
+  rateLimited,
   toAdminError,
 } from './errors.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
+import { isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
 import * as S from './schemas.ts';
-import { type CheckResult, type ProbeFn, validateCredential } from './validate.ts';
+import { type CheckResult, checkKey, type ProbeFn, validateCredential } from './validate.ts';
 
 export interface AdminDeps {
   readonly storage: Storage;
@@ -69,7 +81,25 @@ export interface AdminDeps {
   readonly tools: readonly ToolDefinition[];
   /** Replaces the Live Search probe of credential checks. */
   readonly probe?: ProbeFn;
+  /**
+   * The server's hard per-call limit, which narrows what `GET /me/grants` says a user is offered (default: the
+   * built-in hard limit). Pass what the MCP routes pass to the access resolver.
+   */
+  readonly hardCallBudget?: number;
+  /**
+   * The server's rate limiter. When set, every probe of a personal scope is charged to `credential:member:{id}` and
+   * `credential:user:{userId}`, like the same scope's tool calls (ADR-0018).
+   */
+  readonly rateLimiter?: RateLimiter;
+  /** The loopback test endpoint (`LB_TEST_ENDPOINT`): key and scope checks go where MCP tool calls go. */
+  readonly endpointOverride?: string;
 }
+
+/** A personal scope is checked at most this often: a check is one request to Live Search with the member's own key. */
+const MEMBER_CHECK_MIN_INTERVAL_MS = 10_000;
+
+/** An administrator's `POST /scopes/{id}/test` on one credential is spaced this far apart. */
+const SCOPE_TEST_MIN_INTERVAL_MS = 2_000;
 
 const MAX_BODY_CHARS = 64 * 1024;
 const SECRET_FIELDS = ['apiKey', 'credentialId', 'key', 'secret', 'token', 'password'];
@@ -106,7 +136,7 @@ const credentialView = (c: CredentialRow): z.infer<typeof S.credentialView> => (
   createdAt: c.createdAt,
   updatedAt: c.updatedAt,
 });
-function storedConfig(s: ScopeRow): Record<string, unknown> {
+function storedConfig(s: Pick<ScopeRow, 'config'>): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(s.config);
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -126,6 +156,18 @@ const scopeView = (s: ScopeRow): z.infer<typeof S.scopeView> => ({
   createdAt: s.createdAt,
   updatedAt: s.updatedAt,
 });
+const memberScopeView = (m: MemberScopeRow): z.infer<typeof S.memberScopeView> => ({
+  id: m.id,
+  userId: m.userId,
+  name: m.name,
+  config: storedConfig(m),
+  hint: m.hint,
+  status: m.status,
+  statusCode: m.statusCode,
+  checkedAt: m.checkedAt,
+  createdAt: m.createdAt,
+  updatedAt: m.updatedAt,
+});
 const workspaceView = (w: WorkspaceRow, scopes: string[]): z.infer<typeof S.workspaceView> => ({
   id: w.id,
   name: w.name,
@@ -135,6 +177,7 @@ const workspaceView = (w: WorkspaceRow, scopes: string[]): z.infer<typeof S.work
   callBudget: w.callBudget,
   dailyQuota: w.dailyQuota,
   defaultScope: w.defaultScope,
+  memberScopes: w.memberScopes,
   disabled: w.disabledAt !== null,
   disabledAt: w.disabledAt,
   scopes,
@@ -151,6 +194,41 @@ const grantView = (g: GrantRow): z.infer<typeof S.grantView> => ({
   callBudget: g.callBudget,
   createdAt: g.createdAt,
 });
+
+const sessionView = (s: SessionRow, current: boolean): z.infer<typeof S.sessionView> => ({
+  id: s.id,
+  userId: s.userId,
+  provider: s.provider,
+  createdAt: s.createdAt,
+  lastSeenAt: s.lastSeenAt,
+  authAt: s.authAt,
+  expiresAt: s.expiresAt,
+  current,
+});
+const identityView = (i: IdentityRow): z.infer<typeof S.identityView> => ({
+  id: i.id,
+  userId: i.userId,
+  provider: i.provider,
+  createdAt: i.createdAt,
+});
+
+const SESSION_PAGE_DEFAULT = 50;
+const SESSION_PAGE_MAX = 100;
+const encodeSessionCursor = (s: Pick<SessionRow, 'createdAt' | 'id'>): string =>
+  btoa(`${s.createdAt}:${s.id}`).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+function decodeSessionCursor(cursor: string): { createdAt: number; id: string } {
+  const bad = invalid('The cursor is not valid.');
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) throw bad;
+  let text: string;
+  try {
+    text = atob(cursor.replaceAll('-', '+').replaceAll('_', '/'));
+  } catch {
+    throw bad;
+  }
+  const m = /^(\d{1,16}):([A-Za-z0-9_.:-]{1,64})$/.exec(text);
+  if (m === null) throw bad;
+  return { createdAt: Number(m[1]), id: m[2] as string };
+}
 
 // ---- roles
 const isAdmin = (role: Role): boolean => role === 'owner' || role === 'admin';
@@ -179,7 +257,7 @@ async function keepingOwner(change: () => Promise<void>): Promise<void> {
   } catch (error) {
     if (error instanceof StorageGuardError) {
       throw conflict(
-        'The last owner cannot be demoted, disabled or deleted. Make another user an owner first.',
+        'The last owner cannot be demoted, disabled or deleted, and a user whose role changed meanwhile is not changed. Make another user an owner first, or reload and try again.',
       );
     }
     throw error;
@@ -203,6 +281,8 @@ interface RouteCtx<P, Q, B> {
 }
 
 interface RouteDef<P, Q, B> extends RouteDoc {
+  /** Needs an authentication in the last 10 minutes when the caller is a panel session (ADR-0017). */
+  readonly recentAuth?: boolean | ((body: B) => boolean);
   readonly params?: z.ZodType<P>;
   readonly query?: z.ZodType<Q>;
   readonly body?: z.ZodType<B>;
@@ -281,6 +361,17 @@ export function adminOpenApi(): Record<string, unknown> {
   return documents.get(adminRoutes(stub)) ?? {};
 }
 
+/** A session must have signed in in the last 10 minutes (a device token is never asked: holding it is the proof). */
+function requireRecentSession(principal: Principal, now: number): void {
+  if (principal.via === 'session' && !isRecentAuth(principal.session, now)) {
+    throw new AdminError(
+      403,
+      AdminCode.ReauthRequired,
+      'This needs a recent sign-in. Confirm it is you, then try again.',
+    );
+  }
+}
+
 export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
   const { storage, clock, random } = deps;
   const newId = (): string => uuidV4(random);
@@ -336,6 +427,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     random,
     logger: deps.logger,
     ...(deps.probe === undefined ? {} : { probe: deps.probe }),
+    ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   };
 
   /** Where a credential check runs; undefined when there is nothing to check against. */
@@ -379,6 +471,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     raw: RawScope,
     audited: AuditedFn,
     name = 'credential.status',
+    target = row.id,
   ): Promise<CheckResult> {
     let key: Secret;
     try {
@@ -399,11 +492,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         result.status,
         result.code,
         result.checkedAt,
-        statusAudit(audited, row.id, name)(result),
+        statusAudit(audited, target, name)(result),
       );
       return result;
     }
-    return validateCredential(validateDeps, row.id, key, raw, statusAudit(audited, row.id, name));
+    return validateCredential(validateDeps, row.id, key, raw, statusAudit(audited, target, name));
   }
 
   const routes: AnyRoute[] = [];
@@ -414,11 +507,12 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'get',
       path: '/me',
       id: 'getMe',
-      summary: 'The caller: user, current token and the workspaces they hold a grant on',
-      access: 'any role',
+      summary: 'The caller: user, current token or panel session, and the workspaces they hold a grant on',
+      audience: 'any',
+      access: 'any role (a device token must be an admin token)',
       status: 200,
       response: S.meView,
-      async handle({ principal, storage: st }) {
+      async handle({ principal, storage: st, now }) {
         const grants = await st.listGrants({ userId: principal.user.id });
         const workspaces = await st.listWorkspaces();
         const names = grants
@@ -427,13 +521,27 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           .sort();
         return {
           user: userView(principal.user),
-          token: {
-            id: principal.token.id,
-            prefix: principal.token.prefix,
-            name: principal.token.name,
-            scope: principal.token.scope,
-            expiresAt: principal.token.expiresAt,
-          },
+          token:
+            principal.via === 'token'
+              ? {
+                  id: principal.token.id,
+                  prefix: principal.token.prefix,
+                  name: principal.token.name,
+                  scope: principal.token.scope,
+                  expiresAt: principal.token.expiresAt,
+                }
+              : null,
+          session:
+            principal.via === 'session'
+              ? {
+                  id: principal.session.id,
+                  provider: principal.session.provider,
+                  createdAt: principal.session.createdAt,
+                  authAt: principal.session.authAt,
+                  expiresAt: principal.session.expiresAt,
+                  recentAuth: isRecentAuth(principal.session, now),
+                }
+              : null,
           workspaces: names,
         };
       },
@@ -447,11 +555,22 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users',
       id: 'listUsers',
       summary: 'List users',
+      description: 'With `limit` or `cursor`: one page ordered by creation time, then id.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.userView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.userView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          return pageEnvelope(
+            await st.listUsersPage(pageArgs(query, USER_CURSOR_KEY)),
+            query,
+            userPageKey,
+            userView,
+            USER_CURSOR_KEY,
+          );
+        }
         return { items: (await st.listUsers()).map(userView) };
       },
     }),
@@ -459,6 +578,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/users',
       id: 'createUser',
+      reauth: 'conditional',
+      recentAuth: (b) => b.role !== 'member' || (b.email !== undefined && b.email !== null),
       summary: 'Create a user',
       description: 'Creating an owner or admin needs the owner role.',
       access: 'owner or admin (owner for owner and admin users)',
@@ -498,6 +619,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'patch',
       path: '/users/:id',
       id: 'updateUser',
+      reauth: 'conditional',
+      // A change of email is checked in the handler: the panel form always sends the current email, and only a
+      // changed one mints or moves an identity.
+      recentAuth: (b) => b.role !== undefined || b.disabled === true,
       summary: 'Change a user: name, email, role, disabled',
       description:
         'Changing, disabling or enabling an owner or admin, or promoting to either role, needs the owner role. The last enabled owner cannot be demoted or disabled.',
@@ -511,6 +636,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const target = await loadUser(params.id);
         const privileged = target.role !== 'member' || (body.role !== undefined && body.role !== 'member');
         if (privileged) requireOwner(principal);
+        if (body.email !== undefined && body.email !== target.email) requireRecentSession(principal, now);
         const removesOwner = (body.role !== undefined && body.role !== 'owner') || body.disabled === true;
         const patch: Parameters<Storage['updateUser']>[1] = {
           ...(body.name === undefined ? {} : { name: body.name }),
@@ -521,7 +647,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             : { disabledAt: body.disabled ? (target.disabledAt ?? now) : null }),
         };
         await keepingOwner(() =>
-          st.updateUser(target.id, patch, audited('user.update', target.id), { keepOwner: removesOwner }),
+          st.updateUser(target.id, patch, audited('user.update', target.id), {
+            keepOwner: removesOwner,
+            // The authorization above looked at this role: a concurrent promotion must not slip past it.
+            expectRole: target.role,
+          }),
         );
         return userView(await loadUser(target.id));
       },
@@ -530,6 +660,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'delete',
       path: '/users/:id',
       id: 'deleteUser',
+      reauth: true,
+      recentAuth: true,
       summary: 'Delete a user with their tokens and grants',
       access: 'owner or admin (owner for owner and admin users)',
       status: 204,
@@ -573,6 +705,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/users/:id/tokens',
       id: 'createToken',
+      reauth: true,
+      recentAuth: true,
       summary: 'Create a device token',
       description:
         'The token is in the response once and cannot be read again. At most 20 live tokens per user. `scope` is `mcp` (default; for agent configurations, reaches `/mcp/*` only) or `admin` (reaches `/admin/*` only, and only for owners and admins). Members get `mcp` tokens, minted by an admin.',
@@ -606,8 +740,17 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             revokedAt: null,
           };
           try {
-            await st.createToken(row, audited('token.create', row.id));
+            // The role and the cap are checked again inside the insert (no race with a promotion or a parallel create).
+            await st.createToken(row, audited('token.create', row.id), {
+              userRole: target.role,
+              cap: MAX_LIVE_TOKENS_PER_USER,
+            });
           } catch (error) {
+            if (error instanceof StorageGuardError) {
+              throw conflict(
+                'The token was not created: the live token limit was reached, or the role of this user changed meanwhile. Reload and try again.',
+              );
+            }
             if (error instanceof StorageConflictError && attempt < 3) continue;
             throw error;
           }
@@ -647,6 +790,32 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         return { revoked };
       },
     }),
+    route({
+      method: 'get',
+      path: '/tokens',
+      id: 'listAllTokens',
+      summary:
+        'List device tokens of all users, optionally of one user, as pages (prefix, name and dates; never the token)',
+      description:
+        'Always a page (default 50, at most 200) ordered by id, each token with its user name and role. Owners see every token; admins those of members and their own.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.tokenListQuery,
+      response: S.listOf(S.tokenListView),
+      async handle({ principal, query, storage: st }) {
+        requireAdmin(principal);
+        const filter = {
+          ...(query.userId === undefined ? {} : { userId: query.userId }),
+          ...(principal.user.role === 'owner' ? {} : { memberOrSelf: principal.user.id }),
+        };
+        return pageEnvelope(
+          await st.listTokensPage(filter, pageArgs(query)),
+          query,
+          (t) => t.id,
+          (t) => ({ ...tokenView(t), userName: t.userName, userRole: t.userRole }),
+        );
+      },
+    }),
   );
 
   // ================= credentials
@@ -656,11 +825,21 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/credentials',
       id: 'listCredentials',
       summary: 'List credentials (name, hint and last check; never the key)',
+      description: 'With `limit` or `cursor`: one page ordered by name.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.credentialView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.credentialView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          return pageEnvelope(
+            await st.listCredentialsPage(pageArgs(query)),
+            query,
+            (c) => c.name,
+            credentialView,
+          );
+        }
         return { items: (await st.listCredentials()).map(credentialView) };
       },
     }),
@@ -668,6 +847,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/credentials',
       id: 'createCredential',
+      reauth: true,
+      recentAuth: true,
       summary: 'Store a storefront key, sealed, and check it',
       description:
         'The key travels in the body only. It is checked with one minimal search against `probe.scope` (an existing scope), `probe.config` (a scope configuration, not stored) or, when neither is given, left unchecked until a scope uses it. A failed check still saves the credential, with status `failed`.',
@@ -721,6 +902,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'put',
       path: '/credentials/:id/key',
       id: 'setCredentialKey',
+      reauth: true,
+      recentAuth: true,
       summary: 'Replace the key of a credential, and check it',
       access: 'owner or admin',
       status: 200,
@@ -776,6 +959,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'delete',
       path: '/credentials/:id',
       id: 'deleteCredential',
+      reauth: true,
+      recentAuth: true,
       summary: 'Delete a credential no scope uses',
       access: 'owner or admin',
       status: 204,
@@ -822,11 +1007,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/scopes',
       id: 'listScopes',
       summary: 'List scopes',
+      description: 'With `limit` or `cursor`: one page ordered by name.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.scopeView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.scopeView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          return pageEnvelope(await st.listScopesPage(pageArgs(query)), query, (x) => x.name, scopeView);
+        }
         return { items: (await st.listScopes()).map(scopeView) };
       },
     }),
@@ -902,6 +1092,43 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       },
     }),
     route({
+      method: 'post',
+      path: '/scopes/:id/test',
+      id: 'testScope',
+      summary: 'Run the whoami probe against a scope now (cost 1)',
+      description:
+        'One minimal search with the scope and its stored key (a Commerce Optimizer scope has no key). The answer is our own code and sentence, never the key or upstream text. The result is also recorded on the scope credential and in the audit log.',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      response: S.checkResult,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await st.getScope(params.id);
+        if (row === undefined) throw notFound('scope');
+        const raw = scopeFromRow(row);
+        if (raw.api === 'optimizer') {
+          const run = deps.probe ?? ((k: Secret, r: RawScope) => checkKey(validateDeps, k, r));
+          const result = await run(new Secret(''), raw);
+          await st.appendAudit(
+            audited('scope.test', row.id, {
+              argNames: [],
+              upstreamRequests: result.code === 'LB_INTERNAL' ? 0 : 1,
+              durationMs: Math.max(0, clock.now() - result.checkedAt),
+              outcome: result.code ?? 'ok',
+            }).audit,
+          );
+          return result;
+        }
+        if (row.credentialId === null) throw invalid('This scope has no credential to check.');
+        // One probe at a time per credential: the slot is claimed atomically before the upstream call.
+        if (!(await st.claimCheck('credential', row.credentialId, clock.now(), SCOPE_TEST_MIN_INTERVAL_MS))) {
+          throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+        }
+        return checkStored(await loadCredential(row.credentialId), raw, audited, 'scope.test', row.id);
+      },
+    }),
+    route({
       method: 'delete',
       path: '/scopes/:id',
       id: 'deleteScope',
@@ -924,21 +1151,38 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/workspaces',
       id: 'listWorkspaces',
       summary: 'List workspaces',
+      description:
+        'With `limit` or `cursor`: one page ordered by name; the scope names of the page come from one extra query.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.workspaceView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.workspaceView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
-        const [workspaces, scopes] = await Promise.all([st.listWorkspaces(), st.listScopes()]);
-        const items = await Promise.all(
-          workspaces.map(async (w) => {
-            const ids = new Set(await st.workspaceScopeIds(w.id));
-            return workspaceView(
-              w,
-              scopes.filter((s) => ids.has(s.id)).map((s) => s.name),
-            );
-          }),
-        );
+        if (isPaged(query)) {
+          const result = await st.listWorkspacesPage(pageArgs(query));
+          const first = result.items[0];
+          const last = result.items[result.items.length - 1];
+          const names =
+            first === undefined || last === undefined
+              ? {}
+              : await st.workspaceScopeNamesBetween(first.name, last.name);
+          return pageEnvelope(
+            result,
+            query,
+            (w) => w.name,
+            (w) => workspaceView(w, names[w.id] ?? []),
+          );
+        }
+        // Two queries however many workspaces: the list, and every scope name of the name range in one join.
+        const workspaces = await st.listWorkspaces();
+        const first = workspaces[0];
+        const last = workspaces[workspaces.length - 1];
+        const names =
+          first === undefined || last === undefined
+            ? {}
+            : await st.workspaceScopeNamesBetween(first.name, last.name);
+        const items = workspaces.map((w) => workspaceView(w, names[w.id] ?? []));
         return { items };
       },
     }),
@@ -962,6 +1206,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (body.defaultScope !== null && !body.scopes.includes(body.defaultScope)) {
           throw invalid('defaultScope must be one of the workspace scopes.');
         }
+        if (body.mode === 'pass-through' && body.memberScopes) {
+          throw invalid(
+            'A pass-through workspace takes the key from each request, so it has no personal scopes.',
+          );
+        }
         const ids = await scopeIds(body.scopes);
         const row: WorkspaceRow = {
           id: newId(),
@@ -972,6 +1221,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           callBudget: Math.min(body.callBudget, HARD_LIMITS.callBudget),
           dailyQuota: body.dailyQuota,
           defaultScope: body.defaultScope,
+          memberScopes: body.memberScopes,
           disabledAt: null,
           createdAt: now,
           updatedAt: now,
@@ -1019,6 +1269,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (defaultScope !== null && !scopes.includes(defaultScope)) {
           throw invalid('defaultScope must be one of the workspace scopes.');
         }
+        if (mode === 'pass-through' && (body.memberScopes ?? w.memberScopes)) {
+          throw invalid(
+            'A pass-through workspace takes the key from each request, so it has no personal scopes. Turn memberScopes off first.',
+          );
+        }
         const patch: Parameters<Storage['updateWorkspace']>[1] = {
           ...(body.mode === undefined ? {} : { mode: body.mode }),
           ...(body.groups === undefined ? {} : { groups: [...new Set(body.groups)] }),
@@ -1028,6 +1283,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
           ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
           ...(body.defaultScope === undefined ? {} : { defaultScope: body.defaultScope }),
+          ...(body.memberScopes === undefined ? {} : { memberScopes: body.memberScopes }),
           ...(body.disabled === undefined
             ? {}
             : { disabledAt: body.disabled ? (w.disabledAt ?? now) : null }),
@@ -1069,6 +1325,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'delete',
       path: '/workspaces/:id',
       id: 'deleteWorkspace',
+      reauth: true,
+      recentAuth: true,
       summary: 'Delete a workspace with its grants',
       access: 'owner or admin',
       status: 204,
@@ -1114,12 +1372,26 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/grants',
       id: 'listGrants',
       summary: 'List grants, optionally of one workspace or user',
+      description:
+        'With `limit` or `cursor`: one page ordered by id, each grant with the names of its user and workspace.',
       access: 'owner or admin',
       status: 200,
       query: S.grantQuery,
-      response: z.object({ items: z.array(S.grantView) }),
+      response: S.listOf(S.grantListView),
       async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          const filter = {
+            ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+            ...(query.userId === undefined ? {} : { userId: query.userId }),
+          };
+          return pageEnvelope(
+            await st.listGrantsPage(filter, pageArgs(query)),
+            query,
+            (g) => g.id,
+            (g) => ({ ...grantView(g), userName: g.userName, workspaceName: g.workspaceName }),
+          );
+        }
         return {
           items: (
             await st.listGrants({
@@ -1134,6 +1406,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/grants',
       id: 'createGrant',
+      reauth: true,
+      recentAuth: true,
       summary: 'Give a user access to a workspace, optionally narrowed',
       description:
         'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.',
@@ -1186,6 +1460,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'patch',
       path: '/grants/:id',
       id: 'updateGrant',
+      reauth: true,
+      recentAuth: true,
       summary: 'Change the narrowing of a grant (null clears a field)',
       access: 'owner or admin',
       status: 200,
@@ -1234,7 +1510,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       id: 'queryAudit',
       summary: 'Query the audit log, newest first',
       description:
-        'Rows hold argument names, never values. Filters combine; page backwards with `beforeId` from `nextBeforeId`.',
+        'Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.',
       access: 'owner or admin',
       status: 200,
       query: S.auditQuery,
@@ -1246,15 +1522,668 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(query.userId === undefined ? {} : { userId: query.userId }),
           ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
           ...(query.action === undefined ? {} : { action: query.action }),
+          ...(query.name === undefined ? {} : { name: query.name }),
+          ...(query.outcome === undefined ? {} : { outcome: query.outcome }),
+          ...(query.errorsOnly === true ? { errorsOnly: true } : {}),
           ...(query.since === undefined ? {} : { since: query.since }),
           ...(query.until === undefined ? {} : { until: query.until }),
           ...(query.beforeId === undefined ? {} : { beforeId: query.beforeId }),
-          limit,
+          limit: limit + 1,
         });
+        // One row more than the page: a cursor is returned only when there is a next page.
+        const page = rows.slice(0, limit);
         return {
-          items: rows.map((r) => ({ ...r, scopes: [...r.scopes], argNames: [...r.argNames] })),
-          nextBeforeId: rows.length === limit ? (rows[rows.length - 1]?.id ?? null) : null,
+          items: page.map((r) => ({ ...r, scopes: [...r.scopes], argNames: [...r.argNames] })),
+          nextBeforeId: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
         };
+      },
+    }),
+  );
+
+  // ================= usage
+  const dayMs = 86_400_000;
+  const MAX_USAGE_DAYS = 90;
+  /** The validated range of a usage query: both ends inclusive, at most 90 days, `to` defaulting to today (UTC). */
+  function usageRange(
+    query: { workspace?: string | undefined; from?: string | undefined; to?: string | undefined },
+    now: number,
+  ): { fromDay: string; toDay: string; workspaceId?: string } {
+    const parse = (day: string): number => {
+      const t = Date.parse(`${day}T00:00:00Z`);
+      if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== day) {
+        throw invalid('Query: from and to must be real dates, YYYY-MM-DD.');
+      }
+      return t;
+    };
+    const toDay = query.to ?? new Date(now).toISOString().slice(0, 10);
+    const toT = parse(toDay);
+    const fromDay = query.from ?? new Date(toT - 29 * dayMs).toISOString().slice(0, 10);
+    const fromT = parse(fromDay);
+    if (fromT > toT) throw invalid('Query: from must not be after to.');
+    if ((toT - fromT) / dayMs + 1 > MAX_USAGE_DAYS) {
+      throw invalid(`Query: the range is at most ${MAX_USAGE_DAYS} days.`);
+    }
+    return { fromDay, toDay, ...(query.workspace === undefined ? {} : { workspaceId: query.workspace }) };
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/usage',
+      id: 'getUsage',
+      summary: 'Calls and upstream requests per workspace and day',
+      description:
+        'Daily totals, UTC days, at most 90 days (default: the last 30). Compare `upstreamRequests` with the workspace `dailyQuota`. Days without calls are left out.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.usageQuery,
+      response: S.usagePage,
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const range = usageRange(query, now);
+        return { from: range.fromDay, to: range.toDay, items: await st.listUsage(range) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/usage/tools',
+      id: 'getToolUsage',
+      summary: 'Calls and upstream requests per workspace, day and tool',
+      description: 'Same range rules as `/usage`. Counts started when per-tool counting was introduced.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.usageQuery,
+      response: S.toolUsagePage,
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const range = usageRange(query, now);
+        return { from: range.fromDay, to: range.toDay, items: await st.listToolUsage(range) };
+      },
+    }),
+  );
+
+  // ================= sessions, identities and setup codes (ADR-0017)
+  /** Owners manage anyone's sessions and sign-ins; admins those of members and their own. */
+  async function manageable(p: Principal, userId: string): Promise<UserRow> {
+    requireAdmin(p);
+    const target = await loadUser(userId);
+    if (!mayManageTokens(p, target)) {
+      throw forbidden('Only an owner manages the sessions and sign-ins of owners and admins.');
+    }
+    return target;
+  }
+  async function sessionsOf(
+    st: Storage,
+    principal: Principal,
+    userId: string,
+    now: number,
+    query: { limit?: number | undefined; cursor?: string | undefined },
+  ): Promise<z.infer<typeof S.sessionPage>> {
+    const limit = Math.min(SESSION_PAGE_MAX, Math.max(1, query.limit ?? SESSION_PAGE_DEFAULT));
+    const rows = await st.listSessions(userId, now, {
+      limit: limit + 1,
+      ...(query.cursor === undefined ? {} : { after: decodeSessionCursor(query.cursor) }),
+    });
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    const currentId = principal.via === 'session' ? principal.session.id : undefined;
+    return {
+      items: page.map((s) => sessionView(s, s.id === currentId)),
+      nextCursor: rows.length > limit && last !== undefined ? encodeSessionCursor(last) : null,
+    };
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/users/:id/sessions',
+      id: 'listUserSessions',
+      summary: "List a user's live panel sessions, newest first (never the cookie secret)",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 200,
+      params: S.idParams,
+      query: S.sessionQuery,
+      response: S.sessionPage,
+      async handle({ principal, params, query, now, storage: st }) {
+        const target = await manageable(principal, params.id);
+        return sessionsOf(st, principal, target.id, now, query);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/sessions/:id',
+      id: 'revokeSession',
+      summary: 'End a panel session',
+      access: 'owner or admin (owner for owners and admins)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const session = await st.getSession(params.id);
+        if (session === undefined) throw notFound('session');
+        await manageable(principal, session.userId);
+        await st.revokeSession(session.id, now, audited('session.revoke', session.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/users/:id/identities',
+      id: 'listUserIdentities',
+      summary:
+        "List the sign-in identities bound to a user (provider and date; never the provider's subject)",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 200,
+      params: S.idParams,
+      response: z.object({ items: z.array(S.identityView) }),
+      async handle({ principal, params, storage: st }) {
+        const target = await manageable(principal, params.id);
+        return { items: (await st.listIdentities(target.id)).map(identityView) };
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/identities/:id',
+      id: 'deleteIdentity',
+      summary: 'Unbind a sign-in identity from a user',
+      description:
+        'The person can sign in with that provider again only through an admin pre-created email match or a setup code. Their sessions stay until they end.',
+      access: 'owner or admin (owner for owners and admins)',
+      reauth: true,
+      recentAuth: true,
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const identity = await st.getIdentity(params.id);
+        if (identity === undefined) throw notFound('identity');
+        await manageable(principal, identity.userId);
+        await st.deleteIdentity(identity.id, audited('identity.delete', identity.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/setup-codes',
+      id: 'createSetupCode',
+      summary: 'Create a one-time setup code that binds a sign-in identity to an owner or admin',
+      description:
+        'The code is in the response once. It lives 30 minutes by default (5 to 120), works once and is typed into the form at `/auth/setup`, so it never travels in a URL. With `userId` it binds that owner or admin; without, the first owner (no users yet) or the only owner who has no identity for the chosen provider.',
+      access: 'owner',
+      reauth: true,
+      recentAuth: true,
+      status: 201,
+      body: S.setupCodeCreate,
+      bodyOptional: true,
+      response: S.setupCodeCreated,
+      async handle({ principal, body, now, audited, storage: st, requestId }) {
+        requireOwner(principal);
+        const userId = body?.userId ?? null;
+        if (userId !== null) {
+          const target = await loadUser(userId);
+          if (target.disabledAt !== null || target.role === 'member') {
+            throw invalid('A setup code binds an enabled owner or admin.');
+          }
+        }
+        const id = newId();
+        const issued = await issueSetupCode(
+          { storage: st, random },
+          {
+            id,
+            now,
+            userId,
+            createdBy: principal.user.id,
+            ...(body?.minutes === undefined ? {} : { minutes: body.minutes }),
+            audit: audited('setup-code.create', id, { requestId }).audit,
+          },
+        );
+        return { id, code: issued.code, expiresAt: issued.expiresAt, userId };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/sessions',
+      id: 'listMySessions',
+      summary: 'List your own live panel sessions, newest first',
+      access: 'any role, with a panel session (a device token is refused)',
+      audience: 'me',
+      status: 200,
+      query: S.sessionQuery,
+      response: S.sessionPage,
+      async handle({ principal, query, now, storage: st }) {
+        return sessionsOf(st, principal, principal.user.id, now, query);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/sessions/:id',
+      id: 'revokeMySession',
+      summary: 'End one of your own panel sessions',
+      access: 'any role, with a panel session (a device token is refused)',
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        const session = await st.getSession(params.id);
+        // Another person's session looks like no session at all.
+        if (session === undefined || session.userId !== principal.user.id) throw notFound('session');
+        await st.revokeSession(session.id, now, audited('session.revoke', session.id));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= self-service: tokens, grants and personal scopes (ADR-0017, ADR-0018)
+  // Every route here is `audience: 'me'`: a panel session only (a device token of any scope gets the refusal in the
+  // dispatcher), and each one acts on the caller's own records: another user's id looks like no record at all.
+  const mineOnly = 'any role, with a panel session (a device token is refused)';
+
+  /** Opens the stored key of a personal scope and checks it against `raw`; the result is stored with its audit row. */
+  async function checkMine(
+    row: MemberScopeRow,
+    raw: RawScope,
+    audited: AuditedFn,
+    name = 'member-scope.check',
+    knownKey?: Secret,
+  ): Promise<CheckResult> {
+    await chargeProbe(row);
+    const run = deps.probe ?? ((k: Secret, r: RawScope) => checkKey(validateDeps, k, r));
+    let result: CheckResult;
+    try {
+      const key = knownKey ?? (await open(deps.ring, 'member-scope', row.id, row.sealed));
+      result = await run(key, raw);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      result = {
+        ok: false,
+        status: 'failed',
+        code: 'LB_INTERNAL',
+        message:
+          'The stored key cannot be opened with the configured master keys. Set the key again, or ask an administrator.',
+        checkedAt: clock.now(),
+        scope: raw.name,
+      };
+    }
+    await storage.setMemberScopeStatus(
+      row.id,
+      result.status,
+      result.code,
+      result.checkedAt,
+      statusAudit(audited, row.id, name)(result),
+    );
+    return result;
+  }
+  /**
+   * Claims the slot of one probe of a personal scope: an atomic conditional write of its check time, so parallel
+   * requests cannot all pass a check made before any of them wrote (409 for the losers). Every route that probes a
+   * personal scope claims first; creating a scope claims by inserting the row with its check time set.
+   */
+  async function claimProbe(row: MemberScopeRow): Promise<void> {
+    if (!(await tryClaimProbe(row)))
+      throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+  }
+  /** The same claim without the refusal: a change is still saved when its check must wait (status stays unknown). */
+  function tryClaimProbe(row: MemberScopeRow): Promise<boolean> {
+    return storage.claimCheck('member-scope', row.id, clock.now(), MEMBER_CHECK_MIN_INTERVAL_MS);
+  }
+  /** Charges the probe to the scope's bucket and the user's shared bucket, as its tool calls are charged (429 when full). */
+  async function chargeProbe(row: MemberScopeRow): Promise<void> {
+    if (deps.rateLimiter === undefined) return;
+    const now = clock.now();
+    const decision = await deps.rateLimiter.takeAll(
+      [`credential:${memberCredentialId(row.id)}`, `credential:user:${row.userId}`],
+      1,
+      now,
+    );
+    if (!decision.ok) {
+      throw rateLimited(
+        `This server is limiting checks of your keys. Wait ${decision.retryAfterSeconds} seconds and try again.`,
+      );
+    }
+  }
+  function memberScopeRaw(row: MemberScopeRow): RawScope {
+    const parsed = S.commerceScopeConfig.safeParse(storedConfig(row));
+    if (!parsed.success) throw conflict(`The stored configuration of scope "${row.name}" is not valid.`);
+    return checkedScope(row.name, parsed.data);
+  }
+  /** A personal scope of the caller; another user's looks like no record. */
+  async function myScope(p: Principal, id: string): Promise<MemberScopeRow> {
+    const row = await storage.getMemberScope(id);
+    if (row === undefined || row.userId !== p.user.id) throw notFound('personal scope');
+    return row;
+  }
+
+  routes.push(
+    route({
+      method: 'get',
+      path: '/me/grants',
+      id: 'listMyGrants',
+      summary: 'Your workspaces with what you are offered in each',
+      description:
+        'For every grant: the effective groups, tools, call budget, workspace scopes after the grant, your personal scopes (when the workspace allows them) and the MCP path.',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      response: z.object({ items: z.array(S.myGrantView) }),
+      async handle({ principal, now, storage: st }) {
+        // One joined query for every grant (at most 50), not one per grant: a request stays far below the 50 queries
+        // a Worker on the Free plan may make.
+        const rows = await st.loadAllAccess(principal.user.id, 50);
+        const items: Array<z.infer<typeof S.myGrantView>> = [];
+        for (const rowsOfGrant of rows) {
+          const w = rowsOfGrant.workspace;
+          const resolved = resolveAccess(rowsOfGrant, {
+            now,
+            tools: deps.tools,
+            hardCallBudget: deps.hardCallBudget ?? HARD_LIMITS.callBudget,
+          });
+          const a = resolved.ok ? resolved.access : undefined;
+          items.push({
+            workspace: w.name,
+            mode: w.mode,
+            available: a !== undefined,
+            groups: a === undefined ? [] : [...a.groups],
+            tools: a === undefined ? [] : [...a.toolNames],
+            hiddenByBudget: a === undefined ? [] : [...a.hiddenByBudget],
+            callBudget: a?.callBudget ?? null,
+            dailyQuota: a?.dailyQuota ?? null,
+            scopes: a === undefined ? [] : a.scopes.map((x) => x.scope.name),
+            defaultScope: a?.defaultScope ?? null,
+            memberScopes: w.memberScopes && w.mode === 'stored',
+            personalScopes: a === undefined ? [] : a.personalScopes.map((m) => m.name),
+            skippedPersonal: a === undefined ? [] : [...a.skippedPersonal],
+            mcpPath: `/mcp/${w.name}`,
+          });
+        }
+        items.sort((x, y) => (x.workspace < y.workspace ? -1 : x.workspace > y.workspace ? 1 : 0));
+        return { items };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/tokens',
+      id: 'listMyTokens',
+      summary: 'Your own device tokens (prefix, name and dates; never the token)',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      response: z.object({ items: z.array(S.tokenView) }),
+      async handle({ principal, storage: st }) {
+        return { items: (await st.listTokens(principal.user.id)).map(tokenView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/me/tokens',
+      id: 'createMyToken',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Create an `mcp` device token for yourself',
+      description:
+        'For your own agent configuration: it reaches `/mcp/*` only, with exactly your access. The token is in the response once and cannot be read again. At most 20 live tokens per user. An `admin` token is never created here.',
+      access: mineOnly,
+      audience: 'me',
+      status: 201,
+      body: S.meTokenCreate,
+      response: S.tokenCreated,
+      async handle({ principal, body, now, audited, storage: st }) {
+        if ((await st.countLiveTokens(principal.user.id, now)) >= MAX_LIVE_TOKENS_PER_USER) {
+          throw conflict(`You hold at most ${MAX_LIVE_TOKENS_PER_USER} live tokens. Revoke one first.`);
+        }
+        for (let attempt = 1; ; attempt++) {
+          const generated = await generateToken((n) => random.bytes(n));
+          const row: DeviceTokenRow = {
+            id: newId(),
+            userId: principal.user.id,
+            name: body.name,
+            scope: 'mcp',
+            prefix: generated.prefix,
+            hash: generated.hash,
+            createdAt: now,
+            expiresAt: tokenExpiry(now, body.expiresInDays),
+            lastUsedAt: null,
+            revokedAt: null,
+          };
+          try {
+            // The cap is checked again inside the insert, so parallel creates cannot pass the count above together.
+            await st.createToken(row, audited('token.create', row.id), { cap: MAX_LIVE_TOKENS_PER_USER });
+          } catch (error) {
+            if (error instanceof StorageGuardError) {
+              throw conflict('The live token limit was reached. Revoke a token first.');
+            }
+            if (error instanceof StorageConflictError && attempt < 3) continue;
+            throw error;
+          }
+          return { ...tokenView(row), token: generated.token };
+        }
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/tokens/:id',
+      id: 'revokeMyToken',
+      summary: 'Revoke one of your own device tokens',
+      access: mineOnly,
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        const token = await st.getToken(params.id);
+        // Another person's token looks like no token at all.
+        if (token === undefined || token.userId !== principal.user.id) throw notFound('token');
+        await st.revokeToken(token.id, now, audited('token.revoke', token.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/scopes',
+      id: 'listMyScopes',
+      summary: 'Your personal scopes (name, hint and last check; never the key)',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      response: z.object({ items: z.array(S.memberScopeView) }),
+      async handle({ principal, storage: st }) {
+        return { items: (await st.listMemberScopes(principal.user.id)).map(memberScopeView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/me/scopes',
+      id: 'createMyScope',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Add a personal scope with your own storefront key, and check it',
+      description:
+        'Usable only by you, and only in workspaces that allow personal scopes (ADR-0018). The key travels in the body only and is stored sealed; nobody can read it back, not even an owner. The scope never replaces a workspace scope of the same name. A failed check still saves the scope, with status `failed`. At most 10 per user. Commerce scopes only (`catalog-service` or `search`).',
+      access: mineOnly,
+      audience: 'me',
+      status: 201,
+      body: S.memberScopeCreate,
+      response: S.memberScopeWithCheck,
+      async handle({ principal, body, now, audited, storage: st }) {
+        const mine = await st.listMemberScopes(principal.user.id);
+        if (mine.length >= S.MAX_MEMBER_SCOPES_PER_USER) {
+          throw conflict(
+            `You may hold at most ${S.MAX_MEMBER_SCOPES_PER_USER} personal scopes. Delete one first.`,
+          );
+        }
+        if (mine.some((m) => m.name === body.name))
+          throw conflict('You already have a personal scope with this name.');
+        const [grants, workspaces] = await Promise.all([
+          st.listGrants({ userId: principal.user.id }),
+          st.listWorkspaces(),
+        ]);
+        const granted = new Set(grants.map((g) => g.workspaceId));
+        if (!workspaces.some((w) => granted.has(w.id) && w.memberScopes && w.mode === 'stored')) {
+          throw conflict(
+            'None of your workspaces allows personal scopes. Ask an administrator to allow them.',
+          );
+        }
+        const raw = checkedScope(body.name, body.config);
+        const id = newId();
+        const key = new Secret(body.key);
+        const row: MemberScopeRow = {
+          id,
+          userId: principal.user.id,
+          name: body.name,
+          config: configJson(raw),
+          sealed: await seal(deps.ring, 'member-scope', id, body.key),
+          hint: key.hint(),
+          status: 'unknown',
+          statusCode: null,
+          // The row is born holding the claim of its first check.
+          checkedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        };
+        try {
+          await st.createMemberScope(row, audited('member-scope.create', id), S.MAX_MEMBER_SCOPES_PER_USER);
+        } catch (error) {
+          if (error instanceof StorageGuardError) {
+            throw conflict(
+              `You may hold at most ${S.MAX_MEMBER_SCOPES_PER_USER} personal scopes. Delete one first.`,
+            );
+          }
+          throw error;
+        }
+        const check = await checkMine(row, raw, audited, 'member-scope.check', key);
+        return { ...memberScopeView((await st.getMemberScope(id)) as MemberScopeRow), check };
+      },
+    }),
+    route({
+      method: 'patch',
+      path: '/me/scopes/:id',
+      id: 'updateMyScope',
+      summary: 'Change the configuration of a personal scope, and check it',
+      description: 'The name and the key do not change here. The configuration is replaced as a whole.',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      body: S.memberScopePatch,
+      response: S.memberScopeWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        const row = await myScope(principal, params.id);
+        const raw = checkedScope(row.name, body.config);
+        // Nothing changed: nothing to save and nothing to probe (a patch is not a free way to reach the storefront).
+        if (configJson(raw) === row.config) return { ...memberScopeView(row), check: null };
+        // A change is always saved (its status becomes unknown); it is checked only when the scope's check slot is free.
+        const claimed = await tryClaimProbe(row);
+        await st.updateMemberScopeConfig(
+          row.id,
+          configJson(raw),
+          now,
+          audited('member-scope.update', row.id),
+        );
+        const next = (await st.getMemberScope(row.id)) as MemberScopeRow;
+        const check = claimed ? await checkMine(next, raw, audited) : null;
+        return { ...memberScopeView((await st.getMemberScope(row.id)) as MemberScopeRow), check };
+      },
+    }),
+    route({
+      method: 'put',
+      path: '/me/scopes/:id/key',
+      id: 'setMyScopeKey',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Replace the key of a personal scope, and check it',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      body: S.memberScopeKeyBody,
+      response: S.memberScopeWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        const row = await myScope(principal, params.id);
+        const key = new Secret(body.key);
+        const claimed = await tryClaimProbe(row);
+        await st.updateMemberScopeSecret(
+          row.id,
+          await seal(deps.ring, 'member-scope', row.id, body.key),
+          key.hint(),
+          now,
+          audited('member-scope.set-key', row.id),
+        );
+        const next = (await st.getMemberScope(row.id)) as MemberScopeRow;
+        const check = claimed
+          ? await checkMine(next, memberScopeRaw(next), audited, 'member-scope.check', key)
+          : null;
+        return { ...memberScopeView((await st.getMemberScope(row.id)) as MemberScopeRow), check };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/me/scopes/:id/test',
+      id: 'testMyScope',
+      summary: 'Check a personal scope now with one minimal search (cost 1)',
+      description:
+        'Uses your own key. At most once every 10 seconds per scope. The answer is our own code and sentence, never the key or upstream text.',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      response: S.checkResult,
+      async handle({ principal, params, audited }) {
+        const row = await myScope(principal, params.id);
+        await claimProbe(row);
+        return checkMine(row, memberScopeRaw(row), audited);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/scopes/:id',
+      id: 'deleteMyScope',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Delete a personal scope and its sealed key',
+      access: mineOnly,
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        const row = await myScope(principal, params.id);
+        await st.deleteMemberScope(row.id, audited('member-scope.delete', row.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/users/:id/member-scopes',
+      id: 'listUserMemberScopes',
+      summary: "List a user's personal scopes (name, hint and status; never the key)",
+      description:
+        'For oversight only: an owner or admin sees that a personal scope exists and its state, never its key, and cannot change it. They can delete it.',
+      access: 'owner or admin (owner for owners and admins)',
+      status: 200,
+      params: S.idParams,
+      response: z.object({ items: z.array(S.memberScopeView) }),
+      async handle({ principal, params, storage: st }) {
+        requireAdmin(principal);
+        const target = await loadUser(params.id);
+        if (!mayManageTokens(principal, target)) {
+          throw forbidden('Only an owner sees the personal scopes of owners and admins.');
+        }
+        return { items: (await st.listMemberScopes(target.id)).map(memberScopeView) };
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/member-scopes/:id',
+      id: 'deleteMemberScope',
+      summary: "Delete a user's personal scope",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await st.getMemberScope(params.id);
+        if (row === undefined) throw notFound('personal scope');
+        const owner = await loadUser(row.userId);
+        if (!mayManageTokens(principal, owner)) {
+          throw forbidden('Only an owner deletes the personal scopes of owners and admins.');
+        }
+        await st.deleteMemberScope(row.id, audited('member-scope.delete', row.id));
+        return undefined;
       },
     }),
   );
@@ -1265,6 +2194,14 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
   documents.set(app, openapi);
 
   app.use('*', async (c, next) => {
+    // An in-process call from the panel (see `callAdminApi`): the principal comes from the registry of calls, never from
+    // a header or a cookie. A request over HTTP is not in it.
+    const internal = internalCalls.get(c.req.raw);
+    if (internal !== undefined) {
+      c.set('principal', internal.principal);
+      c.set('requestId', internal.requestId);
+      c.set('clientAddress', internal.clientAddress);
+    }
     await next();
     c.header('Cache-Control', 'no-store');
   });
@@ -1283,9 +2220,17 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       if (principal === undefined) {
         throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
       }
-      // Defence in depth: the middleware already refuses other scopes; an admin route never serves an `mcp` token.
-      if (principal.token.scope !== 'admin') {
-        throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+      const audience = def.audience ?? 'admin';
+      if (principal.via === 'token') {
+        // Defence in depth: the middleware already refuses other scopes; an admin route never serves an `mcp` token.
+        if (principal.token.scope !== 'admin') {
+          throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+        }
+        // The self-service routes are for people in the panel: a device token never reaches them (ADR-0017).
+        if (audience === 'me') throw forbidden('This is for a signed-in panel session, not a device token.');
+      } else if (audience === 'admin' && principal.user.role === 'member') {
+        // A member's session reaches the self-service routes only.
+        throw forbidden('This needs the owner or admin role.');
       }
       const params = def.params ? parseWith(def.params, c.req.param(), 'path') : {};
       const query = def.query ? parseWith(def.query, c.req.query(), 'query') : {};
@@ -1313,6 +2258,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       }
       const requestId = c.get('requestId');
       const now = clock.now();
+      const needsRecent =
+        typeof def.recentAuth === 'function' ? def.recentAuth(body as never) : def.recentAuth === true;
+      if (needsRecent) requireRecentSession(principal, now);
       const result = await def.handle({
         deps,
         storage,
@@ -1328,7 +2276,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             at: now,
             requestId,
             userId: principal.user.id,
-            tokenId: principal.token.id,
+            tokenId: principal.via === 'token' ? principal.token.id : null,
+            sessionId: principal.via === 'session' ? principal.session.id : null,
             workspaceId: null,
             scopes: [],
             action: 'admin',

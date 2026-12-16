@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure configuration helpers shared by the Node host (`serve`, stdio) and the Worker host (ADR-0016): environment
 // parsing with errors that name the setting and never a value. Web runtime: no Node imports.
+import {
+  IdentityConfigError,
+  type IdentityConfigOptions,
+  type IdentitySettings,
+  identitySettingsFromEnv,
+} from '@livesearch-bridge/auth';
 import { DEFAULT_LIMITS, HARD_LIMITS, isLoopbackEndpoint, type Limits } from '@livesearch-bridge/core';
 
 export class ConfigError extends Error {
@@ -126,4 +132,18 @@ export function allowedOriginsFrom(name: string, given: readonly string[] | unde
     }
   }
   return [...new Set(origins)];
+}
+
+/**
+ * The panel and sign-in settings of ADR-0017 (`LB_PUBLIC_URL`, providers, allowlist, token sign-in, session timeouts)
+ * from an environment, or `undefined` when the panel is off. A provider configured in part, an allowlist without a
+ * provider and auto-provisioning without an allowlist throw a `ConfigError` that names the setting.
+ */
+export function identityFrom(env: Env, options: IdentityConfigOptions = {}): IdentitySettings | undefined {
+  try {
+    return identitySettingsFromEnv(env, options) ?? undefined;
+  } catch (error) {
+    if (error instanceof IdentityConfigError) throw new ConfigError(error.message);
+    throw error;
+  }
 }

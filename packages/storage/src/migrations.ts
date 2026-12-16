@@ -157,6 +157,100 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX audit_action ON audit (action, id)`,
     ],
   },
+  {
+    version: 5,
+    name: 'identity-and-sessions',
+    statements: [
+      // At most one identity per provider and user (ADR-0017); the email is never the key.
+      `CREATE UNIQUE INDEX identities_user_provider ON identities (user_id, provider)`,
+      // `token_id`: a session minted by token sign-in ends with its token (revoked or expired).
+      `CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        hash TEXT NOT NULL UNIQUE,
+        csrf TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        auth_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        token_id TEXT REFERENCES device_tokens (id) ON DELETE CASCADE
+      )`,
+      `CREATE INDEX sessions_token ON sessions (token_id) WHERE token_id IS NOT NULL`,
+      // Keyset paging of a user's sessions, newest first.
+      `CREATE INDEX sessions_user ON sessions (user_id, created_at, id)`,
+      `CREATE TABLE login_transactions (
+        state_hash TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        sealed TEXT NOT NULL,
+        binding_hash TEXT NOT NULL,
+        next TEXT NOT NULL,
+        setup_hash TEXT,
+        reauth_user_id TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX login_transactions_expires ON login_transactions (expires_at)`,
+      // No foreign key on user_id: a code may name no user yet (the first owner).
+      `CREATE TABLE setup_codes (
+        id TEXT PRIMARY KEY,
+        hash TEXT NOT NULL UNIQUE,
+        user_id TEXT,
+        created_by TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER,
+        used_by TEXT
+      )`,
+      `ALTER TABLE audit ADD COLUMN session_id TEXT`,
+    ],
+  },
+  {
+    version: 6,
+    name: 'audit-viewer-and-tool-usage',
+    statements: [
+      // Filtered audit pages (newest first, keyset on id) stay bounded: each filter has an index that ends in id.
+      `CREATE INDEX audit_name ON audit (name, id)`,
+      `CREATE INDEX audit_outcome ON audit (outcome, id)`,
+      // "Errors only": a partial index of the rows that are not ok, so the filter never walks the ok rows.
+      `CREATE INDEX audit_errors ON audit (id) WHERE outcome <> 'ok'`,
+      // Calls and upstream requests per workspace, day and tool; written in the batch of recordToolCall.
+      `CREATE TABLE tool_usage (
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        upstream_requests INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (workspace_id, day, tool)
+      )`,
+      // Range reads over all workspaces, and the retention purge, go by day.
+      `CREATE INDEX tool_usage_day ON tool_usage (day)`,
+      `CREATE INDEX usage_day ON usage (day)`,
+    ],
+  },
+  {
+    version: 7,
+    name: 'member-scopes',
+    statements: [
+      // ADR-0018: a workspace may allow members to bring personal scopes with their own keys.
+      `ALTER TABLE workspaces ADD COLUMN member_scopes INTEGER NOT NULL DEFAULT 0 CHECK (member_scopes IN (0, 1))`,
+      `CREATE TABLE member_scopes (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        config TEXT NOT NULL,
+        sealed TEXT NOT NULL,
+        hint TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('unknown', 'ok', 'failed')),
+        status_code TEXT,
+        checked_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (user_id, name)
+      )`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

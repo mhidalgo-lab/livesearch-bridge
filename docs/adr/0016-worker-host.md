@@ -203,8 +203,9 @@ overshoots: `takeUsage` is still one statement per attempt, and a call's attempt
 ### Scheduled jobs (P4-07)
 
 One cron trigger (hourly: still one trigger, the account's count is unchanged) runs the audit purge (rows older than
-`LB_AUDIT_RETENTION_DAYS`, deleted in chunks of 1 000 until none are left or the run's budget of 20 chunks, hence 20
-queries, and 20 s is spent) and the master-key re-seal (at most 100 records per run, while any record is sealed under a key
+`LB_AUDIT_RETENTION_DAYS`, deleted in chunks of 1 000 until none are left or the run's budget of 16 chunks, hence 16
+queries, and 20 s is spent; the same run deletes the daily and per-tool usage rows older than the retention, and the
+sign-in state that can no longer be used, in three more queries) and the master-key re-seal (at most 100 records per run, while any record is sealed under a key
 other than the first). Each job that did something, or failed, writes one audit row with action `admin`, name
 `job.audit-purge` or `job.rotate-keys`, no user, and its outcome.
 
@@ -217,8 +218,8 @@ other than the first). Each job that did something, or failed, writes one audit 
   theirs inside the batch of the change; a job that dies between the change and its row leaves a change without a row,
   which the next run's counts make visible (`remaining`).
 - Audit growth. One token at 120 calls a minute writes about 172 000 audit rows a day. The old purge (10 x 1 000 every
-  6 hours, 40 000 a day) could not keep up. The hourly run removes up to 480 000 rows a day, more than one busy token
-  writes. The budget of 20 purge queries is chosen for the Free plan's 50 D1 queries per invocation: boot (migration
+  6 hours, 40 000 a day) could not keep up. The hourly run removes up to 384 000 rows a day, more than one busy token
+  writes. The budget of 16 audit purge queries (plus 5 for usage and sign-in state) is chosen for the Free plan's 50 D1 queries per invocation: boot (migration
   check, one key check page), the re-seal (one page, one batch, the final count) and the two job rows take well under
   30 more. A run that stops with rows left reports `partial` with `more=possible`: that is the signal to lower the
   retention or the call rate. D1 on Free stores 5 GB per account (10 GB per database at most; Paid is billed per GB-month),

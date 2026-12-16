@@ -197,7 +197,10 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
   );
 
   routes.post('/:workspace', async (c) => {
-    const { user, token } = c.get('principal');
+    const principal = c.get('principal');
+    // Sessions never reach `/mcp/*` (the bearer middleware is the only one there); this keeps the types honest.
+    if (principal.via !== 'token') return httpError(c, 401, 'unauthorized', 'Authentication required.');
+    const { user, token } = principal;
     const requestId = c.get('requestId');
     const now = deps.clock.now();
 
@@ -259,7 +262,15 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
       keyFingerprint = parsed.fingerprint;
     } else {
       try {
-        scopes = await buildScopes(access, deps.ring);
+        scopes = await buildScopes(access, deps.ring, {
+          // A member's own scope that cannot be served is left out, not fatal: it is theirs alone.
+          onSkippedPersonal: (_name, reason) =>
+            deps.logger.warn('personal scope skipped', {
+              requestId,
+              workspace: access.workspace.name,
+              reason,
+            }),
+        });
       } catch (error) {
         deps.logger.error('workspace cannot be served', {
           requestId,
@@ -274,7 +285,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
           `This workspace cannot be served right now. Reference: ${requestId}.`,
         );
       }
-      scopeNames = access.scopes.map((s) => s.scope.name);
+      scopeNames = scopes.names();
     }
 
     const argNames = new Map<string, string[]>();
@@ -301,7 +312,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
         ...(deps.requestBudget === undefined
           ? {}
           : { requestBudget: createRequestBudget(deps.requestBudget) }),
-        ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : {}),
+        ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : { memberUserId: user.id }),
       }),
       argNames,
       usedToday,

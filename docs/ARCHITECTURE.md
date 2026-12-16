@@ -43,7 +43,8 @@ HTTP ─ POST /mcp/{workspace} ─▶ Hono app                        packages/h
                               mcp.ts                              packages/http-app/src/mcp.ts
                                   │ rate limit per token and per user (429 + Retry-After)
                                   │ storage.loadAccess (one round trip) → resolveAccess → 404 LB_NOT_FOUND if nothing remains
-                                  │ stored: buildScopes (opens keys with the ring)  ·  pass-through: scope from LB-* headers
+                                  │   scopes = (workspace ∩ grant) ∪ the caller's own personal scopes (ADR-0018; workspace name wins)
+                                  │ stored: buildScopes (opens keys with the ring; personal keys under kind member-scope, credential id member:{id})  ·  pass-through: scope from LB-* headers
                                   │ per-request state travels in authInfo.extra
                                   ▼
                               createMcpHandler (SDK v2, stateless, both eras) → factory → buildMcpServer(access.tools)
@@ -55,7 +56,7 @@ HTTP ─ POST /mcp/{workspace} ─▶ Hono app                        packages/h
                                   │   daily workspace quota (storage) · credential rate limit · addUsage · then the
                                   │   shared per-credential concurrency limiter
                                   ▼
-                              onToolCall → appendAudit (argument names only) + addUsage(calls)
+                              onToolCall → recordToolCall: audit row (argument names only) + usage + tool_usage, one batch
 ```
 
 The credential rate limit and the quota are charged in the limiter wrapper because that is the one place every upstream
@@ -67,6 +68,30 @@ lower-case codes (`unauthorized`, `forbidden`, `rate_limited`, `payload_too_larg
 Isolation between users, workspaces, credentials and cache entries is tested as a generated matrix
 (`packages/http-app/test/isolation*.test.ts`, [testing](dev/testing.md)); secrets, logs and stored data are inventoried in
 [docs/security/](security/README.md), and how to run the server in [self-hosting](guide/self-hosting.md).
+
+## Sign-in and the panel (`serve` and the Worker, ADR-0017)
+
+Two kinds of caller, two doors. Agents and scripts use a device token on `/mcp/*` and `/admin/v1/*`. People use a
+browser session on `/auth/*` and `/admin/*` (the panel). They share storage, roles and the audit log, and nothing else.
+
+```
+browser ─ GET /auth/login/{provider} ─▶ startLogin: login_transactions row (state hash, binding hash, PKCE verifier +
+                                         nonce sealed with the key ring), `__Host-lb_login` cookie ─▶ 303 to the provider
+provider ─ GET /auth/callback/{provider}?code&state ─▶ finishLogin: delete the row (exactly one), check the binding
+                                         cookie, exchange the code (PKCE), verify the ID token (jose), decideLogin
+                                         (bound identity | bind by email | provision | deny) ─▶ session row (only the
+                                         SHA-256 of the cookie secret) + `__Host-lb_session` cookie ─▶ 303 to `next`
+browser ─ /admin/** ─▶ session middleware: load session, check idle and absolute expiry, re-read the user (disabled
+                       users are out), set `principal` {via: 'session'} and the panel context; for unsafe methods
+                       require `_csrf` + Origin == public origin + Sec-Fetch-Site same-origin
+panel   ─ callAdminApi(c, 'GET', '/users') ─▶ the admin app, in process, with the session principal (no HTTP hop,
+                       no cookie on `/admin/v1`); the same role checks, validation and audit rows as a device token,
+                       plus `LB_ADMIN_REAUTH_REQUIRED` when a sensitive action needs a sign-in from the last 10 minutes
+```
+
+Outbound requests of sign-in go through `outbound.ts` with a per-configuration allow-list (the provider hosts, fixed
+when the configuration is loaded), no redirects and a byte cap. The panel's own pages come from `packages/admin-ui`
+through `AppDeps.panel`; sign-in pages use the minimal built-in renderer unless the host passes `authPages`.
 
 ## The Worker host (mode D)
 
@@ -94,6 +119,22 @@ The Worker bundle is built by `wrangler deploy --dry-run` (`pnpm build`) without
 bundle in Miniflare ([testing](dev/testing.md)). Rate limits and the failure throttle use the Rate
 Limiting bindings (per location, approximate) or, opt in, a SQLite-backed Durable Object (exact; ADR-0016); caches,
 pools and the key ring stay per isolate.
+
+## The admin panel (phase 5)
+
+| Package | Runtime | Role |
+|---|---|---|
+| `packages/admin-ui` | web | Server-rendered Hono JSX panel and the `/auth/*` pages (ADR-0017). Private; the host imports it, it imports nothing but `hono`. |
+
+- The host mounts `createAdminUi(deps)` at `/admin` behind its session middleware and renders `/auth/*` with `authPages`.
+  The package sees the host only through `AdminUiDeps`: `panel(c)` (the signed-in context, or undefined), `api(c, ...)`
+  (an in-process call to the admin REST API as that person) and the public URL. It holds no storage handle, so every
+  read and write has one implementation, the admin API.
+- Pages are rendered on the server with Hono's escaping. The escaping lint (`scripts/check-ui-escaping.ts`)
+  bans `raw()`, the `html` helpers and `dangerouslySetInnerHTML`. The CSP has no inline script or style and no nonce; assets are one hashed
+  stylesheet and one optional script, embedded at build time (`pnpm ui:assets`, checked by `pnpm lint`) and served at
+  `/admin/assets/:file` with immutable caching. Every page works without the script.
+- Screens add routes with `kit.page` and `kit.form` and an entry in `NAV_ITEMS`; see `packages/admin-ui/README.md`.
 
 ## Core modules
 

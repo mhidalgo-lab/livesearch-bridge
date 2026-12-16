@@ -237,6 +237,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@livesearch-bridge/admin-ui':
+        specifier: workspace:*
+        version: link:../../packages/admin-ui
       '@livesearch-bridge/auth':
         specifier: workspace:*
         version: link:../../packages/auth
@@ -264,6 +267,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@livesearch-bridge/admin-ui':
+        specifier: workspace:*
+        version: link:../../packages/admin-ui
       '@livesearch-bridge/auth':
         specifier: workspace:*
         version: link:../../packages/auth
@@ -343,6 +349,9 @@ importers:
 
   packages/http-app:
     dependencies:
+      '@livesearch-bridge/admin-ui':
+        specifier: workspace:*
+        version: link:../admin-ui
       '@livesearch-bridge/auth':
         specifier: workspace:*
         version: link:../auth

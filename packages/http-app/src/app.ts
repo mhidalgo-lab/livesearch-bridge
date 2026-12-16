@@ -2,10 +2,11 @@
 // The team server's Hono app (ADR-0015). Web runtime only: the host supplies storage, the upstream fetch, the clock and
 // the client address. Middleware order: request id, client address, access log, Host, Origin, body cap, then bearer
 // authentication on `/mcp/*` and `/admin/*`.
+
 import { authenticate } from '@livesearch-bridge/auth';
 import { LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
 import { LATEST_VERSION, type TokenScope } from '@livesearch-bridge/storage';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { bootstrapRoute } from './admin/bootstrap.ts';
@@ -15,6 +16,7 @@ import { DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
 import { httpError } from './http.ts';
 import { acceptsPublicOrigin, identityRuntime } from './identity.ts';
+import { callAdminApi } from './internal-calls.ts';
 import { clientKey } from './ip.ts';
 import { storedKeysOpen } from './keycheck.ts';
 import { mcpRoutes } from './mcp.ts';
@@ -139,6 +141,15 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // Sign-in and the panel (ADR-0017). `/admin/v1` stays cookie-free: the session middleware skips it and the panel
   // reaches the API in process (`callAdminApi`).
   if (panel !== undefined) {
+    const rt = panel;
+    app.use('/auth', async (_c, next) => {
+      await rt.loadUi();
+      await next();
+    });
+    app.use('/auth/*', async (_c, next) => {
+      await rt.loadUi();
+      await next();
+    });
     app.route('/auth', authRoutes(deps, panel));
     app.use('/admin/*', panelSession(deps, panel));
   }
@@ -176,7 +187,50 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // Mount point for the admin REST API (P3-09), behind the same bearer authentication as `/mcp/*`.
   if (deps.adminRoutes !== undefined) app.route('/admin/v1', deps.adminRoutes);
   // The panel, after the API so `/admin/v1` is never shadowed, behind the session middleware above.
-  if (panel !== undefined && deps.panel !== undefined) app.route('/admin', deps.panel);
+  // Default: the server-rendered panel of `@livesearch-bridge/admin-ui`, loaded on first use and reaching the API in
+  // process. The panel gets a copy of the request (the CSRF check already read the body, as text) and finds this
+  // request's context through it.
+  if (panel !== undefined) {
+    if (deps.panel !== undefined) {
+      app.route('/admin', deps.panel);
+    } else {
+      const outer = new WeakMap<Request, Context<AppEnv>>();
+      const of = (c: Context): Context<AppEnv> => {
+        const found = outer.get(c.req.raw);
+        if (found === undefined) throw new Error('panel request without its context');
+        return found;
+      };
+      let root: Hono | undefined;
+      const servePanel = async (c: Context<AppEnv>): Promise<Response> => {
+        // An `/admin/v1` path the API did not answer is the API's 404, never a panel page.
+        if (c.req.path === '/admin/v1' || c.req.path.startsWith('/admin/v1/'))
+          return httpError(c, 404, 'LB_NOT_FOUND', 'Not found.');
+        const mod = await panel.loadUi();
+        if (mod === undefined) return httpError(c, 503, 'unavailable', 'The admin panel is not available.');
+        root ??= new Hono().route(
+          '/admin',
+          mod.createAdminUi({
+            panel: (inner) => of(inner).get('panel'),
+            api: (inner, method, path, body) =>
+              callAdminApi(of(inner), method, path.replace(/^\/admin\/v1(?=\/)/, ''), body),
+            publicUrl: panel.settings.publicUrl,
+            version: deps.version,
+            now: () => deps.clock.now(),
+          }),
+        );
+        const unsafe = c.req.method !== 'GET' && c.req.method !== 'HEAD';
+        const forwarded = new Request(c.req.url, {
+          method: c.req.method,
+          headers: c.req.raw.headers,
+          ...(unsafe ? { body: await c.req.text() } : {}),
+        });
+        outer.set(forwarded, c);
+        return root.fetch(forwarded);
+      };
+      app.all('/admin', servePanel);
+      app.all('/admin/*', servePanel);
+    }
+  }
 
   app.notFound((c) => httpError(c, 404, 'LB_NOT_FOUND', 'Not found.'));
   app.onError((error, c) => {

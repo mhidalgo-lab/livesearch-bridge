@@ -11,6 +11,7 @@ export default defineProject({
       '@livesearch-bridge/storage': src('storage'),
       '@livesearch-bridge/auth': src('auth'),
       '@livesearch-bridge/storage-sqlite': src('storage-sqlite'),
+      '@livesearch-bridge/admin-ui': src('admin-ui'),
     },
   },
   test: { name: 'http-app', testTimeout: 20_000 },

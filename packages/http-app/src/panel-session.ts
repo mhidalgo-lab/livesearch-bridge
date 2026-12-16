@@ -20,6 +20,7 @@ import {
 export function panelSession(deps: AppDeps, rt: IdentityRuntime): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     if (!isPanelPath(c.req.path)) return next();
+    await rt.loadUi();
     const now = deps.clock.now();
     const check = await loadSession(
       deps.storage,

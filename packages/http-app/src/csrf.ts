@@ -13,7 +13,7 @@ export type CsrfFailure = 'content_type' | 'origin' | 'fetch_site' | 'token';
 
 export const CSRF_FIELD = '_csrf';
 
-const FORM_TYPE = /^(application\/x-www-form-urlencoded|multipart\/form-data)\s*(;|$)/i;
+const FORM_TYPE = /^application\/x-www-form-urlencoded\s*(;|$)/i;
 
 export const isUnsafeMethod = (method: string): boolean => !['GET', 'HEAD', 'OPTIONS'].includes(method);
 
@@ -29,11 +29,10 @@ export async function checkCsrf(
   if (!FORM_TYPE.test(c.req.header('content-type') ?? '')) return { ok: false, failure: 'content_type' };
   let form: Record<string, string> = {};
   try {
-    const body = await c.req.parseBody();
-    // Only text fields count; a file part named like a field is ignored.
-    form = Object.fromEntries(
-      Object.entries(body).filter((e): e is [string, string] => typeof e[1] === 'string'),
-    );
+    // Read as text (cached by Hono), so the panel can be handed the same body again; the panel posts urlencoded
+    // forms only.
+    const text = await c.req.text();
+    form = Object.fromEntries(new URLSearchParams(text));
   } catch {
     return { ok: false, failure: 'token' };
   }

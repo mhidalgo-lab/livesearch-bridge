@@ -6,7 +6,7 @@ export default defineProject({
   resolve: {
     alias: {
       ...Object.fromEntries(
-        ['core', 'storage', 'storage-d1', 'storage-sqlite', 'auth', 'http-app'].map((name) => [
+        ['core', 'storage', 'storage-d1', 'storage-sqlite', 'auth', 'admin-ui', 'http-app'].map((name) => [
           `@livesearch-bridge/${name}`,
           fileURLToPath(new URL(`../../packages/${name}/src/index.ts`, import.meta.url)),
         ]),

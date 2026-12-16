@@ -27,8 +27,19 @@ export interface IdentityRuntime {
   readonly providers: ReadonlyMap<string, IdentityProvider>;
   /** Providers as the pages list them, `token` last when token sign-in is on. */
   readonly links: readonly AuthProviderLink[];
+  /** The page renderer: `AppDeps.authPages`, else the panel's once `loadUi` has run, else the built-in pages. */
   readonly pages: AuthPageRenderer;
+  /**
+   * Loads `@livesearch-bridge/admin-ui` once (its pages and the panel app). The module is imported on the first sign-in
+   * or panel request only, never by an MCP request, so MCP calls do not pay for it (and a host that runs sources
+   * without a JSX transform never loads it unless sign-in is used). A failed import is retried by the next request;
+   * meanwhile the built-in pages answer.
+   */
+  loadUi(): Promise<AdminUiModule | undefined>;
 }
+
+/** The panel module, loaded on first use. */
+export type AdminUiModule = typeof import('@livesearch-bridge/admin-ui');
 
 const TOKEN_LINK: AuthProviderLink = { id: 'token', label: 'Admin token', kind: 'token' };
 
@@ -42,13 +53,34 @@ export function identityRuntime(deps: AppDeps, settings: IdentitySettings): Iden
   const providers = createIdentityProviders(settings, { fetch, clock: deps.clock });
   const links: AuthProviderLink[] = providers.map((p) => ({ id: p.id, label: p.label, kind: p.kind }));
   if (settings.tokenSignIn) links.push(TOKEN_LINK);
+  let ui: AdminUiModule | undefined;
+  let loading: Promise<AdminUiModule | undefined> | undefined;
   return {
     settings,
     origin: settings.publicUrl,
     cookies: cookieNames(settings.publicUrl),
     providers: new Map(providers.map((p) => [p.id, p])),
     links,
-    pages: deps.authPages ?? builtInAuthPages,
+    get pages(): AuthPageRenderer {
+      return deps.authPages ?? ui?.authPages ?? builtInAuthPages;
+    },
+    loadUi() {
+      if (ui !== undefined) return Promise.resolve(ui);
+      loading ??= import('@livesearch-bridge/admin-ui').then(
+        (m) => {
+          ui = m;
+          return m;
+        },
+        (error: unknown) => {
+          loading = undefined;
+          deps.logger.error('admin panel module failed to load', {
+            error: error instanceof Error ? error.name : typeof error,
+          });
+          return undefined;
+        },
+      );
+      return loading;
+    },
   };
 }
 

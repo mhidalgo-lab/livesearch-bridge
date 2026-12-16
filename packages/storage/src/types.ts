@@ -176,6 +176,8 @@ export interface SessionRow {
   readonly authAt: number;
   readonly expiresAt: number;
   readonly revokedAt: number | null;
+  /** For a `token` session, the device token it was minted from: it ends when that token is revoked or expires. */
+  readonly tokenId: string | null;
 }
 
 /** A sign-in in flight (ADR-0017). Consumed once by the callback. */
@@ -317,6 +319,8 @@ export interface Audited {
  */
 export interface KeepOwner {
   readonly keepOwner?: boolean;
+  /** Change only while the user still has this role (the caller's authorization check cannot be raced). */
+  readonly expectRole?: Role;
 }
 
 /**
@@ -346,6 +350,8 @@ export interface ImportInput {
   readonly workspaces: ReadonlyArray<{ readonly row: WorkspaceRow; readonly scopeIds: readonly string[] }>;
   readonly grants: readonly GrantRow[];
   readonly tokens: readonly DeviceTokenRow[];
+  /** Sign-in identities of the users (never sessions, login transactions or setup codes). */
+  readonly identities: readonly IdentityRow[];
   readonly audits: readonly NewAuditRow[];
 }
 
@@ -572,7 +578,8 @@ export interface Storage {
   importAll(input: ImportInput): Promise<void>;
 
   // device tokens
-  createToken(row: DeviceTokenRow, a: Audited): Promise<void>;
+  /** With `userRole`, writes only while the user still has that role; otherwise throws `StorageGuardError`. */
+  createToken(row: DeviceTokenRow, a: Audited, options?: { readonly userRole?: Role }): Promise<void>;
   getToken(id: string): Promise<DeviceTokenRow | undefined>;
   /** The token and its user in one query; undefined if the prefix is unknown. */
   findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;
@@ -629,8 +636,11 @@ export interface Storage {
    * the new one included. Returns how many were revoked.
    */
   createSession(row: SessionRow, cap: number, now: number, a: Audited): Promise<number>;
-  /** The live (not revoked) session and its user in one query. Expiry is the caller's decision. */
-  findSessionByHash(hash: string): Promise<{ session: SessionRow; user: UserRow } | undefined>;
+  /**
+   * The live (not revoked) session and its user in one query. Expiry is the caller's decision, except for a `token`
+   * session: it is live only while its token is neither revoked nor expired at `now` and its user is an owner or admin.
+   */
+  findSessionByHash(hash: string, now: number): Promise<{ session: SessionRow; user: UserRow } | undefined>;
   getSession(id: string): Promise<SessionRow | undefined>;
   /** Sets last-seen only if it is older than `minIntervalMs` (at most one write a minute per session). */
   touchSession(id: string, now: number, minIntervalMs: number): Promise<void>;
@@ -677,6 +687,17 @@ export interface Storage {
   listUsage(range: UsageRange): Promise<DailyUsage[]>;
   /** Per-tool totals of a range of days, oldest day first. At most 10 000 rows. The same batch as `recordToolCall` writes them. */
   listToolUsage(range: UsageRange): Promise<ToolUsageRow[]>;
+  /** Deletes daily totals (`usage`) of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
+  purgeUsage(beforeDay: string, limit?: number): Promise<number>;
+  /**
+   * Deletes sign-in state that can no longer be used: sessions expired or revoked before `now - graceMs`, login
+   * transactions expired before `now`, and setup codes used or expired before `now - graceMs`. At most `limit` rows
+   * of each kind (default 1000), so a job's query count stays bounded; returns how many of each.
+   */
+  purgeAuthState(
+    now: number,
+    options?: { readonly graceMs?: number; readonly limit?: number },
+  ): Promise<{ sessions: number; loginTransactions: number; setupCodes: number }>;
   /** Deletes per-tool rows of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
   purgeToolUsage(beforeDay: string, limit?: number): Promise<number>;
   /**

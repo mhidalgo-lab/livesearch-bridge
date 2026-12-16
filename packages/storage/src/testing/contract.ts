@@ -169,6 +169,7 @@ const session = (id: string, userId: string, over: Partial<SessionRow> = {}): Se
   authAt: T0,
   expiresAt: T0 + 12 * 3_600_000,
   revokedAt: null,
+  tokenId: null,
   ...over,
 });
 
@@ -1154,6 +1155,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             token('t1', 'o1', { scope: 'admin', lastUsedAt: T0 + 5 }),
             token('t2', 'u2', { prefix: 'PREFIXT2' }),
           ],
+          identities: [identity('i1', 'o1'), identity('i2', 'u2', { provider: 'github' })],
           audits: [audit('database.import').audit],
         };
         await s.importAll(input);
@@ -1167,6 +1169,8 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect((await s.getGrant('g2'))?.scopes).toEqual(['scope-s1']);
         expect((await s.getToken('t1'))?.lastUsedAt).toBe(T0 + 5);
         expect((await s.findTokenByPrefix('PREFIXT2'))?.user.id).toBe('u2');
+        expect((await s.findIdentity('google', 'sub-i1'))?.user.id).toBe('o1');
+        expect((await s.listIdentities('u2')).map((i) => i.provider)).toEqual(['github']);
         expect(await auditCount(s)).toBe(1);
         expect(await s.getSetting('bootstrap')).toBeUndefined();
         await expect(s.importAll({ ...input, claim: 'claim-2' })).rejects.toBeInstanceOf(
@@ -1185,6 +1189,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           workspaces: [],
           grants: [],
           tokens: [],
+          identities: [],
           audits: [audit('database.import').audit],
         };
         await s.createUser(user('u0'), audit('a'));
@@ -1204,6 +1209,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             workspaces: [],
             grants: [],
             tokens: [],
+            identities: [],
             audits: [audit('database.import').audit],
           }),
         ).rejects.toBeInstanceOf(StorageConflictError);
@@ -1339,10 +1345,10 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await s.createUser(user('u1'), audit('a'));
         const row = session('s1', 'u1');
         expect(await s.createSession(row, 5, T0, audit('login.ok', { target: 's1' }))).toBe(0);
-        const found = await s.findSessionByHash(row.hash);
+        const found = await s.findSessionByHash(row.hash, T0);
         expect(found?.session).toEqual(row);
         expect(found?.user.id).toBe('u1');
-        expect(await s.findSessionByHash('f'.repeat(64))).toBeUndefined();
+        expect(await s.findSessionByHash('f'.repeat(64), T0)).toBeUndefined();
         await s.touchSession('s1', T0 + 30_000, 60_000);
         expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0);
         await s.touchSession('s1', T0 + 61_000, 60_000);
@@ -1350,7 +1356,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await s.setSessionAuthAt('s1', T0 + 70_000, audit('reauth.ok'));
         expect((await s.getSession('s1'))?.authAt).toBe(T0 + 70_000);
         await s.revokeSession('s1', T0 + 80_000, audit('session.revoke'));
-        expect(await s.findSessionByHash(row.hash)).toBeUndefined();
+        expect(await s.findSessionByHash(row.hash, T0)).toBeUndefined();
         expect((await s.getSession('s1'))?.revokedAt).toBe(T0 + 80_000);
         await expect(s.revokeSession('ghost', T0, audit('x'))).rejects.toBeInstanceOf(StorageNotFoundError);
         // A revoked session cannot be touched back to life.
@@ -1443,6 +1449,127 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         // Deleting the user removes the sessions.
         await s.deleteUser('a1', audit('user.delete'));
         expect(await s.getSession('s-a1')).toBeUndefined();
+      });
+
+      test('a token session ends with its token: revoked, revoked in bulk, expired, or the user demoted', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.createToken(token('t1', 'o1', { scope: 'admin', expiresAt: T0 + 60_000 }), audit('x'));
+        await s.createToken(token('t2', 'o1', { scope: 'admin', prefix: 'PREFIXT2' }), audit('x'));
+        await s.createToken(token('t3', 'o2', { scope: 'admin', prefix: 'PREFIXT3' }), audit('x'));
+        const mk = async (id: string, userId: string, tokenId: string | null) => {
+          const row = session(id, userId, { provider: 'token', tokenId });
+          await s.createSession(row, 5, T0, audit('x'));
+          return row.hash;
+        };
+        const h1 = await mk('s1', 'o1', 't1');
+        const h2 = await mk('s2', 'o1', 't2');
+        const h3 = await mk('s3', 'o2', 't3');
+        const plain = await mk('s4', 'o1', null);
+        expect(await s.findSessionByHash(h1, T0 + 1)).toBeDefined();
+        // Expired token: the session is not found, though its own lifetime has not ended.
+        expect(await s.findSessionByHash(h1, T0 + 60_000)).toBeUndefined();
+        // Revoking the token revokes its sessions in the same batch.
+        await s.revokeToken('t2', T0 + 5, audit('token.revoke'));
+        expect(await s.findSessionByHash(h2, T0 + 6)).toBeUndefined();
+        expect((await s.getSession('s2'))?.revokedAt).toBe(T0 + 5);
+        expect(await s.findSessionByHash(plain, T0 + 6)).toBeDefined();
+        // Revoking all of a user's tokens too.
+        expect(await s.revokeAllTokens('o2', T0 + 7, audit('token.revoke-all'))).toBe(1);
+        expect(await s.findSessionByHash(h3, T0 + 8)).toBeUndefined();
+        expect((await s.getSession('s3'))?.revokedAt).toBe(T0 + 7);
+        // A user who is no longer owner or admin (a member) cannot use a token session even if one survived.
+        await s.createToken(token('t5', 'o1', { scope: 'admin', prefix: 'PREFIXT5' }), audit('x'));
+        const h5 = await mk('s5', 'o1', 't5');
+        await s.updateUser('o1', { role: 'member' }, audit('user.update'));
+        expect(await s.findSessionByHash(h5, T0 + 9)).toBeUndefined();
+      });
+
+      test('updateUser revokes sessions only when the role really changes', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        await s.createToken(token('t1', 'a1', { scope: 'admin' }), audit('x'));
+        await s.createSession(session('s-a1', 'a1'), 5, T0, audit('x'));
+        // Same role, repeated: nothing is revoked.
+        await s.updateUser('a1', { role: 'admin', name: 'Renamed' }, audit('user.update'));
+        expect((await s.getSession('s-a1'))?.revokedAt).toBeNull();
+        expect((await s.getToken('t1'))?.revokedAt).toBeNull();
+        await s.updateUser('a1', { role: 'member' }, audit('user.update'));
+        expect((await s.getSession('s-a1'))?.revokedAt).not.toBeNull();
+        expect((await s.getToken('t1'))?.revokedAt).not.toBeNull();
+      });
+
+      test('expectRole refuses a change or a token when the role moved meanwhile, and writes nothing', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('m1', { role: 'member' }), audit('a'));
+        await s.createSession(session('s-m1', 'm1'), 5, T0, audit('x'));
+        await s.updateUser('m1', { role: 'admin' }, audit('user.update'));
+        const before = await auditCount(s);
+        // The caller still believes the target is a member.
+        await expect(
+          s.updateUser('m1', { name: 'Late' }, audit('user.update'), { expectRole: 'member' }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(
+          s.createToken(token('t1', 'm1'), audit('token.create'), { userRole: 'member' }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await s.getToken('t1')).toBeUndefined();
+        expect((await s.getUser('m1'))?.name).not.toBe('Late');
+        expect(await auditCount(s)).toBe(before);
+        // With the right role both go through.
+        await s.updateUser('m1', { name: 'Now' }, audit('user.update'), { expectRole: 'admin' });
+        await s.createToken(token('t2', 'm1', { prefix: 'PREFIXT2' }), audit('token.create'), {
+          userRole: 'admin',
+        });
+        expect((await s.getToken('t2'))?.userId).toBe('m1');
+      });
+
+      test('purgeAuthState deletes dead sessions, login transactions and setup codes, a bounded number at a time', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        const DAY = 86_400_000;
+        const now = T0 + 10 * DAY;
+        await s.createSession(session('old', 'o1', { expiresAt: T0 + 1 }), 5, T0, audit('x'));
+        await s.createSession(session('gone', 'o1', { revokedAt: T0 + 2 }), 5, T0, audit('x'));
+        await s.createSession(session('live', 'o1', { expiresAt: now + DAY }), 5, T0, audit('x'));
+        const tx = (n: string, expiresAt: number) => ({
+          stateHash: n.padEnd(64, '0'),
+          provider: 'google',
+          sealed: 'sealed',
+          bindingHash: 'b'.repeat(64),
+          next: '/admin',
+          setupHash: null,
+          reauthUserId: null,
+          createdAt: T0,
+          expiresAt,
+        });
+        await s.insertLoginTransaction(tx('a', T0 + 600_000), T0);
+        await s.insertLoginTransaction(tx('b', now + 600_000), T0);
+        await s.createSetupCode(setupCode('c-old', { expiresAt: T0 + 1 }), audit('x'));
+        await s.createSetupCode(setupCode('c-live', { expiresAt: now + DAY }), audit('x'));
+        await s.createSetupCode(setupCode('c-used', { expiresAt: now + DAY, usedAt: T0 + 5 }), audit('x'));
+        expect(await s.purgeAuthState(now, { limit: 1 })).toEqual({
+          sessions: 1,
+          loginTransactions: 1,
+          setupCodes: 1,
+        });
+        expect(await s.purgeAuthState(now)).toEqual({ sessions: 1, loginTransactions: 0, setupCodes: 1 });
+        expect(await s.getSession('live')).toBeDefined();
+        expect(await s.getSession('old')).toBeUndefined();
+        expect(await s.getSession('gone')).toBeUndefined();
+        expect(await s.consumeLoginTransaction('b'.padEnd(64, '0'), now)).toBeDefined();
+        expect((await s.findUsableSetupCode(setupCode('c-live').hash, now))?.id).toBe('c-live');
+        expect(await s.purgeAuthState(now)).toEqual({ sessions: 0, loginTransactions: 0, setupCodes: 0 });
+      });
+
+      test('purgeUsage deletes old days in bounded chunks and keeps the rest', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        for (const day of ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']) {
+          await s.addUsage('w1', day, 1, 1);
+        }
+        expect(await s.purgeUsage('2026-01-03', 1)).toBe(1);
+        expect(await s.purgeUsage('2026-01-03')).toBe(1);
+        expect(await s.purgeUsage('2026-01-03')).toBe(0);
+        expect((await s.getUsage('w1', '2026-01-03')).calls).toBe(1);
       });
 
       test('setup codes: create, find usable, expire', async (s) => {

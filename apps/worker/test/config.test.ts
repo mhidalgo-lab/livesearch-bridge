@@ -142,6 +142,24 @@ describe('worker sign-in settings (ADR-0017)', () => {
     expect(c.identity?.tokenSignIn).toBe(true);
   });
 
+  it('accepts the public URL host next to LB_ALLOWED_HOSTS, like serve', () => {
+    const sso = {
+      LB_PUBLIC_URL: 'https://Bridge.Example.com',
+      LB_GOOGLE_CLIENT_ID: 'id',
+      LB_GOOGLE_CLIENT_SECRET: 'secret',
+      LB_LOGIN_ALLOW_DOMAINS: 'example.com',
+    };
+    expect(loadWorkerConfig(base({ ...sso, LB_ALLOWED_HOSTS: 'other.example' })).allowedHosts).toEqual([
+      'other.example',
+      'bridge.example.com',
+    ]);
+    // Already listed: not repeated. Not set: every host stays accepted.
+    expect(loadWorkerConfig(base({ ...sso, LB_ALLOWED_HOSTS: 'bridge.example.com' })).allowedHosts).toEqual([
+      'bridge.example.com',
+    ]);
+    expect(loadWorkerConfig(base(sso)).allowedHosts).toBeUndefined();
+  });
+
   it('has no _FILE form for a secret and names the setting that is wrong', () => {
     expect(() => loadWorkerConfig(base({ LB_GITHUB_CLIENT_SECRET_FILE: '/x' }))).toThrow(/Unknown setting/);
     expect(() => loadWorkerConfig(base({ LB_GITHUB_CLIENT_ID: 'only-id' }))).toThrow(/LB_GITHUB/);

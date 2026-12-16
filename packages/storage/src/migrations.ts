@@ -163,6 +163,7 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
     statements: [
       // At most one identity per provider and user (ADR-0017); the email is never the key.
       `CREATE UNIQUE INDEX identities_user_provider ON identities (user_id, provider)`,
+      // `token_id`: a session minted by token sign-in ends with its token (revoked or expired).
       `CREATE TABLE sessions (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -173,8 +174,10 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
         last_seen_at INTEGER NOT NULL,
         auth_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
-        revoked_at INTEGER
+        revoked_at INTEGER,
+        token_id TEXT REFERENCES device_tokens (id) ON DELETE CASCADE
       )`,
+      `CREATE INDEX sessions_token ON sessions (token_id) WHERE token_id IS NOT NULL`,
       // Keyset paging of a user's sessions, newest first.
       `CREATE INDEX sessions_user ON sessions (user_id, created_at, id)`,
       `CREATE TABLE login_transactions (

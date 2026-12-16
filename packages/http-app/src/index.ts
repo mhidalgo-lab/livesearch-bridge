@@ -2,7 +2,7 @@
 
 export * from './admin/index.ts';
 export { createApp } from './app.ts';
-export { purgeExpiredAudit, utcDay } from './audit.ts';
+export { purgeExpiredAudit, purgeStaleState, type StalePurged, utcDay } from './audit.ts';
 export {
   allowedHostsFrom,
   allowedOriginsFrom,

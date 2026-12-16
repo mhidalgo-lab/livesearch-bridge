@@ -244,8 +244,11 @@ deploy with `pnpm cf:setup --no-cron`: the Worker then has no jobs, the audit lo
 by the platform.
 
 **Audit purge.** Deletes audit rows older than `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650). A run deletes batches of
-1 000 until none are left, or until it has spent 20 batches (20 000 rows) or 20 seconds; then it reports `partial` with
-`more=possible`, and the next runs clear the rest (up to 480 000 rows a day, more than a busy token writes).
+1 000 until none are left, or until it has spent 16 batches (16 000 rows) or 20 seconds; then it reports `partial` with
+`more=possible`, and the next runs clear the rest (up to 384 000 rows a day, more than a busy token writes). The same
+run also deletes the daily and per-tool usage counters older than the retention, and the sign-in state that can no longer
+be used: sessions that ended or expired more than a day ago, login transactions that expired, and setup codes that were
+used or expired more than a day ago (a bounded batch of deletes, three D1 queries).
 
 **Master-key re-seal.** While any stored credential is sealed under a key other than the first one in `LB_MASTER_KEY`,
 each run re-seals up to 100 of them under the first key. This is what `livesearch-bridge rotate-keys` does locally, in
@@ -316,6 +319,10 @@ pnpm cf:setup
 Then delete `bundle.json`, `transfer.key` and `bootstrap.secret`, and point your clients at the Worker. Device tokens
 are unchanged. The credentials show status `unknown` until the Worker checks them:
 `LB_ADMIN_TOKEN=<admin token> livesearch-bridge admin --server https://<worker> credentials test <name>`.
+
+The bundle also carries each person's sign-in identity (which provider account is bound to which user), so people sign in
+on the Worker as before; sessions, logins in flight and setup codes are not moved. A bundle from an earlier version has no
+identities: use a setup code to bind them again.
 
 **Export with `serve` stopped.** The export reads the tables one after another, not in one snapshot, so writes during
 it can make the bundle mix two states. Stop `serve` (or freeze writes), export, then import. Tokens you revoke on the

@@ -385,6 +385,7 @@ async function sessionWorld(options: Parameters<typeof makeHarness>[0] = {}) {
         authAt: now,
         expiresAt: now + 3_600_000,
         revokedAt: null,
+        tokenId: null,
       },
       5,
       now,

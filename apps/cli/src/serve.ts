@@ -22,6 +22,7 @@ import {
   createTokenBucketLimiter,
   memoryFailureThrottle,
   purgeExpiredAudit,
+  purgeStaleState,
 } from '@livesearch-bridge/http-app';
 import { createSqlStorage } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
@@ -123,6 +124,14 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     });
 
     const purge = (): void => {
+      purgeStaleState(storage, Date.now(), config.auditRetentionDays).then(
+        (r) => {
+          if (r.usage + r.toolUsage + r.sessions + r.loginTransactions + r.setupCodes > 0)
+            logger.info('stale rows purged', { ...r });
+        },
+        (error: unknown) =>
+          logger.error('stale purge failed', { error: error instanceof Error ? error.name : typeof error }),
+      );
       purgeExpiredAudit(storage, Date.now(), config.auditRetentionDays).then(
         (n) => {
           if (n > 0) logger.info('audit rows purged', { rows: n, retentionDays: config.auditRetentionDays });

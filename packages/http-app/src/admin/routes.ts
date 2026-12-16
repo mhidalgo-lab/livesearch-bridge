@@ -243,7 +243,7 @@ async function keepingOwner(change: () => Promise<void>): Promise<void> {
   } catch (error) {
     if (error instanceof StorageGuardError) {
       throw conflict(
-        'The last owner cannot be demoted, disabled or deleted. Make another user an owner first.',
+        'The last owner cannot be demoted, disabled or deleted, and a user whose role changed meanwhile is not changed. Make another user an owner first, or reload and try again.',
       );
     }
     throw error;
@@ -612,7 +612,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             : { disabledAt: body.disabled ? (target.disabledAt ?? now) : null }),
         };
         await keepingOwner(() =>
-          st.updateUser(target.id, patch, audited('user.update', target.id), { keepOwner: removesOwner }),
+          st.updateUser(target.id, patch, audited('user.update', target.id), {
+            keepOwner: removesOwner,
+            // The authorization above looked at this role: a concurrent promotion must not slip past it.
+            expectRole: target.role,
+          }),
         );
         return userView(await loadUser(target.id));
       },
@@ -701,9 +705,12 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             revokedAt: null,
           };
           try {
-            await st.createToken(row, audited('token.create', row.id));
+            await st.createToken(row, audited('token.create', row.id), { userRole: target.role });
           } catch (error) {
             if (error instanceof StorageConflictError && attempt < 3) continue;
+            if (error instanceof StorageGuardError) {
+              throw conflict('The role of this user changed meanwhile. Reload and try again.');
+            }
             throw error;
           }
           return { ...tokenView(row), token: generated.token };

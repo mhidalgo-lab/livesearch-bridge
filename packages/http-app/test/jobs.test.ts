@@ -3,7 +3,13 @@
 // time) is spent, and says `partial` when rows may remain.
 import { KeyRing } from '@livesearch-bridge/auth';
 import { describe, expect, it } from 'vitest';
-import { PURGE_CHUNK_ROWS, PURGE_MAX_CHUNKS, PURGE_MAX_MS, runAuditPurgeJob } from '../src/index.ts';
+import {
+  PURGE_CHUNK_ROWS,
+  PURGE_MAX_CHUNKS,
+  PURGE_MAX_MS,
+  purgeStaleState,
+  runAuditPurgeJob,
+} from '../src/index.ts';
 
 async function run(rows: number, clock: () => number = () => 1_000_000_000) {
   let remaining = rows;
@@ -22,6 +28,8 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
       return n;
     },
     purgeToolUsage: async () => 0,
+    purgeUsage: async () => 0,
+    purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0 }),
     appendAudit: async (row: { name: string; target: string | null; outcome: string }) => {
       appended.push(`${row.name} ${row.outcome} ${row.target}`);
     },
@@ -44,6 +52,8 @@ describe('audit purge job', () => {
     const appended: string[] = [];
     const storage = {
       purgeAudit: async () => 0,
+      purgeUsage: async () => 0,
+      purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0 }),
       purgeToolUsage: async (day: string, limit?: number) => {
         days.push(`${day} ${limit}`);
         return 4;
@@ -64,6 +74,39 @@ describe('audit purge job', () => {
     expect(appended).toEqual(['deleted=0 toolUsageDeleted=4 retentionDays=30']);
   });
 
+  it('also purges the daily usage and the dead sign-in state, within the budget', async () => {
+    const seen: string[] = [];
+    const appended: string[] = [];
+    const storage = {
+      purgeAudit: async () => 0,
+      purgeToolUsage: async () => 0,
+      purgeUsage: async (day: string, limit?: number) => {
+        seen.push(`usage ${day} ${limit}`);
+        return 2;
+      },
+      purgeAuthState: async (now: number, o?: { limit?: number }) => {
+        seen.push(`auth ${now} ${o?.limit}`);
+        return { sessions: 3, loginTransactions: 4, setupCodes: 1 };
+      },
+      appendAudit: async (row: { target: string | null }) => {
+        appended.push(String(row.target));
+      },
+    };
+    const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
+    const now = Date.UTC(2026, 5, 11, 12);
+    const report = await runAuditPurgeJob({
+      storage: storage as never,
+      ring,
+      now: () => now,
+      auditRetentionDays: 30,
+    });
+    expect(seen).toEqual([`usage 2026-05-12 ${PURGE_CHUNK_ROWS}`, `auth ${now} ${PURGE_CHUNK_ROWS}`]);
+    expect(report).toMatchObject({ status: 'ok', didWork: true });
+    expect(appended).toEqual([
+      'deleted=0 usageDeleted=2 sessionsDeleted=3 loginsDeleted=4 setupCodesDeleted=1 retentionDays=30',
+    ]);
+  });
+
   it('keeps deleting chunk by chunk until nothing is left, and is ok', async () => {
     const r = await run(5_500);
     expect(r.report).toMatchObject({ status: 'ok', didWork: true, summary: 'deleted=5500 retentionDays=30' });
@@ -79,6 +122,7 @@ describe('audit purge job', () => {
 
   it('stops at the query budget and reports partial while rows remain', async () => {
     expect(PURGE_MAX_CHUNKS * PURGE_CHUNK_ROWS).toBeGreaterThan(10_000);
+    expect(PURGE_MAX_CHUNKS).toBeLessThanOrEqual(16); // room for the usage and sign-in state deletes (ADR-0016)
     const r = await run(PURGE_MAX_CHUNKS * PURGE_CHUNK_ROWS + 3_000);
     expect(r.calls).toBe(PURGE_MAX_CHUNKS);
     expect(r.remaining).toBe(3_000);
@@ -99,5 +143,31 @@ describe('audit purge job', () => {
     expect(r.calls).toBeLessThan(PURGE_MAX_CHUNKS);
     expect(r.calls).toBeGreaterThan(0);
     expect(r.report.status).toBe('partial');
+  });
+});
+
+describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
+  it('deletes usage and dead sign-in state chunk by chunk until nothing is left', async () => {
+    let usage = 2_300;
+    let sessions = 1_500;
+    const days: string[] = [];
+    const storage = {
+      purgeUsage: async (day: string, limit = 0) => {
+        days.push(day);
+        const n = Math.min(usage, limit);
+        usage -= n;
+        return n;
+      },
+      purgeToolUsage: async () => 0,
+      purgeAuthState: async (_now: number, o?: { limit?: number }) => {
+        const n = Math.min(sessions, o?.limit ?? 0);
+        sessions -= n;
+        return { sessions: n, loginTransactions: 0, setupCodes: 0 };
+      },
+    };
+    const r = await purgeStaleState(storage, Date.UTC(2026, 5, 11, 12), 30);
+    expect(r).toEqual({ usage: 2_300, toolUsage: 0, sessions: 1_500, loginTransactions: 0, setupCodes: 0 });
+    expect(new Set(days)).toEqual(new Set(['2026-05-12']));
+    await expect(purgeStaleState(storage, 0, 0)).rejects.toThrow(RangeError);
   });
 });

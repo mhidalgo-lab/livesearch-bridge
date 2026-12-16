@@ -119,12 +119,41 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
     return signInPage(c, options.status ?? 403, options.notice ?? 'denied');
   }
 
+  /**
+   * A refusal of a client nobody has verified. Each costs the failure throttle (per client address, the Worker's
+   * binding there) BEFORE any storage write: past its threshold the answer is a 429 with `Retry-After` and writes
+   * nothing, so an anonymous flood cannot grow the audit log (T46).
+   */
+  async function denyAnonymous(
+    c: Ctx,
+    reason: string,
+    options: Parameters<typeof deny>[2] = {},
+  ): Promise<Response> {
+    const wait = await throttled(c);
+    if (wait > 0) {
+      c.header('Retry-After', String(wait));
+      return signInPage(c, 429, 'throttled');
+    }
+    return deny(c, reason, options);
+  }
+
   const denyIdentity = (c: Ctx, error: IdentityError, target: string): Promise<Response> =>
-    deny(c, error.code, {
+    denyAnonymous(c, error.code, {
       target,
       status: UPSTREAM_CODES.has(error.code) ? 502 : 400,
       notice: 'failed',
     });
+
+  /** A request that failed the CSRF layers: the same budget as any anonymous refusal. */
+  async function denyCsrf(c: Ctx, failure: string, target: string): Promise<Response> {
+    const wait = await throttled(c);
+    if (wait > 0) {
+      c.header('Retry-After', String(wait));
+      return errorPage(c, rt, 429, 'Too many requests');
+    }
+    await recordAuth(c, deps, { name: 'csrf.denied', outcome: failure, target });
+    return errorPage(c, rt, 403, 'Request refused');
+  }
 
   /** The throttle of failed secrets typed into forms (tokens, setup codes); a non-zero answer is a 429. */
   async function throttled(c: Ctx): Promise<number> {
@@ -146,12 +175,19 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
     provider: string,
     next: string,
     auditName = 'login.ok',
+    extra: { tokenId?: string; authAt?: number } = {},
   ): Promise<Response> {
     const now = clock.now();
     const id = newId(deps);
     const made = await newSession(
       { random: deps.random },
-      { userId: user.id, provider, now },
+      {
+        userId: user.id,
+        provider,
+        now,
+        ...(extra.tokenId === undefined ? {} : { tokenId: extra.tokenId }),
+        ...(extra.authAt === undefined ? {} : { authAt: extra.authAt }),
+      },
       settings.sessionTimeouts,
       id,
     );
@@ -170,6 +206,15 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
     createdAt: clock.now(),
   });
 
+  /**
+   * An Access assertion can be hours old: the session's `authAt` is its `iat`, not the moment it was presented, so
+   * recent-auth actions ask for a fresh assertion. Other providers authenticated just now.
+   */
+  const authAtOf = (identity: VerifiedIdentity): { authAt?: number } =>
+    identity.provider === 'cf-access' && identity.authenticatedAt !== undefined
+      ? { authAt: identity.authenticatedAt }
+      : {};
+
   /** The normal sign-in of a verified identity: policy, then bind or provision if the policy says so, then a session. */
   async function signInWith(c: Ctx, identity: VerifiedIdentity, next: string): Promise<Response> {
     const decision = await decideLogin(
@@ -185,13 +230,13 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
     if (!decision.ok) return deny(c, decision.reason, { target: identity.provider });
     try {
       if (decision.outcome === 'existing')
-        return await startSession(c, decision.user, identity.provider, next);
+        return await startSession(c, decision.user, identity.provider, next, 'login.ok', authAtOf(identity));
       if (decision.outcome === 'link') {
         const row = identityRow(decision.user.id, identity);
         await storage.bindIdentity(row, {
           audit: authAudit(c, deps, { name: 'identity.bound', userId: decision.user.id, target: row.id }),
         });
-        return await startSession(c, decision.user, identity.provider, next);
+        return await startSession(c, decision.user, identity.provider, next, 'login.ok', authAtOf(identity));
       }
       const user: UserRow = {
         id: newId(deps),
@@ -204,7 +249,7 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
       await storage.provisionUser(user, identityRow(user.id, identity), {
         audit: authAudit(c, deps, { name: 'user.provisioned', userId: user.id, target: user.id }),
       });
-      return await startSession(c, user, identity.provider, next);
+      return await startSession(c, user, identity.provider, next, 'login.ok', authAtOf(identity));
     } catch (error) {
       // A concurrent sign-in created or bound the same row first; the next attempt finds it.
       if (error instanceof StorageConflictError || error instanceof StorageGuardError) {
@@ -297,8 +342,14 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
       });
       return errorPage(c, rt, 403, 'Sign-in did not match this session');
     }
-    // A provider that reports when the person authenticated must say it was after this re-authentication began.
-    if (identity.authenticatedAt !== undefined && identity.authenticatedAt < startedAt - 60_000) {
+    // A provider that can report when the person authenticated (`auth_time`, an assertion's `iat`) must say it was
+    // after this re-authentication began; a missing value fails closed. GitHub has no such claim (ADR-0017).
+    const canTell = identity.provider !== 'github';
+    if (
+      canTell
+        ? identity.authenticatedAt === undefined || identity.authenticatedAt < startedAt - 60_000
+        : false
+    ) {
       await recordAuth(c, deps, {
         name: 'reauth.denied',
         outcome: 'reauth_stale',
@@ -308,14 +359,18 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
       });
       return errorPage(c, rt, 403, 'The sign-in was not fresh');
     }
-    await storage.setSessionAuthAt(session.session.id, clock.now(), {
-      audit: authAudit(c, deps, {
-        name: 'reauth.ok',
-        userId: expectedUserId,
-        sessionId: session.session.id,
-        target: identity.provider,
-      }),
-    });
+    await storage.setSessionAuthAt(
+      session.session.id,
+      Math.min(clock.now(), identity.authenticatedAt ?? clock.now()),
+      {
+        audit: authAudit(c, deps, {
+          name: 'reauth.ok',
+          userId: expectedUserId,
+          sessionId: session.session.id,
+          target: identity.provider,
+        }),
+      },
+    );
     return c.redirect(safeNext(next), 303);
   }
 
@@ -383,14 +438,18 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
     const id = c.req.param('provider');
     const provider = rt.providers.get(id);
     if (provider === undefined || provider.kind !== 'redirect') return errorPage(c, rt, 404, 'Not found');
+    // Before any storage write: a flood of bogus callbacks is refused, not recorded (T46).
+    const refused = await limited(c);
+    if (refused !== undefined) return refused;
     const binding = readCookie(c, rt.cookies.login);
-    dropCookie(c, rt, rt.cookies.login);
     const q = c.req.query();
     try {
       const finished = await finishLogin(
         { storage, ring: deps.ring },
         { state: q['state'], binding, provider: id, now: clock.now() },
       );
+      // Dropped only now: a cross-site navigation to a bogus callback must not end an in-progress sign-in.
+      dropCookie(c, rt, rt.cookies.login);
       const tx: LoginTransactionRow = finished.transaction;
       const code = q['code'];
       if (q['error'] !== undefined) throw new IdentityError('idp_error', 'the provider reported an error');
@@ -422,6 +481,8 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
   app.get('/cf-access', async (c) => {
     const provider = rt.providers.get('cf-access');
     if (provider === undefined || provider.kind !== 'header') return errorPage(c, rt, 404, 'Not found');
+    const refused = await limited(c);
+    if (refused !== undefined) return refused;
     try {
       return await signInWith(c, await provider.verify(c.req.raw.headers), safeNext(c.req.query('next')));
     } catch (error) {
@@ -448,13 +509,10 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
   app.get('/setup', (c) => setupPage(c, 200));
 
   app.post('/setup', async (c) => {
-    const check = await checkCsrf(c, readCookie(c, rt.cookies.form), rt.origin);
-    if (!check.ok) {
-      await recordAuth(c, deps, { name: 'csrf.denied', outcome: check.failure, target: 'setup' });
-      return errorPage(c, rt, 403, 'Request refused');
-    }
     const refused = await limited(c);
     if (refused !== undefined) return refused;
+    const check = await checkCsrf(c, readCookie(c, rt.cookies.form), rt.origin);
+    if (!check.ok) return denyCsrf(c, check.failure, 'setup');
     const code = cleanSetupCode(check.form['code'] ?? '');
     const provider = rt.providers.get(check.form['provider'] ?? '');
     const usable =
@@ -462,12 +520,12 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
         ? await storage.findUsableSetupCode(await hashSetupCode(code), clock.now())
         : undefined;
     if (provider === undefined || usable === undefined) {
-      await recordAuth(c, deps, { name: 'setup.denied', outcome: 'setup_invalid', target: 'form' });
       const wait = await throttled(c);
       if (wait > 0) {
         c.header('Retry-After', String(wait));
         return setupPage(c, 429, 'failed');
       }
+      await recordAuth(c, deps, { name: 'setup.denied', outcome: 'setup_invalid', target: 'form' });
       return setupPage(c, 400, provider === undefined ? 'failed' : 'invalid_code');
     }
     if (provider.kind === 'header') {
@@ -486,25 +544,26 @@ export function authRoutes(deps: AppDeps, rt: IdentityRuntime): Hono<AppEnv> {
 
   app.post('/token', async (c) => {
     if (!settings.tokenSignIn) return errorPage(c, rt, 404, 'Not found');
+    const refused = await limited(c);
+    if (refused !== undefined) return refused;
     const check = await checkCsrf(c, readCookie(c, rt.cookies.form), rt.origin);
-    if (!check.ok) {
-      await recordAuth(c, deps, { name: 'csrf.denied', outcome: check.failure, target: 'token' });
-      return errorPage(c, rt, 403, 'Request refused');
-    }
+    if (!check.ok) return denyCsrf(c, check.failure, 'token');
     const now = clock.now();
     const result = await authenticate(storage, `Bearer ${check.form['token'] ?? ''}`, now, {
       requiredScope: 'admin',
     });
     if (!result.ok) {
       const wait = await throttled(c);
-      await recordAuth(c, deps, { name: 'login.denied', outcome: 'token_invalid', target: 'token' });
       if (wait > 0) {
         c.header('Retry-After', String(wait));
         return signInPage(c, 429, 'throttled');
       }
+      await recordAuth(c, deps, { name: 'login.denied', outcome: 'token_invalid', target: 'token' });
       return signInPage(c, 401, 'failed');
     }
-    return startSession(c, result.user, 'token', safeNext(check.form['next']));
+    return startSession(c, result.user, 'token', safeNext(check.form['next']), 'login.ok', {
+      tokenId: result.token.id,
+    });
   });
 
   // ---- /auth/reauth

@@ -141,6 +141,7 @@ const SESSION = [
   'auth_at',
   'expires_at',
   'revoked_at',
+  'token_id',
 ] as const;
 const LOGIN_TRANSACTION = [
   'state_hash',
@@ -318,6 +319,7 @@ const sessionFrom = (r: Row, p = ''): SessionRow => ({
   authAt: num(r[`${p}auth_at`]),
   expiresAt: num(r[`${p}expires_at`]),
   revokedAt: numOrNull(r[`${p}revoked_at`]),
+  tokenId: strOrNull(r[`${p}token_id`]),
 });
 
 const loginTransactionFrom = (r: Row): LoginTransactionRow => ({
@@ -387,6 +389,24 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
  */
 const OWNER_KEPT = `((SELECT COUNT(*) FROM users WHERE role = 'owner' AND disabled_at IS NULL AND id <> ?) >= 1
   OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'owner' AND disabled_at IS NULL))`;
+
+/** The guard of a change to a user: keep an owner (`keepOwner`) and/or the role the caller checked (`expectRole`). */
+function userGuard(
+  id: string,
+  options?: { readonly keepOwner?: boolean; readonly expectRole?: string },
+): { sql: string; params: SqlValue[] } | undefined {
+  const parts: string[] = [];
+  const params: SqlValue[] = [];
+  if (options?.keepOwner) {
+    parts.push(OWNER_KEPT);
+    params.push(id, id);
+  }
+  if (options?.expectRole !== undefined) {
+    parts.push('EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)');
+    params.push(id, options.expectRole);
+  }
+  return parts.length === 0 ? undefined : { sql: parts.join(' AND '), params };
+}
 
 /**
  * The audit insert. With `existsIn`, it only writes when that row exists (updates and deletes of a missing id) and,
@@ -619,37 +639,54 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (patch.email !== undefined) sets.push(['email', patch.email]);
       if (patch.role !== undefined) sets.push(['role', patch.role]);
       if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
-      const guard = options?.keepOwner ? { sql: OWNER_KEPT, params: [id, id] as SqlValue[] } : undefined;
-      const statements: SqlStatement[] = [
+      const guard = userGuard(id, options);
+      const disables = patch.disabledAt !== undefined && patch.disabledAt !== null;
+      const statements: SqlStatement[] = [];
+      // Before the change, while the stored role is still the old one: only a role that really changes signs the
+      // user out (ADR-0017) and drops their admin tokens (ADR-0014). The guard repeats here, so a refused change
+      // (the last owner, a concurrent role change) revokes nothing.
+      const changes = (to: string): string =>
+        `EXISTS (SELECT 1 FROM users WHERE id = ? AND role <> '${to}')${guard ? ` AND ${guard.sql}` : ''}`;
+      const changeParams = (): SqlValue[] => [id, ...(guard?.params ?? [])];
+      if (patch.role === 'member' || patch.role === 'admin') {
+        statements.push({
+          sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
+                  AND ${changes(patch.role)}`,
+          params: [a.audit.at, id, ...changeParams()],
+        });
+      }
+      if (patch.role === 'member') {
+        statements.push({
+          sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
+                  AND ${changes('member')}`,
+          params: [a.audit.at, id, ...changeParams()],
+        });
+      }
+      statements.push(
         guard === undefined
           ? updateStatement('users', id, sets)
           : updateStatement('users', id, sets, `id = ? AND ${guard.sql}`, [id, ...guard.params]),
-      ];
-      if (patch.role === 'member' || (patch.disabledAt !== undefined && patch.disabledAt !== null)) {
-        // A member or disabled user holds no admin token (ADR-0014); in the same batch, after the change took hold.
-        statements.push({
-          sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
-                  AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (role = 'member' OR disabled_at IS NOT NULL))`,
-          params: [a.audit.at, id, id],
-        });
-      }
-      if (
-        patch.role === 'member' ||
-        patch.role === 'admin' ||
-        (patch.disabledAt !== undefined && patch.disabledAt !== null)
-      ) {
-        // A demoted or disabled user signs in again (ADR-0017); only when the change took hold (a refused guard
-        // leaves an enabled owner, whose sessions stay).
-        statements.push({
-          sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
-                  AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (role <> 'owner' OR disabled_at IS NOT NULL))`,
-          params: [a.audit.at, id, id],
-        });
+      );
+      if (disables) {
+        // A disabled user holds no admin token and no session; after the change took hold (a refused guard leaves
+        // an enabled user, whose sessions stay).
+        statements.push(
+          {
+            sql: `UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND scope = 'admin'
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
+            params: [a.audit.at, id, id],
+          },
+          {
+            sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
+            params: [a.audit.at, id, id],
+          },
+        );
       }
       await changeExisting('users', id, a, statements, guard);
     },
     async deleteUser(id, a, options) {
-      const guard = options?.keepOwner ? { sql: OWNER_KEPT, params: [id, id] as SqlValue[] } : undefined;
+      const guard = userGuard(id, options);
       await changeExisting(
         'users',
         id,
@@ -1151,6 +1188,9 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             t.revokedAt,
           ]),
         ),
+        ...input.identities.map((i) =>
+          guardedInsert('identities', IDENTITY, [i.id, i.userId, i.provider, i.subject, i.createdAt]),
+        ),
         { sql: `DELETE FROM settings WHERE key = 'bootstrap' AND value = ?`, params: [input.claim] },
       ]);
       if ((results[0]?.changes ?? 0) === 0) {
@@ -1159,21 +1199,38 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
 
     // ---- device tokens
-    async createToken(t, a) {
-      await create(a, [
-        insert('device_tokens', TOKEN, [
-          t.id,
-          t.userId,
-          t.name,
-          t.scope,
-          t.prefix,
-          t.hash,
-          t.createdAt,
-          t.expiresAt,
-          t.lastUsedAt,
-          t.revokedAt,
-        ]),
+    async createToken(t, a, options) {
+      const values: SqlValue[] = [
+        t.id,
+        t.userId,
+        t.name,
+        t.scope,
+        t.prefix,
+        t.hash,
+        t.createdAt,
+        t.expiresAt,
+        t.lastUsedAt,
+        t.revokedAt,
+      ];
+      if (options?.userRole === undefined) {
+        await create(a, [insert('device_tokens', TOKEN, values)]);
+        return;
+      }
+      // The caller checked the owner's role: write only while the user still has it (no race with a promotion).
+      const holds = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)';
+      const results = await batch([
+        {
+          sql: `INSERT INTO audit (${AUDIT_INSERT.join(', ')}) SELECT ${marks(AUDIT_INSERT.length)} WHERE ${holds}`,
+          params: [...auditParams(a.audit), t.userId, options.userRole],
+        },
+        {
+          sql: `INSERT INTO device_tokens (${TOKEN.join(', ')}) SELECT ${marks(TOKEN.length)} WHERE ${holds}`,
+          params: [...values, t.userId, options.userRole],
+        },
       ]);
+      if ((results[0]?.changes ?? 0) === 0) {
+        throw new StorageGuardError(`user ${t.userId}: the role changed, the token was not created`);
+      }
     },
     async getToken(id) {
       const r = await one({
@@ -1202,6 +1259,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           sql: 'UPDATE device_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
           params: [now, id],
         },
+        // A session minted by this token ends with it (ADR-0017).
+        {
+          sql: 'UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE token_id = ?',
+          params: [now, id],
+        },
       ]);
     },
     async revokeAllTokens(userId, now, a) {
@@ -1209,6 +1271,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         auditStatement(a),
         {
           sql: 'UPDATE device_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
+          params: [now, userId],
+        },
+        {
+          sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?)
+                  WHERE token_id IN (SELECT id FROM device_tokens WHERE user_id = ?)`,
           params: [now, userId],
         },
       ]);
@@ -1356,15 +1423,19 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           row.authAt,
           row.expiresAt,
           row.revokedAt,
+          row.tokenId,
         ]),
       ]);
       return results[1]?.changes ?? 0;
     },
-    async findSessionByHash(hash) {
+    async findSessionByHash(hash, now) {
       const r = await one({
         sql: `SELECT ${list(SESSION, 's', 's_')}, ${list(USER, 'u', 'u_')}
-                FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.revoked_at IS NULL`,
-        params: [hash],
+                FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.revoked_at IS NULL
+                AND (s.token_id IS NULL OR EXISTS (
+                  SELECT 1 FROM device_tokens t WHERE t.id = s.token_id AND t.revoked_at IS NULL
+                    AND t.expires_at > ? AND u.role IN ('owner', 'admin')))`,
+        params: [hash, now],
       });
       return r && { session: sessionFrom(r, 's_'), user: userFrom(r, 'u_') };
     },
@@ -1602,6 +1673,38 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         calls: num(r['calls']),
         upstreamRequests: num(r['upstream_requests']),
       }));
+    },
+    async purgeUsage(beforeDay, limit = PURGE_CHUNK) {
+      const r = await run({
+        sql: 'DELETE FROM usage WHERE rowid IN (SELECT rowid FROM usage WHERE day < ? LIMIT ?)',
+        params: [beforeDay, Math.max(1, Math.floor(limit))],
+      });
+      return r.changes;
+    },
+    async purgeAuthState(now, options = {}) {
+      const grace = options.graceMs ?? DEAD_ROW_GRACE_MS;
+      const limit = Math.max(1, Math.floor(options.limit ?? PURGE_CHUNK));
+      const dead = now - grace;
+      // One batch: three bounded deletes, each walking an index or a small table.
+      const results = await batch([
+        {
+          sql: 'DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? OR revoked_at < ? LIMIT ?)',
+          params: [dead, dead, limit],
+        },
+        {
+          sql: 'DELETE FROM login_transactions WHERE state_hash IN (SELECT state_hash FROM login_transactions WHERE expires_at <= ? LIMIT ?)',
+          params: [now, limit],
+        },
+        {
+          sql: 'DELETE FROM setup_codes WHERE id IN (SELECT id FROM setup_codes WHERE expires_at < ? OR used_at < ? LIMIT ?)',
+          params: [dead, dead, limit],
+        },
+      ]);
+      return {
+        sessions: results[0]?.changes ?? 0,
+        loginTransactions: results[1]?.changes ?? 0,
+        setupCodes: results[2]?.changes ?? 0,
+      };
     },
     async purgeToolUsage(beforeDay, limit = PURGE_CHUNK) {
       const r = await run({

@@ -90,7 +90,15 @@ export interface NewSession {
 /** A session row for `userId` signed in at `now`. The caller stores it with `Storage.createSession`. */
 export async function newSession(
   deps: { readonly random: Random },
-  input: { readonly userId: string; readonly provider: string; readonly now: number },
+  input: {
+    readonly userId: string;
+    readonly provider: string;
+    readonly now: number;
+    /** The device token a `token` session is minted from: the session ends with it. */
+    readonly tokenId?: string;
+    /** When the person really authenticated, if earlier than `now` (an Access assertion's `iat`). Default `now`. */
+    readonly authAt?: number;
+  },
   timeouts: SessionTimeouts,
   id: string,
 ): Promise<NewSession> {
@@ -105,9 +113,10 @@ export async function newSession(
       provider: input.provider,
       createdAt: input.now,
       lastSeenAt: input.now,
-      authAt: input.now,
+      authAt: Math.min(input.authAt ?? input.now, input.now),
       expiresAt: input.now + timeouts.absoluteMs,
       revokedAt: null,
+      tokenId: input.tokenId ?? null,
     },
   };
 }
@@ -138,9 +147,9 @@ export async function loadSession(
   timeouts: SessionTimeouts,
 ): Promise<SessionCheck> {
   if (cookieValue === undefined || !SECRET_RE.test(cookieValue)) return { ok: false, reason: 'malformed' };
-  const found = await storage.findSessionByHash(await hashSecret(cookieValue));
-  if (found === undefined) return { ok: false, reason: 'unknown' };
   const now = clock.now();
+  const found = await storage.findSessionByHash(await hashSecret(cookieValue), now);
+  if (found === undefined) return { ok: false, reason: 'unknown' };
   const { session, user } = found;
   if (now >= session.expiresAt || now < session.createdAt) return { ok: false, reason: 'expired' };
   if (now - session.lastSeenAt >= timeouts.idleMs) return { ok: false, reason: 'idle' };

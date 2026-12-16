@@ -98,7 +98,7 @@ describe('the panel talks to the server only through the admin API', () => {
     const imports = files(dir)
       .filter((f) => /\.(ts|tsx)$/.test(f))
       .flatMap((f) =>
-        [...readFileSync(f, 'utf8').matchAll(/(?:from|import\()\s*['"]([^'"]+)['"]/g)].map(
+        [...readFileSync(f, 'utf8').matchAll(/(?:\bfrom\s+|\bimport\(\s*)['"]([^'"]+)['"]/g)].map(
           (m) => m[1] as string,
         ),
       );

@@ -24,7 +24,7 @@
       "get": {
         "operationId": "queryAudit",
         "summary": "Query the audit log, newest first",
-        "description": "Rows hold argument names, never values. Filters combine; page backwards with `beforeId` from `nextBeforeId`.\n\nAccess: owner or admin.",
+        "description": "Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "userId",
@@ -54,6 +54,38 @@
                 "tool",
                 "admin",
                 "auth"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Exact tool name (for action=tool) or admin action name.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(ok|LB_[A-Z0-9_]{1,60})$"
+            }
+          },
+          {
+            "name": "errorsOnly",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "true: only rows whose outcome is not ok.",
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
               ]
             }
           },
@@ -5581,6 +5613,297 @@
         "responses": {
           "204": {
             "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usage": {
+      "get": {
+        "operationId": "getUsage",
+        "summary": "Calls and upstream requests per workspace and day",
+        "description": "Daily totals, UTC days, at most 90 days (default: the last 30). Compare `upstreamRequests` with the workspace `dailyQuota`. Days without calls are left out.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "One workspace; all workspaces when left out.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "First day (UTC). Default: 29 days before `to`.",
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Last day (UTC), inclusive. Default: today.",
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "day": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, UTC."
+                          },
+                          "calls": {
+                            "type": "number"
+                          },
+                          "upstreamRequests": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "workspaceId",
+                          "day",
+                          "calls",
+                          "upstreamRequests"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "Days without calls are left out."
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usage/tools": {
+      "get": {
+        "operationId": "getToolUsage",
+        "summary": "Calls and upstream requests per workspace, day and tool",
+        "description": "Same range rules as `/usage`. Counts started when per-tool counting was introduced.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "One workspace; all workspaces when left out.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "First day (UTC). Default: 29 days before `to`.",
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Last day (UTC), inclusive. Default: today.",
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "day": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, UTC."
+                          },
+                          "calls": {
+                            "type": "number"
+                          },
+                          "upstreamRequests": {
+                            "type": "number"
+                          },
+                          "tool": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "workspaceId",
+                          "day",
+                          "calls",
+                          "upstreamRequests",
+                          "tool"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",

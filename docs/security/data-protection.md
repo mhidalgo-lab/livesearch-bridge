@@ -27,6 +27,7 @@ and counters; confidential to the deployment, not secret).
 | | `scope` (`mcp` or `admin`), `name` (free text the creator chose), `created_at`, `expires_at`, `last_used_at`, `revoked_at` | **personal** (a name such as "Ada's laptop"; last-used reveals when a person worked) | | |
 | `audit` | `at`, `request_id`, `user_id`, `token_id`, `workspace_id`, `scopes` (names), `action`, `name` (tool or admin action), `target` (record id), `arg_names`, `upstream_requests`, `duration_ms`, `outcome`, `key_fingerprint` (8 hex characters, pass-through only), `session_id` (the panel session that made the request, null for a device token) | **personal** (it says who used what, when) and operational. Holds no argument value, key, search phrase or catalog text | `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650): purged at start-up and every 6 hours; `admin audit purge --older-than-days N` by hand | Rows have no foreign keys: deleting a user, token or workspace leaves its rows with the old id. With the user's row gone nothing in the database maps that id to a name or email |
 | `usage` | `workspace_id`, `day`, `calls`, `upstream_requests` | operational | One row per workspace and day, never purged (a few bytes a day) | With the workspace |
+| `tool_usage` | `workspace_id`, `day`, `tool`, `calls`, `upstream_requests` | operational (counts only, no user, no argument) | Purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`) by the same scheduled job, in bounded chunks | With the workspace |
 
 ## Not stored
 

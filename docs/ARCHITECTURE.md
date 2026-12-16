@@ -55,7 +55,7 @@ HTTP ─ POST /mcp/{workspace} ─▶ Hono app                        packages/h
                                   │   daily workspace quota (storage) · credential rate limit · addUsage · then the
                                   │   shared per-credential concurrency limiter
                                   ▼
-                              onToolCall → appendAudit (argument names only) + addUsage(calls)
+                              onToolCall → recordToolCall: audit row (argument names only) + usage + tool_usage, one batch
 ```
 
 The credential rate limit and the quota are charged in the limiter wrapper because that is the one place every upstream

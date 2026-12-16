@@ -21,6 +21,7 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
       remaining -= n;
       return n;
     },
+    purgeToolUsage: async () => 0,
     appendAudit: async (row: { name: string; target: string | null; outcome: string }) => {
       appended.push(`${row.name} ${row.outcome} ${row.target}`);
     },
@@ -38,6 +39,31 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
 }
 
 describe('audit purge job', () => {
+  it('also purges the per-tool usage rows, by the retention day', async () => {
+    const days: string[] = [];
+    const appended: string[] = [];
+    const storage = {
+      purgeAudit: async () => 0,
+      purgeToolUsage: async (day: string, limit?: number) => {
+        days.push(`${day} ${limit}`);
+        return 4;
+      },
+      appendAudit: async (row: { target: string | null }) => {
+        appended.push(String(row.target));
+      },
+    };
+    const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
+    const report = await runAuditPurgeJob({
+      storage: storage as never,
+      ring,
+      now: () => Date.UTC(2026, 5, 11, 12),
+      auditRetentionDays: 30,
+    });
+    expect(days).toEqual([`2026-05-12 ${PURGE_CHUNK_ROWS}`]);
+    expect(report).toMatchObject({ status: 'ok', didWork: true });
+    expect(appended).toEqual(['deleted=0 toolUsageDeleted=4 retentionDays=30']);
+  });
+
   it('keeps deleting chunk by chunk until nothing is left, and is ok', async () => {
     const r = await run(5_500);
     expect(r.report).toMatchObject({ status: 'ok', didWork: true, summary: 'deleted=5500 retentionDays=30' });

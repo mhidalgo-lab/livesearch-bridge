@@ -31,6 +31,7 @@ import type {
   Storage,
   TokenListRow,
   ToolCallUsage,
+  UsageRange,
   UserRow,
   WorkspaceRow,
 } from './types.ts';
@@ -357,6 +358,54 @@ function usageUpsert(u: ToolCallUsage): SqlStatement {
             upstream_requests = upstream_requests + excluded.upstream_requests`,
     params: [u.workspaceId, u.day, u.calls, u.upstreamRequests],
   };
+}
+
+/** Adds one finished call to the per-tool counters of its workspace and day. */
+function toolUsageUpsert(u: ToolCallUsage, tool: string, upstreamRequests: number): SqlStatement {
+  return {
+    sql: `INSERT INTO tool_usage (workspace_id, day, tool, calls, upstream_requests) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (workspace_id, day, tool) DO UPDATE SET
+            calls = calls + excluded.calls,
+            upstream_requests = upstream_requests + excluded.upstream_requests`,
+    params: [u.workspaceId, u.day, tool, u.calls, upstreamRequests],
+  };
+}
+
+/** The statement behind `queryAudit` (exported so a test can ask the database for its query plan). */
+export function auditQuerySql(q: AuditQuery): SqlStatement {
+  const where: string[] = [];
+  const params: SqlValue[] = [];
+  const add = (clause: string, value: SqlValue | undefined): void => {
+    if (value === undefined) return;
+    where.push(clause);
+    params.push(value);
+  };
+  add('user_id = ?', q.userId);
+  add('workspace_id = ?', q.workspaceId);
+  add('action = ?', q.action);
+  add('name = ?', q.name);
+  add('outcome = ?', q.outcome);
+  if (q.errorsOnly === true) where.push("outcome <> 'ok'");
+  add('at >= ?', q.since);
+  add('at < ?', q.until);
+  add('id < ?', q.beforeId);
+  const limit = Math.min(1000, Math.max(1, Math.floor(q.limit ?? 100)));
+  return {
+    sql: `SELECT ${AUDIT.join(', ')} FROM audit${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+    params: [...params, limit],
+  };
+}
+
+const USAGE_RANGE_LIMIT = 10_000;
+
+function usageRangeWhere(r: UsageRange): { where: string; params: SqlValue[] } {
+  const params: SqlValue[] = [r.fromDay, r.toDay];
+  let where = 'day >= ? AND day <= ?';
+  if (r.workspaceId !== undefined) {
+    where += ' AND workspace_id = ?';
+    params.push(r.workspaceId);
+  }
+  return { where, params };
 }
 
 function updateStatement(
@@ -1382,25 +1431,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       await run(auditStatement({ audit: row }));
     },
     async queryAudit(q: AuditQuery) {
-      const where: string[] = [];
-      const params: SqlValue[] = [];
-      const add = (clause: string, value: SqlValue | undefined): void => {
-        if (value === undefined) return;
-        where.push(clause);
-        params.push(value);
-      };
-      add('user_id = ?', q.userId);
-      add('workspace_id = ?', q.workspaceId);
-      add('action = ?', q.action);
-      add('at >= ?', q.since);
-      add('at < ?', q.until);
-      add('id < ?', q.beforeId);
-      const limit = Math.min(1000, Math.max(1, Math.floor(q.limit ?? 100)));
-      const rows = await all({
-        sql: `SELECT ${AUDIT.join(', ')} FROM audit${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
-        params: [...params, limit],
-      });
-      return rows.map(auditFrom);
+      return (await all(auditQuerySql(q))).map(auditFrom);
     },
     async purgeAudit(before, audit, options = {}) {
       const size = Math.max(1, Math.floor(options.chunk ?? PURGE_CHUNK));
@@ -1436,7 +1467,45 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return { workspaceId, day, calls: num(r?.['calls']), upstreamRequests: num(r?.['upstream_requests']) };
     },
     async recordToolCall(row, usage) {
-      await batch([auditStatement({ audit: row }), usageUpsert(usage)]);
+      await batch([
+        auditStatement({ audit: row }),
+        usageUpsert(usage),
+        toolUsageUpsert(usage, row.name, row.upstreamRequests),
+      ]);
+    },
+    async listUsage(range) {
+      const { where, params } = usageRangeWhere(range);
+      const rows = await all({
+        sql: `SELECT workspace_id, day, calls, upstream_requests FROM usage WHERE ${where} ORDER BY day, workspace_id LIMIT ?`,
+        params: [...params, USAGE_RANGE_LIMIT],
+      });
+      return rows.map((r) => ({
+        workspaceId: str(r['workspace_id']),
+        day: str(r['day']),
+        calls: num(r['calls']),
+        upstreamRequests: num(r['upstream_requests']),
+      }));
+    },
+    async listToolUsage(range) {
+      const { where, params } = usageRangeWhere(range);
+      const rows = await all({
+        sql: `SELECT workspace_id, day, tool, calls, upstream_requests FROM tool_usage WHERE ${where} ORDER BY day, workspace_id, tool LIMIT ?`,
+        params: [...params, USAGE_RANGE_LIMIT],
+      });
+      return rows.map((r) => ({
+        workspaceId: str(r['workspace_id']),
+        day: str(r['day']),
+        tool: str(r['tool']),
+        calls: num(r['calls']),
+        upstreamRequests: num(r['upstream_requests']),
+      }));
+    },
+    async purgeToolUsage(beforeDay, limit = PURGE_CHUNK) {
+      const r = await run({
+        sql: 'DELETE FROM tool_usage WHERE rowid IN (SELECT rowid FROM tool_usage WHERE day < ? LIMIT ?)',
+        params: [beforeDay, Math.max(1, Math.floor(limit))],
+      });
+      return r.changes;
     },
     async takeUsage(workspaceId, day, n, quota): Promise<DailyUsage | undefined> {
       // One statement, so the check and the increment are atomic. The first-insert case is guarded by the SELECT's

@@ -78,6 +78,8 @@ const SAMPLES: Record<string, Sample> = {
   getMe: {},
   getOpenApi: {},
   queryAudit: { query: '?limit=5' },
+  getUsage: {},
+  getToolUsage: {},
   listUsers: {},
   createUser: { body: { name: 'New Person', role: 'member' } },
   getUser: { params: (u) => ({ id: u }) },

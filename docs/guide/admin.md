@@ -185,6 +185,23 @@ Every admin change writes a row first, in the same transaction as the change: wh
 (`credential.create`, `grant.update`, ...), the id it touched, and the **names** of the fields sent, never values. The
 server also purges by `LB_AUDIT_RETENTION_DAYS`; `audit purge` is the manual form and records that it ran.
 
+### Audit log (panel)
+
+Owners and admins read the log at **Audit** (`/admin/audit`), newest first, 50 rows a page. Filter by user, workspace,
+tool or action name (exact), kind (tool call, administration, sign-in), outcome (`ok`, errors only, or one `LB_*` code)
+and a range of UTC days; "Older" keeps the filters. **Details** on a row shows the request id, the **names** of the
+arguments (never their values), the scopes, upstream requests, duration, and the session or token that made the call.
+The same filters exist on `GET /admin/v1/audit` (`name`, `outcome`, `errorsOnly`, with `userId`, `workspaceId`,
+`action`, `since`, `until`, `beforeId`).
+
+## Usage
+
+**Usage** (`/admin/usage`, owners and admins) shows, for the last 30 UTC days, the calls and upstream requests of each
+workspace per day next to its daily quota (a bar and the percentage), today's use, and the calls per tool (totals and per
+day). Choose one workspace or all of them. The numbers come from `GET /admin/v1/usage` and `GET /admin/v1/usage/tools`
+(`workspace`, `from`, `to`; at most 90 days). Per-tool counts start from the day the server was upgraded to this version;
+earlier days only have the totals. Per-tool rows are purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`).
+
 ## Rotating the master key
 
 1. Generate a new key: `openssl rand -base64 32`.

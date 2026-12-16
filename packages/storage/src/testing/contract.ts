@@ -3,6 +3,7 @@
 // Imported only by tests; the only module of this package that depends on vitest.
 import { describe, expect, it } from 'vitest';
 import { LATEST_VERSION, MIGRATIONS, migrate } from '../migrations.ts';
+import { auditQuerySql } from '../sql-storage.ts';
 import type {
   Audited,
   CredentialRow,
@@ -274,6 +275,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'sessions',
                   'settings',
                   'setup_codes',
+                  'tool_usage',
                   'usage',
                   'users',
                   'workspace_scopes',
@@ -825,6 +827,67 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         const page2 = await s.queryAudit({ limit: 5, beforeId: page1[4]?.id as number });
         expect(page2[0]?.id).toBeLessThan(page1[4]?.id as number);
         expect(new Set([...page1, ...page2].map((r) => r.id)).size).toBe(10);
+      });
+
+      test('filters by tool name, outcome and errors only, and combines them', async (s) => {
+        const rows: Array<[string, string, string]> = [
+          ['tool', 'search_products', 'ok'],
+          ['tool', 'search_products', 'LB_UPSTREAM_AUTH'],
+          ['tool', 'get_schema', 'LB_BUDGET_EXHAUSTED'],
+          ['tool', 'get_schema', 'ok'],
+          ['admin', 'user.create', 'ok'],
+        ];
+        for (const [i, [action, name, outcome]] of rows.entries()) {
+          await s.appendAudit(newAuditRow(i + 1, { action: action as 'tool' | 'admin', name, outcome }));
+        }
+        const names = async (q: Parameters<Storage['queryAudit']>[0]): Promise<string[]> =>
+          (await s.queryAudit(q)).map((r) => `${r.name}:${r.outcome}`);
+        expect(await names({ name: 'get_schema' })).toEqual([
+          'get_schema:ok',
+          'get_schema:LB_BUDGET_EXHAUSTED',
+        ]);
+        expect(await names({ outcome: 'ok' })).toHaveLength(3);
+        expect(await names({ outcome: 'LB_UPSTREAM_AUTH' })).toEqual(['search_products:LB_UPSTREAM_AUTH']);
+        expect(await names({ errorsOnly: true })).toEqual([
+          'get_schema:LB_BUDGET_EXHAUSTED',
+          'search_products:LB_UPSTREAM_AUTH',
+        ]);
+        expect(await names({ errorsOnly: true, name: 'search_products' })).toEqual([
+          'search_products:LB_UPSTREAM_AUTH',
+        ]);
+        // `outcome: ok` together with errorsOnly matches nothing.
+        expect(await names({ errorsOnly: true, outcome: 'ok' })).toEqual([]);
+        expect(await names({ action: 'tool', name: 'user.create' })).toEqual([]);
+        // Paging keeps the filter.
+        const first = await s.queryAudit({ name: 'search_products', limit: 1 });
+        const next = await s.queryAudit({
+          name: 'search_products',
+          limit: 1,
+          beforeId: first[0]?.id as number,
+        });
+        expect([first[0]?.outcome, next[0]?.outcome]).toEqual(['LB_UPSTREAM_AUTH', 'ok']);
+      });
+
+      test('filtered pages use an index (query plan), not a table scan', async (_s, d) => {
+        const cases: Array<[string, Parameters<Storage['queryAudit']>[0], RegExp]> = [
+          ['name', { name: 'x' }, /audit_name/],
+          ['outcome', { outcome: 'LB_X' }, /audit_outcome/],
+          ['errors only', { errorsOnly: true }, /audit_errors/],
+          ['user', { userId: 'u' }, /audit_user/],
+          ['workspace', { workspaceId: 'w' }, /audit_workspace/],
+          ['action', { action: 'tool' }, /audit_action/],
+          ['name with a cursor', { name: 'x', beforeId: 500 }, /audit_name/],
+        ];
+        for (const [label, query, index] of cases) {
+          const { sql, params } = auditQuerySql(query);
+          const plan = await d.all<{ detail: string }>({
+            sql: `EXPLAIN QUERY PLAN ${sql}`,
+            params: params ?? [],
+          });
+          const detail = plan.map((p) => p.detail).join(' | ');
+          expect(detail, label).toMatch(index);
+          expect(detail, label).not.toMatch(/SCAN audit(?! USING)/);
+        }
       });
 
       test('default limit 100, maximum 1000', async (s) => {
@@ -1425,6 +1488,112 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           s.recordToolCall(row, { workspaceId: 'ghost', day: '2026-01-01', calls: 1, upstreamRequests: 1 }),
         ).rejects.toBeInstanceOf(StorageConflictError);
         expect(await auditCount(s)).toBe(before + 2);
+      });
+
+      test('recordToolCall counts per tool, in the same batch, from the audit row', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        await s.createWorkspace(workspace('w2'), [], audit('b'));
+        const day = '2026-01-01';
+        const call = (tool: string, up: number) =>
+          newAuditRow(1, { action: 'tool', name: tool, upstreamRequests: up });
+        // With a quota the day's upstream count is added one by one (0 here); the per-tool count still has the real number.
+        await s.recordToolCall(call('search_products', 2), {
+          workspaceId: 'w1',
+          day,
+          calls: 1,
+          upstreamRequests: 0,
+        });
+        await s.recordToolCall(call('search_products', 3), {
+          workspaceId: 'w1',
+          day,
+          calls: 1,
+          upstreamRequests: 3,
+        });
+        await s.recordToolCall(call('get_schema', 1), {
+          workspaceId: 'w1',
+          day,
+          calls: 1,
+          upstreamRequests: 1,
+        });
+        await s.recordToolCall(call('get_schema', 1), {
+          workspaceId: 'w2',
+          day: '2026-01-02',
+          calls: 1,
+          upstreamRequests: 1,
+        });
+        const key = (r: {
+          workspaceId: string;
+          day: string;
+          tool: string;
+          calls: number;
+          upstreamRequests: number;
+        }) => `${r.workspaceId} ${r.day} ${r.tool} ${r.calls}/${r.upstreamRequests}`;
+        expect((await s.listToolUsage({ fromDay: day, toDay: '2026-01-31' })).map(key)).toEqual([
+          'w1 2026-01-01 get_schema 1/1',
+          'w1 2026-01-01 search_products 2/5',
+          'w2 2026-01-02 get_schema 1/1',
+        ]);
+        expect(
+          (await s.listToolUsage({ workspaceId: 'w2', fromDay: day, toDay: '2026-01-31' })).map(key),
+        ).toEqual(['w2 2026-01-02 get_schema 1/1']);
+        expect(await s.listToolUsage({ fromDay: '2026-02-01', toDay: '2026-02-28' })).toEqual([]);
+        expect(await s.listUsage({ workspaceId: 'w1', fromDay: day, toDay: day })).toEqual([
+          { workspaceId: 'w1', day, calls: 3, upstreamRequests: 4 },
+        ]);
+        expect((await s.listUsage({ fromDay: day, toDay: '2026-01-02' })).map((u) => u.workspaceId)).toEqual([
+          'w1',
+          'w2',
+        ]);
+        // A failing batch leaves no per-tool row either.
+        await expect(
+          s.recordToolCall(call('x', 1), { workspaceId: 'ghost', day, calls: 1, upstreamRequests: 1 }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect((await s.listToolUsage({ fromDay: day, toDay: day })).some((r) => r.tool === 'x')).toBe(false);
+      });
+
+      test('range reads are served by the day and workspace indexes', async (_s, d) => {
+        for (const sql of [
+          "SELECT * FROM tool_usage WHERE day >= '2026-01-01' AND day <= '2026-01-31' ORDER BY day, workspace_id, tool",
+          "SELECT * FROM usage WHERE day >= '2026-01-01' AND day <= '2026-01-31' ORDER BY day, workspace_id",
+          "SELECT * FROM tool_usage WHERE workspace_id = 'w' AND day >= '2026-01-01' AND day <= '2026-01-31'",
+        ]) {
+          const plan = await d.all<{ detail: string }>({ sql: `EXPLAIN QUERY PLAN ${sql}` });
+          expect(plan.map((p) => p.detail).join(' | ')).toMatch(/SEARCH/);
+        }
+      });
+
+      test('purgeToolUsage deletes old days in bounded chunks', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        for (const day of ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']) {
+          for (const tool of ['a', 'b']) {
+            await s.recordToolCall(newAuditRow(1, { action: 'tool', name: tool }), {
+              workspaceId: 'w1',
+              day,
+              calls: 1,
+              upstreamRequests: 0,
+            });
+          }
+        }
+        expect(await s.purgeToolUsage('2026-01-03', 3)).toBe(3);
+        expect(await s.purgeToolUsage('2026-01-03', 3)).toBe(1);
+        expect(await s.purgeToolUsage('2026-01-03')).toBe(0);
+        expect(
+          (await s.listToolUsage({ fromDay: '2026-01-01', toDay: '2026-01-31' })).map((r) => r.day),
+        ).toEqual(['2026-01-03', '2026-01-03', '2026-01-04', '2026-01-04']);
+        // The daily totals are not touched by this purge.
+        expect(await s.listUsage({ fromDay: '2026-01-01', toDay: '2026-01-31' })).toHaveLength(4);
+      });
+
+      test('deleting a workspace removes its per-tool rows', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        await s.recordToolCall(newAuditRow(1, { action: 'tool', name: 't' }), {
+          workspaceId: 'w1',
+          day: '2026-01-01',
+          calls: 1,
+          upstreamRequests: 0,
+        });
+        await s.deleteWorkspace('w1', audit('workspace.delete'));
+        expect(await s.listToolUsage({ fromDay: '2026-01-01', toDay: '2026-01-01' })).toEqual([]);
       });
 
       test('takeUsage never overshoots the quota: 50 concurrent takes against 10 let exactly 10 through', async (s) => {

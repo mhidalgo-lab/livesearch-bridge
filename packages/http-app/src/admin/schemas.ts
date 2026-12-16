@@ -323,6 +323,20 @@ export const auditQuery = z.strictObject({
   userId: idParam.optional(),
   workspaceId: idParam.optional(),
   action: z.enum(['tool', 'admin', 'auth']).optional(),
+  name: z
+    .string()
+    .regex(/^[A-Za-z0-9_.:-]{1,100}$/, 'must be a tool or action name')
+    .optional()
+    .describe('Exact tool name (for action=tool) or admin action name.'),
+  outcome: z
+    .string()
+    .regex(/^(ok|LB_[A-Z0-9_]{1,60})$/, 'must be ok or an LB_* error code')
+    .optional(),
+  errorsOnly: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional()
+    .describe('true: only rows whose outcome is not ok.'),
   since: intFlag(/^\d{1,16}$/).optional(),
   until: intFlag(/^\d{1,16}$/).optional(),
   beforeId: intFlag(/^\d{1,16}$/).optional(),
@@ -331,6 +345,39 @@ export const auditQuery = z.strictObject({
 export const auditPage = z.object({
   items: z.array(auditView),
   nextBeforeId: z.number().nullable().describe('Pass as beforeId to read the next (older) page.'),
+});
+
+// ---- usage
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export const usageQuery = z.strictObject({
+  workspace: idParam.optional().describe('One workspace; all workspaces when left out.'),
+  from: z
+    .string()
+    .regex(DAY, 'must be YYYY-MM-DD')
+    .optional()
+    .describe('First day (UTC). Default: 29 days before `to`.'),
+  to: z
+    .string()
+    .regex(DAY, 'must be YYYY-MM-DD')
+    .optional()
+    .describe('Last day (UTC), inclusive. Default: today.'),
+});
+export const usageView = z.object({
+  workspaceId: z.string(),
+  day: z.string().describe('YYYY-MM-DD, UTC.'),
+  calls: z.number(),
+  upstreamRequests: z.number(),
+});
+export const usagePage = z.object({
+  from: z.string(),
+  to: z.string(),
+  items: z.array(usageView).describe('Days without calls are left out.'),
+});
+export const toolUsageView = usageView.extend({ tool: z.string() });
+export const toolUsagePage = z.object({
+  from: z.string(),
+  to: z.string(),
+  items: z.array(toolUsageView),
 });
 
 // ---- /me

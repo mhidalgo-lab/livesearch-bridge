@@ -246,6 +246,9 @@ export function createOidcProvider(options: OidcProviderOptions): RedirectIdenti
         // OIDC Core 3.1.2.1: force a fresh authentication; `max_age=0` obliges the IdP to report `auth_time`.
         url.searchParams.set('prompt', 'login');
         url.searchParams.set('max_age', '0');
+        // Some providers (Google among them) report `auth_time` only when the request asks for it as a claim, and the
+        // re-authentication check fails closed without it.
+        url.searchParams.set('claims', JSON.stringify({ id_token: { auth_time: { essential: true } } }));
       }
       return url;
     },

@@ -78,6 +78,21 @@ describe('generic OIDC', () => {
     });
   });
 
+  it('asks for a fresh authentication and for auth_time as an essential claim when re-authenticating', async () => {
+    const url = await provider().authorizationUrl({
+      redirectUri: REDIRECT_URI,
+      state: 's',
+      nonce: 'n',
+      codeChallenge: 'c',
+      reauth: true,
+    });
+    expect(url.searchParams.get('prompt')).toBe('login');
+    expect(url.searchParams.get('max_age')).toBe('0');
+    expect(JSON.parse(url.searchParams.get('claims') ?? '{}')).toEqual({
+      id_token: { auth_time: { essential: true } },
+    });
+  });
+
   it('refuses an ID token for another audience, issuer or authorized party', async () => {
     expect(
       await (async () => {

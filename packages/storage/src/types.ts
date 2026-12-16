@@ -100,7 +100,31 @@ export interface WorkspaceRow {
   readonly dailyQuota: number | null;
   /** Default scope name; null = first scope by name. Ignored in pass-through mode. */
   readonly defaultScope: string | null;
+  /** Members may add personal scopes with their own keys here (ADR-0018). Only meaningful in `stored` mode. */
+  readonly memberScopes: boolean;
   readonly disabledAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/**
+ * A scope a member brought with their own storefront key (ADR-0018): usable only by that user, in workspaces that
+ * allow it. The key is sealed with the key ring, kind `member-scope`, bound to this row's id.
+ */
+export interface MemberScopeRow {
+  readonly id: string;
+  readonly userId: string;
+  /** Unique per user; the scope-name pattern. */
+  readonly name: string;
+  /** The scope without its key, as JSON (same rules as `ScopeRow.config`). Never optimizer: those need no key. */
+  readonly config: string;
+  /** `v1.{kid}.{nonce}.{ciphertext}`. Never returned by the admin API. */
+  readonly sealed: string;
+  /** The last four characters of the key. */
+  readonly hint: string;
+  readonly status: CredentialStatus;
+  readonly statusCode: string | null;
+  readonly checkedAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -237,6 +261,8 @@ export interface AccessRows {
   readonly scopes: readonly ScopeRow[];
   /** Credentials of those scopes, by id. */
   readonly credentials: readonly CredentialRow[];
+  /** The user's own personal scopes; loaded only when the workspace is `stored` and allows them (ADR-0018). */
+  readonly memberScopes: readonly MemberScopeRow[];
 }
 
 /** What a finished tool call adds to the day's counters of its workspace. */
@@ -293,6 +319,7 @@ export interface ImportInput {
   readonly users: readonly UserRow[];
   readonly credentials: readonly CredentialRow[];
   readonly scopes: readonly ScopeRow[];
+  readonly memberScopes: readonly MemberScopeRow[];
   readonly workspaces: ReadonlyArray<{ readonly row: WorkspaceRow; readonly scopeIds: readonly string[] }>;
   readonly grants: readonly GrantRow[];
   readonly tokens: readonly DeviceTokenRow[];
@@ -307,6 +334,15 @@ export interface ConsumeSetupCodeInput {
   readonly newUser?: UserRow;
   /** Without `newUser`, the identity binds to the existing user `identity.userId` (an enabled owner or admin). */
   readonly audit: NewAuditRow;
+}
+
+export type SealedKind = 'storefront-key' | 'member-scope';
+
+/** A stored sealed value with the id of its record (credentials and personal scopes share one id space). */
+export interface SealedRow {
+  readonly id: string;
+  readonly sealed: string;
+  readonly kind?: SealedKind;
 }
 
 /** One page of sessions: the last row of the previous page (keyset), and the page size (default 50, at most 200). */
@@ -365,11 +401,15 @@ export interface Storage {
   getCredential(id: string): Promise<CredentialRow | undefined>;
   getCredentialByName(name: string): Promise<CredentialRow | undefined>;
   listCredentials(): Promise<CredentialRow[]>;
-  /** A page of sealed values for rotation, ordered by id, after `afterId`. */
-  listSealedPage(afterId: string | null, limit: number): Promise<Array<Pick<CredentialRow, 'id' | 'sealed'>>>;
   /**
-   * Re-sealed values in one batch; each row only if its sealed value is still `previous` (no lost update). Returns
-   * how many were written. With `audit`, its row is the first statement of the same batch.
+   * A page of sealed values for rotation, ordered by id, after `afterId`: credentials and personal scopes together.
+   * `kind` is the AAD kind the value was sealed as; a row without one is a `storefront-key`.
+   */
+  listSealedPage(afterId: string | null, limit: number): Promise<SealedRow[]>;
+  /**
+   * Re-sealed values in one batch (credentials and personal scopes, by id); each row only if its sealed value is
+   * still `previous` (no lost update). Returns how many were written. With `audit`, its row is the first statement
+   * of the same batch.
    */
   resealCredentials(
     rows: ReadonlyArray<{ id: string; previous: string; sealed: string }>,
@@ -390,6 +430,24 @@ export interface Storage {
   getScopeByName(name: string): Promise<ScopeRow | undefined>;
   listScopes(): Promise<ScopeRow[]>;
 
+  // personal scopes (ADR-0018)
+  createMemberScope(row: MemberScopeRow, a: Audited): Promise<void>;
+  /** Replaces the configuration and resets the check status. */
+  updateMemberScopeConfig(id: string, config: string, now: number, a: Audited): Promise<void>;
+  /** Replaces the sealed value and hint (a new key), resets the status. */
+  updateMemberScopeSecret(id: string, sealed: string, hint: string, now: number, a: Audited): Promise<void>;
+  setMemberScopeStatus(
+    id: string,
+    status: CredentialStatus,
+    code: string | null,
+    at: number,
+    a: Audited,
+  ): Promise<void>;
+  deleteMemberScope(id: string, a: Audited): Promise<void>;
+  getMemberScope(id: string): Promise<MemberScopeRow | undefined>;
+  /** One user's personal scopes by name, or every user's (export) by user then name. */
+  listMemberScopes(userId?: string): Promise<MemberScopeRow[]>;
+
   // workspaces
   createWorkspace(row: WorkspaceRow, scopeIds: readonly string[], a: Audited): Promise<void>;
   updateWorkspace(
@@ -397,7 +455,14 @@ export interface Storage {
     patch: Partial<
       Pick<
         WorkspaceRow,
-        'mode' | 'groups' | 'tools' | 'callBudget' | 'dailyQuota' | 'defaultScope' | 'disabledAt'
+        | 'mode'
+        | 'groups'
+        | 'tools'
+        | 'callBudget'
+        | 'dailyQuota'
+        | 'defaultScope'
+        | 'memberScopes'
+        | 'disabledAt'
       >
     >,
     now: number,

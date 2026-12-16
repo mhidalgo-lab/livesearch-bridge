@@ -203,6 +203,34 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `ALTER TABLE audit ADD COLUMN session_id TEXT`,
     ],
   },
+  {
+    // PLACEHOLDER: version 6 belongs to the audit and usage work (P5-05); drop this entry when that branch merges.
+    version: 6,
+    name: 'reserved',
+    statements: ['SELECT 1'],
+  },
+  {
+    version: 7,
+    name: 'member-scopes',
+    statements: [
+      // ADR-0018: a workspace may allow members to bring personal scopes with their own keys.
+      `ALTER TABLE workspaces ADD COLUMN member_scopes INTEGER NOT NULL DEFAULT 0 CHECK (member_scopes IN (0, 1))`,
+      `CREATE TABLE member_scopes (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        config TEXT NOT NULL,
+        sealed TEXT NOT NULL,
+        hint TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('unknown', 'ok', 'failed')),
+        status_code TEXT,
+        checked_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (user_id, name)
+      )`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

@@ -152,6 +152,17 @@ entered again). So decide about a copy while the script generates it:
 
 Rotating it later is described under [key rotation](#key-rotation).
 
+### Sign-in and the panel
+
+`cf:setup` also prints a **setup code** after the owner is created (one use, 30 minutes). To let people sign in, set the
+variables `LB_PUBLIC_URL` (your custom domain, `https:`) and the provider's id, and the secrets
+(`npx wrangler secret put LB_GITHUB_CLIENT_SECRET --name <worker>`, likewise `LB_GOOGLE_CLIENT_SECRET` and
+`LB_OIDC_CLIENT_SECRET`), then open `<LB_PUBLIC_URL>/auth/setup` and use the code
+([details](admin.md#signing-in-to-the-panel), [settings](configuration.md#sign-in-and-the-panel-serve-and-the-worker)).
+Redeploy with `--keep-vars` (the script does when the Worker exists) so these variables stay. A code that expired:
+`livesearch-bridge admin setup-code --server <url>` with an admin token in `LB_ADMIN_TOKEN`. With Cloudflare Access in
+front, use `LB_CF_ACCESS_TEAM` and `LB_CF_ACCESS_AUD` instead of a client secret.
+
 ### Running it again
 
 `pnpm cf:setup` is safe to repeat, and is also the way to deploy an update. It reads the state from Cloudflare:

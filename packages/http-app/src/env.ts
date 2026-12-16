@@ -1,12 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Hono environment shared by every route of the team server (ADR-0015). The request-id and auth middleware set
-// these variables; routes only read them.
-import type { DeviceTokenRow, UserRow } from '@livesearch-bridge/storage';
+// The Hono environment shared by every route of the team server (ADR-0015, ADR-0017). The request-id and auth
+// middleware set these variables; routes only read them.
+import type { DeviceTokenRow, Role, SessionRow, UserRow } from '@livesearch-bridge/storage';
+import type { Hono } from 'hono';
 
-/** The authenticated caller of one request: set by the bearer-token middleware, never by a route. */
-export interface Principal {
-  readonly user: UserRow;
-  readonly token: DeviceTokenRow;
+/**
+ * The authenticated caller of one request: set by the bearer-token middleware (`via: 'token'`, `/mcp/*` and
+ * `/admin/v1/*`) or by the session middleware of the panel (`via: 'session'`, `/admin/*`), never by a route. A session
+ * never reaches `/mcp/*`.
+ */
+export type Principal =
+  | { readonly user: UserRow; readonly via: 'token'; readonly token: DeviceTokenRow }
+  | { readonly user: UserRow; readonly via: 'session'; readonly session: SessionRow };
+
+/** What the panel needs to know about the signed-in person and their session (set by the session middleware). */
+export interface PanelContext {
+  readonly viewer: {
+    readonly id: string;
+    readonly name: string;
+    readonly email: string | null;
+    readonly role: Role;
+  };
+  readonly sessionId: string;
+  /** The synchronizer token every form of the panel carries in the field `_csrf`. */
+  readonly csrfToken: string;
+  /** When the person last really authenticated (epoch ms). */
+  readonly authAt: number;
+  /** True while `authAt` is within the recent-authentication window (10 minutes). */
+  readonly recentAuth: boolean;
+  readonly requestId: string;
 }
 
 export interface AppVariables {
@@ -16,6 +38,10 @@ export interface AppVariables {
   readonly clientAddress: string;
   /** Set on authenticated routes only. */
   readonly principal: Principal;
+  /** Set under `/admin` (the panel) by the session middleware. */
+  readonly panel: PanelContext;
+  /** The admin API app that `callAdminApi` runs in process (set with `panel`). */
+  readonly adminApp: Hono<AppEnv>;
 }
 
 export interface AppEnv {

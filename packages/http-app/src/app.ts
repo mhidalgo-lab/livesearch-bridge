@@ -9,13 +9,16 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { bootstrapRoute } from './admin/bootstrap.ts';
+import { authRoutes } from './auth-routes.ts';
 import type { AppDeps } from './deps.ts';
 import { DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
 import { httpError } from './http.ts';
+import { acceptsPublicOrigin, identityRuntime } from './identity.ts';
 import { clientKey } from './ip.ts';
 import { storedKeysOpen } from './keycheck.ts';
 import { mcpRoutes } from './mcp.ts';
+import { panelSession } from './panel-session.ts';
 
 /** How long a key check result is reused by `/readyz`. */
 const KEY_CHECK_TTL_MS = 60_000;
@@ -27,6 +30,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const allowedHosts = new Set(deps.allowedHosts.map((h) => h.toLowerCase()));
   const allowedOrigins = new Set(deps.allowedOrigins);
+  // The panel and sign-in (ADR-0017) exist only with identity settings; their origin is the public URL.
+  const panel = deps.identity === undefined ? undefined : identityRuntime(deps, deps.identity);
   const shared = {
     pool: new LimiterPool(deps.concurrency),
     responseCache: deps.cache
@@ -47,7 +52,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     c.header('X-Request-Id', id);
     await next();
     const path = c.req.path;
-    const noStore = path.startsWith('/mcp/') || path.startsWith('/admin/');
+    const noStore = path.startsWith('/mcp/') || path.startsWith('/admin/') || path.startsWith('/auth/');
     const apply = (headers: Headers): void => {
       headers.set('X-Request-Id', id);
       headers.set('X-Content-Type-Options', 'nosniff');
@@ -102,7 +107,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       }
     }
     const origin = c.req.header('origin');
-    if (origin !== undefined && !allowedOrigins.has(origin)) {
+    // The origin of `LB_PUBLIC_URL` is accepted for the panel and sign-in paths only, never for `/mcp` or `/admin/v1`.
+    const publicOrigin = panel !== undefined && origin === panel.origin && acceptsPublicOrigin(c.req.path);
+    if (origin !== undefined && !publicOrigin && !allowedOrigins.has(origin)) {
       return httpError(c, 403, 'forbidden', 'This origin is not allowed.');
     }
     await next();
@@ -127,7 +134,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   if (deps.bootstrapSecret !== undefined)
     app.route('/admin/v1/bootstrap', bootstrapRoute(deps, deps.bootstrapSecret));
   app.use('/mcp/*', bearerAuth(deps, 'mcp'));
-  app.use('/admin/*', bearerAuth(deps, 'admin'));
+  app.use('/admin/v1/*', bearerAuth(deps, 'admin'));
+
+  // Sign-in and the panel (ADR-0017). `/admin/v1` stays cookie-free: the session middleware skips it and the panel
+  // reaches the API in process (`callAdminApi`).
+  if (panel !== undefined) {
+    app.route('/auth', authRoutes(deps, panel));
+    app.use('/admin/*', panelSession(deps, panel));
+  }
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
@@ -161,6 +175,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   // Mount point for the admin REST API (P3-09), behind the same bearer authentication as `/mcp/*`.
   if (deps.adminRoutes !== undefined) app.route('/admin/v1', deps.adminRoutes);
+  // The panel, after the API so `/admin/v1` is never shadowed, behind the session middleware above.
+  if (panel !== undefined && deps.panel !== undefined) app.route('/admin', deps.panel);
 
   app.notFound((c) => httpError(c, 404, 'LB_NOT_FOUND', 'Not found.'));
   app.onError((error, c) => {
@@ -179,7 +195,7 @@ function bearerAuth(deps: AppDeps, requiredScope: TokenScope): import('hono').Mi
     const now = deps.clock.now();
     const result = await authenticate(deps.storage, c.req.header('authorization'), now, { requiredScope });
     if (result.ok) {
-      c.set('principal', { user: result.user, token: result.token });
+      c.set('principal', { user: result.user, via: 'token', token: result.token });
       return next();
     }
     // One generic answer for every reason (missing, malformed, unknown, expired, revoked, disabled).

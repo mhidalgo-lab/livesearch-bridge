@@ -117,6 +117,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       throttle: memoryFailureThrottle(new FailureThrottle()),
       version: VERSION,
       adminRoutes: admin,
+      ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
     });
 
@@ -157,6 +158,19 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     }
     if (config.masterKeyFileOpen) {
       logger.warn('LB_MASTER_KEY_FILE is readable by group or other users; restrict it with chmod 600');
+    }
+    if (config.identitySecretFileOpen) {
+      logger.warn(
+        'a LB_*_CLIENT_SECRET_FILE is readable by group or other users; restrict it with chmod 600',
+      );
+    }
+    for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
+    if (config.identity !== undefined) {
+      logger.info('sign-in is on', {
+        publicUrl: config.identity.publicUrl,
+        providers: config.identity.providers.map((p) => p.kind),
+        tokenSignIn: config.identity.tokenSignIn,
+      });
     }
     if (config.endpointOverride !== undefined) {
       logger.warn(

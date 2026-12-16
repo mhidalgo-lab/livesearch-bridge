@@ -15,6 +15,10 @@ export interface RouteDoc {
   /** Who may call it, in words. */
   readonly access: string;
   readonly status: 200 | 201 | 204;
+  /** Who may call: `admin` (owners and admins, default), `any` (any role of a panel session) or `me` (a panel session only). */
+  readonly audience?: 'admin' | 'any' | 'me';
+  /** The action needs an authentication in the last 10 minutes when called with a panel session (`true`, or `conditional`). */
+  readonly reauth?: boolean | 'conditional';
   readonly params?: z.ZodType;
   readonly query?: z.ZodType;
   readonly body?: z.ZodType;
@@ -100,7 +104,11 @@ export function buildOpenApi(routes: readonly RouteDoc[]): Json {
     entry[r.method] = {
       operationId: r.id,
       summary: r.summary,
-      description: `${r.description === undefined ? '' : `${r.description}\n\n`}Access: ${r.access}.`,
+      description: `${r.description === undefined ? '' : `${r.description}\n\n`}Access: ${r.access}.${
+        r.reauth === undefined || r.reauth === false
+          ? ''
+          : ` With a panel session ${r.reauth === 'conditional' ? 'some changes need' : 'this needs'} an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).`
+      }`,
       ...(parameters.length > 0 ? { parameters } : {}),
       ...(r.body
         ? {

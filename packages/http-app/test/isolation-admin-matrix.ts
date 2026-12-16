@@ -4,7 +4,7 @@
 // until it has a sample here, and then runs through the whole matrix.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminOpenApi } from '../src/index.ts';
-import type { Target, TargetHarness } from './common.ts';
+import { noAudit, type Target, type TargetHarness } from './common.ts';
 import { KEYS, seedWorld, type World } from './isolation-world.ts';
 
 interface Op {
@@ -34,7 +34,7 @@ function operations(): Op[] {
         method: method.toUpperCase(),
         template,
         id: def.operationId,
-        access: def.description.split('Access:')[1]?.trim().replace(/\.$/, '') ?? '',
+        access: (def.description.split('Access:')[1] ?? '').trim().split(/\.(?: |$)/)[0] ?? '',
         status,
       });
     }
@@ -49,10 +49,12 @@ const OPS = ALL_OPS.filter((o) => !PUBLIC_OPS.includes(o));
 
 // Every operation needs an admin-scope token, which only an owner or admin can hold (ADR-0014). 'any' operations
 // check no further role; 'admin' operations check the role again.
-type Category = 'any' | 'admin';
+// 'me' operations are for a signed-in panel session of any role; a device token is refused (ADR-0017).
+type Category = 'any' | 'admin' | 'me';
 function categoryOf(op: Op): Category {
-  if (op.access === 'any role' || op.access === 'any authenticated caller') return 'any';
-  if (op.access.startsWith('owner or admin')) return 'admin';
+  if (op.access.startsWith('any role, with a panel session')) return 'me';
+  if (op.access.startsWith('any role') || op.access === 'any authenticated caller') return 'any';
+  if (op.access.startsWith('owner or admin') || op.access === 'owner') return 'admin';
   throw new Error(`${op.id}: access "${op.access}" has no rule in the isolation matrix. Add one.`);
 }
 
@@ -107,6 +109,13 @@ const SAMPLES: Record<string, Sample> = {
   getGrant: { params: () => ({ id: 'gr-membera-ws-north' }) },
   updateGrant: { params: () => ({ id: 'gr-membera-ws-north' }), body: { callBudget: 5 } },
   deleteGrant: { params: () => ({ id: 'gr-membera-ws-north' }) },
+  listUserSessions: { params: (u) => ({ id: u }) },
+  revokeSession: { params: (u) => ({ id: `ses-${u}` }) },
+  listUserIdentities: { params: (u) => ({ id: u }) },
+  deleteIdentity: { params: (u) => ({ id: `idn-${u}` }) },
+  createSetupCode: { body: { userId: 'admin' } },
+  listMySessions: {},
+  revokeMySession: { params: (u) => ({ id: `ses-${u}` }) },
 };
 
 const fill = (template: string, params: Record<string, string>): string =>
@@ -120,6 +129,30 @@ export function defineAdminIsolationMatrix(target: Target): void {
       const world = await seedWorld(await target.make());
       await world.setGrant('membera', 'ws-north', 'full');
       await world.setGrant('memberb', 'ws-south', 'full');
+      const now = world.h.clock.now();
+      for (const user of ['memberb', 'admin']) {
+        await world.h.storage.createSession(
+          {
+            id: `ses-${user}`,
+            userId: user,
+            hash: `${user}`.padEnd(64, '0'),
+            csrf: 'c'.repeat(43),
+            provider: 'github',
+            createdAt: now,
+            lastSeenAt: now,
+            authAt: now,
+            expiresAt: now + 3_600_000,
+            revokedAt: null,
+          },
+          5,
+          now,
+          noAudit(),
+        );
+        await world.h.storage.bindIdentity(
+          { id: `idn-${user}`, userId: user, provider: 'github', subject: `sub-${user}`, createdAt: now },
+          noAudit(),
+        );
+      }
       return world;
     }
 
@@ -313,12 +346,14 @@ export function defineAdminIsolationMatrix(target: Target): void {
         adminOps.flatMap((o) =>
           ['admin', 'owner'].map((who) => [`${who} ${o.method} ${o.template}`, o, who] as const),
         ),
-      )('%s succeeds', async (_l, op, who) => {
+      )('%s succeeds (a device token is refused on panel-only routes)', async (_l, op, who) => {
         // Reads share the world; a change gets a world of its own, so one test cannot spoil the next.
         const world = op.method === 'GET' ? w : await freshWorld();
         try {
           const res = await api(world, who, op, 'memberb');
-          expect(res.status, res.text).toBe(op.status);
+          // The self-service routes are for panel sessions: a device token gets 403, even an owner's.
+          const ownerOnly = op.access === 'owner' && who !== 'owner';
+          expect(res.status, res.text).toBe(categoryOf(op) === 'me' || ownerOnly ? 403 : op.status);
         } finally {
           if (world !== w) await world.h.close();
         }

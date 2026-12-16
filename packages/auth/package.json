@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@livesearch-bridge/core": "workspace:*",
-    "@livesearch-bridge/storage": "workspace:*"
+    "@livesearch-bridge/storage": "workspace:*",
+    "jose": "6.2.19"
   }
 }

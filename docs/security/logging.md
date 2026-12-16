@@ -29,7 +29,9 @@ Any of these appearing in a log line is a bug.
 
 - Storefront keys (plaintext or sealed), the master key, device tokens (plaintext or hash), the `LB-Api-Key` header.
 - Request or response bodies, query strings, tool argument values, search phrases, SKUs, catalog text.
-- The `Authorization`, `Cookie` and `LB-*` headers; the client IP address (it is used in memory for the failed-login
+- The `Authorization`, `Cookie` and `LB-*` headers; the `Set-Cookie` values, `state`, `code`, `_csrf` and `next` of the sign-in routes (the access log drops the query string, and form bodies are never logged);
+- Anything an identity provider returned: ID tokens, access tokens, email addresses and names, error text. A refused sign-in is an audit row with our own reason code (`not_allowed`, `identity_conflict`, `invalid_token`, ...), not a log line;
+- Setup codes and client secrets; the client IP address (it is used in memory for the failed-login
   throttle only).
 - The text of an upstream error message beyond our own error codes; the text of a rejected header value.
 
@@ -50,6 +52,9 @@ Any of these appearing in a log line is a bug.
 | `upstream response` | debug | `attempt`, `status`, `ms`, `op`, `scope` | `client.ts` |
 | `upstream retry` | info | `attempt`, `code`, `delayMs`, `op`, `scope` | `client.ts` |
 | `upstream network error` | info | `attempt`, `error` (class name), `op`, `scope` | `client.ts` |
+| `sign-in is on` | info | `publicUrl` (the configured origin), `providers` (kinds), `tokenSignIn` | `serve.ts` |
+| Sign-in configuration warnings (an allowlist without auto-provisioning, token sign-in on) | warn | none | `serve.ts`, `apps/worker/src/boot.ts` |
+| `auth request failed` | error | `requestId`, `error` (class name) | `http-app/src/auth-routes.ts` |
 | `serving` | info | `version`, `host`, `port`, `db` (path), `tools`, `allowedHosts`, `trustProxy`, `auditRetentionDays` | `apps/cli/src/serve.ts` |
 | `listening on a non-loopback address ...` (two variants) | warn | `host` | `serve.ts` |
 | `LB_TEST_ENDPOINT is set ...` | warn | none | `serve.ts` |

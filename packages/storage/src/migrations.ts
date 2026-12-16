@@ -157,6 +157,52 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX audit_action ON audit (action, id)`,
     ],
   },
+  {
+    version: 5,
+    name: 'identity-and-sessions',
+    statements: [
+      // At most one identity per provider and user (ADR-0017); the email is never the key.
+      `CREATE UNIQUE INDEX identities_user_provider ON identities (user_id, provider)`,
+      `CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        hash TEXT NOT NULL UNIQUE,
+        csrf TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        auth_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      )`,
+      // Keyset paging of a user's sessions, newest first.
+      `CREATE INDEX sessions_user ON sessions (user_id, created_at, id)`,
+      `CREATE TABLE login_transactions (
+        state_hash TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        sealed TEXT NOT NULL,
+        binding_hash TEXT NOT NULL,
+        next TEXT NOT NULL,
+        setup_hash TEXT,
+        reauth_user_id TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX login_transactions_expires ON login_transactions (expires_at)`,
+      // No foreign key on user_id: a code may name no user yet (the first owner).
+      `CREATE TABLE setup_codes (
+        id TEXT PRIMARY KEY,
+        hash TEXT NOT NULL UNIQUE,
+        user_id TEXT,
+        created_by TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER,
+        used_by TEXT
+      )`,
+      `ALTER TABLE audit ADD COLUMN session_id TEXT`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

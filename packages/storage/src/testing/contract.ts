@@ -8,8 +8,12 @@ import type {
   CredentialRow,
   DeviceTokenRow,
   GrantRow,
+  IdentityRow,
+  LoginTransactionRow,
   NewAuditRow,
   ScopeRow,
+  SessionRow,
+  SetupCodeRow,
   SqlDriver,
   Storage,
   UserRow,
@@ -126,6 +130,53 @@ const token = (id: string, userId: string, over: Partial<DeviceTokenRow> = {}): 
   ...over,
 });
 
+const identity = (id: string, userId: string, over: Partial<IdentityRow> = {}): IdentityRow => ({
+  id,
+  userId,
+  provider: 'google',
+  subject: `sub-${id}`,
+  createdAt: T0,
+  ...over,
+});
+
+const session = (id: string, userId: string, over: Partial<SessionRow> = {}): SessionRow => ({
+  id,
+  userId,
+  hash: id.padEnd(64, '0'),
+  csrf: `csrf-${id}`,
+  provider: 'google',
+  createdAt: T0,
+  lastSeenAt: T0,
+  authAt: T0,
+  expiresAt: T0 + 12 * 3_600_000,
+  revokedAt: null,
+  ...over,
+});
+
+const setupCode = (id: string, over: Partial<SetupCodeRow> = {}): SetupCodeRow => ({
+  id,
+  hash: id.padEnd(64, '1'),
+  userId: null,
+  createdBy: null,
+  createdAt: T0,
+  expiresAt: T0 + 30 * 60_000,
+  usedAt: null,
+  ...over,
+});
+
+const transaction = (n: string, over: Partial<LoginTransactionRow> = {}): LoginTransactionRow => ({
+  stateHash: n.padEnd(64, '2'),
+  provider: 'google',
+  sealed: `v1.k1.n-${n}.c-${n}`,
+  bindingHash: n.padEnd(64, '3'),
+  next: '/admin',
+  setupHash: null,
+  reauthUserId: null,
+  createdAt: T0,
+  expiresAt: T0 + 600_000,
+  ...over,
+});
+
 const newAuditRow = (n: number, over: Partial<NewAuditRow> = {}): NewAuditRow => ({
   ...audit(`row-${n}`, { at: T0 + n, ...over }).audit,
 });
@@ -216,9 +267,12 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'device_tokens',
                   'grants',
                   'identities',
+                  'login_transactions',
                   'schema_version',
                   'scopes',
+                  'sessions',
                   'settings',
+                  'setup_codes',
                   'usage',
                   'users',
                   'workspace_scopes',
@@ -1015,6 +1069,314 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         });
         expect(idx).toHaveLength(1);
         expect(await s.schemaVersion()).toBe(LATEST_VERSION);
+      });
+    });
+
+    describe('identities, sessions, setup codes and login transactions (ADR-0017)', () => {
+      test('identities: bind, find with the user, list, delete; one per provider and user', async (s) => {
+        await s.createUser(user('u1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('u2', { disabledAt: T0 }), audit('a'));
+        await s.bindIdentity(identity('i1', 'u1'), audit('identity.bind', { target: 'i1' }));
+        const found = await s.findIdentity('google', 'sub-i1');
+        expect(found?.identity).toEqual(identity('i1', 'u1'));
+        expect(found?.user.id).toBe('u1');
+        expect(await s.findIdentity('google', 'nope')).toBeUndefined();
+        expect(await s.findIdentity('github', 'sub-i1')).toBeUndefined();
+        // Same pair, or a second identity of the same provider for the user: conflicts, audit row rolled back.
+        const before = await auditCount(s);
+        await expect(
+          s.bindIdentity(identity('i2', 'u1', { subject: 'other' }), audit('dup')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        await s.createUser(user('u3'), audit('a'));
+        await expect(
+          s.bindIdentity(identity('i3', 'u3', { subject: 'sub-i1' }), audit('dup')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await auditCount(s)).toBe(before + 1); // only the createUser row
+        // A second provider is fine; a disabled or missing user is refused and writes nothing.
+        await s.bindIdentity(identity('i4', 'u1', { provider: 'github' }), audit('identity.bind'));
+        await expect(s.bindIdentity(identity('i5', 'u2'), audit('x'))).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        await expect(s.bindIdentity(identity('i6', 'ghost'), audit('x'))).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        expect((await s.listIdentities('u1')).map((i) => i.id)).toEqual(['i1', 'i4']);
+        expect((await s.getIdentity('i4'))?.provider).toBe('github');
+        await s.deleteIdentity('i4', audit('identity.delete'));
+        expect(await s.getIdentity('i4')).toBeUndefined();
+        await expect(s.deleteIdentity('i4', audit('x'))).rejects.toBeInstanceOf(StorageNotFoundError);
+        // Deleting the user removes their identities.
+        await s.deleteUser('u1', audit('user.delete'));
+        expect(await s.findIdentity('google', 'sub-i1')).toBeUndefined();
+      });
+
+      test('provisionUser creates the user and the identity together, or neither', async (s) => {
+        await s.provisionUser(user('u1'), identity('i1', 'u1'), audit('user.provision'));
+        expect((await s.findIdentity('google', 'sub-i1'))?.user.email).toBe('u1@example.test');
+        expect(await s.findUserByEmail('u1@example.test')).toMatchObject({ id: 'u1' });
+        expect(await s.findUserByEmail('none@example.test')).toBeUndefined();
+        const before = await auditCount(s);
+        await expect(
+          s.provisionUser(user('u2'), identity('i2', 'u2', { subject: 'sub-i1' }), audit('x')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getUser('u2')).toBeUndefined();
+        expect(await auditCount(s)).toBe(before);
+      });
+
+      test('listPrivilegedWithoutIdentity lists enabled owners and admins that lack the provider', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner', createdAt: T0 + 1 }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin', createdAt: T0 + 2 }), audit('a'));
+        await s.createUser(user('m1', { createdAt: T0 + 3 }), audit('a'));
+        await s.createUser(user('d1', { role: 'owner', disabledAt: T0, createdAt: T0 + 4 }), audit('a'));
+        await s.bindIdentity(identity('i1', 'o1'), audit('b'));
+        expect((await s.listPrivilegedWithoutIdentity('google')).map((u) => u.id)).toEqual(['o2', 'a1']);
+        expect((await s.listPrivilegedWithoutIdentity('github')).map((u) => u.id)).toEqual([
+          'o1',
+          'o2',
+          'a1',
+        ]);
+      });
+
+      test('sessions: create, find with the user, touch at most once a minute, revoke', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        const row = session('s1', 'u1');
+        expect(await s.createSession(row, 5, T0, audit('login.ok', { target: 's1' }))).toBe(0);
+        const found = await s.findSessionByHash(row.hash);
+        expect(found?.session).toEqual(row);
+        expect(found?.user.id).toBe('u1');
+        expect(await s.findSessionByHash('f'.repeat(64))).toBeUndefined();
+        await s.touchSession('s1', T0 + 30_000, 60_000);
+        expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0);
+        await s.touchSession('s1', T0 + 61_000, 60_000);
+        expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0 + 61_000);
+        await s.setSessionAuthAt('s1', T0 + 70_000, audit('reauth.ok'));
+        expect((await s.getSession('s1'))?.authAt).toBe(T0 + 70_000);
+        await s.revokeSession('s1', T0 + 80_000, audit('session.revoke'));
+        expect(await s.findSessionByHash(row.hash)).toBeUndefined();
+        expect((await s.getSession('s1'))?.revokedAt).toBe(T0 + 80_000);
+        await expect(s.revokeSession('ghost', T0, audit('x'))).rejects.toBeInstanceOf(StorageNotFoundError);
+        // A revoked session cannot be touched back to life.
+        await s.touchSession('s1', T0 + 200_000, 60_000);
+        expect((await s.getSession('s1'))?.lastSeenAt).toBe(T0 + 61_000);
+        await expect(s.createSession(session('s2', 'ghost'), 5, T0, audit('x'))).rejects.toBeInstanceOf(
+          StorageConflictError,
+        );
+      });
+
+      test('at most 5 live sessions: the sixth revokes the oldest, in one batch with the new one', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createSession(session('o1', 'u2'), 5, T0, audit('x'));
+        for (let i = 1; i <= 5; i++) {
+          const evicted = await s.createSession(
+            session(`s${i}`, 'u1', { createdAt: T0 + i, expiresAt: T0 + 3_600_000 }),
+            5,
+            T0 + i,
+            audit('login.ok'),
+          );
+          expect(evicted).toBe(0);
+        }
+        expect(
+          await s.createSession(session('s6', 'u1', { createdAt: T0 + 6 }), 5, T0 + 6, audit('login.ok')),
+        ).toBe(1);
+        expect((await s.getSession('s1'))?.revokedAt).toBe(T0 + 6);
+        expect((await s.listSessions('u1', T0 + 7)).map((x) => x.id)).toEqual(['s6', 's5', 's4', 's3', 's2']);
+        // An expired session does not count against the cap.
+        expect(
+          await s.createSession(
+            session('s7', 'u1', { createdAt: T0 + 3_700_000 }),
+            5,
+            T0 + 3_700_000,
+            audit('x'),
+          ),
+        ).toBe(0);
+        // Another user's sessions are untouched.
+        expect((await s.getSession('o1'))?.revokedAt).toBeNull();
+      });
+
+      test('revokeUserSessions ends every live session, optionally except one', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        for (const id of ['s1', 's2', 's3']) await s.createSession(session(id, 'u1'), 5, T0, audit('x'));
+        expect(await s.revokeUserSessions('u1', T0 + 1, audit('logout.all'), 's2')).toBe(2);
+        expect((await s.listSessions('u1', T0 + 2)).map((x) => x.id)).toEqual(['s2']);
+        expect(await s.revokeUserSessions('u1', T0 + 3, audit('logout.all'))).toBe(1);
+        expect(await s.listSessions('u1', T0 + 4)).toEqual([]);
+      });
+
+      test('listSessions pages by keyset, newest first, live only', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        for (let i = 1; i <= 5; i++) {
+          await s.createSession(
+            session(`s${i}`, 'u1', { createdAt: T0 + (i <= 3 ? 1 : i) }),
+            10,
+            T0,
+            audit('x'),
+          );
+        }
+        await s.revokeSession('s5', T0 + 10, audit('x'));
+        const first = await s.listSessions('u1', T0 + 20, { limit: 2 });
+        expect(first.map((x) => x.id)).toEqual(['s4', 's3']);
+        const last = first[first.length - 1] as SessionRow;
+        const second = await s.listSessions('u1', T0 + 20, {
+          limit: 2,
+          after: { createdAt: last.createdAt, id: last.id },
+        });
+        expect(second.map((x) => x.id)).toEqual(['s2', 's1']);
+      });
+
+      test('disabling or demoting a user revokes their sessions in the same batch', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        for (const u of ['o1', 'o2', 'a1']) await s.createSession(session(`s-${u}`, u), 5, T0, audit('x'));
+        await s.updateUser('a1', { role: 'member' }, audit('user.update'), { keepOwner: true });
+        expect((await s.getSession('s-a1'))?.revokedAt).not.toBeNull();
+        await s.updateUser('o2', { disabledAt: T0 + 5 }, audit('user.update'), { keepOwner: true });
+        expect((await s.getSession('s-o2'))?.revokedAt).not.toBeNull();
+        // A refused change (the last owner) leaves the sessions alone.
+        await expect(
+          s.updateUser('o1', { role: 'member' }, audit('user.update'), { keepOwner: true }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect((await s.getSession('s-o1'))?.revokedAt).toBeNull();
+        // Renaming alone keeps them.
+        await s.createSession(session('s-o1b', 'o1'), 5, T0, audit('x'));
+        await s.updateUser('o1', { name: 'New' }, audit('user.update'));
+        expect((await s.getSession('s-o1b'))?.revokedAt).toBeNull();
+        // Deleting the user removes the sessions.
+        await s.deleteUser('a1', audit('user.delete'));
+        expect(await s.getSession('s-a1')).toBeUndefined();
+      });
+
+      test('setup codes: create, find usable, expire', async (s) => {
+        await s.createSetupCode(setupCode('c1'), audit('setup-code.create'));
+        expect((await s.findUsableSetupCode(setupCode('c1').hash, T0 + 1))?.id).toBe('c1');
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 30 * 60_000)).toBeUndefined();
+        expect(await s.findUsableSetupCode('0'.repeat(64), T0)).toBeUndefined();
+        await expect(
+          s.createSetupCode(setupCode('c2', { hash: setupCode('c1').hash }), audit('x')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+      });
+
+      test('a setup code creates the first owner once, with the identity and the audit row, atomically', async (s) => {
+        await s.createSetupCode(setupCode('c1'), audit('setup-code.create'));
+        const owner = user('u1', { role: 'owner' });
+        const input = {
+          hash: setupCode('c1').hash,
+          now: T0 + 5,
+          identity: identity('i1', 'u1'),
+          newUser: owner,
+          audit: audit('setup.bound', { userId: 'u1' }).audit,
+        };
+        await s.consumeSetupCode(input);
+        expect(await s.getUser('u1')).toMatchObject({ role: 'owner' });
+        expect((await s.findIdentity('google', 'sub-i1'))?.user.id).toBe('u1');
+        expect((await s.queryAudit({ limit: 10 })).some((r) => r.name === 'setup.bound')).toBe(true);
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 6)).toBeUndefined();
+        // Reuse fails and writes nothing.
+        const before = await auditCount(s);
+        await expect(
+          s.consumeSetupCode({
+            hash: input.hash,
+            now: input.now,
+            audit: input.audit,
+            identity: identity('i2', 'u1', { provider: 'github' }),
+          }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await auditCount(s)).toBe(before);
+        expect(await s.listIdentities('u1')).toHaveLength(1);
+      });
+
+      test('a setup code binds an existing owner or admin; not a member, a disabled user or another named user', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('a1', { role: 'admin' }), audit('a'));
+        await s.createUser(user('m1'), audit('a'));
+        await s.createUser(user('d1', { role: 'admin', disabledAt: T0 }), audit('a'));
+        const consume = (code: string, userId: string, now = T0 + 1) =>
+          s.consumeSetupCode({
+            hash: setupCode(code).hash,
+            now,
+            identity: identity(`i-${code}`, userId),
+            audit: audit('setup.bound', { userId }).audit,
+          });
+        await s.createSetupCode(setupCode('c1'), audit('x'));
+        await s.createSetupCode(setupCode('c2', { userId: 'a1' }), audit('x'));
+        await s.createSetupCode(setupCode('c3'), audit('x'));
+        await s.createSetupCode(setupCode('c4', { expiresAt: T0 + 5 }), audit('x'));
+        await expect(consume('c1', 'm1')).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(consume('c1', 'd1')).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(consume('c1', 'ghost')).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(consume('c2', 'o1')).rejects.toBeInstanceOf(StorageGuardError); // names a1
+        await expect(consume('c4', 'o1', T0 + 10)).rejects.toBeInstanceOf(StorageGuardError); // expired
+        // A first-owner creation is refused when users exist.
+        await expect(
+          s.consumeSetupCode({
+            hash: setupCode('c1').hash,
+            now: T0 + 1,
+            identity: identity('i-x', 'u9'),
+            newUser: user('u9', { role: 'owner' }),
+            audit: audit('x').audit,
+          }),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        // Nothing above used the codes up.
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 2)).toBeDefined();
+        await consume('c1', 'o1');
+        await consume('c2', 'a1');
+        expect((await s.listIdentities('a1')).map((i) => i.id)).toEqual(['i-c2']);
+        // A unique violation (provider already bound for the user) rolls back the claim too.
+        await expect(consume('c3', 'o1')).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.findUsableSetupCode(setupCode('c3').hash, T0 + 2)).toBeDefined();
+      });
+
+      test('two concurrent uses of one setup code: exactly one wins', async (s) => {
+        await s.createUser(user('o1', { role: 'owner' }), audit('a'));
+        await s.createUser(user('o2', { role: 'owner' }), audit('a'));
+        await s.createSetupCode(setupCode('c1'), audit('x'));
+        const attempt = (userId: string) =>
+          s
+            .consumeSetupCode({
+              hash: setupCode('c1').hash,
+              now: T0 + 1,
+              identity: identity(`i-${userId}`, userId),
+              audit: audit('setup.bound').audit,
+            })
+            .then(
+              () => 'ok',
+              () => 'refused',
+            );
+        const results = await Promise.all([attempt('o1'), attempt('o2')]);
+        expect(results.filter((r) => r === 'ok')).toHaveLength(1);
+        expect((await s.listIdentities('o1')).length + (await s.listIdentities('o2')).length).toBe(1);
+      });
+
+      test('login transactions are consumed once, and not after they expire', async (s) => {
+        await s.insertLoginTransaction(transaction('a'), T0);
+        await s.insertLoginTransaction(
+          transaction('b', { setupHash: 'h'.repeat(64), reauthUserId: 'u1' }),
+          T0,
+        );
+        const results = await Promise.all([
+          s.consumeLoginTransaction(transaction('a').stateHash, T0 + 1),
+          s.consumeLoginTransaction(transaction('a').stateHash, T0 + 1),
+        ]);
+        expect(results.filter((r) => r !== undefined)).toEqual([transaction('a')]);
+        expect(await s.consumeLoginTransaction(transaction('a').stateHash, T0 + 2)).toBeUndefined();
+        expect(await s.consumeLoginTransaction(transaction('b').stateHash, T0 + 600_000)).toBeUndefined();
+        await expect(s.insertLoginTransaction(transaction('c'), T0)).resolves.toBeUndefined();
+        await expect(s.insertLoginTransaction(transaction('c'), T0)).rejects.toBeInstanceOf(
+          StorageConflictError,
+        );
+        // Inserting drops expired rows.
+        await s.insertLoginTransaction(transaction('d'), T0 + 700_000);
+        const rows = await s.consumeLoginTransaction(transaction('c').stateHash, T0 + 1);
+        expect(rows).toBeUndefined();
+      });
+
+      test('audit rows keep the session id', async (s) => {
+        await s.appendAudit(newAuditRow(1, { sessionId: 's1' }));
+        await s.appendAudit(newAuditRow(2));
+        const rows = await s.queryAudit({ limit: 10 });
+        expect(rows.map((r) => r.sessionId)).toEqual([null, 's1']);
       });
     });
 

@@ -41,11 +41,13 @@ panel, and the outbound hosts that sign-in has to reach. The owner made four dec
 
 ### Who may sign in (P5-01)
 
-- **Allowlist**: `LB_LOGIN_ALLOW_EMAILS` and `LB_LOGIN_ALLOW_DOMAINS`. When either is set, every sign-in except the
-  owner setup (below) must match one of them.
+- **Allowlist**: `LB_LOGIN_ALLOW_EMAILS` and `LB_LOGIN_ALLOW_DOMAINS` govern admission: when either is set, binding an
+  identity by email and provisioning a user (below) need a match. The owner setup (below) skips it. An identity that
+  is already bound to an enabled user keeps signing in, because an admin or a setup code admitted it on purpose; to
+  remove someone, disable the user or unbind the identity.
 - A sign-in is accepted when the identity is already bound to an enabled user. It is also accepted when the verified
-  email equals the email an admin gave a user record that has no identity for this provider yet: the identity is then
-  bound to that user.
+  email equals the email an admin gave a user record that has no identity for this provider yet (and passes the
+  allowlist, when one is set): the identity is then bound to that user.
 - Auto-provisioning (`LB_LOGIN_AUTO_PROVISION`) is `off` by default. When set to `member`, an allowlisted email with no
   user record gets a new `member` user. It also needs an allowlist to be set; without one, the configuration is
   refused.
@@ -72,36 +74,49 @@ panel, and the outbound hosts that sign-in has to reach. The owner made four dec
 
 ### Sessions (P5-02)
 
+- The admin API under `/admin/v1` never reads the cookie. The panel (a Hono app mounted at `/admin`) reaches the API in
+  process through `callAdminApi`, which carries the principal of the panel request. `GET /admin/v1/me/sessions` and
+  `DELETE /admin/v1/me/sessions/{id}` are for a session of any role and refuse a device token; a member's session
+  reaches nothing else on `/admin/v1`. `GET /admin/v1/me` serves both kinds of principal.
+- With sign-in configured, the host also accepts the host of `LB_PUBLIC_URL` as a `Host` value.
 - Table `sessions`: id, user, SHA-256 of the cookie secret, a CSRF secret, provider, `created_at`, `last_seen_at`
   (written at most once a minute), `auth_at` (last real authentication), `expires_at` and `revoked_at`.
 - The cookie is `__Host-lb_session` (`Secure; HttpOnly; SameSite=Lax; Path=/`). When `LB_PUBLIC_URL` is plain `http:`
   on a loopback host, it is `lb_session` without `Secure`.
 - Timeouts: 30 minutes idle and 12 hours absolute by default (`LB_SESSION_IDLE_MINUTES`, `LB_SESSION_MAX_HOURS`).
 - At most 5 live sessions per user: a new session revokes the oldest.
-- Disabling a user, demoting a user, or signing out "everywhere" revokes their sessions in the same batch as the change.
+- Disabling a user, changing a user's role (promotion too: the person re-authenticates with the new power), or
+  signing out "everywhere" revokes their sessions in the same batch as the change. A rename does not.
+- A session that passed its idle timeout is refused, not revoked; it ages out or is evicted by the cap of 5.
 - The role is read again on every request, as it is for device tokens.
 - Login transactions are kept in table `login_transactions`:
   - Each row holds the SHA-256 of `state`, the provider, the PKCE verifier and nonce sealed with the key ring (kind
     `login`), the `next` path, an optional setup-code hash and the re-authentication user. They expire after 10 minutes.
   - A row is consumed once by a delete that must remove exactly one row.
-  - A binding cookie (`__Host-lb_login`) carries a hash of `state`, so a callback started in another browser fails.
+  - A binding cookie (`__Host-lb_login`) carries a random value whose SHA-256 the row stores (it is not derived from
+    `state`, which the provider and the URL also see), so a callback started in another browser fails.
 - **CSRF** has three layers, all required for every unsafe method under `/admin` and `/auth` (other than the
   identity-provider callbacks, which are `GET`):
   - a per-session synchronizer token in the form field `_csrf`, compared in constant time;
   - `Origin` equal to the origin of `LB_PUBLIC_URL`;
-  - `Sec-Fetch-Site` not `cross-site` when the browser sends it.
+  - `Sec-Fetch-Site` equal to `same-origin` when the browser sends it (`same-site` is refused too: a sibling
+    subdomain is not this application);
+  - a form content type (`application/x-www-form-urlencoded` or `multipart/form-data`), so a JSON body never carries
+    the token.
 
   `SameSite=Lax` is a fourth layer, not a substitute.
 - **Re-authentication**: these actions need an authentication in the last 10 minutes:
   - creating or revealing a token;
   - creating, changing or deleting a credential;
-  - changing a role;
-  - disabling a user;
+  - creating an owner or an admin, changing a role, or disabling a user;
+  - unbinding an identity;
   - creating a setup code;
   - deleting a workspace.
 
   Otherwise the panel sends the person through `/auth/reauth`, which runs the provider again (OIDC `prompt=login`,
-  `max_age=0`; GitHub and Cloudflare Access start a new sign-in) and accepts only the same identity.
+  `max_age=0`; GitHub and Cloudflare Access start a new sign-in) and accepts only the same identity. The admin API
+  answers 403 `LB_ADMIN_REAUTH_REQUIRED` to a session that is not recent; a device token is never asked (holding it is
+  the proof).
 - **Token sign-in** (`LB_PANEL_TOKEN_SIGNIN=on`): the person pastes an admin-scope device token of an owner or admin into
   a `POST` form. The token is checked like a bearer token, failures count against the authentication throttle, and the
   session records provider `token`. Re-authentication means pasting a token again.

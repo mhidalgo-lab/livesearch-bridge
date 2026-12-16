@@ -197,7 +197,10 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
   );
 
   routes.post('/:workspace', async (c) => {
-    const { user, token } = c.get('principal');
+    const principal = c.get('principal');
+    // Sessions never reach `/mcp/*` (the bearer middleware is the only one there); this keeps the types honest.
+    if (principal.via !== 'token') return httpError(c, 401, 'unauthorized', 'Authentication required.');
+    const { user, token } = principal;
     const requestId = c.get('requestId');
     const now = deps.clock.now();
 

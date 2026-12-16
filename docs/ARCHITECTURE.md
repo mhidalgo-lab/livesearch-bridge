@@ -68,6 +68,30 @@ Isolation between users, workspaces, credentials and cache entries is tested as 
 (`packages/http-app/test/isolation*.test.ts`, [testing](dev/testing.md)); secrets, logs and stored data are inventoried in
 [docs/security/](security/README.md), and how to run the server in [self-hosting](guide/self-hosting.md).
 
+## Sign-in and the panel (`serve` and the Worker, ADR-0017)
+
+Two kinds of caller, two doors. Agents and scripts use a device token on `/mcp/*` and `/admin/v1/*`. People use a
+browser session on `/auth/*` and `/admin/*` (the panel). They share storage, roles and the audit log, and nothing else.
+
+```
+browser ─ GET /auth/login/{provider} ─▶ startLogin: login_transactions row (state hash, binding hash, PKCE verifier +
+                                         nonce sealed with the key ring), `__Host-lb_login` cookie ─▶ 303 to the provider
+provider ─ GET /auth/callback/{provider}?code&state ─▶ finishLogin: delete the row (exactly one), check the binding
+                                         cookie, exchange the code (PKCE), verify the ID token (jose), decideLogin
+                                         (bound identity | bind by email | provision | deny) ─▶ session row (only the
+                                         SHA-256 of the cookie secret) + `__Host-lb_session` cookie ─▶ 303 to `next`
+browser ─ /admin/** ─▶ session middleware: load session, check idle and absolute expiry, re-read the user (disabled
+                       users are out), set `principal` {via: 'session'} and the panel context; for unsafe methods
+                       require `_csrf` + Origin == public origin + Sec-Fetch-Site same-origin
+panel   ─ callAdminApi(c, 'GET', '/users') ─▶ the admin app, in process, with the session principal (no HTTP hop,
+                       no cookie on `/admin/v1`); the same role checks, validation and audit rows as a device token,
+                       plus `LB_ADMIN_REAUTH_REQUIRED` when a sensitive action needs a sign-in from the last 10 minutes
+```
+
+Outbound requests of sign-in go through `outbound.ts` with a per-configuration allow-list (the provider hosts, fixed
+when the configuration is loaded), no redirects and a byte cap. The panel's own pages come from `packages/admin-ui`
+through `AppDeps.panel`; sign-in pages use the minimal built-in renderer unless the host passes `authPages`.
+
 ## The Worker host (mode D)
 
 The Worker serves the same Hono app as `serve`; only the driver, the limiter and the entry differ (ADR-0016).

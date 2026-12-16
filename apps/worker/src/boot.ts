@@ -104,7 +104,9 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
       tools: CORE_TOOLS,
     }),
     ...(config.bootstrapSecret === undefined ? {} : { bootstrapSecret: config.bootstrapSecret }),
+    ...(config.identity === undefined ? {} : { identity: config.identity }),
   });
+  for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
   return { app, storage, ring, config, logger };
 }

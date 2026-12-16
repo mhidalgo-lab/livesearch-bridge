@@ -15,7 +15,7 @@ beforeAll(async () => {
       modules: true,
       script: 'export default { fetch() { return new Response("ok"); } }',
       compatibilityDate: '2026-12-01',
-      d1Databases: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`DB${i}`, `lb-test-${i}`])),
+      d1Databases: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`DB${i}`, `lb-test-${i}`])),
     }),
   );
   await mf.ready;

@@ -40,7 +40,7 @@ export interface UserRow {
   readonly createdAt: number;
 }
 
-/** A sign-in subject (phase 5). Created by phase 5; the table exists from phase 3 so migrations stay linear. */
+/** A sign-in subject (ADR-0017): the pair (provider, subject) of an identity provider, bound to one user. */
 export interface IdentityRow {
   readonly id: string;
   readonly userId: string;
@@ -136,6 +136,55 @@ export interface DeviceTokenRow {
   readonly revokedAt: number | null;
 }
 
+/** A browser session (ADR-0017). The cookie secret is never stored: only its SHA-256, lower-case hex. */
+export interface SessionRow {
+  readonly id: string;
+  readonly userId: string;
+  /** SHA-256 of the cookie secret, lower-case hex. Never returned by the admin API. */
+  readonly hash: string;
+  /** The per-session CSRF synchronizer secret. Only the session's own pages get it. */
+  readonly csrf: string;
+  /** The provider the person signed in with: `google`, `github`, `cf-access`, `oidc` or `token`. */
+  readonly provider: string;
+  readonly createdAt: number;
+  readonly lastSeenAt: number;
+  /** The last real authentication (sign-in or re-authentication). */
+  readonly authAt: number;
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+}
+
+/** A sign-in in flight (ADR-0017). Consumed once by the callback. */
+export interface LoginTransactionRow {
+  /** SHA-256 of `state`, lower-case hex. */
+  readonly stateHash: string;
+  readonly provider: string;
+  /** The PKCE verifier and the nonce, sealed with the key ring (kind `login`). */
+  readonly sealed: string;
+  /** SHA-256 of the binding cookie's value. */
+  readonly bindingHash: string;
+  /** A same-origin path to return to after sign-in. */
+  readonly next: string;
+  /** SHA-256 of the setup code the sign-in carries, if any. */
+  readonly setupHash: string | null;
+  /** The user being re-authenticated, if this is a re-authentication. */
+  readonly reauthUserId: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/** A one-time code that binds an identity to an owner or admin (ADR-0017). Only its SHA-256 is stored. */
+export interface SetupCodeRow {
+  readonly id: string;
+  readonly hash: string;
+  /** The user the code binds; null = the first owner (no users yet) or the only owner without an identity. */
+  readonly userId: string | null;
+  readonly createdBy: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly usedAt: number | null;
+}
+
 export type AuditAction = 'tool' | 'admin' | 'auth';
 
 export interface AuditRow {
@@ -160,9 +209,12 @@ export interface AuditRow {
   readonly outcome: string;
   /** First 8 hex characters of a pass-through key fingerprint; null otherwise. */
   readonly keyFingerprint: string | null;
+  /** The browser session that made the request, when there was one. */
+  readonly sessionId: string | null;
 }
 
-export type NewAuditRow = Omit<AuditRow, 'id'>;
+/** An audit row to write. `sessionId` may be left out (null) by writers that have no session. */
+export type NewAuditRow = Omit<AuditRow, 'id' | 'sessionId'> & { readonly sessionId?: string | null };
 
 export interface AuditQuery {
   readonly userId?: string;
@@ -211,7 +263,8 @@ export interface Audited {
 /**
  * Makes a user change refuse, in SQL and in the same batch as the audit row, when it would leave the server
  * without an enabled owner (ADR-0014). Refusal throws `StorageGuardError`. Demoting to member or disabling a user
- * also revokes the user's admin-scope tokens in that batch.
+ * also revokes the user's admin-scope tokens in that batch. Disabling a user, or changing the role to `admin` or
+ * `member`, also revokes the user's sessions in that batch (ADR-0017).
  */
 export interface KeepOwner {
   readonly keepOwner?: boolean;
@@ -246,6 +299,22 @@ export interface ImportInput {
   readonly audits: readonly NewAuditRow[];
 }
 
+export interface ConsumeSetupCodeInput {
+  readonly hash: string;
+  readonly now: number;
+  readonly identity: IdentityRow;
+  /** The first owner to create (its id is `identity.userId`). Allowed only while the database has no user. */
+  readonly newUser?: UserRow;
+  /** Without `newUser`, the identity binds to the existing user `identity.userId` (an enabled owner or admin). */
+  readonly audit: NewAuditRow;
+}
+
+/** One page of sessions: the last row of the previous page (keyset), and the page size (default 50, at most 200). */
+export interface SessionPage {
+  readonly after?: { readonly createdAt: number; readonly id: string };
+  readonly limit?: number;
+}
+
 /**
  * The team server's storage. Every method is one round trip unless it says otherwise. Writes that change
  * configuration take the audit row and write both in one batch. Not found reads return `undefined`; unique
@@ -273,8 +342,12 @@ export interface Storage {
   deleteUser(id: string, a: Audited, options?: KeepOwner): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
   listUsers(): Promise<UserRow[]>;
+  /** Lookup by lower-case email (sign-in). */
+  findUserByEmail(email: string): Promise<UserRow | undefined>;
   /** Enabled (not disabled) owners, for the last-owner guard. */
   countOwners(): Promise<number>;
+  /** Enabled owners and admins that hold no identity for `provider`, oldest first (setup-code binding). */
+  listPrivilegedWithoutIdentity(provider: string): Promise<UserRow[]>;
 
   // credentials
   createCredential(row: CredentialRow, a: Audited): Promise<void>;
@@ -372,6 +445,62 @@ export interface Storage {
   revokeAllTokens(userId: string, now: number, a: Audited): Promise<number>;
   listTokens(userId?: string): Promise<DeviceTokenRow[]>;
   countLiveTokens(userId: string, now: number): Promise<number>;
+
+  // identities (ADR-0017)
+  /** The identity and its user in one query; undefined when the pair is unknown. */
+  findIdentity(
+    provider: string,
+    subject: string,
+  ): Promise<{ identity: IdentityRow; user: UserRow } | undefined>;
+  getIdentity(id: string): Promise<IdentityRow | undefined>;
+  listIdentities(userId: string): Promise<IdentityRow[]>;
+  /**
+   * Binds an identity to an enabled user and writes the audit row, in one batch. Throws `StorageConflictError` when
+   * the pair is taken or the user already has an identity for the provider, and `StorageGuardError` when the user is
+   * missing or disabled.
+   */
+  bindIdentity(row: IdentityRow, a: Audited): Promise<void>;
+  /** Creates a user and binds their first identity, with the audit row, in one batch (auto-provisioning). */
+  provisionUser(user: UserRow, identity: IdentityRow, a: Audited): Promise<void>;
+  deleteIdentity(id: string, a: Audited): Promise<void>;
+
+  // setup codes (ADR-0017)
+  /** Stores a new code (the audit row first) and drops codes that expired more than a day ago. */
+  createSetupCode(row: SetupCodeRow, a: Audited): Promise<void>;
+  /** The code with this hash if it is neither used nor expired at `now`. */
+  findUsableSetupCode(hash: string, now: number): Promise<SetupCodeRow | undefined>;
+  /**
+   * Uses the code and, in the same batch, creates the first owner (`user`, only while no user exists) or binds the
+   * identity to the existing user `userId` (an enabled owner or admin), and writes the audit row. Throws
+   * `StorageGuardError` when the code is used, expired or unknown or the target no longer qualifies; nothing is
+   * written then. `StorageConflictError` when the identity or email is taken.
+   */
+  consumeSetupCode(input: ConsumeSetupCodeInput): Promise<void>;
+
+  // sessions (ADR-0017)
+  /**
+   * Stores the session and the audit row; first revokes the user's oldest live sessions so at most `cap` stay live,
+   * the new one included. Returns how many were revoked.
+   */
+  createSession(row: SessionRow, cap: number, now: number, a: Audited): Promise<number>;
+  /** The live (not revoked) session and its user in one query. Expiry is the caller's decision. */
+  findSessionByHash(hash: string): Promise<{ session: SessionRow; user: UserRow } | undefined>;
+  getSession(id: string): Promise<SessionRow | undefined>;
+  /** Sets last-seen only if it is older than `minIntervalMs` (at most one write a minute per session). */
+  touchSession(id: string, now: number, minIntervalMs: number): Promise<void>;
+  /** Records a fresh authentication on a live session. */
+  setSessionAuthAt(id: string, now: number, a: Audited): Promise<void>;
+  revokeSession(id: string, now: number, a: Audited): Promise<void>;
+  /** Revokes every live session of the user, except `exceptId`; returns how many. */
+  revokeUserSessions(userId: string, now: number, a: Audited, exceptId?: string): Promise<number>;
+  /** Live sessions of a user, newest first, one page by keyset. */
+  listSessions(userId: string, now: number, page?: SessionPage): Promise<SessionRow[]>;
+
+  // login transactions (ADR-0017)
+  /** Stores a transaction and drops those that expired. */
+  insertLoginTransaction(row: LoginTransactionRow, now: number): Promise<void>;
+  /** Deletes the transaction with this state hash and returns it; exactly one caller gets it. Undefined when unknown, used or expired. */
+  consumeLoginTransaction(stateHash: string, now: number): Promise<LoginTransactionRow | undefined>;
 
   // audit
   appendAudit(row: NewAuditRow): Promise<void>;

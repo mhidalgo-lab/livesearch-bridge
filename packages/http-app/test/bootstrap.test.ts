@@ -49,7 +49,9 @@ describe('bootstrap route', () => {
       workspace: { name: string };
       adminToken: { token: string; scope: string };
       mcpToken: { token: string; scope: string };
+      setupCode: { code: string } | null;
     };
+    expect(body.setupCode?.code.startsWith('lbs_')).toBe(true);
     expect(body.user.role).toBe('owner');
     expect(body.user.email).toBe('owner@example.com');
     expect(body.workspace.name).toBe('team');
@@ -63,6 +65,7 @@ describe('bootstrap route', () => {
     const audit = await h.storage.queryAudit({ limit: 50 });
     expect(audit.map((a) => a.name).sort()).toEqual([
       'grant.create',
+      'setup-code.create',
       'token.create',
       'token.create',
       'user.create',

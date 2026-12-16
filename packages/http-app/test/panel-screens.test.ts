@@ -66,6 +66,7 @@ async function world() {
         authAt: now,
         expiresAt: now + 8 * 3_600_000,
         revokedAt: null,
+        tokenId: null,
       },
       5,
       now,

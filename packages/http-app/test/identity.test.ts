@@ -3,9 +3,9 @@
 import { hashSetupCode, sha256Hex } from '@livesearch-bridge/auth';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FakeGitHub } from '../../auth/test/helpers/fake-idp.ts';
+import { FakeGitHub, fakeAccess, fakeOidc } from '../../auth/test/helpers/fake-idp.ts';
 import { type AppEnv, CSRF_FIELD, callAdminApi } from '../src/index.ts';
-import { type Harness, HOST, makeHarness, noAudit } from './harness.ts';
+import { type Harness, type HarnessOptions, HOST, makeHarness, noAudit } from './harness.ts';
 
 const ORIGIN = `http://${HOST}`;
 const ENV = { LB_PUBLIC_URL: ORIGIN, LB_GITHUB_CLIENT_ID: 'gh-client-id' };
@@ -69,7 +69,7 @@ afterEach(async () => {
   harnesses = [];
 });
 
-async function world(extra: Record<string, string> = {}) {
+async function world(extra: Record<string, string> = {}, harness: Partial<HarnessOptions> = {}) {
   const gh = new FakeGitHub();
   const env = { ...ENV, LB_GITHUB_CLIENT_SECRET: gh.clientSecret, ...extra };
   const h = await makeHarness({
@@ -77,6 +77,7 @@ async function world(extra: Record<string, string> = {}) {
     identityEnv: env,
     identityFetch: gh.fetch,
     panel: stubPanel(),
+    ...harness,
     // The fake GitHub is a public host, so no loopback allowance is needed.
   });
   harnesses.push(h);
@@ -409,6 +410,7 @@ describe('the admin API with a session', () => {
         authAt: now,
         expiresAt: now + 3_600_000,
         revokedAt: null,
+        tokenId: null,
       },
       5,
       now,
@@ -518,3 +520,240 @@ function formTokenOf(b: Browser): string {
   if (entry === undefined) throw new Error('no form cookie');
   return entry[1];
 }
+
+const auditRows = async (w: { h: Harness }): Promise<number> =>
+  (await w.h.storage.queryAudit({ limit: 1000 })).length;
+
+describe('anonymous sign-in requests cost a bounded amount (T46)', () => {
+  it('a flood of bogus callbacks writes a bounded number of audit rows, then answers 429 with Retry-After', async () => {
+    const w = await world();
+    const before = await auditRows(w);
+    let refused: Response | undefined;
+    for (let i = 0; i < 300; i++) {
+      const res = await w.b.go('/auth/callback/github?state=x&code=y');
+      if (res.status === 429) refused ??= res;
+    }
+    expect(refused?.headers.get('retry-after')).toMatch(/^\d+$/);
+    // The failure throttle's budget (20 per window), not one row per request.
+    expect((await auditRows(w)) - before).toBeLessThanOrEqual(20);
+  });
+
+  it('a flood of forged sign-in forms (no CSRF) is bounded the same way', async () => {
+    const w = await world({ LB_PANEL_TOKEN_SIGNIN: 'on' });
+    const before = await auditRows(w);
+    for (let i = 0; i < 100; i++) {
+      await w.b.go('/auth/token', {
+        method: 'POST',
+        body: 'token=x',
+        headers: { origin: 'http://evil.example' },
+      });
+      await w.b.go('/auth/setup', {
+        method: 'POST',
+        body: 'code=x',
+        headers: { origin: 'http://evil.example' },
+      });
+    }
+    expect((await auditRows(w)) - before).toBeLessThanOrEqual(20);
+  });
+
+  it('a limiter that refuses stops callbacks, token and setup posts before any storage write', async () => {
+    const limiter = {
+      take: () => ({ ok: false as const, retryAfterSeconds: 7 }),
+      takeAll: () => ({ ok: false as const, retryAfterSeconds: 7 }),
+    };
+    const w = await world({ LB_PANEL_TOKEN_SIGNIN: 'on' }, { rateLimiter: limiter });
+    const before = await auditRows(w);
+    for (const [path, init] of [
+      ['/auth/callback/github?state=x&code=y', {}],
+      ['/auth/token', { method: 'POST', body: 'token=x', headers: { origin: ORIGIN } }],
+      ['/auth/setup', { method: 'POST', body: 'code=x', headers: { origin: ORIGIN } }],
+    ] as const) {
+      const res = await w.b.go(path, init);
+      expect(res.status, path).toBe(429);
+      expect(res.headers.get('retry-after')).toBe('7');
+    }
+    expect(await auditRows(w)).toBe(before);
+  });
+
+  it('a bogus callback does not end an in-progress sign-in (the binding cookie stays)', async () => {
+    const w = await world();
+    await bindOwner(w);
+    const start = await w.b.go('/auth/login/github');
+    const { code, state } = w.gh.authorize(new URL(start.headers.get('location') as string));
+    const bogus = await w.b.go('/auth/callback/github?code=nope&state=nope');
+    expect(bogus.status).toBeGreaterThanOrEqual(400);
+    expect(w.b.jar.has('__Host-lb_login') || [...w.b.jar.keys()].some((k) => k.endsWith('lb_login'))).toBe(
+      true,
+    );
+    const done = await w.b.go(`/auth/callback/github?code=${code}&state=${state}`);
+    expect(done.status).toBe(303);
+    expect(w.b.jar.has(SESSION)).toBe(true);
+    // A finished callback does drop it.
+    expect([...w.b.jar.keys()].some((k) => k.endsWith('lb_login'))).toBe(false);
+  });
+});
+
+describe('a session minted by token sign-in ends with its token', () => {
+  async function tokenSession() {
+    const w = await world({ LB_PANEL_TOKEN_SIGNIN: 'on' });
+    const admin = await w.h.addUser('owner', 'owner', 'admin');
+    await w.b.go('/auth/login');
+    const ok = await w.b.post('/auth/token', {
+      token: admin,
+      [CSRF_FIELD]: formTokenOf(w.b),
+      next: '/admin',
+    });
+    expect(ok.status).toBe(303);
+    expect((await w.b.go('/admin')).status).toBe(200);
+    const [tok] = await w.h.storage.listTokens('owner');
+    return { w, tok: tok as NonNullable<typeof tok> };
+  }
+
+  it('is refused once the token is revoked', async () => {
+    const { w, tok } = await tokenSession();
+    expect(
+      (
+        await w.h.storage.getSession(
+          [...(await w.h.storage.listSessions('owner', w.h.clock.now()))][0]?.id ?? '',
+        )
+      )?.tokenId,
+    ).toBe(tok.id);
+    await w.h.storage.revokeToken(tok.id, w.h.clock.now(), noAudit());
+    expect((await w.b.go('/admin')).status).toBe(303);
+  });
+
+  it('is refused once the token has expired, though the session has not', async () => {
+    const { w, tok } = await tokenSession();
+    w.h.clock.advance(tok.expiresAt - w.h.clock.now() + 1);
+    expect((await w.b.go('/admin')).status).toBe(303);
+  });
+
+  it("is refused once all of the user's tokens are revoked", async () => {
+    const { w } = await tokenSession();
+    await w.h.storage.revokeAllTokens('owner', w.h.clock.now(), noAudit());
+    expect((await w.b.go('/admin')).status).toBe(303);
+  });
+
+  it('is refused once the user is no longer an owner or admin', async () => {
+    const { w } = await tokenSession();
+    await w.h.storage.createUser(
+      { id: 'owner2', email: null, name: 'Two', role: 'owner', disabledAt: null, createdAt: w.h.clock.now() },
+      noAudit(),
+    );
+    await w.h.storage.updateUser('owner', { role: 'member' }, noAudit());
+    expect((await w.b.go('/admin')).status).toBe(303);
+  });
+
+  it('does not end a session that came from a provider when a token is revoked', async () => {
+    const w = await world();
+    await bindOwner(w);
+    await signInGitHub(w.b, w.gh);
+    const admin = await w.h.addUser('owner', 'owner', 'admin');
+    expect(admin).toBeTruthy();
+    for (const t of await w.h.storage.listTokens('owner')) {
+      await w.h.storage.revokeToken(t.id, w.h.clock.now(), noAudit());
+    }
+    expect((await w.b.go('/admin')).status).toBe(200);
+  });
+});
+
+describe('Cloudflare Access sessions keep the assertion age (T47)', () => {
+  async function accessWorld() {
+    const access = await fakeAccess();
+    const w = await world(
+      { LB_CF_ACCESS_TEAM: access.team, LB_CF_ACCESS_AUD: access.audience },
+      { identityFetch: access.fetch },
+    );
+    await w.h.storage.bindIdentity(
+      {
+        id: 'idn-a',
+        userId: 'owner',
+        provider: 'cf-access',
+        subject: 'access-subject-1',
+        createdAt: w.h.clock.now(),
+      },
+      noAudit(),
+    );
+    return { w, access };
+  }
+  const header = (jwt: string): Record<string, string> => ({ 'cf-access-jwt-assertion': jwt });
+
+  it("sets authAt from the assertion's iat, not from now", async () => {
+    const { w, access } = await accessWorld();
+    const iat = Math.floor(Date.now() / 1000) - 20 * 60;
+    const jwt = await access.assertion({ iat, exp: Math.floor(Date.now() / 1000) + 300 });
+    const res = await w.b.go('/auth/cf-access?next=/admin', { headers: header(jwt) });
+    expect(res.status).toBe(303);
+    const [session] = await w.h.storage.listSessions('owner', w.h.clock.now());
+    expect(session?.authAt).toBe(iat * 1000);
+    // Outside the recent-auth window: a sensitive action asks for re-authentication.
+    const stale = (await (await w.b.go('/admin/mk-code')).json()) as { status: number };
+    expect(stale.status).toBe(403);
+  });
+
+  it('refuses a re-authentication with an assertion that is not recent', async () => {
+    const { w, access } = await accessWorld();
+    const old = Math.floor(Date.now() / 1000) - 20 * 60;
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    await w.b.go('/auth/cf-access?next=/admin', {
+      headers: header(await access.assertion({ iat: old, exp })),
+    });
+    const csrf = await csrfOf(w.b);
+    const stale = await w.b.post(
+      '/auth/reauth',
+      { [CSRF_FIELD]: csrf, next: '/admin' },
+      header(await access.assertion({ iat: old, exp })),
+    );
+    expect(stale.status).toBe(403);
+    const fresh = await w.b.post(
+      '/auth/reauth',
+      { [CSRF_FIELD]: csrf, next: '/admin' },
+      header(await access.assertion({ exp })),
+    );
+    expect(fresh.status).toBe(303);
+    expect(((await (await w.b.go('/admin/mk-code')).json()) as { status: number }).status).toBe(201);
+  });
+});
+
+describe('re-authentication fails closed without proof of freshness (T47)', () => {
+  async function oidcWorld() {
+    const idp = await fakeOidc();
+    const w = await world(
+      {
+        LB_OIDC_ISSUER: idp.issuer,
+        LB_OIDC_CLIENT_ID: idp.clientId,
+        LB_OIDC_CLIENT_SECRET: idp.clientSecret,
+      },
+      { identityFetch: idp.fetch },
+    );
+    await w.h.storage.bindIdentity(
+      { id: 'idn-o', userId: 'owner', provider: 'oidc', subject: 'subject-1', createdAt: w.h.clock.now() },
+      noAudit(),
+    );
+    const login = await w.b.go('/auth/login/oidc?next=/admin');
+    const { code, state } = idp.authorize(new URL(login.headers.get('location') as string));
+    expect((await w.b.go(`/auth/callback/oidc?code=${code}&state=${state}`)).status).toBe(303);
+    return { w, idp };
+  }
+  async function reauth(
+    w: Awaited<ReturnType<typeof world>>,
+    idp: Awaited<ReturnType<typeof fakeOidc>>,
+    claims: Record<string, unknown>,
+  ) {
+    const form = await w.b.post('/auth/reauth', { [CSRF_FIELD]: await csrfOf(w.b), next: '/admin' });
+    expect(form.status).toBe(303);
+    const { code, state } = idp.authorize(new URL(form.headers.get('location') as string), claims);
+    return w.b.go(`/auth/callback/oidc?code=${code}&state=${state}`);
+  }
+
+  it('refuses an ID token without auth_time or with an old one, accepts a fresh one', async () => {
+    const { w, idp } = await oidcWorld();
+    expect((await reauth(w, idp, {})).status).toBe(403);
+    const old = Math.floor(Date.now() / 1000) - 3600;
+    expect((await reauth(w, idp, { auth_time: old })).status).toBe(403);
+    const ok = await reauth(w, idp, { auth_time: Math.floor(Date.now() / 1000) });
+    expect(ok.status).toBe(303);
+    const denied = (await w.h.storage.queryAudit({ limit: 100 })).filter((r) => r.outcome === 'reauth_stale');
+    expect(denied).toHaveLength(2);
+  });
+});

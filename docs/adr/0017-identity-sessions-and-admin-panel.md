@@ -80,7 +80,8 @@ panel, and the outbound hosts that sign-in has to reach. The owner made four dec
   reaches nothing else on `/admin/v1`. `GET /admin/v1/me` serves both kinds of principal.
 - With sign-in configured, the host also accepts the host of `LB_PUBLIC_URL` as a `Host` value.
 - Table `sessions`: id, user, SHA-256 of the cookie secret, a CSRF secret, provider, `created_at`, `last_seen_at`
-  (written at most once a minute), `auth_at` (last real authentication), `expires_at` and `revoked_at`.
+  (written at most once a minute), `auth_at` (last real authentication), `expires_at`, `revoked_at` and `token_id`
+  (token sessions only).
 - The cookie is `__Host-lb_session` (`Secure; HttpOnly; SameSite=Lax; Path=/`). When `LB_PUBLIC_URL` is plain `http:`
   on a loopback host, it is `lb_session` without `Secure`.
 - Timeouts: 30 minutes idle and 12 hours absolute by default (`LB_SESSION_IDLE_MINUTES`, `LB_SESSION_MAX_HOURS`).
@@ -162,6 +163,36 @@ panel, and the outbound hosts that sign-in has to reach. The owner made four dec
 
 - A provider configured only in part fails startup, and the message names the missing setting.
 - Client secrets are secrets. On the Worker they are `wrangler secret`. They are never logged or echoed.
+
+## Amendments
+
+Found in the audit before release (migrations 5 to 7 were still unreleased, so migration 5 was edited in place).
+
+- **A token session ends with its token.** `sessions.token_id` (migration 5) names the device token a `token` session was
+  minted from. The query that finds a session refuses it when that token is revoked or expired, or when its user is no
+  longer an owner or admin; `revokeToken` and `revokeAllTokens` also revoke such sessions in the same batch.
+- **Anonymous requests are bounded.** `/auth/callback/:provider`, `/auth/cf-access`, `/auth/token` and `/auth/setup` take a
+  unit from the sign-in rate limiter before any storage access, and each refusal of an unverified client counts against
+  the failure throttle before an audit row is written. Past either, the answer is a 429 with `Retry-After` and nothing is
+  written. Both are the app's existing seams, so the Worker uses its bindings.
+- **Re-authentication freshness fails closed.** For OIDC and Google, a re-authentication whose ID token has no `auth_time`,
+  or one older than the window, is refused. A Cloudflare Access session records the assertion's `iat` as `auth_at`, and a
+  re-authentication needs an assertion issued inside the recent-authentication window. **GitHub's limitation:** GitHub
+  reports no authentication time, so a GitHub re-authentication proves only that the person completed an authorization
+  just now (GitHub may answer it from its own session without asking for a password). The table above stays as written;
+  prefer an OIDC provider where that matters. See T47.
+- **The binding cookie survives a bogus callback.** It is dropped only after a callback finished with a valid transaction
+  (it expires with the transaction anyway), so a cross-site navigation to a callback with a made-up `state` cannot end a
+  sign-in in progress.
+- **Loopback cookies have no `__Host-` prefix.** The prefix requires `Secure`, which a plain `http:` loopback URL cannot
+  set. That setup is for development only; see T36.
+- **Identities move with a database.** The transfer bundle (payload version 2) carries identities, never sessions, login
+  transactions or setup codes; a version 1 bundle still imports. The import result gains an `identities` count.
+- **Role changes.** A user update revokes sessions and admin tokens only when the role really changes, and the admin API
+  passes the role it authorized against (`expectRole`; for a new token `userRole`), so a concurrent promotion is refused
+  with a 409 instead of slipping past the check.
+- **Housekeeping.** Expired sessions, login transactions and used or expired setup codes, and the daily `usage` rows, are
+  purged by the Worker's scheduled job and by `serve`'s periodic purge (usage with the audit retention).
 
 ## Consequences
 

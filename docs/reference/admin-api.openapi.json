@@ -583,6 +583,9 @@
                             },
                             "tokens": {
                               "type": "number"
+                            },
+                            "identities": {
+                              "type": "number"
                             }
                           },
                           "required": [
@@ -592,7 +595,8 @@
                             "personalScopes",
                             "workspaces",
                             "grants",
-                            "tokens"
+                            "tokens",
+                            "identities"
                           ],
                           "additionalProperties": false
                         },

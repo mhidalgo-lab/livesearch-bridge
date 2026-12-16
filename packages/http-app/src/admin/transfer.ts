@@ -22,6 +22,7 @@ import {
   type CredentialRow,
   type DeviceTokenRow,
   type GrantRow,
+  type IdentityRow,
   type ImportInput,
   type MemberScopeRow,
   type NewAuditRow,
@@ -35,8 +36,11 @@ import { z } from 'zod';
 import { AdminError, fromZod, invalid } from './errors.ts';
 import * as S from './schemas.ts';
 
-/** Format version of the plaintext inside the sealed bundle (the envelope has its own, bound as associated data). */
-export const PAYLOAD_VERSION = 1;
+/**
+ * Format version of the plaintext inside the sealed bundle (the envelope has its own, bound as associated data).
+ * Version 2 adds `identities`; a version 1 bundle has none and still imports (the people sign in again with a setup code).
+ */
+export const PAYLOAD_VERSION = 2;
 /**
  * Most statements one import may write. D1 counts every statement of a batch against the 1 000 queries an invocation of
  * the Free plan may make; the rest is headroom for the claim, the audit rows and the migration check.
@@ -123,8 +127,17 @@ const tokenRow = z.strictObject({
   revokedAt: msOrNull,
 });
 
+/** A sign-in identity (ADR-0017): which provider account is bound to a user. Never a session or a login in flight. */
+const identityRow = z.strictObject({
+  id: ID,
+  userId: ID,
+  provider: z.string().min(1).max(64),
+  subject: z.string().min(1).max(512),
+  createdAt: ms,
+});
+
 export const transferPayload = z.strictObject({
-  payloadVersion: z.literal(PAYLOAD_VERSION),
+  payloadVersion: z.union([z.literal(1), z.literal(PAYLOAD_VERSION)]),
   exportedAt: ms,
   users: z.array(userRow).min(1).max(300),
   credentials: z.array(credentialRow).max(300),
@@ -133,6 +146,7 @@ export const transferPayload = z.strictObject({
   workspaces: z.array(workspaceRow).max(100),
   grants: z.array(grantRow).max(600),
   tokens: z.array(tokenRow).max(600),
+  identities: z.array(identityRow).max(600).default([]),
 });
 export type TransferPayload = z.infer<typeof transferPayload>;
 
@@ -145,6 +159,7 @@ const statementCount = (p: TransferPayload): number =>
   p.workspaces.reduce((n, w) => n + w.scopeIds.length, 0) +
   p.grants.length +
   p.tokens.length +
+  p.identities.length +
   3;
 
 /** Cross-record rules (unique values, references, an enabled owner). Returns our own sentence or undefined. */
@@ -174,6 +189,9 @@ function consistencyProblem(p: TransferPayload): string | undefined {
     ['token ids', p.tokens.map((x) => x.id)],
     ['token prefixes', p.tokens.map((x) => x.prefix)],
     ['token hashes', p.tokens.map((x) => x.hash)],
+    ['identity ids', p.identities.map((x) => x.id)],
+    ['identities (one per provider and subject)', p.identities.map((x) => `${x.provider}/${x.subject}`)],
+    ['identities (one per user and provider)', p.identities.map((x) => `${x.userId}/${x.provider}`)],
     ['grants (one per user and workspace)', p.grants.map((x) => `${x.workspaceId}/${x.userId}`)],
   ];
   for (const [what, values] of checks) if (dup(values)) return `The bundle repeats ${what}.`;
@@ -189,6 +207,9 @@ function consistencyProblem(p: TransferPayload): string | undefined {
   }
   if (p.grants.some((g) => !workspaces.has(g.workspaceId) || !users.has(g.userId))) {
     return 'A grant names a workspace or a user that is not in the bundle.';
+  }
+  if (p.identities.some((i) => !users.has(i.userId))) {
+    return 'An identity names a user that is not in the bundle.';
   }
   const perUser = new Map<string, number>();
   for (const m of p.personalScopes) {
@@ -292,12 +313,14 @@ export interface ExportResult {
     workspaces: number;
     grants: number;
     tokens: number;
+    identities: number;
   };
 }
 
 /**
  * Reads every row a move needs from a local database, opens the credentials with the local key ring and seals the lot
- * under a fresh transfer key. Revoked and expired device tokens are left out; the audit log is not exported.
+ * under a fresh transfer key. Revoked and expired device tokens are left out; the audit log is not exported, nor are
+ * sessions, logins in flight or setup codes (people sign in again; their identities move, so they can).
  */
 export async function exportBundle(
   deps: { readonly storage: Storage; readonly ring: KeyRing; readonly clock: Clock },
@@ -305,15 +328,17 @@ export async function exportBundle(
 ): Promise<ExportResult> {
   const { storage, ring } = deps;
   const now = deps.clock.now();
-  const [users, credentials, scopes, memberScopes, workspaces, grants, tokens] = await Promise.all([
-    storage.listUsers(),
-    storage.listCredentials(),
-    storage.listScopes(),
-    storage.listMemberScopes(),
-    storage.listWorkspaces(),
-    storage.listGrants(),
-    storage.listTokens(),
-  ]);
+  const [users, credentials, scopes, memberScopes, workspaces, grants, tokens, identityLists] =
+    await Promise.all([
+      storage.listUsers(),
+      storage.listCredentials(),
+      storage.listScopes(),
+      storage.listMemberScopes(),
+      storage.listWorkspaces(),
+      storage.listGrants(),
+      storage.listTokens(),
+      storage.listUsers().then((all) => Promise.all(all.map((u) => storage.listIdentities(u.id)))),
+    ]);
   const plainCredentials: TransferPayload['credentials'] = [];
   for (const c of credentials) {
     try {
@@ -419,6 +444,13 @@ export async function exportBundle(
         lastUsedAt: t.lastUsedAt,
         revokedAt: t.revokedAt,
       })),
+    identities: identityLists.flat().map((i) => ({
+      id: i.id,
+      userId: i.userId,
+      provider: i.provider,
+      subject: i.subject,
+      createdAt: i.createdAt,
+    })),
   };
   // The same schema and rules the importer applies, so a database the Worker would refuse is refused here, early.
   const parsed = transferPayload.safeParse(candidate);
@@ -443,6 +475,7 @@ export async function exportBundle(
       workspaces: parsed.data.workspaces.length,
       grants: parsed.data.grants.length,
       tokens: parsed.data.tokens.length,
+      identities: parsed.data.identities.length,
     },
   };
 }
@@ -536,6 +569,7 @@ export async function importBundle(
   const workspaces = p.workspaces.map(({ scopeIds, ...row }) => ({ row: row as WorkspaceRow, scopeIds }));
   const grants: GrantRow[] = p.grants;
   const tokens: DeviceTokenRow[] = p.tokens;
+  const identities: IdentityRow[] = p.identities;
   const audited = (name: string, target: string | null): NewAuditRow => ({
     at: now,
     requestId,
@@ -561,6 +595,7 @@ export async function importBundle(
     workspaces,
     grants,
     tokens,
+    identities,
     audits: [
       audited('database.import', null),
       ...credentials.map((c) => audited('credential.create', c.id)),
@@ -584,6 +619,7 @@ export async function importBundle(
       workspaces: workspaces.length,
       grants: grants.length,
       tokens: tokens.length,
+      identities: identities.length,
     },
     sealedUnder: deps.ring.sealingKid,
   };

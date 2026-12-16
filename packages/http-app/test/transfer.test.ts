@@ -42,6 +42,10 @@ async function source() {
     },
     { audit: { ...(await auditOf(src)) } },
   );
+  await src.storage.bindIdentity(
+    { id: 'idn-owner', userId: 'owner1', provider: 'github', subject: '4242', createdAt: src.clock.now() },
+    { audit: { ...(await auditOf(src)) } },
+  );
   return { src, ownerAdmin, memberMcp };
 }
 async function auditOf(h: Harness) {
@@ -81,7 +85,14 @@ describe('export and import round trip', () => {
   it('moves users, credentials, scopes, workspaces, grants and tokens; old tokens work; keys are re-sealed', async () => {
     const { src, ownerAdmin, memberMcp } = await source();
     const exported = await exportBundle({ storage: src.storage, ring: src.ring, clock: src.clock });
-    expect(exported.counts).toMatchObject({ users: 2, credentials: 1, scopes: 1, workspaces: 1, tokens: 2 });
+    expect(exported.counts).toMatchObject({
+      users: 2,
+      credentials: 1,
+      scopes: 1,
+      workspaces: 1,
+      tokens: 2,
+      identities: 1,
+    });
     // The plain key is only inside the sealed bundle.
     const text = JSON.stringify(exported.bundle);
     expect(text).not.toContain(FAKE_API_KEY);
@@ -96,6 +107,9 @@ describe('export and import round trip', () => {
     expect(body.imported).toMatchObject({ users: 2, credentials: 1, scopes: 1, workspaces: 1, tokens: 2 });
     expect(body.sealedUnder).toBe(dst.ring.sealingKid);
     expect(JSON.stringify(body)).not.toContain(FAKE_API_KEY);
+    // The binding moved: the same provider account signs in to the same user (no sessions or logins came along).
+    expect((await dst.storage.findIdentity('github', '4242'))?.user.id).toBe('owner1');
+    expect(body.imported['identities']).toBe(1);
 
     // The credential opens under the destination key, bound to its record id, and not under the source key.
     const row = await dst.storage.getCredential('cr_team');
@@ -252,6 +266,13 @@ describe('import validation of the opened data', () => {
     tokens: [],
     ...over,
   });
+  const identity = (id: string, userId: string, provider: string, subject: string) => ({
+    id,
+    userId,
+    provider,
+    subject,
+    createdAt: now,
+  });
   const prefixOf = (n: number): string => {
     const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
     return `aaaaaa${alphabet[Math.floor(n / 32) % 32]}${alphabet[n % 32]}`;
@@ -277,6 +298,19 @@ describe('import validation of the opened data', () => {
     return { dst, res, text: await res.text() };
   }
 
+  it('imports identities of a version 2 bundle and a version 1 bundle without any', async () => {
+    const v2 = await attempt(
+      payload({ payloadVersion: 2, identities: [identity('i1', 'o1', 'github', '4242')] }),
+    );
+    expect(v2.res.status).toBe(201);
+    expect((await v2.dst.storage.findIdentity('github', '4242'))?.user.id).toBe('o1');
+    expect(JSON.parse(v2.text).imported.identities).toBe(1);
+    const v1 = await attempt(payload({ payloadVersion: 1 }));
+    expect(v1.res.status).toBe(201);
+    expect(JSON.parse(v1.text).imported.identities).toBe(0);
+    expect(await v1.dst.storage.listIdentities('o1')).toEqual([]);
+  });
+
   it('accepts the minimal valid payload', async () => {
     const { dst, res } = await attempt(payload());
     expect(res.status).toBe(201);
@@ -285,7 +319,23 @@ describe('import validation of the opened data', () => {
 
   it.each([
     ['unknown payload fields', payload({ surprise: 1 })],
-    ['a different payload version', payload({ payloadVersion: 2 })],
+    ['a different payload version', payload({ payloadVersion: 3 })],
+    ['an identity of an unknown user', payload({ identities: [identity('i1', 'ghost', 'google', 'a')] })],
+    [
+      'two identities for one provider account',
+      payload({
+        users: [user('o1'), user('o2', { role: 'admin' })],
+        identities: [identity('i1', 'o1', 'google', 'a'), identity('i2', 'o2', 'google', 'a')],
+      }),
+    ],
+    [
+      'two identities of one user for one provider',
+      payload({ identities: [identity('i1', 'o1', 'google', 'a'), identity('i2', 'o1', 'google', 'b')] }),
+    ],
+    [
+      'an identity with a session field',
+      payload({ identities: [{ ...identity('i1', 'o1', 'google', 'a'), csrf: 'x' }] }),
+    ],
     ['no users', payload({ users: [] })],
     ['no enabled owner', payload({ users: [user('o1', { role: 'member' })] })],
     ['a disabled only owner', payload({ users: [user('o1', { disabledAt: now })] })],

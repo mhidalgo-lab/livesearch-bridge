@@ -540,6 +540,7 @@ export const bootstrapImportResult = z.object({
     workspaces: z.number(),
     grants: z.number(),
     tokens: z.number(),
+    identities: z.number(),
   }),
   sealedUnder: z
     .string()

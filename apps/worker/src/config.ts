@@ -144,11 +144,20 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
   const callBudget = int('LB_CALL_BUDGET', env['LB_CALL_BUDGET'], plan.callBudget, plan.callBudget);
 
   const given = list(env['LB_ALLOWED_HOSTS']);
+  const identity = identityFrom(env);
+  // The panel's own host is always accepted, so setting LB_PUBLIC_URL is enough with a custom allow-list (as in
+  // `serve`); unset, every host is accepted and nothing is added.
+  const listed = given === undefined ? undefined : allowedHostsFrom('LB_ALLOWED_HOSTS', given);
+  const publicHost = identity === undefined ? undefined : new URL(identity.publicUrl).host.toLowerCase();
+  const allowedHosts =
+    listed === undefined || publicHost === undefined || listed.includes(publicHost)
+      ? listed
+      : [...listed, publicHost];
   return {
     plan,
     masterKeys: masterKeysFrom(env),
     bootstrapSecret: bootstrapSecret === '' ? undefined : bootstrapSecret,
-    allowedHosts: given === undefined ? undefined : allowedHostsFrom('LB_ALLOWED_HOSTS', given),
+    allowedHosts,
     allowedOrigins: allowedOriginsFrom('LB_ALLOWED_ORIGINS', list(env['LB_ALLOWED_ORIGINS'])),
     auditRetentionDays: int('LB_AUDIT_RETENTION_DAYS', env['LB_AUDIT_RETENTION_DAYS'], 90, 3650),
     rateLimiter: oneOf(
@@ -180,6 +189,6 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     ),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
-    identity: identityFrom(env),
+    identity,
   };
 }

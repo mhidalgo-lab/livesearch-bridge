@@ -176,6 +176,7 @@ export function defineAdminIsolationMatrix(target: Target): void {
             authAt: now,
             expiresAt: now + 3_600_000,
             revokedAt: null,
+            tokenId: null,
           },
           5,
           now,

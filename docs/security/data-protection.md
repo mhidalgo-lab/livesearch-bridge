@@ -20,6 +20,8 @@ and counters; confidential to the deployment, not secret).
 | `setup_codes` | `hash` (SHA-256), `user_id`, `created_by`, `expires_at`, `used_at` | **secret-derived** | Until used or expired; rows stay as a record | With the user |
 | `credentials` | `sealed` | **secret** (sealed under the master key) | Until deleted or replaced | `admin credentials delete` (refused while a scope uses it) |
 | | `hint` (last four characters of the key), `name`, `status`, `status_code`, `checked_at` | operational (the hint is a small part of a secret: treat as internal) | | |
+| `member_scopes` (ADR-0018) | `sealed` | **secret** (sealed under the master key, bound to the record) | Until deleted or replaced | The person (`DELETE /me/scopes/{id}`), an owner or admin (`DELETE /member-scopes/{id}`), or the user's deletion (cascade) |
+| | `hint` (last four characters), `name` (free text the person chose), `config` (environment id and store codes), `status`, `status_code`, `checked_at`, `user_id` | **personal** (the name and what a person uses) and operational | | |
 | `scopes` | `config` (environment id, environment type, API kind, website, store, store view and customer group codes), `credential_id` | operational (the environment id identifies a tenant: internal) | Until deleted | `admin scopes delete`; removes its place in workspaces |
 | `workspaces`, `workspace_scopes` | names, mode, groups, tool list, budget, quota, default scope, disabled flag | operational | Until deleted | `admin workspaces delete`: also removes its scope links, grants and usage rows. Audit rows keep the workspace id |
 | `grants` | who may use which workspace, with narrowing | operational (it links a person to what they may reach) | Until deleted | With the user or the workspace |
@@ -50,7 +52,7 @@ and counters; confidential to the deployment, not secret).
 
 ## Moving a database (transfer bundle)
 
-`admin export` copies users (personal: name, email), credentials (secret: opened and sealed inside the bundle), scopes,
+`admin export` copies users (personal: name, email), credentials and members' personal scopes (secret: opened and sealed inside the bundle), scopes,
 workspaces, grants and device-token hashes into one encrypted file. It does not copy the audit log, usage counters or
 revoked and expired tokens. The bundle is a **backup-class artifact**: it holds every storefront key, protected by
 the transfer key alone. Keep the transfer key apart from the bundle, delete both after the import, and treat a bundle

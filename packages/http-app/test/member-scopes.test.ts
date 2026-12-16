@@ -604,7 +604,7 @@ describe('/admin/v1/me self-service (panel session)', () => {
     await addMine(h, 'm1', 'mine', MINE);
     const r = await as('m1', 'GET', '/me/grants');
     const items = r.body.items as Array<Record<string, any>>;
-    expect(items.map((i) => i.workspace)).toEqual(['main', 'off']);
+    expect(items.map((i) => i['workspace'])).toEqual(['main', 'off']);
     expect(items[0]).toMatchObject({
       workspace: 'main',
       available: true,
@@ -614,7 +614,7 @@ describe('/admin/v1/me self-service (panel session)', () => {
       skippedPersonal: ['scope-main'],
       mcpPath: '/mcp/main',
     });
-    expect(items[0]?.tools.length).toBeGreaterThan(0);
+    expect(((items[0] ?? {})['tools'] as unknown[]).length).toBeGreaterThan(0);
     expect(items[1]).toMatchObject({ workspace: 'off', available: false, tools: [] });
     expect(JSON.stringify(r.body)).not.toContain(MINE);
   });

@@ -97,8 +97,8 @@ livesearch-bridge admin users disable bo@example.com
 
 Roles: an **owner** does everything and is the only one who creates, promotes, demotes, disables or deletes owners and
 admins (and manages their tokens) or rotates the master key. An **admin** manages credentials, scopes, workspaces,
-grants, members and their tokens, and reads the audit log. A **member** manages nothing through the API, not even their
-own tokens: an owner or admin mints, lists and revokes those for them (until the panel of phase 5). The last enabled
+grants, members and their tokens, and reads the audit log. A **member** manages nothing in the admin API except their
+own things under `/me` with a panel session: their tokens, sessions and personal scopes (see below). The last enabled
 owner cannot be demoted, disabled or deleted, however many requests race. A role never grants tool access; a grant does.
 
 Every device token has a **scope**. `mcp` (the default) goes into an agent's MCP configuration and reaches `/mcp/*`
@@ -138,6 +138,29 @@ The answer is our own code and sentence, never the key or upstream text. A faile
 | `LB_UPSTREAM_UNAVAILABLE`, `_TIMEOUT`, `_RATE_LIMITED`, `_ERROR` | Live Search could not be reached or answered unusably: inconclusive | `unknown` |
 
 A credential that a scope still uses cannot be deleted.
+
+## My access, Connect and personal scopes
+
+Every signed-in person, whatever the role, has two panel pages.
+
+- **My access** (`/admin/me`): the workspaces they can use and what they are offered in each (tool groups, tools, call
+  budget, daily limit, scopes), their device tokens (create an `mcp` token, shown once; revoke), their personal scopes
+  and their sessions. The same data is available at `/admin/v1/me/grants`, `/me/tokens`, `/me/scopes` and
+  `/me/sessions` (a panel session only; a device token is refused).
+- **Connect** (`/admin/connect`): pick one of your workspaces and get its address, `{LB_PUBLIC_URL}/mcp/{workspace}`,
+  and the configuration for Claude Code, Claude Desktop, VS Code, Cursor, Windsurf and other clients. "Create token for
+  this snippet" makes an `mcp` token and shows the snippets with it filled in, once, in the response to that form (never
+  in a URL or a redirect). Any later visit shows `YOUR_DEVICE_TOKEN` instead. Claude Desktop reaches a remote server
+  through the `mcp-remote` proxy in its configuration file; its Connectors screen uses OAuth, which this server does
+  not offer. For a pass-through workspace the snippets also carry the `LB-Api-Key` and `LB-Environment-Id` headers.
+
+**Personal scopes** (ADR-0018): a workspace owner or admin allows them by turning on `memberScopes` on the workspace
+(`POST /workspaces` and `PATCH /workspaces/{id}`, stored workspaces only). A person then adds a scope of their own with
+their own key under My access. It is usable only by them, only in workspaces that allow it, and shows up next to the
+workspace scopes as an extra `scope` name. The key is checked when it is saved (one search) and can be checked again
+every 10 seconds at most. Up to 10 per person. A workspace scope with the same name wins. Creating, replacing the key
+and deleting need a recent sign-in. An owner or admin can see that a person has personal scopes and delete one
+(`GET /users/{id}/member-scopes`, `DELETE /member-scopes/{id}`), but nobody can read a key.
 
 ## Workspaces and grants
 

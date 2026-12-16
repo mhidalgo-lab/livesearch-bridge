@@ -43,7 +43,8 @@ HTTP ─ POST /mcp/{workspace} ─▶ Hono app                        packages/h
                               mcp.ts                              packages/http-app/src/mcp.ts
                                   │ rate limit per token and per user (429 + Retry-After)
                                   │ storage.loadAccess (one round trip) → resolveAccess → 404 LB_NOT_FOUND if nothing remains
-                                  │ stored: buildScopes (opens keys with the ring)  ·  pass-through: scope from LB-* headers
+                                  │   scopes = (workspace ∩ grant) ∪ the caller's own personal scopes (ADR-0018; workspace name wins)
+                                  │ stored: buildScopes (opens keys with the ring; personal keys under kind member-scope, credential id member:{id})  ·  pass-through: scope from LB-* headers
                                   │ per-request state travels in authInfo.extra
                                   ▼
                               createMcpHandler (SDK v2, stateless, both eras) → factory → buildMcpServer(access.tools)

@@ -60,3 +60,23 @@ narrow them, so it cannot express "this key is mine and only mine".
   workspace's quota and budget.
 - The database holds a second class of sealed values. A master key loss loses these too; a person re-enters the key.
 - Schema version 7 adds a column and a table; it is forward-only like the others.
+
+## Amendments
+
+- **Every probe claims its slot first.** The 10-second spacing was a read followed by a probe, so parallel requests
+  all passed it, and `PATCH` and `PUT .../key` probed with no spacing at all. Now each probe of a personal scope
+  (create, `PATCH`, `PUT .../key`, `POST .../test`) first claims its slot with one conditional write of the scope's
+  check time (`UPDATE ... WHERE checked_at IS NULL OR checked_at <= ?`, one row changed); the losers get 409 and no
+  upstream request is made. Creating a scope inserts the row with its check time already set. A `PATCH` that does not
+  change the configuration saves and probes nothing. A change to the configuration or the key keeps the time of the
+  last check, so changes cannot be used to reset the spacing.
+- **Probes are charged.** A probe takes one unit from `credential:member:{id}` and `credential:user:{userId}` of the
+  server's rate limiter (429 `LB_ADMIN_RATE_LIMITED` when full). Tool calls with a personal scope are charged to the
+  same two buckets, so holding several personal scopes does not multiply a person's share. A probe is not tied to a
+  workspace, so it is not counted against a workspace's daily quota; the claim and the user bucket bound it.
+- **Caps are inside the insert.** The 10 personal scopes and the 20 live tokens are checked in the same batch as the
+  insert (`INSERT ... SELECT ... WHERE (SELECT COUNT(*) ...) < cap`), so parallel creates cannot pass a count made
+  before any of them wrote.
+- An administrator's `POST /scopes/{id}/test` claims the credential's check time the same way (at most one probe per
+  credential every 2 seconds).
+

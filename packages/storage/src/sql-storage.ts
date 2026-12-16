@@ -430,6 +430,25 @@ function auditStatement(
   };
 }
 
+/** An audit row written only while `cond` holds (the same condition as the change it records). */
+function guardedAudit(a: Audited, cond: { sql: string; params: SqlValue[] }): SqlStatement {
+  return {
+    sql: `INSERT INTO audit (${AUDIT_INSERT.join(', ')}) SELECT ${marks(AUDIT_INSERT.length)} WHERE ${cond.sql}`,
+    params: [...auditParams(a.audit), ...cond.params],
+  };
+}
+function conditionalInsert(
+  table: string,
+  cols: readonly string[],
+  params: SqlValue[],
+  cond: { sql: string; params: SqlValue[] },
+): SqlStatement {
+  return {
+    sql: `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${marks(cols.length)} WHERE ${cond.sql}`,
+    params: [...params, ...cond.params],
+  };
+}
+
 /** Adds to a day's counters, creating the row on first use. */
 function usageUpsert(u: ToolCallUsage): SqlStatement {
   return {
@@ -470,7 +489,8 @@ export function auditQuerySql(q: AuditQuery): SqlStatement {
   add('at >= ?', q.since);
   add('at < ?', q.until);
   add('id < ?', q.beforeId);
-  const limit = Math.min(1000, Math.max(1, Math.floor(q.limit ?? 100)));
+  // 1001: the admin API reads one row more than its page (at most 1000) to know whether another page exists.
+  const limit = Math.min(1001, Math.max(1, Math.floor(q.limit ?? 100)));
   return {
     sql: `SELECT ${AUDIT.join(', ')} FROM audit${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
     params: [...params, limit],
@@ -528,6 +548,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       readonly select: string;
       readonly from: string;
       readonly key: string;
+      /** A composite order: the bound is `{first}:{second}` and the order is these two columns (the key is unused). */
+      readonly composite?: { readonly first: string; readonly second: string };
       readonly where?: readonly string[];
       readonly params?: readonly SqlValue[];
       readonly map: (r: Row) => T;
@@ -539,17 +561,75 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     const bound = page.after ?? page.before;
     const where = [...(q.where ?? [])];
     const params: SqlValue[] = [...(q.params ?? [])];
-    if (bound !== undefined) {
-      where.push(`${q.key} ${backwards ? '<' : '>'} ?`);
+    const op = backwards ? '<' : '>';
+    const dir = backwards ? ' DESC' : '';
+    let order = `${q.key}${dir}`;
+    if (q.composite !== undefined) {
+      const { first, second } = q.composite;
+      order = `${first}${dir}, ${second}${dir}`;
+      if (bound !== undefined) {
+        const at = bound.indexOf(':');
+        const stamp = Number(bound.slice(0, at));
+        if (at < 1 || !Number.isSafeInteger(stamp))
+          throw new RangeError('A composite page key is malformed.');
+        where.push(`(${first} ${op} ? OR (${first} = ? AND ${second} ${op} ?))`);
+        params.push(stamp, stamp, bound.slice(at + 1));
+      }
+    } else if (bound !== undefined) {
+      where.push(`${q.key} ${op} ?`);
       params.push(bound);
     }
     const rows = await all({
-      sql: `SELECT ${q.select} FROM ${q.from}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${q.key}${backwards ? ' DESC' : ''} LIMIT ?`,
+      sql: `SELECT ${q.select} FROM ${q.from}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} LIMIT ?`,
       params: [...params, limit + 1],
     });
     const more = rows.length > limit;
     const kept = rows.slice(0, limit).map(q.map);
     return { items: backwards ? kept.reverse() : kept, more };
+  }
+
+  /**
+   * One query: the three rows by join, the scopes and their credentials as JSON arrays (parsed here), for each
+   * workspace the user holds a grant on that matches `where`, ordered by workspace name.
+   */
+  async function accessQuery(where: string, params: SqlValue[], limit: number): Promise<AccessRows[]> {
+    const rows = await all({
+      sql: `SELECT
+            ${jsonObject(USER, 'u')} AS user_json,
+            ${jsonObject(WORKSPACE, 'w')} AS workspace_json,
+            ${jsonObject(GRANT, 'g')} AS grant_json,
+            (SELECT json_group_array(${jsonObject(SCOPE, 's')})
+               FROM (SELECT s.* FROM workspace_scopes ws JOIN scopes s ON s.id = ws.scope_id
+                      WHERE ws.workspace_id = w.id ORDER BY s.name) s) AS scopes_json,
+            (SELECT json_group_array(${jsonObject(CREDENTIAL, 'c')})
+               FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
+                       JOIN scopes s ON s.id = ws.scope_id
+                       JOIN credentials c ON c.id = s.credential_id
+                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json,
+            (SELECT json_group_array(${jsonObject(MEMBER_SCOPE, 'm')})
+               FROM (SELECT m.* FROM member_scopes m
+                      WHERE m.user_id = u.id AND w.member_scopes = 1 AND w.mode = 'stored'
+                      ORDER BY m.name) m) AS member_scopes_json
+          FROM users u
+          JOIN grants g ON g.user_id = u.id
+          JOIN workspaces w ON w.id = g.workspace_id
+          WHERE ${where}
+          ORDER BY w.name
+          LIMIT ?`,
+      params: [...params, limit],
+    });
+    return rows.map((r) => {
+      const parse = (k: string): Row => JSON.parse(str(r[k])) as Row;
+      const parseList = (k: string): Row[] => JSON.parse(str(r[k])) as Row[];
+      return {
+        user: userFrom(parse('user_json')),
+        workspace: workspaceFrom(parse('workspace_json')),
+        grant: grantFrom(parse('grant_json')),
+        scopes: parseList('scopes_json').map(scopeFrom),
+        credentials: parseList('credentials_json').map(credentialFrom),
+        memberScopes: parseList('member_scopes_json').map(memberScopeFrom),
+      };
+    });
   }
 
   async function run(statement: SqlStatement): Promise<RunResult> {
@@ -856,8 +936,29 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
 
     // ---- personal scopes (ADR-0018)
-    async createMemberScope(m, a) {
-      await create(a, [insert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))]);
+    async createMemberScope(m, a, cap) {
+      if (cap === undefined) {
+        await create(a, [insert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))]);
+        return;
+      }
+      // The cap is part of both statements, so two creates racing past a count made earlier cannot both land.
+      const under = {
+        sql: '(SELECT COUNT(*) FROM member_scopes WHERE user_id = ?) < ?',
+        params: [m.userId, cap] as SqlValue[],
+      };
+      const results = await batch([
+        guardedAudit(a, under),
+        conditionalInsert('member_scopes', MEMBER_SCOPE, memberScopeParams(m), under),
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) throw new StorageGuardError('the personal scope cap is reached');
+    },
+    async claimCheck(kind, id, now, minIntervalMs) {
+      const table = kind === 'member-scope' ? 'member_scopes' : 'credentials';
+      const r = await run({
+        sql: `UPDATE ${table} SET checked_at = ? WHERE id = ? AND (checked_at IS NULL OR checked_at <= ?)`,
+        params: [now, id, now - minIntervalMs],
+      });
+      return r.changes === 1;
     },
     async updateMemberScopeConfig(id, config, now, a) {
       await changeExisting('member_scopes', id, a, [
@@ -865,7 +966,6 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           ['config', config],
           ['status', 'unknown'],
           ['status_code', null],
-          ['checked_at', null],
           ['updated_at', now],
         ]),
       ]);
@@ -877,7 +977,6 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           ['hint', hint],
           ['status', 'unknown'],
           ['status_code', null],
-          ['checked_at', null],
           ['updated_at', now],
         ]),
       ]);
@@ -1029,41 +1128,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
 
     async loadAccess(userId, workspaceName): Promise<AccessRows | undefined> {
-      // One query: the three rows by join, the scopes and their credentials as JSON arrays (parsed here).
-      const r = await one({
-        sql: `SELECT
-            ${jsonObject(USER, 'u')} AS user_json,
-            ${jsonObject(WORKSPACE, 'w')} AS workspace_json,
-            ${jsonObject(GRANT, 'g')} AS grant_json,
-            (SELECT json_group_array(${jsonObject(SCOPE, 's')})
-               FROM (SELECT s.* FROM workspace_scopes ws JOIN scopes s ON s.id = ws.scope_id
-                      WHERE ws.workspace_id = w.id ORDER BY s.name) s) AS scopes_json,
-            (SELECT json_group_array(${jsonObject(CREDENTIAL, 'c')})
-               FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
-                       JOIN scopes s ON s.id = ws.scope_id
-                       JOIN credentials c ON c.id = s.credential_id
-                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json,
-            (SELECT json_group_array(${jsonObject(MEMBER_SCOPE, 'm')})
-               FROM (SELECT m.* FROM member_scopes m
-                      WHERE m.user_id = u.id AND w.member_scopes = 1 AND w.mode = 'stored'
-                      ORDER BY m.name) m) AS member_scopes_json
-          FROM users u
-          JOIN workspaces w ON w.name = ?
-          JOIN grants g ON g.user_id = u.id AND g.workspace_id = w.id
-          WHERE u.id = ?`,
-        params: [workspaceName, userId],
-      });
-      if (!r) return undefined;
-      const parse = (k: string): Row => JSON.parse(str(r[k])) as Row;
-      const parseList = (k: string): Row[] => JSON.parse(str(r[k])) as Row[];
-      return {
-        user: userFrom(parse('user_json')),
-        workspace: workspaceFrom(parse('workspace_json')),
-        grant: grantFrom(parse('grant_json')),
-        scopes: parseList('scopes_json').map(scopeFrom),
-        credentials: parseList('credentials_json').map(credentialFrom),
-        memberScopes: parseList('member_scopes_json').map(memberScopeFrom),
-      };
+      const rows = await accessQuery('w.name = ? AND u.id = ?', [workspaceName, userId], 1);
+      return rows[0];
+    },
+    async loadAllAccess(userId, limit) {
+      return accessQuery('u.id = ?', [userId], limit);
     },
 
     async bootstrap(input) {
@@ -1212,24 +1281,31 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         t.lastUsedAt,
         t.revokedAt,
       ];
-      if (options?.userRole === undefined) {
+      const conditions: string[] = [];
+      const params: SqlValue[] = [];
+      // The caller checked the user's role: write only while the user still has it (no race with a promotion).
+      if (options?.userRole !== undefined) {
+        conditions.push('EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)');
+        params.push(t.userId, options.userRole);
+      }
+      // The live-token cap, checked inside the insert so parallel creates cannot pass the count together.
+      if (options?.cap !== undefined) {
+        conditions.push(
+          '(SELECT COUNT(*) FROM device_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?',
+        );
+        params.push(t.userId, t.createdAt, options.cap);
+      }
+      if (conditions.length === 0) {
         await create(a, [insert('device_tokens', TOKEN, values)]);
         return;
       }
-      // The caller checked the owner's role: write only while the user still has it (no race with a promotion).
-      const holds = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)';
+      const cond = { sql: conditions.join(' AND '), params };
       const results = await batch([
-        {
-          sql: `INSERT INTO audit (${AUDIT_INSERT.join(', ')}) SELECT ${marks(AUDIT_INSERT.length)} WHERE ${holds}`,
-          params: [...auditParams(a.audit), t.userId, options.userRole],
-        },
-        {
-          sql: `INSERT INTO device_tokens (${TOKEN.join(', ')}) SELECT ${marks(TOKEN.length)} WHERE ${holds}`,
-          params: [...values, t.userId, options.userRole],
-        },
+        guardedAudit(a, cond),
+        conditionalInsert('device_tokens', TOKEN, values, cond),
       ]);
       if ((results[0]?.changes ?? 0) === 0) {
-        throw new StorageGuardError(`user ${t.userId}: the role changed, the token was not created`);
+        throw new StorageGuardError(`user ${t.userId}: the role changed or the live token cap is reached`);
       }
     },
     async getToken(id) {
@@ -1491,7 +1567,16 @@ export function createSqlStorage(driver: SqlDriver): Storage {
 
     // ---- paged lists (keyset on a unique, indexed key; one bounded query each)
     listUsersPage: (page) =>
-      keyset({ select: USER.join(', '), from: 'users', key: 'id', map: (r) => userFrom(r) }, page),
+      keyset(
+        {
+          select: USER.join(', '),
+          from: 'users',
+          key: 'id',
+          composite: { first: 'created_at', second: 'id' },
+          map: (r) => userFrom(r),
+        },
+        page,
+      ),
     listCredentialsPage: (page) =>
       keyset(
         { select: CREDENTIAL.join(', '), from: 'credentials', key: 'name', map: (r) => credentialFrom(r) },

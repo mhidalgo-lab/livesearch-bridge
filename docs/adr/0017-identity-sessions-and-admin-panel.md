@@ -200,3 +200,16 @@ Found in the audit before release (migrations 5 to 7 were still unreleased, so m
   identity and panel threats.
 - `jose` is the only new runtime dependency. It is pinned like every other dependency.
 - Phase 6 (OAuth for MCP clients) reuses the sign-in, the sessions and the panel for its consent screen.
+
+## Amendments
+
+- **Re-authentication list, audit follow-up.** A stale session could still mint a durable identity: create a member
+  with an email (the next sign-in with that email binds to it), change any user's email, or widen what a user may reach
+  through a grant. These now need an authentication in the last 10 minutes as well, for a session (a device token is
+  never asked): creating a user with an email, setting, changing or clearing any user's email, creating a grant and
+  updating a grant. Creating a member without an email, renaming, and deleting a grant do not.
+- **Cost of the person's own list.** `GET /me/grants` reads every grant of the person (at most 50) with one joined
+  query, so a request stays far under the 50 queries a Worker on the Free plan may make. The unpaged workspace list
+  reads all scope names in one more query. The audit log returns `nextBeforeId` only when a further page exists. The
+  users list pages by creation time, then id, with an opaque cursor.
+

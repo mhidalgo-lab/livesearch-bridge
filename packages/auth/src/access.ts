@@ -212,6 +212,7 @@ function rawFromConfig(name: string, stored: string): RawScope {
 
 /** The limiter and response-cache identity of a personal scope: distinct per scope, so users never share either. */
 export const memberCredentialId = (id: string): string => `member:${id}`;
+export const isMemberCredentialId = (credentialId: string): boolean => credentialId.startsWith('member:');
 
 export interface BuildScopesOptions {
   /**

@@ -11,9 +11,11 @@ export const AdminCode = {
   Conflict: 'LB_ADMIN_CONFLICT',
   /** The action needs an authentication in the last 10 minutes; the panel sends the person through `/auth/reauth`. */
   ReauthRequired: 'LB_ADMIN_REAUTH_REQUIRED',
+  /** This server's own limit on checks of a personal scope; wait and try again. */
+  RateLimited: 'LB_ADMIN_RATE_LIMITED',
 } as const;
 
-export type AdminStatus = 400 | 401 | 403 | 404 | 409 | 500;
+export type AdminStatus = 400 | 401 | 403 | 404 | 409 | 429 | 500;
 
 export class AdminError extends Error {
   override readonly name = 'AdminError';
@@ -30,6 +32,8 @@ export const invalid = (message: string): AdminError => new AdminError(400, Erro
 export const notFound = (what: string): AdminError =>
   new AdminError(404, ErrorCode.NotFound, `There is no such ${what}.`);
 export const forbidden = (message: string): AdminError => new AdminError(403, AdminCode.Forbidden, message);
+export const rateLimited = (message: string): AdminError =>
+  new AdminError(429, AdminCode.RateLimited, message);
 export const conflict = (message: string): AdminError => new AdminError(409, AdminCode.Conflict, message);
 
 /** A path element is ours (a schema property) or a record key the caller chose: only safe, short text is shown. */

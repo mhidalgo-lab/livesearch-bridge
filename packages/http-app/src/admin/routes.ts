@@ -9,6 +9,7 @@ import {
   issueSetupCode,
   type KeyRing,
   MAX_LIVE_TOKENS_PER_USER,
+  memberCredentialId,
   open,
   resolveAccess,
   SealError,
@@ -43,12 +44,14 @@ import {
   StorageConflictError,
   StorageGuardError,
   type UserRow,
+  userPageKey,
   type WorkspaceRow,
 } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Principal } from '../env.ts';
 import { internalCalls } from '../internal-calls.ts';
+import type { RateLimiter } from '../ratelimit.ts';
 import { BOOTSTRAP_ROUTE_DOC } from './bootstrap.ts';
 import {
   AdminCode,
@@ -58,10 +61,11 @@ import {
   fromZod,
   invalid,
   notFound,
+  rateLimited,
   toAdminError,
 } from './errors.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
-import { isPaged, pageArgs, pageEnvelope } from './paging.ts';
+import { isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
 import * as S from './schemas.ts';
 import { type CheckResult, checkKey, type ProbeFn, validateCredential } from './validate.ts';
 
@@ -82,10 +86,18 @@ export interface AdminDeps {
    * built-in hard limit). Pass what the MCP routes pass to the access resolver.
    */
   readonly hardCallBudget?: number;
+  /**
+   * The server's rate limiter. When set, every probe of a personal scope is charged to `credential:member:{id}` and
+   * `credential:user:{userId}`, like the same scope's tool calls (ADR-0018).
+   */
+  readonly rateLimiter?: RateLimiter;
 }
 
 /** A personal scope is checked at most this often: a check is one request to Live Search with the member's own key. */
 const MEMBER_CHECK_MIN_INTERVAL_MS = 10_000;
+
+/** An administrator's `POST /scopes/{id}/test` on one credential is spaced this far apart. */
+const SCOPE_TEST_MIN_INTERVAL_MS = 2_000;
 
 const MAX_BODY_CHARS = 64 * 1024;
 const SECRET_FIELDS = ['apiKey', 'credentialId', 'key', 'secret', 'token', 'password'];
@@ -347,6 +359,17 @@ export function adminOpenApi(): Record<string, unknown> {
   return documents.get(adminRoutes(stub)) ?? {};
 }
 
+/** A session must have signed in in the last 10 minutes (a device token is never asked: holding it is the proof). */
+function requireRecentSession(principal: Principal, now: number): void {
+  if (principal.via === 'session' && !isRecentAuth(principal.session, now)) {
+    throw new AdminError(
+      403,
+      AdminCode.ReauthRequired,
+      'This needs a recent sign-in. Confirm it is you, then try again.',
+    );
+  }
+}
+
 export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
   const { storage, clock, random } = deps;
   const newId = (): string => uuidV4(random);
@@ -529,7 +552,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users',
       id: 'listUsers',
       summary: 'List users',
-      description: 'With `limit` or `cursor`: one page ordered by id.',
+      description: 'With `limit` or `cursor`: one page ordered by creation time, then id.',
       access: 'owner or admin',
       status: 200,
       query: S.listQuery,
@@ -537,7 +560,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
         if (isPaged(query)) {
-          return pageEnvelope(await st.listUsersPage(pageArgs(query)), query, (u) => u.id, userView);
+          return pageEnvelope(
+            await st.listUsersPage(pageArgs(query, USER_CURSOR_KEY)),
+            query,
+            userPageKey,
+            userView,
+            USER_CURSOR_KEY,
+          );
         }
         return { items: (await st.listUsers()).map(userView) };
       },
@@ -547,7 +576,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users',
       id: 'createUser',
       reauth: 'conditional',
-      recentAuth: (b) => b.role !== 'member',
+      recentAuth: (b) => b.role !== 'member' || (b.email !== undefined && b.email !== null),
       summary: 'Create a user',
       description: 'Creating an owner or admin needs the owner role.',
       access: 'owner or admin (owner for owner and admin users)',
@@ -588,6 +617,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users/:id',
       id: 'updateUser',
       reauth: 'conditional',
+      // A change of email is checked in the handler: the panel form always sends the current email, and only a
+      // changed one mints or moves an identity.
       recentAuth: (b) => b.role !== undefined || b.disabled === true,
       summary: 'Change a user: name, email, role, disabled',
       description:
@@ -602,6 +633,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const target = await loadUser(params.id);
         const privileged = target.role !== 'member' || (body.role !== undefined && body.role !== 'member');
         if (privileged) requireOwner(principal);
+        if (body.email !== undefined && body.email !== target.email) requireRecentSession(principal, now);
         const removesOwner = (body.role !== undefined && body.role !== 'owner') || body.disabled === true;
         const patch: Parameters<Storage['updateUser']>[1] = {
           ...(body.name === undefined ? {} : { name: body.name }),
@@ -705,12 +737,18 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             revokedAt: null,
           };
           try {
-            await st.createToken(row, audited('token.create', row.id), { userRole: target.role });
+            // The role and the cap are checked again inside the insert (no race with a promotion or a parallel create).
+            await st.createToken(row, audited('token.create', row.id), {
+              userRole: target.role,
+              cap: MAX_LIVE_TOKENS_PER_USER,
+            });
           } catch (error) {
-            if (error instanceof StorageConflictError && attempt < 3) continue;
             if (error instanceof StorageGuardError) {
-              throw conflict('The role of this user changed meanwhile. Reload and try again.');
+              throw conflict(
+                'The token was not created: the live token limit was reached, or the role of this user changed meanwhile. Reload and try again.',
+              );
             }
+            if (error instanceof StorageConflictError && attempt < 3) continue;
             throw error;
           }
           return { ...tokenView(row), token: generated.token };
@@ -1080,6 +1118,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           return result;
         }
         if (row.credentialId === null) throw invalid('This scope has no credential to check.');
+        // One probe at a time per credential: the slot is claimed atomically before the upstream call.
+        if (!(await st.claimCheck('credential', row.credentialId, clock.now(), SCOPE_TEST_MIN_INTERVAL_MS))) {
+          throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+        }
         return checkStored(await loadCredential(row.credentialId), raw, audited, 'scope.test', row.id);
       },
     }),
@@ -1129,16 +1171,15 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             (w) => workspaceView(w, names[w.id] ?? []),
           );
         }
-        const [workspaces, scopes] = await Promise.all([st.listWorkspaces(), st.listScopes()]);
-        const items = await Promise.all(
-          workspaces.map(async (w) => {
-            const ids = new Set(await st.workspaceScopeIds(w.id));
-            return workspaceView(
-              w,
-              scopes.filter((s) => ids.has(s.id)).map((s) => s.name),
-            );
-          }),
-        );
+        // Two queries however many workspaces: the list, and every scope name of the name range in one join.
+        const workspaces = await st.listWorkspaces();
+        const first = workspaces[0];
+        const last = workspaces[workspaces.length - 1];
+        const names =
+          first === undefined || last === undefined
+            ? {}
+            : await st.workspaceScopeNamesBetween(first.name, last.name);
+        const items = workspaces.map((w) => workspaceView(w, names[w.id] ?? []));
         return { items };
       },
     }),
@@ -1362,6 +1403,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/grants',
       id: 'createGrant',
+      reauth: true,
+      recentAuth: true,
       summary: 'Give a user access to a workspace, optionally narrowed',
       description:
         'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.',
@@ -1414,6 +1457,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'patch',
       path: '/grants/:id',
       id: 'updateGrant',
+      reauth: true,
+      recentAuth: true,
       summary: 'Change the narrowing of a grant (null clears a field)',
       access: 'owner or admin',
       status: 200,
@@ -1480,11 +1525,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(query.since === undefined ? {} : { since: query.since }),
           ...(query.until === undefined ? {} : { until: query.until }),
           ...(query.beforeId === undefined ? {} : { beforeId: query.beforeId }),
-          limit,
+          limit: limit + 1,
         });
+        // One row more than the page: a cursor is returned only when there is a next page.
+        const page = rows.slice(0, limit);
         return {
-          items: rows.map((r) => ({ ...r, scopes: [...r.scopes], argNames: [...r.argNames] })),
-          nextBeforeId: rows.length === limit ? (rows[rows.length - 1]?.id ?? null) : null,
+          items: page.map((r) => ({ ...r, scopes: [...r.scopes], argNames: [...r.argNames] })),
+          nextBeforeId: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
         };
       },
     }),
@@ -1734,6 +1781,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     name = 'member-scope.check',
     knownKey?: Secret,
   ): Promise<CheckResult> {
+    await chargeProbe(row);
     const run = deps.probe ?? ((k: Secret, r: RawScope) => checkKey(validateDeps, k, r));
     let result: CheckResult;
     try {
@@ -1760,6 +1808,30 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     );
     return result;
   }
+  /**
+   * Claims the slot of one probe of a personal scope: an atomic conditional write of its check time, so parallel
+   * requests cannot all pass a check made before any of them wrote (409 for the losers). Every route that probes a
+   * personal scope claims first; creating a scope claims by inserting the row with its check time set.
+   */
+  async function claimProbe(row: MemberScopeRow): Promise<void> {
+    const won = await storage.claimCheck('member-scope', row.id, clock.now(), MEMBER_CHECK_MIN_INTERVAL_MS);
+    if (!won) throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+  }
+  /** Charges the probe to the scope's bucket and the user's shared bucket, as its tool calls are charged (429 when full). */
+  async function chargeProbe(row: MemberScopeRow): Promise<void> {
+    if (deps.rateLimiter === undefined) return;
+    const now = clock.now();
+    const decision = await deps.rateLimiter.takeAll(
+      [`credential:${memberCredentialId(row.id)}`, `credential:user:${row.userId}`],
+      1,
+      now,
+    );
+    if (!decision.ok) {
+      throw rateLimited(
+        `This server is limiting checks of your keys. Wait ${decision.retryAfterSeconds} seconds and try again.`,
+      );
+    }
+  }
   function memberScopeRaw(row: MemberScopeRow): RawScope {
     const parsed = S.commerceScopeConfig.safeParse(storedConfig(row));
     if (!parsed.success) throw conflict(`The stored configuration of scope "${row.name}" is not valid.`);
@@ -1771,8 +1843,6 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     if (row === undefined || row.userId !== p.user.id) throw notFound('personal scope');
     return row;
   }
-  const checkedAtRecently = (row: MemberScopeRow, now: number): boolean =>
-    row.checkedAt !== null && now - row.checkedAt < MEMBER_CHECK_MIN_INTERVAL_MS;
 
   routes.push(
     route({
@@ -1787,13 +1857,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       status: 200,
       response: z.object({ items: z.array(S.myGrantView) }),
       async handle({ principal, now, storage: st }) {
-        const grants = (await st.listGrants({ userId: principal.user.id })).slice(0, 50);
-        const workspaces = new Map((await st.listWorkspaces()).map((w) => [w.id, w]));
+        // One joined query for every grant (at most 50), not one per grant: a request stays far below the 50 queries
+        // a Worker on the Free plan may make.
+        const rows = await st.loadAllAccess(principal.user.id, 50);
         const items: Array<z.infer<typeof S.myGrantView>> = [];
-        for (const g of grants) {
-          const w = workspaces.get(g.workspaceId);
-          if (w === undefined) continue;
-          const resolved = resolveAccess(await st.loadAccess(principal.user.id, w.name), {
+        for (const rowsOfGrant of rows) {
+          const w = rowsOfGrant.workspace;
+          const resolved = resolveAccess(rowsOfGrant, {
             now,
             tools: deps.tools,
             hardCallBudget: deps.hardCallBudget ?? HARD_LIMITS.callBudget,
@@ -1866,8 +1936,12 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             revokedAt: null,
           };
           try {
-            await st.createToken(row, audited('token.create', row.id));
+            // The cap is checked again inside the insert, so parallel creates cannot pass the count above together.
+            await st.createToken(row, audited('token.create', row.id), { cap: MAX_LIVE_TOKENS_PER_USER });
           } catch (error) {
+            if (error instanceof StorageGuardError) {
+              throw conflict('The live token limit was reached. Revoke a token first.');
+            }
             if (error instanceof StorageConflictError && attempt < 3) continue;
             throw error;
           }
@@ -1950,11 +2024,21 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           hint: key.hint(),
           status: 'unknown',
           statusCode: null,
-          checkedAt: null,
+          // The row is born holding the claim of its first check.
+          checkedAt: now,
           createdAt: now,
           updatedAt: now,
         };
-        await st.createMemberScope(row, audited('member-scope.create', id));
+        try {
+          await st.createMemberScope(row, audited('member-scope.create', id), S.MAX_MEMBER_SCOPES_PER_USER);
+        } catch (error) {
+          if (error instanceof StorageGuardError) {
+            throw conflict(
+              `You may hold at most ${S.MAX_MEMBER_SCOPES_PER_USER} personal scopes. Delete one first.`,
+            );
+          }
+          throw error;
+        }
         const check = await checkMine(row, raw, audited, 'member-scope.check', key);
         return { ...memberScopeView((await st.getMemberScope(id)) as MemberScopeRow), check };
       },
@@ -1974,6 +2058,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, params, body, now, audited, storage: st }) {
         const row = await myScope(principal, params.id);
         const raw = checkedScope(row.name, body.config);
+        // Nothing changed: nothing to save and nothing to probe (a patch is not a free way to reach the storefront).
+        if (configJson(raw) === row.config) return { ...memberScopeView(row), check: null };
+        await claimProbe(row);
         await st.updateMemberScopeConfig(
           row.id,
           configJson(raw),
@@ -2001,6 +2088,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, params, body, now, audited, storage: st }) {
         const row = await myScope(principal, params.id);
         const key = new Secret(body.key);
+        await claimProbe(row);
         await st.updateMemberScopeSecret(
           row.id,
           await seal(deps.ring, 'member-scope', row.id, body.key),
@@ -2025,10 +2113,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       status: 200,
       params: S.idParams,
       response: S.checkResult,
-      async handle({ principal, params, now, audited }) {
+      async handle({ principal, params, audited }) {
         const row = await myScope(principal, params.id);
-        if (checkedAtRecently(row, now))
-          throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+        await claimProbe(row);
         return checkMine(row, memberScopeRaw(row), audited);
       },
     }),
@@ -2163,13 +2250,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       const now = clock.now();
       const needsRecent =
         typeof def.recentAuth === 'function' ? def.recentAuth(body as never) : def.recentAuth === true;
-      if (needsRecent && principal.via === 'session' && !isRecentAuth(principal.session, now)) {
-        throw new AdminError(
-          403,
-          AdminCode.ReauthRequired,
-          'This needs a recent sign-in. Confirm it is you, then try again.',
-        );
-      }
+      if (needsRecent) requireRecentSession(principal, now);
       const result = await def.handle({
         deps,
         storage,

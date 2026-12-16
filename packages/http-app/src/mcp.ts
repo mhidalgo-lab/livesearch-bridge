@@ -312,7 +312,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
         ...(deps.requestBudget === undefined
           ? {}
           : { requestBudget: createRequestBudget(deps.requestBudget) }),
-        ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : {}),
+        ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : { memberUserId: user.id }),
       }),
       argNames,
       usedToday,

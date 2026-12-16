@@ -82,6 +82,13 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     if (check.malformed > 0) logger.warn('stored secrets in an unknown format', { count: check.malformed });
 
     const fetch = options.fetch ?? outboundFetch;
+    const rateLimiter = createTokenBucketLimiter({
+      perMinute: {
+        token: config.rateLimitPerMinute,
+        user: config.rateLimitPerMinute * 2,
+        credential: config.credentialRateLimitPerMinute,
+      },
+    });
     const admin =
       options.adminRoutes ??
       adminRoutes({
@@ -92,6 +99,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         random: webCryptoRandom,
         logger,
         tools: CORE_TOOLS,
+        rateLimiter,
         hardCallBudget: config.limits.callBudget,
       });
     const app = createApp({
@@ -109,13 +117,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       allowedOrigins: config.allowedOrigins,
       trustProxy: config.trustProxy,
       clientAddress: (c) => getConnInfo(c).remote.address,
-      rateLimiter: createTokenBucketLimiter({
-        perMinute: {
-          token: config.rateLimitPerMinute,
-          user: config.rateLimitPerMinute * 2,
-          credential: config.credentialRateLimitPerMinute,
-        },
-      }),
+      rateLimiter,
       throttle: memoryFailureThrottle(new FailureThrottle()),
       version: VERSION,
       adminRoutes: admin,

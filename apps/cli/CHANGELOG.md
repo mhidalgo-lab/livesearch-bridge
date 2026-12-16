@@ -1,5 +1,32 @@
 # livesearch-bridge
 
+## 0.4.0
+
+### Minor Changes
+
+- 45ac9e3: `whoami` now names the tools the call budget hides (`hiddenByBudget` in its structured result and a note in the text), so a tool missing from the list has a stated reason. The same works on the team server.
+- 0919ca7: Add `livesearch-bridge admin export` and `admin import` for moving a `serve` database to a Cloudflare Worker (or another
+  empty database) without typing storefront keys again. `export` writes an encrypted bundle (AES-256-GCM under a fresh
+  transfer key, written to a separate 0600 file or shown once on stderr); `import --url` sends it to the Worker's
+  bootstrap endpoint, `import --local` writes an empty local database. Device tokens keep working and credentials are
+  re-sealed under the target's master key. Secrets are read from files, the environment or a hidden prompt, never from
+  arguments.
+
+### Patch Changes
+
+- 7fc2f6d: `admin export` now checks that the bundle and key file targets are free (and their folder exists) before reading the database, removes the key file if the bundle cannot be written, and says to stop `serve` while exporting and that tokens revoked afterwards come back as live. `admin import` reports how many device tokens were carried over and names `--url` in URL errors. The file-mode messages no longer claim mode 0600 on Windows.
+- 9c63157: The team server (`serve`) does less work for each MCP request: a request that only calls tools now registers just the
+  tools it calls, and prompt arguments are built with completion only for a `completion/complete` request. Answers are
+  unchanged (an ungranted tool is still refused exactly like an unknown one, and `initialize` and `prompts/list` look the
+  same); CPU per request drops by roughly a tenth to a fifth.
+- 7833963: Audit rows and the daily usage total now count only the upstream requests that were actually admitted: an attempt
+  refused by the request ceiling, the credential rate limit or the quota is no longer counted. A client address that is
+  not an IP address is counted as `unknown` instead of by its text. `/readyz` reuses its result for 5 seconds. `admin
+  import` (and `--local`) now refuses a bundle that breaks the admin API's rules (token lifetime, live token count,
+  admin tokens, default scope, pass-through workspaces, optimizer scopes, grants outside their workspace). The key
+  re-seal reports coherent counts (`checked` equals the sum of the others), and a purge bounded to zero chunks deletes
+  nothing.
+
 ## 0.3.0
 
 ### Minor Changes

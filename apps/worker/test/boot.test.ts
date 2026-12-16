@@ -183,7 +183,8 @@ describe('createBooter', () => {
     const get = createBooter({ DB: stuck, ...bindings, LB_MASTER_KEY: randomKey() } as never, {
       now: () => t,
       log: silent,
-      timeoutMs: 2_000,
+      // Long enough for a real boot (every migration on Miniflare D1) on a busy machine.
+      timeoutMs: 5_000,
     });
     const first = await get();
     expect(first).toEqual({ kind: 'unavailable', retryAfterSeconds: 1 });

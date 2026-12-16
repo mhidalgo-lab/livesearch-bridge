@@ -95,6 +95,22 @@ bundle in Miniflare ([testing](dev/testing.md)). Rate limits and the failure thr
 Limiting bindings (per location, approximate) or, opt in, a SQLite-backed Durable Object (exact; ADR-0016); caches,
 pools and the key ring stay per isolate.
 
+## The admin panel (phase 5)
+
+| Package | Runtime | Role |
+|---|---|---|
+| `packages/admin-ui` | web | Server-rendered Hono JSX panel and the `/auth/*` pages (ADR-0017). Private; the host imports it, it imports nothing but `hono`. |
+
+- The host mounts `createAdminUi(deps)` at `/admin` behind its session middleware and renders `/auth/*` with `authPages`.
+  The package sees the host only through `AdminUiDeps`: `panel(c)` (the signed-in context, or undefined), `api(c, ...)`
+  (an in-process call to the admin REST API as that person) and the public URL. It holds no storage handle, so every
+  read and write has one implementation, the admin API.
+- Pages are rendered on the server with Hono's escaping. The escaping lint (`scripts/check-ui-escaping.ts`)
+  bans `raw()`, the `html` helpers and `dangerouslySetInnerHTML`. The CSP has no inline script or style and no nonce; assets are one hashed
+  stylesheet and one optional script, embedded at build time (`pnpm ui:assets`, checked by `pnpm lint`) and served at
+  `/admin/assets/:file` with immutable caching. Every page works without the script.
+- Screens add routes with `kit.page` and `kit.form` and an entry in `NAV_ITEMS`; see `packages/admin-ui/README.md`.
+
 ## Core modules
 
 | Module | Responsibility |

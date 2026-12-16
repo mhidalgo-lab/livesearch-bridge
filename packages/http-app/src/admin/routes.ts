@@ -5,6 +5,8 @@
 
 import {
   generateToken,
+  isRecentAuth,
+  issueSetupCode,
   type KeyRing,
   MAX_LIVE_TOKENS_PER_USER,
   open,
@@ -30,9 +32,11 @@ import {
   type CredentialRow,
   type DeviceTokenRow,
   type GrantRow,
+  type IdentityRow,
   type NewAuditRow,
   type Role,
   type ScopeRow,
+  type SessionRow,
   type Storage,
   StorageConflictError,
   StorageGuardError,
@@ -42,6 +46,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Principal } from '../env.ts';
+import { internalCalls } from '../internal-calls.ts';
 import { BOOTSTRAP_ROUTE_DOC } from './bootstrap.ts';
 import {
   AdminCode,
@@ -152,6 +157,41 @@ const grantView = (g: GrantRow): z.infer<typeof S.grantView> => ({
   createdAt: g.createdAt,
 });
 
+const sessionView = (s: SessionRow, current: boolean): z.infer<typeof S.sessionView> => ({
+  id: s.id,
+  userId: s.userId,
+  provider: s.provider,
+  createdAt: s.createdAt,
+  lastSeenAt: s.lastSeenAt,
+  authAt: s.authAt,
+  expiresAt: s.expiresAt,
+  current,
+});
+const identityView = (i: IdentityRow): z.infer<typeof S.identityView> => ({
+  id: i.id,
+  userId: i.userId,
+  provider: i.provider,
+  createdAt: i.createdAt,
+});
+
+const SESSION_PAGE_DEFAULT = 50;
+const SESSION_PAGE_MAX = 100;
+const encodeSessionCursor = (s: Pick<SessionRow, 'createdAt' | 'id'>): string =>
+  btoa(`${s.createdAt}:${s.id}`).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+function decodeSessionCursor(cursor: string): { createdAt: number; id: string } {
+  const bad = invalid('The cursor is not valid.');
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) throw bad;
+  let text: string;
+  try {
+    text = atob(cursor.replaceAll('-', '+').replaceAll('_', '/'));
+  } catch {
+    throw bad;
+  }
+  const m = /^(\d{1,16}):([A-Za-z0-9_.:-]{1,64})$/.exec(text);
+  if (m === null) throw bad;
+  return { createdAt: Number(m[1]), id: m[2] as string };
+}
+
 // ---- roles
 const isAdmin = (role: Role): boolean => role === 'owner' || role === 'admin';
 function requireAdmin(p: Principal): void {
@@ -203,6 +243,8 @@ interface RouteCtx<P, Q, B> {
 }
 
 interface RouteDef<P, Q, B> extends RouteDoc {
+  /** Needs an authentication in the last 10 minutes when the caller is a panel session (ADR-0017). */
+  readonly recentAuth?: boolean | ((body: B) => boolean);
   readonly params?: z.ZodType<P>;
   readonly query?: z.ZodType<Q>;
   readonly body?: z.ZodType<B>;
@@ -414,11 +456,12 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'get',
       path: '/me',
       id: 'getMe',
-      summary: 'The caller: user, current token and the workspaces they hold a grant on',
-      access: 'any role',
+      summary: 'The caller: user, current token or panel session, and the workspaces they hold a grant on',
+      audience: 'any',
+      access: 'any role (a device token must be an admin token)',
       status: 200,
       response: S.meView,
-      async handle({ principal, storage: st }) {
+      async handle({ principal, storage: st, now }) {
         const grants = await st.listGrants({ userId: principal.user.id });
         const workspaces = await st.listWorkspaces();
         const names = grants
@@ -427,13 +470,27 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           .sort();
         return {
           user: userView(principal.user),
-          token: {
-            id: principal.token.id,
-            prefix: principal.token.prefix,
-            name: principal.token.name,
-            scope: principal.token.scope,
-            expiresAt: principal.token.expiresAt,
-          },
+          token:
+            principal.via === 'token'
+              ? {
+                  id: principal.token.id,
+                  prefix: principal.token.prefix,
+                  name: principal.token.name,
+                  scope: principal.token.scope,
+                  expiresAt: principal.token.expiresAt,
+                }
+              : null,
+          session:
+            principal.via === 'session'
+              ? {
+                  id: principal.session.id,
+                  provider: principal.session.provider,
+                  createdAt: principal.session.createdAt,
+                  authAt: principal.session.authAt,
+                  expiresAt: principal.session.expiresAt,
+                  recentAuth: isRecentAuth(principal.session, now),
+                }
+              : null,
           workspaces: names,
         };
       },
@@ -459,6 +516,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/users',
       id: 'createUser',
+      reauth: 'conditional',
+      recentAuth: (b) => b.role !== 'member',
       summary: 'Create a user',
       description: 'Creating an owner or admin needs the owner role.',
       access: 'owner or admin (owner for owner and admin users)',
@@ -498,6 +557,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'patch',
       path: '/users/:id',
       id: 'updateUser',
+      reauth: 'conditional',
+      recentAuth: (b) => b.role !== undefined || b.disabled === true,
       summary: 'Change a user: name, email, role, disabled',
       description:
         'Changing, disabling or enabling an owner or admin, or promoting to either role, needs the owner role. The last enabled owner cannot be demoted or disabled.',
@@ -573,6 +634,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/users/:id/tokens',
       id: 'createToken',
+      reauth: true,
+      recentAuth: true,
       summary: 'Create a device token',
       description:
         'The token is in the response once and cannot be read again. At most 20 live tokens per user. `scope` is `mcp` (default; for agent configurations, reaches `/mcp/*` only) or `admin` (reaches `/admin/*` only, and only for owners and admins). Members get `mcp` tokens, minted by an admin.',
@@ -668,6 +731,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'post',
       path: '/credentials',
       id: 'createCredential',
+      reauth: true,
+      recentAuth: true,
       summary: 'Store a storefront key, sealed, and check it',
       description:
         'The key travels in the body only. It is checked with one minimal search against `probe.scope` (an existing scope), `probe.config` (a scope configuration, not stored) or, when neither is given, left unchecked until a scope uses it. A failed check still saves the credential, with status `failed`.',
@@ -721,6 +786,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'put',
       path: '/credentials/:id/key',
       id: 'setCredentialKey',
+      reauth: true,
+      recentAuth: true,
       summary: 'Replace the key of a credential, and check it',
       access: 'owner or admin',
       status: 200,
@@ -776,6 +843,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'delete',
       path: '/credentials/:id',
       id: 'deleteCredential',
+      reauth: true,
+      recentAuth: true,
       summary: 'Delete a credential no scope uses',
       access: 'owner or admin',
       status: 204,
@@ -1069,6 +1138,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'delete',
       path: '/workspaces/:id',
       id: 'deleteWorkspace',
+      reauth: true,
+      recentAuth: true,
       summary: 'Delete a workspace with its grants',
       access: 'owner or admin',
       status: 204,
@@ -1259,12 +1330,190 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     }),
   );
 
+  // ================= sessions, identities and setup codes (ADR-0017)
+  /** Owners manage anyone's sessions and sign-ins; admins those of members and their own. */
+  async function manageable(p: Principal, userId: string): Promise<UserRow> {
+    requireAdmin(p);
+    const target = await loadUser(userId);
+    if (!mayManageTokens(p, target)) {
+      throw forbidden('Only an owner manages the sessions and sign-ins of owners and admins.');
+    }
+    return target;
+  }
+  async function sessionsOf(
+    st: Storage,
+    principal: Principal,
+    userId: string,
+    now: number,
+    query: { limit?: number | undefined; cursor?: string | undefined },
+  ): Promise<z.infer<typeof S.sessionPage>> {
+    const limit = Math.min(SESSION_PAGE_MAX, Math.max(1, query.limit ?? SESSION_PAGE_DEFAULT));
+    const rows = await st.listSessions(userId, now, {
+      limit: limit + 1,
+      ...(query.cursor === undefined ? {} : { after: decodeSessionCursor(query.cursor) }),
+    });
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    const currentId = principal.via === 'session' ? principal.session.id : undefined;
+    return {
+      items: page.map((s) => sessionView(s, s.id === currentId)),
+      nextCursor: rows.length > limit && last !== undefined ? encodeSessionCursor(last) : null,
+    };
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/users/:id/sessions',
+      id: 'listUserSessions',
+      summary: "List a user's live panel sessions, newest first (never the cookie secret)",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 200,
+      params: S.idParams,
+      query: S.sessionQuery,
+      response: S.sessionPage,
+      async handle({ principal, params, query, now, storage: st }) {
+        const target = await manageable(principal, params.id);
+        return sessionsOf(st, principal, target.id, now, query);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/sessions/:id',
+      id: 'revokeSession',
+      summary: 'End a panel session',
+      access: 'owner or admin (owner for owners and admins)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const session = await st.getSession(params.id);
+        if (session === undefined) throw notFound('session');
+        await manageable(principal, session.userId);
+        await st.revokeSession(session.id, now, audited('session.revoke', session.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/users/:id/identities',
+      id: 'listUserIdentities',
+      summary:
+        "List the sign-in identities bound to a user (provider and date; never the provider's subject)",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 200,
+      params: S.idParams,
+      response: z.object({ items: z.array(S.identityView) }),
+      async handle({ principal, params, storage: st }) {
+        const target = await manageable(principal, params.id);
+        return { items: (await st.listIdentities(target.id)).map(identityView) };
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/identities/:id',
+      id: 'deleteIdentity',
+      summary: 'Unbind a sign-in identity from a user',
+      description:
+        'The person can sign in with that provider again only through an admin pre-created email match or a setup code. Their sessions stay until they end.',
+      access: 'owner or admin (owner for owners and admins)',
+      reauth: true,
+      recentAuth: true,
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const identity = await st.getIdentity(params.id);
+        if (identity === undefined) throw notFound('identity');
+        await manageable(principal, identity.userId);
+        await st.deleteIdentity(identity.id, audited('identity.delete', identity.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/setup-codes',
+      id: 'createSetupCode',
+      summary: 'Create a one-time setup code that binds a sign-in identity to an owner or admin',
+      description:
+        'The code is in the response once. It lives 30 minutes by default (5 to 120), works once and is typed into the form at `/auth/setup`, so it never travels in a URL. With `userId` it binds that owner or admin; without, the first owner (no users yet) or the only owner who has no identity for the chosen provider.',
+      access: 'owner',
+      reauth: true,
+      recentAuth: true,
+      status: 201,
+      body: S.setupCodeCreate,
+      bodyOptional: true,
+      response: S.setupCodeCreated,
+      async handle({ principal, body, now, audited, storage: st, requestId }) {
+        requireOwner(principal);
+        const userId = body?.userId ?? null;
+        if (userId !== null) {
+          const target = await loadUser(userId);
+          if (target.disabledAt !== null || target.role === 'member') {
+            throw invalid('A setup code binds an enabled owner or admin.');
+          }
+        }
+        const id = newId();
+        const issued = await issueSetupCode(
+          { storage: st, random },
+          {
+            id,
+            now,
+            userId,
+            createdBy: principal.user.id,
+            ...(body?.minutes === undefined ? {} : { minutes: body.minutes }),
+            audit: audited('setup-code.create', id, { requestId }).audit,
+          },
+        );
+        return { id, code: issued.code, expiresAt: issued.expiresAt, userId };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/sessions',
+      id: 'listMySessions',
+      summary: 'List your own live panel sessions, newest first',
+      access: 'any role, with a panel session (a device token is refused)',
+      audience: 'me',
+      status: 200,
+      query: S.sessionQuery,
+      response: S.sessionPage,
+      async handle({ principal, query, now, storage: st }) {
+        return sessionsOf(st, principal, principal.user.id, now, query);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/sessions/:id',
+      id: 'revokeMySession',
+      summary: 'End one of your own panel sessions',
+      access: 'any role, with a panel session (a device token is refused)',
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        const session = await st.getSession(params.id);
+        // Another person's session looks like no session at all.
+        if (session === undefined || session.userId !== principal.user.id) throw notFound('session');
+        await st.revokeSession(session.id, now, audited('session.revoke', session.id));
+        return undefined;
+      },
+    }),
+  );
+
   // ================= app
   const app = new Hono<AppEnv>();
   const openapi = buildOpenApi([...routes, BOOTSTRAP_ROUTE_DOC]);
   documents.set(app, openapi);
 
   app.use('*', async (c, next) => {
+    // An in-process call from the panel (see `callAdminApi`): the principal comes from the registry of calls, never from
+    // a header or a cookie. A request over HTTP is not in it.
+    const internal = internalCalls.get(c.req.raw);
+    if (internal !== undefined) {
+      c.set('principal', internal.principal);
+      c.set('requestId', internal.requestId);
+      c.set('clientAddress', internal.clientAddress);
+    }
     await next();
     c.header('Cache-Control', 'no-store');
   });
@@ -1283,9 +1532,17 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       if (principal === undefined) {
         throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
       }
-      // Defence in depth: the middleware already refuses other scopes; an admin route never serves an `mcp` token.
-      if (principal.token.scope !== 'admin') {
-        throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+      const audience = def.audience ?? 'admin';
+      if (principal.via === 'token') {
+        // Defence in depth: the middleware already refuses other scopes; an admin route never serves an `mcp` token.
+        if (principal.token.scope !== 'admin') {
+          throw new AdminError(401, AdminCode.Unauthenticated, 'A device token is required.');
+        }
+        // The self-service routes are for people in the panel: a device token never reaches them (ADR-0017).
+        if (audience === 'me') throw forbidden('This is for a signed-in panel session, not a device token.');
+      } else if (audience === 'admin' && principal.user.role === 'member') {
+        // A member's session reaches the self-service routes only.
+        throw forbidden('This needs the owner or admin role.');
       }
       const params = def.params ? parseWith(def.params, c.req.param(), 'path') : {};
       const query = def.query ? parseWith(def.query, c.req.query(), 'query') : {};
@@ -1313,6 +1570,15 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       }
       const requestId = c.get('requestId');
       const now = clock.now();
+      const needsRecent =
+        typeof def.recentAuth === 'function' ? def.recentAuth(body as never) : def.recentAuth === true;
+      if (needsRecent && principal.via === 'session' && !isRecentAuth(principal.session, now)) {
+        throw new AdminError(
+          403,
+          AdminCode.ReauthRequired,
+          'This needs a recent sign-in. Confirm it is you, then try again.',
+        );
+      }
       const result = await def.handle({
         deps,
         storage,
@@ -1328,7 +1594,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             at: now,
             requestId,
             userId: principal.user.id,
-            tokenId: principal.token.id,
+            tokenId: principal.via === 'token' ? principal.token.id : null,
+            sessionId: principal.via === 'session' ? principal.session.id : null,
             workspaceId: null,
             scopes: [],
             action: 'admin',

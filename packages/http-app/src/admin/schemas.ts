@@ -296,6 +296,7 @@ export const auditView = z.object({
   durationMs: z.number(),
   outcome: z.string(),
   keyFingerprint: z.string().nullable(),
+  sessionId: z.string().nullable().describe('The panel session that made the request, if any.'),
 });
 export const auditQuery = z.strictObject({
   userId: idParam.optional(),
@@ -314,14 +315,69 @@ export const auditPage = z.object({
 // ---- /me
 export const meView = z.object({
   user: userView,
-  token: z.object({
-    id: z.string(),
-    prefix: z.string(),
-    name: z.string(),
-    scope: tokenScope,
-    expiresAt: z.number(),
-  }),
+  token: z
+    .object({
+      id: z.string(),
+      prefix: z.string(),
+      name: z.string(),
+      scope: tokenScope,
+      expiresAt: z.number(),
+    })
+    .nullable()
+    .describe('The device token of the request; null for a panel session.'),
+  session: z
+    .object({
+      id: z.string(),
+      provider: z.string(),
+      createdAt: z.number(),
+      authAt: z.number(),
+      expiresAt: z.number(),
+      recentAuth: z.boolean().describe('True while the last authentication is within the last 10 minutes.'),
+    })
+    .nullable()
+    .describe('The panel session of the request; null for a device token.'),
   workspaces: z.array(z.string()).describe('Names of the workspaces the user holds a grant on.'),
+});
+
+// ---- sessions, identities, setup codes (ADR-0017)
+export const sessionView = z.object({
+  id: z.string(),
+  userId: z.string(),
+  provider: z.string().describe('`google`, `github`, `cf-access`, `oidc` or `token`.'),
+  createdAt: z.number(),
+  lastSeenAt: z.number(),
+  authAt: z.number().describe('The last real authentication (sign-in or re-authentication).'),
+  expiresAt: z.number(),
+  current: z.boolean().describe('True for the session that made this request.'),
+});
+export const sessionQuery = z.strictObject({
+  limit: intFlag(/^\d{1,3}$/).optional(),
+  cursor: z.string().max(200).optional().describe('Opaque; pass `nextCursor` of the previous page.'),
+});
+export const sessionPage = z.object({
+  items: z.array(sessionView),
+  nextCursor: z.string().nullable().describe('Pass as `cursor` to read the next (older) page.'),
+});
+export const identityView = z.object({
+  id: z.string(),
+  userId: z.string(),
+  provider: z.string(),
+  createdAt: z.number(),
+});
+export const setupCodeCreate = z.strictObject({
+  userId: idParam
+    .nullable()
+    .optional()
+    .describe(
+      'The owner or admin the code binds. Omit for the first owner or the only owner without an identity.',
+    ),
+  minutes: z.number().int().min(5).max(120).optional().describe('Lifetime in minutes. Default 30.'),
+});
+export const setupCodeCreated = z.object({
+  id: z.string(),
+  code: z.string().describe('The setup code. Shown once; it cannot be read again.'),
+  expiresAt: z.number(),
+  userId: z.string().nullable(),
 });
 
 export const idParams = z.object({ id: idParam });

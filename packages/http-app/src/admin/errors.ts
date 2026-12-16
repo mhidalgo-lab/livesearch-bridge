@@ -9,6 +9,8 @@ export const AdminCode = {
   Unauthenticated: 'LB_ADMIN_UNAUTHENTICATED',
   Forbidden: 'LB_ADMIN_FORBIDDEN',
   Conflict: 'LB_ADMIN_CONFLICT',
+  /** The action needs an authentication in the last 10 minutes; the panel sends the person through `/auth/reauth`. */
+  ReauthRequired: 'LB_ADMIN_REAUTH_REQUIRED',
 } as const;
 
 export type AdminStatus = 400 | 401 | 403 | 404 | 409 | 500;

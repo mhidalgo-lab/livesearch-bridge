@@ -125,3 +125,25 @@ describe('worker config', () => {
     expect(() => loadWorkerConfig(base({ LB_CACHE_MAX_BYTES: '100' }))).toThrow(/LB_CACHE_MAX_BYTES/);
   });
 });
+
+describe('worker sign-in settings (ADR-0017)', () => {
+  it('is off by default and reads the same names as serve', () => {
+    expect(loadWorkerConfig(base()).identity).toBeUndefined();
+    const c = loadWorkerConfig(
+      base({
+        LB_PUBLIC_URL: 'https://bridge.example.com',
+        LB_GOOGLE_CLIENT_ID: 'id',
+        LB_GOOGLE_CLIENT_SECRET: 'secret',
+        LB_LOGIN_ALLOW_DOMAINS: 'example.com',
+        LB_PANEL_TOKEN_SIGNIN: 'on',
+      }),
+    );
+    expect(c.identity?.providers.map((p) => p.kind)).toEqual(['google']);
+    expect(c.identity?.tokenSignIn).toBe(true);
+  });
+
+  it('has no _FILE form for a secret and names the setting that is wrong', () => {
+    expect(() => loadWorkerConfig(base({ LB_GITHUB_CLIENT_SECRET_FILE: '/x' }))).toThrow(/Unknown setting/);
+    expect(() => loadWorkerConfig(base({ LB_GITHUB_CLIENT_ID: 'only-id' }))).toThrow(/LB_GITHUB/);
+  });
+});

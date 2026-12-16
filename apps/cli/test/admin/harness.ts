@@ -103,6 +103,7 @@ export async function harness(fakeOptions: FakeOptions = {}): Promise<Harness> {
       const user = (await storage.getUser(`user-${who}`)) as UserRow;
       c.set('principal', {
         user,
+        via: 'token',
         token: {
           id: `tok-${who}`,
           userId: user.id,

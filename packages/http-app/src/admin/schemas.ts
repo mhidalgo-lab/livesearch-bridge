@@ -422,4 +422,14 @@ export const bootstrapResult = z.object({
   workspace: z.object({ id: z.string(), name: z.string() }),
   adminToken: bootstrapToken,
   mcpToken: bootstrapToken,
+  setupCode: z
+    .object({
+      code: z
+        .string()
+        .describe(
+          'A one-time code that binds a sign-in identity to the new owner at `/auth/setup`. Shown once.',
+        ),
+      expiresAt: z.number(),
+    })
+    .nullable(),
 });

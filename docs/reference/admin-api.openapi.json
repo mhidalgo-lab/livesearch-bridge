@@ -177,6 +177,13 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sessionId": {
+                            "description": "The panel session that made the request, if any.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -194,7 +201,8 @@
                           "upstreamRequests",
                           "durationMs",
                           "outcome",
-                          "keyFingerprint"
+                          "keyFingerprint",
+                          "sessionId"
                         ],
                         "additionalProperties": false
                       }
@@ -482,13 +490,38 @@
                             "token"
                           ],
                           "additionalProperties": false
+                        },
+                        "setupCode": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "code": {
+                                  "type": "string",
+                                  "description": "A one-time code that binds a sign-in identity to the new owner at `/auth/setup`. Shown once."
+                                },
+                                "expiresAt": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
                         "user",
                         "workspace",
                         "adminToken",
-                        "mcpToken"
+                        "mcpToken",
+                        "setupCode"
                       ],
                       "additionalProperties": false
                     },
@@ -723,7 +756,7 @@
       "post": {
         "operationId": "createCredential",
         "summary": "Store a storefront key, sealed, and check it",
-        "description": "The key travels in the body only. It is checked with one minimal search against `probe.scope` (an existing scope), `probe.config` (a scope configuration, not stored) or, when neither is given, left unchecked until a scope uses it. A failed check still saves the credential, with status `failed`.\n\nAccess: owner or admin.",
+        "description": "The key travels in the body only. It is checked with one minimal search against `probe.scope` (an existing scope), `probe.config` (a scope configuration, not stored) or, when neither is given, left unchecked until a scope uses it. A failed check still saves the credential, with status `failed`.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -1338,7 +1371,7 @@
       "delete": {
         "operationId": "deleteCredential",
         "summary": "Delete a credential no scope uses",
-        "description": "Access: owner or admin.",
+        "description": "Access: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -1411,7 +1444,7 @@
       "put": {
         "operationId": "setCredentialKey",
         "summary": "Replace the key of a credential, and check it",
-        "description": "Access: owner or admin.",
+        "description": "Access: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -3156,11 +3189,84 @@
         }
       }
     },
+    "/identities/{id}": {
+      "delete": {
+        "operationId": "deleteIdentity",
+        "summary": "Unbind a sign-in identity from a user",
+        "description": "The person can sign in with that provider again only through an admin pre-created email match or a setup code. Their sessions stay until they end.\n\nAccess: owner or admin (owner for owners and admins). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/me": {
       "get": {
         "operationId": "getMe",
-        "summary": "The caller: user, current token and the workspaces they hold a grant on",
-        "description": "Access: any role.",
+        "summary": "The caller: user, current token or panel session, and the workspaces they hold a grant on",
+        "description": "Access: any role (a device token must be an admin token).",
         "responses": {
           "200": {
             "description": "Success.",
@@ -3217,36 +3323,85 @@
                       "additionalProperties": false
                     },
                     "token": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "prefix": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "enum": [
+                                "mcp",
+                                "admin"
+                              ]
+                            },
+                            "expiresAt": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "prefix",
+                            "name",
+                            "scope",
+                            "expiresAt"
+                          ],
+                          "additionalProperties": false
                         },
-                        "prefix": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "scope": {
-                          "type": "string",
-                          "enum": [
-                            "mcp",
-                            "admin"
-                          ]
-                        },
-                        "expiresAt": {
-                          "type": "number"
+                        {
+                          "type": "null"
                         }
-                      },
-                      "required": [
-                        "id",
-                        "prefix",
-                        "name",
-                        "scope",
-                        "expiresAt"
                       ],
-                      "additionalProperties": false
+                      "description": "The device token of the request; null for a panel session."
+                    },
+                    "session": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "createdAt": {
+                              "type": "number"
+                            },
+                            "authAt": {
+                              "type": "number"
+                            },
+                            "expiresAt": {
+                              "type": "number"
+                            },
+                            "recentAuth": {
+                              "type": "boolean",
+                              "description": "True while the last authentication is within the last 10 minutes."
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "provider",
+                            "createdAt",
+                            "authAt",
+                            "expiresAt",
+                            "recentAuth"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The panel session of the request; null for a device token."
                     },
                     "workspaces": {
                       "type": "array",
@@ -3259,12 +3414,236 @@
                   "required": [
                     "user",
                     "token",
+                    "session",
                     "workspaces"
                   ],
                   "additionalProperties": false
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/sessions": {
+      "get": {
+        "operationId": "listMySessions",
+        "summary": "List your own live panel sessions, newest first",
+        "description": "Access: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `nextCursor` of the previous page.",
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string",
+                            "description": "`google`, `github`, `cf-access`, `oidc` or `token`."
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "lastSeenAt": {
+                            "type": "number"
+                          },
+                          "authAt": {
+                            "type": "number",
+                            "description": "The last real authentication (sign-in or re-authentication)."
+                          },
+                          "expiresAt": {
+                            "type": "number"
+                          },
+                          "current": {
+                            "type": "boolean",
+                            "description": "True for the session that made this request."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "provider",
+                          "createdAt",
+                          "lastSeenAt",
+                          "authAt",
+                          "expiresAt",
+                          "current"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": {
+                      "description": "Pass as `cursor` to read the next (older) page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/sessions/{id}": {
+      "delete": {
+        "operationId": "revokeMySession",
+        "summary": "End one of your own panel sessions",
+        "description": "Access: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
           },
           "400": {
             "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
@@ -4561,6 +4940,204 @@
         }
       }
     },
+    "/sessions/{id}": {
+      "delete": {
+        "operationId": "revokeSession",
+        "summary": "End a panel session",
+        "description": "Access: owner or admin (owner for owners and admins).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup-codes": {
+      "post": {
+        "operationId": "createSetupCode",
+        "summary": "Create a one-time setup code that binds a sign-in identity to an owner or admin",
+        "description": "The code is in the response once. It lives 30 minutes by default (5 to 120), works once and is typed into the form at `/auth/setup`, so it never travels in a URL. With `userId` it binds that owner or admin; without, the first owner (no users yet) or the only owner who has no identity for the chosen provider.\n\nAccess: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userId": {
+                    "description": "The owner or admin the code binds. Omit for the first owner or the only owner without an identity.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "minutes": {
+                    "description": "Lifetime in minutes. Default 30.",
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 120
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "The setup code. Shown once; it cannot be read again."
+                    },
+                    "expiresAt": {
+                      "type": "number"
+                    },
+                    "userId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "code",
+                    "expiresAt",
+                    "userId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/tokens/{id}": {
       "delete": {
         "operationId": "revokeToken",
@@ -4761,7 +5338,7 @@
       "post": {
         "operationId": "createUser",
         "summary": "Create a user",
-        "description": "Creating an owner or admin needs the owner role.\n\nAccess: owner or admin (owner for owner and admin users).",
+        "description": "Creating an owner or admin needs the owner role.\n\nAccess: owner or admin (owner for owner and admin users). With a panel session some changes need an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -5039,7 +5616,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Change a user: name, email, role, disabled",
-        "description": "Changing, disabling or enabling an owner or admin, or promoting to either role, needs the owner role. The last enabled owner cannot be demoted or disabled.\n\nAccess: owner or admin (owner for owner and admin users).",
+        "description": "Changing, disabling or enabling an owner or admin, or promoting to either role, needs the owner role. The last enabled owner cannot be demoted or disabled.\n\nAccess: owner or admin (owner for owner and admin users). With a panel session some changes need an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -5272,6 +5849,278 @@
         }
       }
     },
+    "/users/{id}/identities": {
+      "get": {
+        "operationId": "listUserIdentities",
+        "summary": "List the sign-in identities bound to a user (provider and date; never the provider's subject)",
+        "description": "Access: owner or admin (owner for owners and admins).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "provider",
+                          "createdAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{id}/sessions": {
+      "get": {
+        "operationId": "listUserSessions",
+        "summary": "List a user's live panel sessions, newest first (never the cookie secret)",
+        "description": "Access: owner or admin (owner for owners and admins).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `nextCursor` of the previous page.",
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string",
+                            "description": "`google`, `github`, `cf-access`, `oidc` or `token`."
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "lastSeenAt": {
+                            "type": "number"
+                          },
+                          "authAt": {
+                            "type": "number",
+                            "description": "The last real authentication (sign-in or re-authentication)."
+                          },
+                          "expiresAt": {
+                            "type": "number"
+                          },
+                          "current": {
+                            "type": "boolean",
+                            "description": "True for the session that made this request."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "provider",
+                          "createdAt",
+                          "lastSeenAt",
+                          "authAt",
+                          "expiresAt",
+                          "current"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": {
+                      "description": "Pass as `cursor` to read the next (older) page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/{id}/tokens": {
       "get": {
         "operationId": "listTokens",
@@ -5418,7 +6267,7 @@
       "post": {
         "operationId": "createToken",
         "summary": "Create a device token",
-        "description": "The token is in the response once and cannot be read again. At most 20 live tokens per user. `scope` is `mcp` (default; for agent configurations, reaches `/mcp/*` only) or `admin` (reaches `/admin/*` only, and only for owners and admins). Members get `mcp` tokens, minted by an admin.\n\nAccess: owner or admin.",
+        "description": "The token is in the response once and cannot be read again. At most 20 live tokens per user. `scope` is `mcp` (default; for agent configurations, reaches `/mcp/*` only) or `admin` (reaches `/admin/*` only, and only for owners and admins). Members get `mcp` tokens, minted by an admin.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -6522,7 +7371,7 @@
       "delete": {
         "operationId": "deleteWorkspace",
         "summary": "Delete a workspace with its grants",
-        "description": "Access: owner or admin.",
+        "description": "Access: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",

@@ -107,6 +107,7 @@ export function localApp(options: {
     c.set('clientAddress', 'local');
     c.set('principal', {
       user: operator,
+      via: 'token',
       token: {
         id: 'local-cli',
         userId: operator.id,

@@ -221,6 +221,13 @@ async function init(
       'MCP token (scope mcp: for the MCP client configuration of this owner):',
       mcpToken.token,
       '',
+      ...(result.setupCode === null
+        ? []
+        : [
+            'SETUP CODE (one use, 30 minutes: binds a sign-in identity to the owner; open /auth/setup on the server once sign-in is configured. Ignore it if you use only device tokens; `admin setup-code` makes another):',
+            result.setupCode.code,
+            '',
+          ]),
       'Next: add a credential and a scope, attach it to the workspace:',
       '  livesearch-bridge admin credentials create --name <name> --key-stdin',
       `  livesearch-bridge admin scopes create --name <scope> --api search --environment-id <id> --credential <name>`,

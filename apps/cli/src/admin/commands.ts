@@ -295,6 +295,26 @@ const COMMANDS: Record<string, Command> = {
       return undefined;
     },
   },
+  'setup-code': {
+    flags: ['user', 'minutes'],
+    usage: 'setup-code [--user <id|email>] [--minutes N]',
+    async run(p, ctx) {
+      const minutes = intFlag(p, 'minutes', 5, 120);
+      const ref = str(p, 'user');
+      const user = ref === undefined ? undefined : await findUser(ctx, ref);
+      const data = (await call(ctx.client, 'POST', '/setup-codes', {
+        ...(user === undefined ? {} : { userId: user.id }),
+        ...(minutes === undefined ? {} : { minutes }),
+      })) as { code: string; expiresAt: number };
+      ctx.out.result(data, () => [
+        'Setup code (shown once; it works once):',
+        data.code,
+        `Valid until ${new Date(data.expiresAt).toISOString()}.`,
+        'Open /auth/setup on the server, type the code into the form, and sign in with the provider that should be bound to this account.',
+      ]);
+      return undefined;
+    },
+  },
   'tokens revoke-all': {
     flags: [],
     usage: 'tokens revoke-all <user|me>',
@@ -741,6 +761,10 @@ export function commandUsage(): string {
 
 export function lookup(positionals: readonly string[]): { command: Command; rest: string[] } | undefined {
   const [resource, verb, ...rest] = positionals;
+  // A command of one word (`setup-code`) takes only flags.
+  if (verb === undefined && resource !== undefined && COMMANDS[resource] !== undefined) {
+    return { command: COMMANDS[resource] as Command, rest: [] };
+  }
   const command = COMMANDS[`${resource} ${verb}`];
   return command === undefined ? undefined : { command, rest };
 }

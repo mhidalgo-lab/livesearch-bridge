@@ -7,7 +7,7 @@ import { ROOT, repoFiles } from './files.ts';
 const HEADER = 'SPDX-License-Identifier: Apache-2.0';
 const missing = repoFiles().filter(
   (f) =>
-    /\.(ts|mjs|js)$/.test(f) &&
+    /\.(ts|tsx|mjs|js)$/.test(f) &&
     !f.includes('node_modules/') &&
     !readFileSync(join(ROOT, f), 'utf8')
       .split('\n', 3)

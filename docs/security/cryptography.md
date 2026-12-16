@@ -22,12 +22,17 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C11 | Image signing | Keyless cosign signature by digest from the release workflow (verify the exact identity, the workflow on `main`), SBOM and SLSA provenance. The runtime tree is installed from the pnpm lockfile. Build time, not runtime | GitHub OIDC | `release.yml`, [Docker guide](../guide/docker.md) | n/a |
 | C12 | Transfer bundle (ADR-0016) | AES-256-GCM, fresh 96-bit random nonce, associated data `livesearch-bridge-transfer:v1` (format and version); the plaintext is the exported data as JSON, including the opened storefront keys | A fresh random 32-byte **transfer key** per export (unpadded base64url, 43 characters), not derived from the master key | `packages/auth/src/transfer.ts`, `packages/http-app/src/admin/transfer.ts` | One use: written to a separate new file (mode 0600 where the platform has modes; on Windows only the folder's permissions protect it) or shown once on stderr; delete it and the bundle after the import |
 | C13 | Credentials after an import | C1 again: opened from the bundle, sealed under the target's first master key with associated data `lb:v1:storefront-key:{recordId}` | The target's master key | `transfer.ts` (`importBundle`) | As C1 |
+| C14 | Session cookie secret (ADR-0017) | 32 random bytes in base64url; only its SHA-256 (lower-case hex) is stored in `sessions.hash`, looked up by that hash. No salt or slow hash: the input is 256 random bits | WebCrypto random | `packages/auth/src/identity/session.ts` | A session lives 30 minutes idle and 12 hours absolute (configurable), at most 5 per user; sign-out and role changes revoke |
+| C15 | Session CSRF token | 32 random bytes in base64url, stored with the session, compared in constant time against the `_csrf` form field. Sign-in pages (no session yet) use a double-submit token in the `lb_form` cookie | WebCrypto random | `session.ts`, `packages/http-app/src/csrf.ts` | With the session |
+| C16 | Login transaction | `state` and the binding value are 32 random bytes each; the row keeps their SHA-256. The PKCE verifier (S256) and the OIDC nonce are sealed with the key ring (C1, kind `login`, associated data the row id). Consumed once (delete that must remove exactly one row), 10 minutes | WebCrypto random, master key | `packages/auth/src/identity/login.ts` | Expires; removed at use |
+| C17 | Setup code | `lbs_` plus 32 random bytes in base64url; stored as SHA-256, valid 30 minutes by default (5 to 120), one use (claimed by an update in the batch that binds the identity) | WebCrypto random | `packages/auth/src/identity/setup.ts` | Expires or is used |
+| C18 | ID token and assertion verification | `jose` (the only added runtime dependency): asymmetric algorithms only (`none` and HMAC refused, so a public key can never act as a secret), `iss`, `aud`, `exp` and `nonce` checked, 60 s clock skew, JWKS from the provider's own host cached 10 minutes with a 30 s refetch cooldown | Provider public keys | `packages/auth/src/identity/jwt.ts` | The provider rotates its keys; the cache follows |
 
 ## Random sources
 
 | Use | Source | Where |
 |---|---|---|
-| Nonces, token prefix and secret | `crypto.getRandomValues` | `seal.ts`, `tokens.ts` |
+| Nonces, token prefix and secret, session secrets, CSRF tokens, `state`, binding values, setup codes | `crypto.getRandomValues` | `seal.ts`, `tokens.ts`, `identity/*` |
 | Record ids, request ids (UUID v4), tool request ids, envelope ids | `Random.bytes` of the host: `webCryptoRandom` (`crypto.getRandomValues`) in `serve`; a fixed source in tests | `packages/core/src/context.ts` (`uuidV4`, `webCryptoRandom`), `apps/cli/src/serve.ts` |
 | Retry jitter | `Math.random` (timing only, not a secret) | `packages/core/src/graphql/client.ts` |
 
@@ -40,6 +45,9 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | Storefront key (pass-through) | Nowhere | The `LB-Api-Key` header value, wrapped in `Secret`, for one request |
 | Device token | Only its SHA-256 and prefix (C6) | The verified request header, for the request |
 | Transfer key | In a 0600 file the operator chose, or shown once on stderr; never in the bundle, the database, a log or an argument | In memory during an export (generated) or an import (read from the file, a prompt or the `LB-Transfer-Key` header) |
+| Session cookie secret | Only its SHA-256 (C14) in the database; the browser holds the secret in an `HttpOnly` cookie | The cookie value for the request |
+| Identity-provider client secret | The environment (`LB_*_CLIENT_SECRET`, or a 0600 file through `LB_*_CLIENT_SECRET_FILE` on `serve`), a Worker secret on a Worker. Never in the database | Wrapped in `Secret`, used in the token request only |
+| Setup code | Only its SHA-256 (C17); the code is shown once to whoever created it | The form body of `POST /auth/setup` (never a URL), until the callback consumes it |
 | Bootstrap secret (Worker) | A Worker secret; on the operator's machine only in the file they chose | The `LB-Bootstrap-Secret` header for the request; compared as a hash in constant time |
 | Opened storefront keys during a move | Plain only inside the sealed bundle | Export: all credentials at once; import: all credentials at once until the batch is written (a bundle holds at most a few hundred) |
 
@@ -55,7 +63,9 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
   copied the old database and key already holds.
 - **Storefront key**: `admin credentials set-key` (sealed again with a new nonce, status reset, checked).
 - **Device token**: revoke and create; `revoke-all` for a user.
-- **No other key exists**: no signing key, no session secret, no TLS key in this process.
+- **Session**: sign out (or `DELETE /admin/v1/sessions/{id}`); disabling a user or changing a role ends every session of the user.
+- **Identity-provider client secret**: replace it at the provider and in the environment, restart.
+- **No other key exists**: no signing key and no TLS key in this process. Sessions are random values looked up by hash, not signed cookies, so there is no session signing key to rotate.
 
 ## Limits worth knowing
 

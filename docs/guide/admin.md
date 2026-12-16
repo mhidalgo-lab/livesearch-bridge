@@ -36,6 +36,8 @@ as `LB_ADMIN_TOKEN`) and an **mcp** token (for the owner's MCP client configurat
 batch, validates the name, email and workspace like the API, and refuses to run if any user exists. An owner has no tool
 access without a grant, which is why `init` makes one.
 
+`init` also prints a **setup code** (one use, 30 minutes; an unused one just expires). It is for [signing in to the panel](#signing-in-to-the-panel); ignore it if you only use device tokens.
+
 Then add the storefront:
 
 ```sh
@@ -55,6 +57,30 @@ Scope flags: `--api catalog-service|search|optimizer`, `--environment production
 Optimizer `--region`, `--tenant-id`, `--view-id`, `--price-book-id`. `--file scope.json` takes the same fields as a JSON
 object (plus optional `name` and `credential`). The stored configuration obeys the same rules as the YAML
 configuration; a key or credential id inside it is refused.
+
+## Signing in to the panel
+
+People sign in with a browser, not with a device token. Configure `LB_PUBLIC_URL` and a provider
+([settings](configuration.md#sign-in-and-the-panel-serve-and-the-worker)), then bind the first owner to a provider
+account with a **setup code**:
+
+```sh
+livesearch-bridge admin setup-code                       # the only owner, or the first owner of an empty database
+livesearch-bridge admin setup-code --user ada@example.com --minutes 10
+```
+
+The code (`lbs_...`) is printed once, works once and expires (30 minutes by default, 5 to 120). Open `/auth/setup` on
+the server, type the code, choose a provider and sign in with the account to bind. The code goes in a form body, never
+in a URL. `POST /admin/v1/setup-codes` does the same remotely (owner, admin token). Other people sign in when an admin
+created their user with the same email as their provider account (and it passes `LB_LOGIN_ALLOW_*`), or with
+`LB_LOGIN_AUTO_PROVISION=member`.
+
+Sessions end after 30 minutes idle or 12 hours, when the user is disabled or their role changes, on sign out, or from
+the API: `GET /admin/v1/users/{id}/sessions`, `DELETE /admin/v1/sessions/{id}`, and `identities` likewise. A person
+sees and ends their own with `/admin/v1/me/sessions` (a panel session of any role; a device token is refused).
+Sensitive actions (creating tokens, changing credentials, roles, disabling users, setup codes, deleting workspaces)
+need a sign-in from the last 10 minutes: the API answers `403 LB_ADMIN_REAUTH_REQUIRED` and the panel sends the
+person through `/auth/reauth`. A device token is not asked: holding it is the proof.
 
 ## Users and tokens
 

@@ -8,6 +8,20 @@ import type { UiKit } from '../kit.ts';
 
 const OVERVIEW = '/admin';
 
+/** What each screen is for, in one sentence (no counts: a count would scan a table on every visit). */
+const ABOUT: Readonly<Record<string, string>> = Object.freeze({
+  '/admin/credentials': 'Storefront keys, sealed on the server: add, replace, check, delete.',
+  '/admin/scopes': 'Data spaces of Live Search: API kind, environment, store codes; test a scope.',
+  '/admin/workspaces': 'What agents connect to: scopes, tool groups, budgets, and who has access.',
+  '/admin/users': 'People, roles, sessions and sign-in identities; setup codes for owners and admins.',
+  '/admin/tokens': 'Device tokens of every user: create, revoke.',
+  '/admin/audit': 'What happened: tool calls, admin changes and sign-ins.',
+  '/admin/usage': 'How much each workspace used.',
+  '/admin/me': 'The workspaces you can use.',
+  '/admin/connect': 'How to connect your tools to this server.',
+  '/admin/account': 'Your sign-in, and signing out.',
+});
+
 export function registerOverview(ui: Hono, kit: UiKit): void {
   ui.get(
     '/',
@@ -27,6 +41,7 @@ export function registerOverview(ui: Hono, kit: UiKit): void {
               .filter((item) => item.href !== OVERVIEW)
               .map((item) => (
                 <Card id={`card-${item.href.slice('/admin/'.length)}`} title={item.label}>
+                  <p>{ABOUT[item.href] ?? ''}</p>
                   <p>
                     <LinkButton href={item.href} variant="secondary">
                       {`Open ${item.label}`}

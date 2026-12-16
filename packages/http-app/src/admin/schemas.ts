@@ -11,6 +11,7 @@ import {
 } from '@livesearch-bridge/core';
 import { ROLES, TOKEN_SCOPES } from '@livesearch-bridge/storage';
 import { z } from 'zod';
+import { pageLinks, pageQueryFields } from './paging.ts';
 
 // Printable text without control or format characters (no line breaks, no bidi tricks).
 const PRINTABLE = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
@@ -47,6 +48,12 @@ const toolName = z
   .max(64)
   .regex(/^[a-z][a-z0-9_]*$/, 'must be a tool name');
 const intFlag = (re: RegExp) => z.string().regex(re, 'must be a whole number').transform(Number);
+
+// ---- paging (a list answers a page when `limit` or `cursor` is given)
+export const listQuery = z.strictObject(pageQueryFields);
+/** `{ items }`, plus `next` and `prev` cursors when the request asked for a page. */
+export const listOf = <T extends z.ZodType>(item: T) =>
+  z.object({ items: z.array(item), next: pageLinks.next.optional(), prev: pageLinks.prev.optional() });
 
 // ---- errors and shared pieces
 export const errorResponse = z.object({
@@ -92,6 +99,11 @@ export const tokenView = z.object({
   lastUsedAt: z.number().nullable(),
   revokedAt: z.number().nullable(),
 });
+export const tokenListView = tokenView.extend({
+  userName: z.string(),
+  userRole: roleSchema,
+});
+export const tokenListQuery = z.strictObject({ userId: idParam.optional(), ...pageQueryFields });
 export const tokenCreate = z.strictObject({
   name: displayName,
   scope: tokenScope.default('mcp').describe('`admin` is for owners and admins only.'),
@@ -277,7 +289,16 @@ export const grantPatch = z
     callBudget: grantNarrowing.callBudget.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
-export const grantQuery = z.strictObject({ workspaceId: idParam.optional(), userId: idParam.optional() });
+/** Names are present in pages (`limit`/`cursor`) and left out of the full list. */
+export const grantListView = grantView.extend({
+  userName: z.string().optional(),
+  workspaceName: z.string().optional(),
+});
+export const grantQuery = z.strictObject({
+  workspaceId: idParam.optional(),
+  userId: idParam.optional(),
+  ...pageQueryFields,
+});
 
 // ---- audit
 export const auditView = z.object({

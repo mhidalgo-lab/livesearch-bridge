@@ -18,6 +18,14 @@ export type FlashCode =
   | 'disabled'
   | 'enabled'
   | 'signed_out_everywhere'
+  | 'check_ok'
+  | 'check_empty'
+  | 'check_auth'
+  | 'check_forbidden'
+  | 'check_rejected'
+  | 'check_unreachable'
+  | 'check_failed'
+  | 'check_needs_scope'
   | 'invalid'
   | 'not_found'
   | 'not_allowed'
@@ -35,6 +43,35 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
   disabled: { kind: 'success', text: 'Disabled.' },
   enabled: { kind: 'success', text: 'Enabled.' },
   signed_out_everywhere: { kind: 'success', text: 'Every browser session of yours has ended.' },
+  check_ok: { kind: 'success', text: 'Check passed: Live Search accepted the key.' },
+  check_empty: {
+    kind: 'info',
+    text: 'Live Search accepted the key, but this scope sees no products. Check the store and store view codes, and that catalog data is synced to this data space.',
+  },
+  check_auth: {
+    kind: 'error',
+    text: 'Check failed: Live Search refused the credentials (HTTP 401). The environment id is probably wrong, or it does not belong to the environment the scope names.',
+  },
+  check_forbidden: {
+    kind: 'error',
+    text: 'Check failed: Live Search refused the key (HTTP 403). It may be revoked, mistyped, or not allowed for this environment id.',
+  },
+  check_rejected: {
+    kind: 'error',
+    text: 'Check failed: Live Search rejected the request. The API kind or the environment of the scope probably does not match this data space.',
+  },
+  check_unreachable: {
+    kind: 'info',
+    text: 'The key could not be checked: Live Search is limiting requests, could not be reached or did not answer in time. Try again later.',
+  },
+  check_failed: {
+    kind: 'error',
+    text: 'The check failed. Look at the status of the credential and try again.',
+  },
+  check_needs_scope: {
+    kind: 'error',
+    text: 'No scope uses this credential yet. Name a scope to check it against.',
+  },
   invalid: { kind: 'error', text: 'Some of what you entered is not valid. Check it and try again.' },
   not_found: { kind: 'error', text: 'That item no longer exists.' },
   not_allowed: { kind: 'error', text: 'Your role does not allow that.' },

@@ -59,8 +59,9 @@ import {
   toAdminError,
 } from './errors.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
+import { isPaged, pageArgs, pageEnvelope } from './paging.ts';
 import * as S from './schemas.ts';
-import { type CheckResult, type ProbeFn, validateCredential } from './validate.ts';
+import { type CheckResult, checkKey, type ProbeFn, validateCredential } from './validate.ts';
 
 export interface AdminDeps {
   readonly storage: Storage;
@@ -421,6 +422,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     raw: RawScope,
     audited: AuditedFn,
     name = 'credential.status',
+    target = row.id,
   ): Promise<CheckResult> {
     let key: Secret;
     try {
@@ -441,11 +443,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         result.status,
         result.code,
         result.checkedAt,
-        statusAudit(audited, row.id, name)(result),
+        statusAudit(audited, target, name)(result),
       );
       return result;
     }
-    return validateCredential(validateDeps, row.id, key, raw, statusAudit(audited, row.id, name));
+    return validateCredential(validateDeps, row.id, key, raw, statusAudit(audited, target, name));
   }
 
   const routes: AnyRoute[] = [];
@@ -504,11 +506,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/users',
       id: 'listUsers',
       summary: 'List users',
+      description: 'With `limit` or `cursor`: one page ordered by id.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.userView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.userView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          return pageEnvelope(await st.listUsersPage(pageArgs(query)), query, (u) => u.id, userView);
+        }
         return { items: (await st.listUsers()).map(userView) };
       },
     }),
@@ -591,6 +598,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       method: 'delete',
       path: '/users/:id',
       id: 'deleteUser',
+      reauth: true,
+      recentAuth: true,
       summary: 'Delete a user with their tokens and grants',
       access: 'owner or admin (owner for owner and admin users)',
       status: 204,
@@ -710,6 +719,32 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         return { revoked };
       },
     }),
+    route({
+      method: 'get',
+      path: '/tokens',
+      id: 'listAllTokens',
+      summary:
+        'List device tokens of all users, optionally of one user, as pages (prefix, name and dates; never the token)',
+      description:
+        'Always a page (default 50, at most 200) ordered by id, each token with its user name and role. Owners see every token; admins those of members and their own.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.tokenListQuery,
+      response: S.listOf(S.tokenListView),
+      async handle({ principal, query, storage: st }) {
+        requireAdmin(principal);
+        const filter = {
+          ...(query.userId === undefined ? {} : { userId: query.userId }),
+          ...(principal.user.role === 'owner' ? {} : { memberOrSelf: principal.user.id }),
+        };
+        return pageEnvelope(
+          await st.listTokensPage(filter, pageArgs(query)),
+          query,
+          (t) => t.id,
+          (t) => ({ ...tokenView(t), userName: t.userName, userRole: t.userRole }),
+        );
+      },
+    }),
   );
 
   // ================= credentials
@@ -719,11 +754,21 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/credentials',
       id: 'listCredentials',
       summary: 'List credentials (name, hint and last check; never the key)',
+      description: 'With `limit` or `cursor`: one page ordered by name.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.credentialView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.credentialView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          return pageEnvelope(
+            await st.listCredentialsPage(pageArgs(query)),
+            query,
+            (c) => c.name,
+            credentialView,
+          );
+        }
         return { items: (await st.listCredentials()).map(credentialView) };
       },
     }),
@@ -891,11 +936,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/scopes',
       id: 'listScopes',
       summary: 'List scopes',
+      description: 'With `limit` or `cursor`: one page ordered by name.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.scopeView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.scopeView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          return pageEnvelope(await st.listScopesPage(pageArgs(query)), query, (x) => x.name, scopeView);
+        }
         return { items: (await st.listScopes()).map(scopeView) };
       },
     }),
@@ -971,6 +1021,39 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       },
     }),
     route({
+      method: 'post',
+      path: '/scopes/:id/test',
+      id: 'testScope',
+      summary: 'Run the whoami probe against a scope now (cost 1)',
+      description:
+        'One minimal search with the scope and its stored key (a Commerce Optimizer scope has no key). The answer is our own code and sentence, never the key or upstream text. The result is also recorded on the scope credential and in the audit log.',
+      access: 'owner or admin',
+      status: 200,
+      params: S.idParams,
+      response: S.checkResult,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await st.getScope(params.id);
+        if (row === undefined) throw notFound('scope');
+        const raw = scopeFromRow(row);
+        if (raw.api === 'optimizer') {
+          const run = deps.probe ?? ((k: Secret, r: RawScope) => checkKey(validateDeps, k, r));
+          const result = await run(new Secret(''), raw);
+          await st.appendAudit(
+            audited('scope.test', row.id, {
+              argNames: [],
+              upstreamRequests: result.code === 'LB_INTERNAL' ? 0 : 1,
+              durationMs: Math.max(0, clock.now() - result.checkedAt),
+              outcome: result.code ?? 'ok',
+            }).audit,
+          );
+          return result;
+        }
+        if (row.credentialId === null) throw invalid('This scope has no credential to check.');
+        return checkStored(await loadCredential(row.credentialId), raw, audited, 'scope.test', row.id);
+      },
+    }),
+    route({
       method: 'delete',
       path: '/scopes/:id',
       id: 'deleteScope',
@@ -993,11 +1076,29 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/workspaces',
       id: 'listWorkspaces',
       summary: 'List workspaces',
+      description:
+        'With `limit` or `cursor`: one page ordered by name; the scope names of the page come from one extra query.',
       access: 'owner or admin',
       status: 200,
-      response: z.object({ items: z.array(S.workspaceView) }),
-      async handle({ principal, storage: st }) {
+      query: S.listQuery,
+      response: S.listOf(S.workspaceView),
+      async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          const result = await st.listWorkspacesPage(pageArgs(query));
+          const first = result.items[0];
+          const last = result.items[result.items.length - 1];
+          const names =
+            first === undefined || last === undefined
+              ? {}
+              : await st.workspaceScopeNamesBetween(first.name, last.name);
+          return pageEnvelope(
+            result,
+            query,
+            (w) => w.name,
+            (w) => workspaceView(w, names[w.id] ?? []),
+          );
+        }
         const [workspaces, scopes] = await Promise.all([st.listWorkspaces(), st.listScopes()]);
         const items = await Promise.all(
           workspaces.map(async (w) => {
@@ -1185,12 +1286,26 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/grants',
       id: 'listGrants',
       summary: 'List grants, optionally of one workspace or user',
+      description:
+        'With `limit` or `cursor`: one page ordered by id, each grant with the names of its user and workspace.',
       access: 'owner or admin',
       status: 200,
       query: S.grantQuery,
-      response: z.object({ items: z.array(S.grantView) }),
+      response: S.listOf(S.grantListView),
       async handle({ principal, query, storage: st }) {
         requireAdmin(principal);
+        if (isPaged(query)) {
+          const filter = {
+            ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+            ...(query.userId === undefined ? {} : { userId: query.userId }),
+          };
+          return pageEnvelope(
+            await st.listGrantsPage(filter, pageArgs(query)),
+            query,
+            (g) => g.id,
+            (g) => ({ ...grantView(g), userName: g.userName, workspaceName: g.workspaceName }),
+          );
+        }
         return {
           items: (
             await st.listGrants({

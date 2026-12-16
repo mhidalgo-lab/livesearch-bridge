@@ -623,7 +623,29 @@
       "get": {
         "operationId": "listCredentials",
         "summary": "List credentials (name, hint and last check; never the key)",
-        "description": "Access: owner or admin.",
+        "description": "With `limit` or `cursor`: one page ordered by name.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -691,6 +713,20 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -2340,7 +2376,7 @@
       "get": {
         "operationId": "listGrants",
         "summary": "List grants, optionally of one workspace or user",
-        "description": "Access: owner or admin.",
+        "description": "With `limit` or `cursor`: one page ordered by id, each grant with the names of its user and workspace.\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "workspaceId",
@@ -2358,6 +2394,26 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
             }
           }
         ],
@@ -2430,6 +2486,12 @@
                           },
                           "createdAt": {
                             "type": "number"
+                          },
+                          "userName": {
+                            "type": "string"
+                          },
+                          "workspaceName": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -2444,6 +2506,20 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3724,7 +3800,29 @@
       "get": {
         "operationId": "listScopes",
         "summary": "List scopes",
-        "description": "Access: owner or admin.",
+        "description": "With `limit` or `cursor`: one page ordered by name.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -3774,6 +3872,20 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -4940,6 +5052,127 @@
         }
       }
     },
+    "/scopes/{id}/test": {
+      "post": {
+        "operationId": "testScope",
+        "summary": "Run the whoami probe against a scope now (cost 1)",
+        "description": "One minimal search with the scope and its stored key (a Commerce Optimizer scope has no key). The answer is our own code and sentence, never the key or upstream text. The result is also recorded on the scope credential and in the audit log.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "code": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "number"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "description": "The scope the check ran against (our own label)."
+                    },
+                    "productsVisible": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status",
+                    "code",
+                    "message",
+                    "checkedAt",
+                    "scope"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{id}": {
       "delete": {
         "operationId": "revokeSession",
@@ -5138,6 +5371,197 @@
         }
       }
     },
+    "/tokens": {
+      "get": {
+        "operationId": "listAllTokens",
+        "summary": "List device tokens of all users, optionally of one user, as pages (prefix, name and dates; never the token)",
+        "description": "Always a page (default 50, at most 200) ordered by id, each token with its user name and role. Owners see every token; admins those of members and their own.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "mcp",
+                              "admin"
+                            ],
+                            "description": "`mcp` for agent configurations, `admin` for the admin API and CLI."
+                          },
+                          "prefix": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "expiresAt": {
+                            "type": "number"
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "revokedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "userName": {
+                            "type": "string"
+                          },
+                          "userRole": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "name",
+                          "scope",
+                          "prefix",
+                          "createdAt",
+                          "expiresAt",
+                          "lastUsedAt",
+                          "revokedAt",
+                          "userName",
+                          "userRole"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/tokens/{id}": {
       "delete": {
         "operationId": "revokeToken",
@@ -5215,7 +5639,29 @@
       "get": {
         "operationId": "listUsers",
         "summary": "List users",
-        "description": "Access: owner or admin.",
+        "description": "With `limit` or `cursor`: one page ordered by id.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -5273,6 +5719,20 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -5780,7 +6240,7 @@
       "delete": {
         "operationId": "deleteUser",
         "summary": "Delete a user with their tokens and grants",
-        "description": "Access: owner or admin (owner for owner and admin users).",
+        "description": "Access: owner or admin (owner for owner and admin users). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -6529,7 +6989,29 @@
       "get": {
         "operationId": "listWorkspaces",
         "summary": "List workspaces",
-        "description": "Access: owner or admin.",
+        "description": "With `limit` or `cursor`: one page ordered by name; the scope names of the page come from one extra query.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -6629,6 +7111,20 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [

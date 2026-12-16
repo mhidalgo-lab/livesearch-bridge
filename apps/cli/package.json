@@ -52,9 +52,9 @@
     "@livesearch-bridge/http-app": "workspace:*",
     "@livesearch-bridge/storage": "workspace:*",
     "@livesearch-bridge/storage-sqlite": "workspace:*",
-    "@modelcontextprotocol/client": "2.4.0",
-    "@types/node": "24.19.4",
-    "tsdown": "0.23.8"
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "24.19.5",
+    "tsdown": "0.23.10"
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",

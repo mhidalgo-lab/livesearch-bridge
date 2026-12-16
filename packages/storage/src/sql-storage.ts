@@ -15,9 +15,13 @@ import type {
   DailyUsage,
   DeviceTokenRow,
   GrantRow,
+  IdentityRow,
+  LoginTransactionRow,
   NewAuditRow,
   RunResult,
   ScopeRow,
+  SessionRow,
+  SetupCodeRow,
   SqlDriver,
   SqlStatement,
   SqlValue,
@@ -95,7 +99,37 @@ const AUDIT = [
   'duration_ms',
   'outcome',
   'key_fingerprint',
+  'session_id',
 ] as const;
+const IDENTITY = ['id', 'user_id', 'provider', 'subject', 'created_at'] as const;
+const SESSION = [
+  'id',
+  'user_id',
+  'hash',
+  'csrf',
+  'provider',
+  'created_at',
+  'last_seen_at',
+  'auth_at',
+  'expires_at',
+  'revoked_at',
+] as const;
+const LOGIN_TRANSACTION = [
+  'state_hash',
+  'provider',
+  'sealed',
+  'binding_hash',
+  'next',
+  'setup_hash',
+  'reauth_user_id',
+  'created_at',
+  'expires_at',
+] as const;
+const SETUP_CODE = ['id', 'hash', 'user_id', 'created_by', 'created_at', 'expires_at', 'used_at'] as const;
+/** Dead sessions, expired setup codes: kept this long, then dropped by the next write of their kind. */
+const DEAD_ROW_GRACE_MS = 86_400_000;
+const SESSION_PAGE_DEFAULT = 50;
+const SESSION_PAGE_MAX = 200;
 const AUDIT_INSERT = AUDIT.slice(1);
 /** Audit rows deleted per statement, so a purge never holds the database for long. */
 const PURGE_CHUNK = 5000;
@@ -193,6 +227,49 @@ const tokenFrom = (r: Row, p = ''): DeviceTokenRow => ({
   revokedAt: numOrNull(r[`${p}revoked_at`]),
 });
 
+const identityFrom = (r: Row, p = ''): IdentityRow => ({
+  id: str(r[`${p}id`]),
+  userId: str(r[`${p}user_id`]),
+  provider: str(r[`${p}provider`]),
+  subject: str(r[`${p}subject`]),
+  createdAt: num(r[`${p}created_at`]),
+});
+
+const sessionFrom = (r: Row, p = ''): SessionRow => ({
+  id: str(r[`${p}id`]),
+  userId: str(r[`${p}user_id`]),
+  hash: str(r[`${p}hash`]),
+  csrf: str(r[`${p}csrf`]),
+  provider: str(r[`${p}provider`]),
+  createdAt: num(r[`${p}created_at`]),
+  lastSeenAt: num(r[`${p}last_seen_at`]),
+  authAt: num(r[`${p}auth_at`]),
+  expiresAt: num(r[`${p}expires_at`]),
+  revokedAt: numOrNull(r[`${p}revoked_at`]),
+});
+
+const loginTransactionFrom = (r: Row): LoginTransactionRow => ({
+  stateHash: str(r['state_hash']),
+  provider: str(r['provider']),
+  sealed: str(r['sealed']),
+  bindingHash: str(r['binding_hash']),
+  next: str(r['next']),
+  setupHash: strOrNull(r['setup_hash']),
+  reauthUserId: strOrNull(r['reauth_user_id']),
+  createdAt: num(r['created_at']),
+  expiresAt: num(r['expires_at']),
+});
+
+const setupCodeFrom = (r: Row): SetupCodeRow => ({
+  id: str(r['id']),
+  hash: str(r['hash']),
+  userId: strOrNull(r['user_id']),
+  createdBy: strOrNull(r['created_by']),
+  createdAt: num(r['created_at']),
+  expiresAt: num(r['expires_at']),
+  usedAt: numOrNull(r['used_at']),
+});
+
 const auditFrom = (r: Row): AuditRow => ({
   id: num(r['id']),
   at: num(r['at']),
@@ -209,6 +286,7 @@ const auditFrom = (r: Row): AuditRow => ({
   durationMs: num(r['duration_ms']),
   outcome: str(r['outcome']),
   keyFingerprint: strOrNull(r['key_fingerprint']),
+  sessionId: strOrNull(r['session_id']),
 });
 
 const auditParams = (a: NewAuditRow): SqlValue[] => [
@@ -226,6 +304,7 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
   a.durationMs,
   a.outcome,
   a.keyFingerprint,
+  a.sessionId ?? null,
 ];
 
 // ---- statements ----------------------------------------------------------------------------------------------
@@ -404,6 +483,19 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           params: [a.audit.at, id, id],
         });
       }
+      if (
+        patch.role === 'member' ||
+        patch.role === 'admin' ||
+        (patch.disabledAt !== undefined && patch.disabledAt !== null)
+      ) {
+        // A demoted or disabled user signs in again (ADR-0017); only when the change took hold (a refused guard
+        // leaves an enabled owner, whose sessions stay).
+        statements.push({
+          sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
+                  AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (role <> 'owner' OR disabled_at IS NOT NULL))`,
+          params: [a.audit.at, id, id],
+        });
+      }
       await changeExisting('users', id, a, statements, guard);
     },
     async deleteUser(id, a, options) {
@@ -426,6 +518,19 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
     async listUsers() {
       const rows = await all({ sql: `SELECT ${USER.join(', ')} FROM users ORDER BY created_at, id` });
+      return rows.map((r) => userFrom(r));
+    },
+    async findUserByEmail(email) {
+      const r = await one({ sql: `SELECT ${USER.join(', ')} FROM users WHERE email = ?`, params: [email] });
+      return r && userFrom(r);
+    },
+    async listPrivilegedWithoutIdentity(provider) {
+      const rows = await all({
+        sql: `SELECT ${list(USER, 'u')} FROM users u WHERE u.disabled_at IS NULL AND u.role IN ('owner', 'admin')
+                AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND i.provider = ?)
+                ORDER BY u.created_at, u.id`,
+        params: [provider],
+      });
       return rows.map((r) => userFrom(r));
     },
     async countOwners() {
@@ -930,6 +1035,220 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         params: [userId, now],
       });
       return num(r?.['n']);
+    },
+
+    // ---- identities
+    async findIdentity(provider, subject) {
+      const r = await one({
+        sql: `SELECT ${list(IDENTITY, 'i', 'i_')}, ${list(USER, 'u', 'u_')}
+                FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?`,
+        params: [provider, subject],
+      });
+      return r && { identity: identityFrom(r, 'i_'), user: userFrom(r, 'u_') };
+    },
+    async getIdentity(id) {
+      const r = await one({
+        sql: `SELECT ${IDENTITY.join(', ')} FROM identities WHERE id = ?`,
+        params: [id],
+      });
+      return r && identityFrom(r);
+    },
+    async listIdentities(userId) {
+      const rows = await all({
+        sql: `SELECT ${IDENTITY.join(', ')} FROM identities WHERE user_id = ? ORDER BY created_at, id`,
+        params: [userId],
+      });
+      return rows.map((r) => identityFrom(r));
+    },
+    async bindIdentity(row, a) {
+      const enabled = `EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL)`;
+      const results = await batch([
+        auditStatement(a, { table: 'users', id: row.userId }, { sql: enabled, params: [row.userId] }),
+        {
+          sql: `INSERT INTO identities (${IDENTITY.join(', ')}) SELECT ${marks(IDENTITY.length)} WHERE ${enabled}`,
+          params: [row.id, row.userId, row.provider, row.subject, row.createdAt, row.userId],
+        },
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) throw new StorageGuardError(`user ${row.userId} cannot be bound`);
+    },
+    async provisionUser(u, row, a) {
+      await create(a, [
+        insert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
+        insert('identities', IDENTITY, [row.id, row.userId, row.provider, row.subject, row.createdAt]),
+      ]);
+    },
+    async deleteIdentity(id, a) {
+      await changeExisting('identities', id, a, [
+        { sql: 'DELETE FROM identities WHERE id = ?', params: [id] },
+      ]);
+    },
+
+    // ---- setup codes
+    async createSetupCode(c, a) {
+      await create(a, [
+        { sql: 'DELETE FROM setup_codes WHERE expires_at < ?', params: [a.audit.at - DEAD_ROW_GRACE_MS] },
+        insert('setup_codes', SETUP_CODE, [
+          c.id,
+          c.hash,
+          c.userId,
+          c.createdBy,
+          c.createdAt,
+          c.expiresAt,
+          c.usedAt,
+        ]),
+      ]);
+    },
+    async findUsableSetupCode(hash, now) {
+      const r = await one({
+        sql: `SELECT ${SETUP_CODE.join(', ')} FROM setup_codes WHERE hash = ? AND used_at IS NULL AND expires_at > ?`,
+        params: [hash, now],
+      });
+      return r && setupCodeFrom(r);
+    },
+    async consumeSetupCode(input) {
+      const { identity: ident, newUser: u } = input;
+      // The claim (the code marked used by this identity's id) is the first statement and holds only while the
+      // code is usable and the target still qualifies; every later statement runs only while the claim is there.
+      const target =
+        u !== undefined
+          ? `user_id IS NULL AND NOT EXISTS (SELECT 1 FROM users)`
+          : `(user_id IS NULL OR user_id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL AND role IN ('owner', 'admin'))`;
+      const targetParams: SqlValue[] = u !== undefined ? [] : [ident.userId, ident.userId];
+      const claimed = `EXISTS (SELECT 1 FROM setup_codes WHERE hash = ? AND used_by = ?)`;
+      const guarded = (table: string, cols: readonly string[], params: SqlValue[]): SqlStatement => ({
+        sql: `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${marks(cols.length)} WHERE ${claimed}`,
+        params: [...params, input.hash, ident.id],
+      });
+      const results = await batch([
+        {
+          sql: `UPDATE setup_codes SET used_at = ?, used_by = ? WHERE hash = ? AND used_at IS NULL AND expires_at > ? AND ${target}`,
+          params: [input.now, ident.id, input.hash, input.now, ...targetParams],
+        },
+        guarded('audit', AUDIT_INSERT, auditParams(input.audit)),
+        ...(u === undefined
+          ? []
+          : [guarded('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt])]),
+        guarded('identities', IDENTITY, [
+          ident.id,
+          ident.userId,
+          ident.provider,
+          ident.subject,
+          ident.createdAt,
+        ]),
+      ]);
+      if ((results[0]?.changes ?? 0) === 0) throw new StorageGuardError('the setup code cannot be used');
+    },
+
+    // ---- sessions
+    async createSession(row, cap, now, a) {
+      const results = await batch([
+        auditStatement(a),
+        {
+          sql: `UPDATE sessions SET revoked_at = ? WHERE id IN (
+                  SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+                  ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?)`,
+          params: [now, row.userId, now, Math.max(0, cap - 1)],
+        },
+        {
+          sql: 'DELETE FROM sessions WHERE user_id = ? AND (expires_at < ? OR revoked_at < ?)',
+          params: [row.userId, now - DEAD_ROW_GRACE_MS, now - DEAD_ROW_GRACE_MS],
+        },
+        insert('sessions', SESSION, [
+          row.id,
+          row.userId,
+          row.hash,
+          row.csrf,
+          row.provider,
+          row.createdAt,
+          row.lastSeenAt,
+          row.authAt,
+          row.expiresAt,
+          row.revokedAt,
+        ]),
+      ]);
+      return results[1]?.changes ?? 0;
+    },
+    async findSessionByHash(hash) {
+      const r = await one({
+        sql: `SELECT ${list(SESSION, 's', 's_')}, ${list(USER, 'u', 'u_')}
+                FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.revoked_at IS NULL`,
+        params: [hash],
+      });
+      return r && { session: sessionFrom(r, 's_'), user: userFrom(r, 'u_') };
+    },
+    async getSession(id) {
+      const r = await one({ sql: `SELECT ${SESSION.join(', ')} FROM sessions WHERE id = ?`, params: [id] });
+      return r && sessionFrom(r);
+    },
+    async touchSession(id, now, minIntervalMs) {
+      await run({
+        sql: 'UPDATE sessions SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL AND last_seen_at <= ?',
+        params: [now, id, now - minIntervalMs],
+      });
+    },
+    async setSessionAuthAt(id, now, a) {
+      await changeExisting('sessions', id, a, [
+        { sql: 'UPDATE sessions SET auth_at = ? WHERE id = ? AND revoked_at IS NULL', params: [now, id] },
+      ]);
+    },
+    async revokeSession(id, now, a) {
+      await changeExisting('sessions', id, a, [
+        {
+          sql: 'UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
+          params: [now, id],
+        },
+      ]);
+    },
+    async revokeUserSessions(userId, now, a, exceptId) {
+      const results = await batch([
+        auditStatement(a),
+        {
+          sql: `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL${exceptId === undefined ? '' : ' AND id <> ?'}`,
+          params: exceptId === undefined ? [now, userId] : [now, userId, exceptId],
+        },
+      ]);
+      return results[1]?.changes ?? 0;
+    },
+    async listSessions(userId, now, page = {}) {
+      const limit = Math.min(SESSION_PAGE_MAX, Math.max(1, Math.floor(page.limit ?? SESSION_PAGE_DEFAULT)));
+      const after = page.after;
+      const rows = await all({
+        sql: `SELECT ${SESSION.join(', ')} FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?${
+          after === undefined ? '' : ' AND (created_at < ? OR (created_at = ? AND id < ?))'
+        } ORDER BY created_at DESC, id DESC LIMIT ?`,
+        params: [
+          userId,
+          now,
+          ...(after === undefined ? [] : [after.createdAt, after.createdAt, after.id]),
+          limit,
+        ],
+      });
+      return rows.map((r) => sessionFrom(r));
+    },
+
+    // ---- login transactions
+    async insertLoginTransaction(row, now) {
+      await batch([
+        { sql: 'DELETE FROM login_transactions WHERE expires_at <= ?', params: [now] },
+        insert('login_transactions', LOGIN_TRANSACTION, [
+          row.stateHash,
+          row.provider,
+          row.sealed,
+          row.bindingHash,
+          row.next,
+          row.setupHash,
+          row.reauthUserId,
+          row.createdAt,
+          row.expiresAt,
+        ]),
+      ]);
+    },
+    async consumeLoginTransaction(stateHash, now) {
+      const r = await one({
+        sql: `DELETE FROM login_transactions WHERE state_hash = ? AND expires_at > ? RETURNING ${LOGIN_TRANSACTION.join(', ')}`,
+        params: [stateHash, now],
+      });
+      return r && loginTransactionFrom(r);
     },
 
     // ---- audit

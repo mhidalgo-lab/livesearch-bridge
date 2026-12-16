@@ -14,10 +14,13 @@ import type {
   CredentialStatus,
   DailyUsage,
   DeviceTokenRow,
+  GrantListRow,
   GrantRow,
   IdentityRow,
+  KeysetPage,
   LoginTransactionRow,
   NewAuditRow,
+  PageResult,
   RunResult,
   ScopeRow,
   SessionRow,
@@ -26,11 +29,18 @@ import type {
   SqlStatement,
   SqlValue,
   Storage,
+  TokenListRow,
   ToolCallUsage,
   UserRow,
   WorkspaceRow,
 } from './types.ts';
-import { StorageConflictError, StorageGuardError, StorageNotFoundError } from './types.ts';
+import {
+  PAGE_DEFAULT,
+  PAGE_MAX,
+  StorageConflictError,
+  StorageGuardError,
+  StorageNotFoundError,
+} from './types.ts';
 
 type Row = Record<string, SqlValue>;
 
@@ -382,6 +392,36 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return convertError(error);
     }
   }
+  /** One keyset page: one bounded query on the unique, indexed `key` column. */
+  async function keyset<T>(
+    q: {
+      readonly select: string;
+      readonly from: string;
+      readonly key: string;
+      readonly where?: readonly string[];
+      readonly params?: readonly SqlValue[];
+      readonly map: (r: Row) => T;
+    },
+    page: KeysetPage = {},
+  ): Promise<PageResult<T>> {
+    const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(page.limit ?? PAGE_DEFAULT)));
+    const backwards = page.after === undefined && page.before !== undefined;
+    const bound = page.after ?? page.before;
+    const where = [...(q.where ?? [])];
+    const params: SqlValue[] = [...(q.params ?? [])];
+    if (bound !== undefined) {
+      where.push(`${q.key} ${backwards ? '<' : '>'} ?`);
+      params.push(bound);
+    }
+    const rows = await all({
+      sql: `SELECT ${q.select} FROM ${q.from}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${q.key}${backwards ? ' DESC' : ''} LIMIT ?`,
+      params: [...params, limit + 1],
+    });
+    const more = rows.length > limit;
+    const kept = rows.slice(0, limit).map(q.map);
+    return { items: backwards ? kept.reverse() : kept, more };
+  }
+
   async function run(statement: SqlStatement): Promise<RunResult> {
     try {
       return await driver.run(statement);
@@ -1224,6 +1264,92 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         ],
       });
       return rows.map((r) => sessionFrom(r));
+    },
+
+    // ---- paged lists (keyset on a unique, indexed key; one bounded query each)
+    listUsersPage: (page) =>
+      keyset({ select: USER.join(', '), from: 'users', key: 'id', map: (r) => userFrom(r) }, page),
+    listCredentialsPage: (page) =>
+      keyset(
+        { select: CREDENTIAL.join(', '), from: 'credentials', key: 'name', map: (r) => credentialFrom(r) },
+        page,
+      ),
+    listScopesPage: (page) =>
+      keyset({ select: SCOPE.join(', '), from: 'scopes', key: 'name', map: (r) => scopeFrom(r) }, page),
+    listWorkspacesPage: (page) =>
+      keyset(
+        { select: WORKSPACE.join(', '), from: 'workspaces', key: 'name', map: (r) => workspaceFrom(r) },
+        page,
+      ),
+    async workspaceScopeNamesBetween(from, to) {
+      const rows = await all({
+        sql: `SELECT w.id AS workspace_id, s.name AS scope_name FROM workspaces w
+                JOIN workspace_scopes ws ON ws.workspace_id = w.id JOIN scopes s ON s.id = ws.scope_id
+                WHERE w.name >= ? AND w.name <= ? ORDER BY w.name, s.name`,
+        params: [from, to],
+      });
+      const out: Record<string, string[]> = {};
+      for (const r of rows) {
+        const id = str(r['workspace_id']);
+        const names = out[id] ?? [];
+        names.push(str(r['scope_name']));
+        out[id] = names;
+      }
+      return out;
+    },
+    listGrantsPage(filter, page) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      if (filter?.workspaceId !== undefined) {
+        where.push('g.workspace_id = ?');
+        params.push(filter.workspaceId);
+      }
+      if (filter?.userId !== undefined) {
+        where.push('g.user_id = ?');
+        params.push(filter.userId);
+      }
+      return keyset<GrantListRow>(
+        {
+          select: `${list(GRANT, 'g')}, u.name AS user_name, w.name AS workspace_name`,
+          from: 'grants g JOIN users u ON u.id = g.user_id JOIN workspaces w ON w.id = g.workspace_id',
+          key: 'g.id',
+          where,
+          params,
+          map: (r) => ({
+            ...grantFrom(r),
+            userName: str(r['user_name']),
+            workspaceName: str(r['workspace_name']),
+          }),
+        },
+        page,
+      );
+    },
+    listTokensPage(filter, page) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      if (filter?.userId !== undefined) {
+        where.push('t.user_id = ?');
+        params.push(filter.userId);
+      }
+      if (filter?.memberOrSelf !== undefined) {
+        where.push("(u.role = 'member' OR u.id = ?)");
+        params.push(filter.memberOrSelf);
+      }
+      return keyset<TokenListRow>(
+        {
+          select: `${list(TOKEN, 't')}, u.name AS user_name, u.role AS user_role`,
+          from: 'device_tokens t JOIN users u ON u.id = t.user_id',
+          key: 't.id',
+          where,
+          params,
+          map: (r) => ({
+            ...tokenFrom(r),
+            userName: str(r['user_name']),
+            userRole: str(r['user_role']) as TokenListRow['userRole'],
+          }),
+        },
+        page,
+      );
     },
 
     // ---- login transactions

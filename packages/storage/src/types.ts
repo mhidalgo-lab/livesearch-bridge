@@ -316,6 +316,38 @@ export interface SessionPage {
 }
 
 /**
+ * One page of a list, by keyset (the unique key of the list's order, not an offset): rows after `after` (ascending), or
+ * the rows just before `before` (still returned in ascending order). Default 50, at most 200. One bounded query: the
+ * cost of a page does not grow with the table.
+ */
+export interface KeysetPage {
+  readonly after?: string;
+  readonly before?: string;
+  readonly limit?: number;
+}
+
+export const PAGE_DEFAULT = 50;
+export const PAGE_MAX = 200;
+
+/** A page of rows in ascending key order; `more` tells whether rows remain in the direction the page was read. */
+export interface PageResult<T> {
+  readonly items: T[];
+  readonly more: boolean;
+}
+
+/** A grant with the names of its user and workspace (one joined query, no lookups per row). */
+export interface GrantListRow extends GrantRow {
+  readonly userName: string;
+  readonly workspaceName: string;
+}
+
+/** A device token with its user's name and role. */
+export interface TokenListRow extends DeviceTokenRow {
+  readonly userName: string;
+  readonly userRole: Role;
+}
+
+/**
  * The team server's storage. Every method is one round trip unless it says otherwise. Writes that change
  * configuration take the audit row and write both in one batch. Not found reads return `undefined`; unique
  * violations throw `StorageConflictError`.
@@ -342,6 +374,8 @@ export interface Storage {
   deleteUser(id: string, a: Audited, options?: KeepOwner): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
   listUsers(): Promise<UserRow[]>;
+  /** A page of users ordered by id. */
+  listUsersPage(page?: KeysetPage): Promise<PageResult<UserRow>>;
   /** Lookup by lower-case email (sign-in). */
   findUserByEmail(email: string): Promise<UserRow | undefined>;
   /** Enabled (not disabled) owners, for the last-owner guard. */
@@ -365,6 +399,8 @@ export interface Storage {
   getCredential(id: string): Promise<CredentialRow | undefined>;
   getCredentialByName(name: string): Promise<CredentialRow | undefined>;
   listCredentials(): Promise<CredentialRow[]>;
+  /** A page of credentials ordered by name. */
+  listCredentialsPage(page?: KeysetPage): Promise<PageResult<CredentialRow>>;
   /** A page of sealed values for rotation, ordered by id, after `afterId`. */
   listSealedPage(afterId: string | null, limit: number): Promise<Array<Pick<CredentialRow, 'id' | 'sealed'>>>;
   /**
@@ -389,6 +425,8 @@ export interface Storage {
   getScope(id: string): Promise<ScopeRow | undefined>;
   getScopeByName(name: string): Promise<ScopeRow | undefined>;
   listScopes(): Promise<ScopeRow[]>;
+  /** A page of scopes ordered by name. */
+  listScopesPage(page?: KeysetPage): Promise<PageResult<ScopeRow>>;
 
   // workspaces
   createWorkspace(row: WorkspaceRow, scopeIds: readonly string[], a: Audited): Promise<void>;
@@ -409,6 +447,13 @@ export interface Storage {
   getWorkspaceByName(name: string): Promise<WorkspaceRow | undefined>;
   listWorkspaces(): Promise<WorkspaceRow[]>;
   workspaceScopeIds(id: string): Promise<string[]>;
+  /** A page of workspaces ordered by name. */
+  listWorkspacesPage(page?: KeysetPage): Promise<PageResult<WorkspaceRow>>;
+  /**
+   * Scope names of every workspace whose name lies in `from..to` (inclusive), by workspace id, names sorted: the scope
+   * names of one page of workspaces in one query (two bound values, whatever the page size).
+   */
+  workspaceScopeNamesBetween(from: string, to: string): Promise<Record<string, string[]>>;
 
   // grants
   createGrant(row: GrantRow, a: Audited): Promise<void>;
@@ -420,6 +465,11 @@ export interface Storage {
   deleteGrant(id: string, a: Audited): Promise<void>;
   getGrant(id: string): Promise<GrantRow | undefined>;
   listGrants(filter?: { workspaceId?: string; userId?: string }): Promise<GrantRow[]>;
+  /** A page of grants ordered by id, with user and workspace names, optionally of one workspace or user. */
+  listGrantsPage(
+    filter?: { workspaceId?: string; userId?: string },
+    page?: KeysetPage,
+  ): Promise<PageResult<GrantListRow>>;
 
   /** One round trip (ADR-0014). Undefined when the user, workspace or grant is missing. Disabled rows are returned
    * as they are: the resolver decides. */
@@ -444,6 +494,14 @@ export interface Storage {
   /** Revokes every live token of the user; returns how many. */
   revokeAllTokens(userId: string, now: number, a: Audited): Promise<number>;
   listTokens(userId?: string): Promise<DeviceTokenRow[]>;
+  /**
+   * A page of device tokens ordered by id, with the user's name and role. `memberOrSelf` limits the list to tokens of
+   * members and of that user (what an admin may manage).
+   */
+  listTokensPage(
+    filter?: { userId?: string; memberOrSelf?: string },
+    page?: KeysetPage,
+  ): Promise<PageResult<TokenListRow>>;
   countLiveTokens(userId: string, now: number): Promise<number>;
 
   // identities (ADR-0017)

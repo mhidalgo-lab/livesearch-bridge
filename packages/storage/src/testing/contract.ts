@@ -20,6 +20,7 @@ import type {
   WorkspaceRow,
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
+import { pagingContract } from './contract-paging.ts';
 
 export interface ContractTarget {
   /** A storage over a fresh, EMPTY (not migrated) database. */
@@ -1441,5 +1442,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await expect(s.takeUsage('ghost', '2026-01-01', 1, 10)).rejects.toBeInstanceOf(StorageConflictError);
       });
     });
+
+    pagingContract(withStorage);
   });
 }

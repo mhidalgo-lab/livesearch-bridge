@@ -315,8 +315,12 @@ describe('re-authentication', () => {
     expect(await w.h.storage.getCredentialByName('late')).toBeUndefined();
     // Reads and changes that need no recent sign-in still work.
     expect((await w.get('/admin/credentials', w.owner)).status).toBe(200);
-    const edit = await w.post('/admin/users/mem', { name: 'Mia 2' }, w.owner);
+    const edit = await w.post('/admin/users/mem', { name: 'Mia 2', email: 'mem@example.test' }, w.owner);
     expect(flashOf(edit)).toBe('saved');
+    // Moving the identity (a changed email) is not one of them.
+    const moved = await w.post('/admin/users/mem', { name: 'Mia 2', email: 'other@example.test' }, w.owner);
+    expect(locationOf(moved)).toContain('/auth/reauth');
+    expect((await w.h.storage.getUser('mem'))?.email).toBe('mem@example.test');
   });
 });
 
@@ -510,6 +514,9 @@ describe('scopes', () => {
         (r) => r.name === 'scope.test' && r.target === s.scopeId,
       ),
     ).toBe(true);
+    // A second probe of the same credential straight away is refused (one at a time).
+    expect(flashOf(await w.post(`/admin/scopes/${s.scopeId}/test`, {}, w.owner))).toBe('conflict');
+    w.h.clock.advance(3_000);
     w.h.setUpstreamKey('wrong-key-value');
     const refused = await w.post(`/admin/scopes/${s.scopeId}/test`, {}, w.owner);
     expect(['check_forbidden', 'check_auth', 'check_rejected']).toContain(flashOf(refused));

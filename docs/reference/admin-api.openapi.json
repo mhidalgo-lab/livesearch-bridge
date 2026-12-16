@@ -2621,7 +2621,7 @@
       "post": {
         "operationId": "createGrant",
         "summary": "Give a user access to a workspace, optionally narrowed",
-        "description": "A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.\n\nAccess: owner or admin.",
+        "description": "A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -3004,7 +3004,7 @@
       "patch": {
         "operationId": "updateGrant",
         "summary": "Change the narrowing of a grant (null clears a field)",
-        "description": "Access: owner or admin.",
+        "description": "Access: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -7914,7 +7914,7 @@
       "get": {
         "operationId": "listUsers",
         "summary": "List users",
-        "description": "With `limit` or `cursor`: one page ordered by id.\n\nAccess: owner or admin.",
+        "description": "With `limit` or `cursor`: one page ordered by creation time, then id.\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "limit",

@@ -102,6 +102,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
       random: webCryptoRandom,
       logger,
       tools: CORE_TOOLS,
+      rateLimiter,
       hardCallBudget: Math.min(config.limits.callBudget, config.plan.upstreamRequestsPerHttpRequest),
     }),
     ...(config.bootstrapSecret === undefined ? {} : { bootstrapSecret: config.bootstrapSecret }),

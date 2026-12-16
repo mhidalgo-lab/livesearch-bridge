@@ -388,6 +388,10 @@ export interface KeysetPage {
 export const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 200;
 
+/** The page key of a user: users are listed by `(created_at, id)`, and the key joins both as `{createdAt}:{id}`. */
+export const userPageKey = (u: { readonly createdAt: number; readonly id: string }): string =>
+  `${u.createdAt}:${u.id}`;
+
 /** A page of rows in ascending key order; `more` tells whether rows remain in the direction the page was read. */
 export interface PageResult<T> {
   readonly items: T[];
@@ -492,8 +496,23 @@ export interface Storage {
   listScopesPage(page?: KeysetPage): Promise<PageResult<ScopeRow>>;
 
   // personal scopes (ADR-0018)
-  createMemberScope(row: MemberScopeRow, a: Audited): Promise<void>;
-  /** Replaces the configuration and resets the check status. */
+  /**
+   * With `cap`, the insert (and its audit row) happens only while the user holds fewer than `cap` personal scopes,
+   * checked in the same batch (no count-then-insert race); otherwise `StorageGuardError`.
+   */
+  createMemberScope(row: MemberScopeRow, a: Audited, cap?: number): Promise<void>;
+  /**
+   * Claims the right to run one check (an upstream probe) of a personal scope or a stored credential: sets
+   * `checked_at` to `now` only if it is unset or at least `minIntervalMs` old, in one conditional statement.
+   * True when this caller won; parallel callers cannot both win.
+   */
+  claimCheck(
+    kind: 'member-scope' | 'credential',
+    id: string,
+    now: number,
+    minIntervalMs: number,
+  ): Promise<boolean>;
+  /** Replaces the configuration and resets the check status (the time of the last check stays: it paces probes). */
   updateMemberScopeConfig(id: string, config: string, now: number, a: Audited): Promise<void>;
   /** Replaces the sealed value and hint (a new key), resets the status. */
   updateMemberScopeSecret(id: string, sealed: string, hint: string, now: number, a: Audited): Promise<void>;
@@ -562,6 +581,8 @@ export interface Storage {
   /** One round trip (ADR-0014). Undefined when the user, workspace or grant is missing. Disabled rows are returned
    * as they are: the resolver decides. */
   loadAccess(userId: string, workspaceName: string): Promise<AccessRows | undefined>;
+  /** `loadAccess` for every workspace the user has a grant on, by workspace name, at most `limit`: one query. */
+  loadAllAccess(userId: string, limit: number): Promise<AccessRows[]>;
 
   /** The first owner of a new database, atomically. Throws `StorageConflictError` if any user exists. */
   bootstrap(input: BootstrapInput): Promise<void>;
@@ -572,7 +593,8 @@ export interface Storage {
   importAll(input: ImportInput): Promise<void>;
 
   // device tokens
-  createToken(row: DeviceTokenRow, a: Audited): Promise<void>;
+  /** With `cap`, inserts only while the user holds fewer than `cap` live tokens (same batch); else `StorageGuardError`. */
+  createToken(row: DeviceTokenRow, a: Audited, cap?: number): Promise<void>;
   getToken(id: string): Promise<DeviceTokenRow | undefined>;
   /** The token and its user in one query; undefined if the prefix is unknown. */
   findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;

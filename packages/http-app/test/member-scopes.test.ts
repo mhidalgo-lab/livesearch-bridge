@@ -445,7 +445,9 @@ describe('/admin/v1/me self-service (panel session)', () => {
     expect(JSON.stringify(listed.body)).not.toContain('sealed');
 
     h.clock.advance(11_000);
-    expect((await as('m1', 'PATCH', `/me/scopes/${id}`, { config: CONFIG })).status).toBe(200);
+    expect(
+      (await as('m1', 'PATCH', `/me/scopes/${id}`, { config: { ...CONFIG, customerGroup: '1' } })).status,
+    ).toBe(200);
     h.clock.advance(11_000);
     const rekey = await as('m1', 'PUT', `/me/scopes/${id}/key`, { key: THEIRS });
     expect(rekey.status).toBe(200);
@@ -497,7 +499,7 @@ describe('/admin/v1/me self-service (panel session)', () => {
     const theirs = (await as('m2', 'GET', '/me/scopes')).body.items;
     expect(theirs).toEqual([]);
     for (const [method, path, body] of [
-      ['PATCH', `/me/scopes/${mine}`, { config: CONFIG }],
+      ['PATCH', `/me/scopes/${mine}`, { config: { ...CONFIG, customerGroup: '1' } }],
       ['PUT', `/me/scopes/${mine}/key`, { key: THEIRS }],
       ['POST', `/me/scopes/${mine}/test`, undefined],
       ['DELETE', `/me/scopes/${mine}`, undefined],

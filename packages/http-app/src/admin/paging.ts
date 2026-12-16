@@ -31,11 +31,13 @@ export const pageLinks = {
 };
 
 const KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
+/** The key of the users list: `{createdAt}:{id}` (users are ordered by creation time, then id). */
+export const USER_CURSOR_KEY = /^\d{1,16}:[A-Za-z0-9_.-]{1,64}$/;
 
 export const encodeCursor = (direction: 'a' | 'b', key: string): string =>
   btoa(`${direction}:${key}`).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
-function decodeCursor(cursor: string): { direction: 'a' | 'b'; key: string } {
+function decodeCursor(cursor: string, keyPattern: RegExp = KEY): { direction: 'a' | 'b'; key: string } {
   const bad = invalid('The cursor is not valid.');
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(cursor)) throw bad;
   let text: string;
@@ -46,17 +48,17 @@ function decodeCursor(cursor: string): { direction: 'a' | 'b'; key: string } {
   }
   const direction = text[0];
   const key = text.slice(2);
-  if ((direction !== 'a' && direction !== 'b') || text[1] !== ':' || !KEY.test(key)) throw bad;
+  if ((direction !== 'a' && direction !== 'b') || text[1] !== ':' || !keyPattern.test(key)) throw bad;
   return { direction, key };
 }
 
 export const isPaged = (q: PageQuery): boolean => q.limit !== undefined || q.cursor !== undefined;
 
 /** The storage page for a query (limit clamped to 1..200). */
-export function pageArgs(q: PageQuery): KeysetPage {
+export function pageArgs(q: PageQuery, keyPattern: RegExp = KEY): KeysetPage {
   const limit = Math.min(PAGE_MAX, Math.max(1, q.limit ?? PAGE_DEFAULT));
   if (q.cursor === undefined) return { limit };
-  const { direction, key } = decodeCursor(q.cursor);
+  const { direction, key } = decodeCursor(q.cursor, keyPattern);
   return direction === 'a' ? { limit, after: key } : { limit, before: key };
 }
 
@@ -66,10 +68,11 @@ export function pageEnvelope<T, V>(
   q: PageQuery,
   keyOf: (row: T) => string,
   view: (row: T) => V,
+  keyPattern: RegExp = KEY,
 ): { items: V[]; next: string | null; prev: string | null } {
   const first = result.items[0];
   const last = result.items[result.items.length - 1];
-  const backwards = q.cursor !== undefined && decodeCursor(q.cursor).direction === 'b';
+  const backwards = q.cursor !== undefined && decodeCursor(q.cursor, keyPattern).direction === 'b';
   const hasCursor = q.cursor !== undefined;
   const next = last === undefined ? null : backwards || result.more ? encodeCursor('a', keyOf(last)) : null;
   const prev =

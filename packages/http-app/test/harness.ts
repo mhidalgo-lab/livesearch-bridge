@@ -129,6 +129,9 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   };
   const logLines: string[] = [];
   const logger: Logger = createLogger({ level: 'debug', sink: (line) => logLines.push(line) });
+  const rateLimiter =
+    options.rateLimiter ??
+    createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } });
   const admin =
     options.adminRoutes ??
     (options.admin === true
@@ -140,6 +143,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           random: webCryptoRandom,
           logger,
           tools: CORE_TOOLS,
+          rateLimiter,
         })
       : undefined);
   const identity = options.identityEnv === undefined ? undefined : identityFrom(options.identityEnv);
@@ -160,9 +164,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     allowedOrigins: options.allowedOrigins ?? [],
     trustProxy: options.trustProxy ?? false,
     ...(options.clientAddress === undefined ? {} : { clientAddress: options.clientAddress }),
-    rateLimiter:
-      options.rateLimiter ??
-      createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } }),
+    rateLimiter,
     throttle: options.throttle ?? memoryFailureThrottle(new FailureThrottle()),
     ...(options.bootstrapSecret === undefined ? {} : { bootstrapSecret: options.bootstrapSecret }),
     version: 'test',

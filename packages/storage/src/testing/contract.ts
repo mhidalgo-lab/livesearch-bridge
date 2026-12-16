@@ -712,7 +712,8 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           config: '{"api":"search"}',
           status: 'unknown',
           statusCode: null,
-          checkedAt: null,
+          // The time of the last check stays: it paces the next probe.
+          checkedAt: T0 + 5,
           updatedAt: T0 + 6,
         });
         await s.updateMemberScopeSecret('m1', 'v1.k2.n.new', 'new1', T0 + 7, audit('member-scope.set-key'));
@@ -724,6 +725,80 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await expect(s.setMemberScopeStatus('nope', 'ok', null, T0, audit('d'))).rejects.toBeInstanceOf(
           StorageNotFoundError,
         );
+      });
+
+      test('a capped create refuses at the cap inside the batch, leaving no audit row; claimCheck is atomic', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'a' }), audit('a'), 2);
+        await s.createMemberScope(memberScope('m2', 'u1', { name: 'b' }), audit('a'), 2);
+        const before = await auditCount(s);
+        await expect(
+          s.createMemberScope(memberScope('m3', 'u1', { name: 'c' }), audit('a'), 2),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await auditCount(s)).toBe(before);
+        expect(await s.getMemberScope('m3')).toBeUndefined();
+        // Another user is not affected by the first user's count.
+        await s.createMemberScope(memberScope('m4', 'u2', { name: 'a' }), audit('a'), 2);
+        // Racing creates at the cap: exactly one lands.
+        await s.deleteMemberScope('m2', audit('d'));
+        const raced = await Promise.allSettled(
+          ['x', 'y', 'z'].map((n) =>
+            s.createMemberScope(memberScope(`r-${n}`, 'u1', { name: n }), audit('a'), 2),
+          ),
+        );
+        expect((await s.listMemberScopes('u1')).length).toBe(2);
+        expect(raced.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+
+        // claimCheck: a winner sets the time; others inside the interval lose; later ones win again.
+        await s.setMemberScopeStatus('m1', 'ok', null, T0 - 60_000, audit('c'));
+        expect(await s.claimCheck('member-scope', 'm1', T0, 10_000)).toBe(true);
+        expect(await s.claimCheck('member-scope', 'm1', T0 + 5_000, 10_000)).toBe(false);
+        expect((await s.getMemberScope('m1'))?.checkedAt).toBe(T0);
+        expect(await s.claimCheck('member-scope', 'm1', T0 + 10_000, 10_000)).toBe(true);
+        expect(await s.claimCheck('member-scope', 'ghost', T0, 10_000)).toBe(false);
+        const first = await Promise.all(
+          [1, 2, 3, 4].map(() => s.claimCheck('member-scope', 'm1', T0 + 60_000, 10_000)),
+        );
+        expect(first.filter(Boolean)).toHaveLength(1);
+        // Never-checked rows can be claimed.
+        await s.createMemberScope(memberScope('m5', 'u2', { name: 'fresh' }), audit('a'));
+        expect(await s.claimCheck('member-scope', 'm5', T0, 10_000)).toBe(true);
+      });
+
+      test('a capped token create refuses at the live-token cap, counting only live tokens', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createToken(token('t1', 'u1', { prefix: 'p1' }), audit('a'), 2);
+        await s.createToken(token('t2', 'u1', { prefix: 'p2' }), audit('a'), 2);
+        const before = await auditCount(s);
+        await expect(
+          s.createToken(token('t3', 'u1', { prefix: 'p3' }), audit('a'), 2),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        expect(await auditCount(s)).toBe(before);
+        await s.revokeToken('t1', T0 + 1, audit('r'));
+        await s.createToken(token('t4', 'u1', { prefix: 'p4' }), audit('a'), 2);
+        const raced = await Promise.allSettled(
+          ['a', 'b', 'c'].map((n) => s.createToken(token(`r${n}`, 'u1', { prefix: `q${n}` }), audit('a'), 3)),
+        );
+        expect(raced.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      });
+
+      test('loadAllAccess returns every granted workspace in one query, by workspace name, up to the limit', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        for (const w of ['c', 'a', 'b']) {
+          await s.createWorkspace(workspace(w, { memberScopes: true }), [], audit('a'));
+          await s.createGrant(grant(`g1${w}`, w, 'u1'), audit('a'));
+        }
+        await s.createGrant(grant('g2a', 'a', 'u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'mine' }), audit('a'));
+        const all = await s.loadAllAccess('u1', 50);
+        expect(all.map((r) => r.workspace.name)).toEqual(['ws-a', 'ws-b', 'ws-c']);
+        expect(all.every((r) => r.user.id === 'u1' && r.grant.userId === 'u1')).toBe(true);
+        expect(all[0]?.memberScopes.map((m) => m.id)).toEqual(['m1']);
+        expect(await s.loadAllAccess('u1', 2)).toHaveLength(2);
+        expect(await s.loadAllAccess('ghost', 50)).toEqual([]);
+        expect(await s.loadAccess('u1', 'ws-b')).toEqual(all[1]);
       });
 
       test('a name is unique per user, not across users', async (s) => {

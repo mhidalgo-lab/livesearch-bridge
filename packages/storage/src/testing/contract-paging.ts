@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The keyset-paging part of the storage contract (admin panel lists). Called from `storageContract`.
 import { expect, it } from 'vitest';
-import type { Audited, SqlDriver, Storage } from '../types.ts';
+import { type Audited, type SqlDriver, type Storage, userPageKey } from '../types.ts';
 
 const T0 = 1_800_000_000_000;
 const audit = (): Audited => ({
@@ -47,34 +47,69 @@ export function pagingContract(withStorage: (body: Body) => Promise<void>): void
     }
   };
 
-  test('users pages forwards and backwards over a unique key, with no overlap or gap', async (s) => {
-    await users(s, 7);
+  // Users are paged by (created_at, id): ids here are NOT in creation order, and two users share a timestamp.
+  const mixed = async (s: Storage): Promise<string[]> => {
+    const order: Array<[string, number]> = [
+      ['zz-first', T0],
+      ['mm-second', T0 + 1],
+      ['aa-third', T0 + 1],
+      ['bb-fourth', T0 + 2],
+      ['yy-fifth', T0 + 3],
+      ['cc-sixth', T0 + 3],
+      ['xx-seventh', T0 + 4],
+    ];
+    for (const [id, createdAt] of order) {
+      await s.createUser(
+        {
+          id,
+          email: `${id}@example.test`,
+          name: id,
+          role: id === 'zz-first' ? 'owner' : 'member',
+          disabledAt: null,
+          createdAt,
+        },
+        audit(),
+      );
+    }
+    // Ties on the timestamp break by id.
+    return ['zz-first', 'aa-third', 'mm-second', 'bb-fourth', 'cc-sixth', 'yy-fifth', 'xx-seventh'];
+  };
+
+  test('users page forwards and backwards by (created_at, id), with no overlap or gap', async (s) => {
+    const ids = await mixed(s);
     const p1 = await s.listUsersPage({ limit: 3 });
-    expect(p1.items.map((u) => u.id)).toEqual(['u001', 'u002', 'u003']);
+    expect(p1.items.map((u) => u.id)).toEqual(ids.slice(0, 3));
     expect(p1.more).toBe(true);
-    const p2 = await s.listUsersPage({ limit: 3, after: 'u003' });
-    expect(p2.items.map((u) => u.id)).toEqual(['u004', 'u005', 'u006']);
+    const last1 = p1.items[2] as (typeof p1.items)[number];
+    const p2 = await s.listUsersPage({ limit: 3, after: userPageKey(last1) });
+    expect(p2.items.map((u) => u.id)).toEqual(ids.slice(3, 6));
     expect(p2.more).toBe(true);
-    const p3 = await s.listUsersPage({ limit: 3, after: 'u006' });
-    expect(p3.items.map((u) => u.id)).toEqual(['u007']);
+    const last2 = p2.items[2] as (typeof p2.items)[number];
+    const p3 = await s.listUsersPage({ limit: 3, after: userPageKey(last2) });
+    expect(p3.items.map((u) => u.id)).toEqual(ids.slice(6));
     expect(p3.more).toBe(false);
     // Backwards: the rows just before a key, still in ascending order.
-    const back = await s.listUsersPage({ limit: 3, before: 'u007' });
-    expect(back.items.map((u) => u.id)).toEqual(['u004', 'u005', 'u006']);
+    const first3 = p3.items[0] as (typeof p3.items)[number];
+    const back = await s.listUsersPage({ limit: 3, before: userPageKey(first3) });
+    expect(back.items.map((u) => u.id)).toEqual(ids.slice(3, 6));
     expect(back.more).toBe(true);
-    const first = await s.listUsersPage({ limit: 3, before: 'u004' });
-    expect(first.items.map((u) => u.id)).toEqual(['u001', 'u002', 'u003']);
+    const firstOf2 = p2.items[0] as (typeof p2.items)[number];
+    const first = await s.listUsersPage({ limit: 3, before: userPageKey(firstOf2) });
+    expect(first.items.map((u) => u.id)).toEqual(ids.slice(0, 3));
     expect(first.more).toBe(false);
   });
 
-  test('an empty table, an unknown key and limits at the edges', async (s) => {
+  test('users: an empty table, an unknown key, a malformed key and limits at the edges', async (s) => {
     expect(await s.listUsersPage()).toEqual({ items: [], more: false });
     await users(s, 3);
-    expect((await s.listUsersPage({ after: 'zzz' })).items).toEqual([]);
+    expect((await s.listUsersPage({ after: `${T0 + 1}:a` })).items).toEqual([]);
     expect((await s.listUsersPage({ limit: 0 })).items).toHaveLength(1);
     expect((await s.listUsersPage({ limit: 10_000 })).items).toHaveLength(3);
-    // A key that is not a row still gives the neighbours.
-    expect((await s.listUsersPage({ after: 'u001a', limit: 1 })).items.map((u) => u.id)).toEqual(['u002']);
+    // A key that is not a row still gives the neighbours (all three share T0, so ids order them).
+    expect((await s.listUsersPage({ after: `${T0}:u001a`, limit: 1 })).items.map((u) => u.id)).toEqual([
+      'u002',
+    ]);
+    await expect(s.listUsersPage({ after: 'nonsense' })).rejects.toThrow();
   });
 
   test('credentials, scopes and workspaces page by name', async (s) => {
@@ -245,7 +280,7 @@ export function pagingContract(withStorage: (body: Body) => Promise<void>): void
     const { createSqlStorage } = await import('../sql-storage.ts');
     const counted = createSqlStorage(counting);
     await counted.listUsersPage({ limit: 5 });
-    await counted.listUsersPage({ limit: 5, after: 'u020' });
+    await counted.listUsersPage({ limit: 5, after: `${T0}:u020` });
     expect(queries).toBe(2);
   });
 }

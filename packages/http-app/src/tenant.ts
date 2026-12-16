@@ -4,6 +4,8 @@
 // sees only a URL and headers). So the credential rate limit and the daily workspace quota are charged here, before the
 // attempt is queued behind the process-wide concurrency limiter. A refusal is thrown as an `LbError` and reaches the
 // agent as a tool error with a hint, not as an HTTP error.
+
+import { isMemberCredentialId } from '@livesearch-bridge/auth';
 import {
   type Clock,
   ErrorCode,
@@ -54,6 +56,11 @@ export interface TenantLimiterDeps {
   readonly workspace: Pick<WorkspaceRow, 'id' | 'name' | 'dailyQuota'>;
   /** Set for a pass-through workspace: the caller's key is caller-chosen, so its attempts also count against the user. */
   readonly passThroughUserId?: string;
+  /**
+   * The caller, for personal scopes (ADR-0018): each personal scope has its own bucket, so a user holding several
+   * would multiply their share; every attempt of a personal scope is also charged to the user's one shared bucket.
+   */
+  readonly memberUserId?: string;
 }
 
 /** A limiter source that can also report, per call, the attempts that passed every check. */
@@ -76,6 +83,9 @@ export function tenantLimiters(deps: TenantLimiterDeps): CountingLimiterSource {
     // charged to one bucket of the user (class `credential`, so the same per-minute limit) shared by all their keys.
     const keys = [`credential:${credentialId}`];
     if (deps.passThroughUserId !== undefined) keys.push(`credential:user:${deps.passThroughUserId}`);
+    else if (deps.memberUserId !== undefined && isMemberCredentialId(credentialId)) {
+      keys.push(`credential:user:${deps.memberUserId}`);
+    }
     const decision = await deps.rate.takeAll(keys, 1, now);
     if (!decision.ok) {
       throw new LbError(

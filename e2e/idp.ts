@@ -6,6 +6,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type FakeOidc, fakeOidc } from '../packages/auth/test/helpers/fake-idp.ts';
+import { FakeLiveSearch } from '../packages/core/test/harness/index.ts';
 
 export interface IdpUser {
   sub: string;
@@ -22,6 +23,11 @@ export interface BrowserIdp {
   user: IdpUser;
   /** Query strings of every `/authorize` request so far. */
   readonly authorizations: URLSearchParams[];
+  /**
+   * The fake Live Search (the synthetic outdoor store) that answers `POST …/graphql` on this same loopback server, so one
+   * `LB_TEST_ENDPOINT` serves both the provider and the upstream. `upstream.requests` records what the panel sent.
+   */
+  readonly upstream: FakeLiveSearch;
   /** When true, `/authorize` answers an error redirect (`access_denied`) instead of a code. */
   deny: boolean;
   close(): Promise<void>;
@@ -31,6 +37,7 @@ export async function startIdp(user: IdpUser): Promise<BrowserIdp> {
   let fake: FakeOidc | undefined;
   const authorizations: URLSearchParams[] = [];
   const state: { user: IdpUser; deny: boolean } = { user, deny: false };
+  const upstream = new FakeLiveSearch();
 
   const server: Server = createServer((incoming, outgoing) => {
     const chunks: Buffer[] = [];
@@ -39,6 +46,18 @@ export async function startIdp(user: IdpUser): Promise<BrowserIdp> {
       void (async () => {
         const url = new URL(incoming.url ?? '/', `http://${incoming.headers.host}`);
         if (fake === undefined) return outgoing.writeHead(503).end();
+        if (url.pathname.endsWith('/graphql')) {
+          const r = await upstream.fetch(url.href, {
+            method: incoming.method ?? 'POST',
+            headers: Object.fromEntries(
+              Object.entries(incoming.headers).filter((e): e is [string, string] => typeof e[1] === 'string'),
+            ),
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+          return outgoing
+            .writeHead(r.status, { 'content-type': 'application/json' })
+            .end(Buffer.from(await r.arrayBuffer()));
+        }
         if (url.pathname === '/authorize') {
           authorizations.push(url.searchParams);
           const redirect = url.searchParams.get('redirect_uri');
@@ -92,6 +111,7 @@ export async function startIdp(user: IdpUser): Promise<BrowserIdp> {
       state.deny = next;
     },
     authorizations,
+    upstream,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

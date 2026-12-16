@@ -22,3 +22,11 @@ Playwright tests for the panel and a ZAP baseline scan, on a weekly schedule as 
 - `.github/workflows/e2e.yml`: on change, on main and weekly.
 - Found by the first browser run: the `/auth/*` pages posted the form token as `form_token` while the host reads `_csrf`, so no sign-in form worked in a browser. Fixed in `packages/admin-ui`.
 - Screens added later must add their specs and their screenshots (docs/dev/testing.md, "When you add a screen").
+
+## Update: the management and member screens
+
+- Specs added for every screen of P5-04 to P5-07: `credentials`, `scopes`, `workspaces`, `users`, `tokens`, `audit`, `usage` and `member` (My access, Connect, personal scopes, refusals), each with fresh and stale sign-in (re-authentication) paths where the action needs one.
+- `e2e/seed.ts` fills a second server (`store` fixture) with the synthetic outdoor store, including real MCP tool calls, for the audit, usage and screenshot specs.
+- The fake Live Search now answers on the loopback server (`server.idp.upstream`). The admin API's key and scope checks ignore `LB_TEST_ENDPOINT`, so `e2e/upstream-preload.mjs` sends requests aimed at Adobe hosts to the fake (nothing real is contacted).
+- Screenshots for every new screen in `docs/guide/img/admin/`, referenced from `docs/guide/admin.md`.
+- Found: `/admin/me` has two fields with `id="name"` (token form and personal scope form), kept as a `test.fixme`; the credential and scope checks of the admin API do not honour `LB_TEST_ENDPOINT`.

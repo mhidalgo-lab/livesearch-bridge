@@ -59,6 +59,7 @@ export interface ApiWorkspace {
   readonly callBudget: number;
   readonly dailyQuota: number | null;
   readonly defaultScope: string | null;
+  readonly memberScopes?: boolean;
   readonly disabled: boolean;
   readonly scopes: readonly string[];
 }

@@ -14,6 +14,14 @@ afterEach(() => {
 });
 
 describe('checkSource', () => {
+  it('is not fooled by // inside a string on the same line', () => {
+    expect(checkSource('x.tsx', "const u = 'https://example.com'; return raw(v);")).toHaveLength(1);
+    expect(checkSource('x.tsx', 'const u = "a//b"; el.innerHTML = v;')).toHaveLength(1);
+    expect(checkSource('x.tsx', 'const u = `//x ${a}`; raw(v);')).toHaveLength(1);
+    expect(checkSource('x.tsx', "const u = 'it\\'s //'; raw(v);")).toHaveLength(1);
+    expect(checkSource('x.tsx', "const u = 1; // raw(v)\nconst w = 'x';")).toHaveLength(0);
+  });
+
   it.each([
     ['raw(value)', 'return raw(value);'],
     ['raw with a space', 'return raw (value);'],

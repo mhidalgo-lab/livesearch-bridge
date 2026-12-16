@@ -50,8 +50,8 @@ narrow them, so it cannot express "this key is mine and only mine".
 - A personal scope that cannot be opened or no longer validates is left out (and logged) instead of failing the whole
   workspace, because it is the owner's own record and must not take the workspace down for others.
 - `POST /me/scopes` needs at least one workspace the person is granted that allows personal scopes.
-- The first version of the panel does not show the switch on a workspace form (that screen belongs to another task);
-  it is available in the admin API and in the CLI export.
+- The panel shows the switch on the workspace create and detail forms (stored workspaces only) and the state as
+  "Personal scopes: allowed / not allowed"; it is also available in the admin API and in the CLI export.
 
 ## Consequences
 

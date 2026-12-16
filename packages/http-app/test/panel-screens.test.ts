@@ -598,6 +598,63 @@ describe('workspaces and grants', () => {
     expect(await w.h.storage.getWorkspace(row?.id ?? '')).toBeUndefined();
   });
 
+  it('shows and sets the personal-scopes switch, and redraws a refused edit with what was typed', async () => {
+    const w = await world();
+    const s = await seedStore(w);
+    const form = await html(await w.get('/admin/workspaces/new', w.admin));
+    expect(form).toContain('name="memberScopes"');
+    expect(form).toContain('Members may bring their own scopes');
+    const created = await w.post(
+      '/admin/workspaces',
+      { name: 'team-m', mode: 'stored', groups: ['core'], memberScopes: '1', scopes: 'scope-outdoor' },
+      w.admin,
+    );
+    expect(created.status).toBe(303);
+    const row = await w.h.storage.getWorkspaceByName('team-m');
+    expect(row?.memberScopes).toBe(true);
+    const detail = await html(await w.get(`/admin/workspaces/${row?.id}`, w.admin));
+    expect(detail).toContain('Personal scopes');
+    expect(detail).toContain('allowed');
+    expect(detail).toMatch(/name="memberScopes"[^>]*checked|checked[^>]*name="memberScopes"/);
+    expect(detail).toContain('still count against this workspace');
+    // Unticked with the box drawn turns it off; without the box drawn it is left alone.
+    await w.post(
+      `/admin/workspaces/${row?.id}`,
+      { groups: ['core'], memberScopesShown: '1', callBudget: '7' },
+      w.admin,
+    );
+    expect((await w.h.storage.getWorkspace(row?.id ?? ''))?.memberScopes).toBe(false);
+    await w.post(`/admin/workspaces/${row?.id}`, { groups: ['core'], memberScopes: '1' }, w.admin);
+    expect((await w.h.storage.getWorkspace(row?.id ?? ''))?.memberScopes).toBe(false);
+    // A refused edit shows the submitted values again.
+    const bad = await w.post(
+      `/admin/workspaces/${row?.id}`,
+      {
+        groups: ['core'],
+        callBudget: '99999999',
+        tools: 'whoami',
+        memberScopesShown: '1',
+        memberScopes: '1',
+      },
+      w.admin,
+    );
+    expect(bad.status).toBe(400);
+    const again = await html(bad);
+    expect(again).toContain('99999999');
+    expect(again).toMatch(/name="memberScopes"[^>]*checked|checked[^>]*name="memberScopes"/);
+    // Pass-through: no box on the detail page.
+    const pt = await w.post(
+      '/admin/workspaces',
+      { name: 'team-p', mode: 'pass-through', groups: ['core'] },
+      w.admin,
+    );
+    expect(pt.status).toBe(303);
+    const ptRow = await w.h.storage.getWorkspaceByName('team-p');
+    const ptDetail = await html(await w.get(`/admin/workspaces/${ptRow?.id}`, w.admin));
+    expect(ptDetail).not.toContain('name="memberScopes"');
+    void s;
+  });
+
   it('gives access, narrows it and removes it', async () => {
     const w = await world();
     const s = await seedStore(w);
@@ -718,6 +775,10 @@ describe('users', () => {
       flashOf(await w.post('/admin/identities/idn-adm/delete', { confirm: 'yes', user: 'adm' }, w.owner)),
     ).toBe('deleted');
     expect(await w.h.storage.getIdentity('idn-adm')).toBeUndefined();
+    // Without the user field the action returns to the list, not to a page that does not exist.
+    expect(locationOf(await w.post('/admin/identities/none/delete', { confirm: 'yes' }, w.owner))).toBe(
+      '/admin/users',
+    );
 
     const code = await w.post('/admin/users/adm/setup-code', { minutes: '10' }, w.owner);
     expect(code.status).toBe(201);

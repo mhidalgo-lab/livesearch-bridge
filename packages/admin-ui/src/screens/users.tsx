@@ -40,6 +40,8 @@ import {
 
 const BASE = '/admin/users';
 const userHref = (id: string): string => `${BASE}/${encodeURIComponent(id)}`;
+/** Where a session or identity action returns: the person's page, or the list when the form did not say whose. */
+const backOf = (user: string | undefined): string => (user === undefined ? BASE : userHref(user));
 
 const roleOptions = (viewer: PanelContext['viewer']): { value: string; label: string }[] =>
   viewer.role === 'owner'
@@ -503,7 +505,7 @@ export function registerUsers(ui: Hono, kit: UiKit): void {
   ui.post(
     '/sessions/:id/revoke',
     kit.form('admin', async (c, form) => {
-      const back = userHref(optional(form, 'user') ?? '-');
+      const back = backOf(optional(form, 'user'));
       const result = await kit.api(
         c,
         'DELETE',
@@ -519,7 +521,7 @@ export function registerUsers(ui: Hono, kit: UiKit): void {
   ui.post(
     '/identities/:id/delete',
     kit.form('admin', async (c, form) => {
-      const back = userHref(optional(form, 'user') ?? '-');
+      const back = backOf(optional(form, 'user'));
       if (!confirmed(form)) return kit.redirect(back);
       const result = await kit.api(
         c,

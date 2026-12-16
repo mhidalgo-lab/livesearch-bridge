@@ -234,6 +234,7 @@ describe('the usage screen', () => {
     expect(one).toContain('search_products');
     const none = await page(w, '/admin/usage?workspace=nope');
     expect(none.status).toBe(200);
+    expect(await none.text()).toContain('That workspace was not found');
   });
 });
 

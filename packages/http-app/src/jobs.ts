@@ -5,6 +5,7 @@
 // server's audit log does not fill with job rows.
 import { type KeyRing, rotate } from '@livesearch-bridge/auth';
 import type { NewAuditRow, Storage } from '@livesearch-bridge/storage';
+import { utcDay } from './audit.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -12,7 +13,7 @@ export const AUDIT_PURGE_JOB = 'job.audit-purge';
 export const ROTATE_KEYS_JOB = 'job.rotate-keys';
 /**
  * Rows per delete chunk, and the budget of one purge run: it keeps deleting chunk by chunk (one database query each)
- * until it runs out of rows, of chunks or of time. 20 chunks leave room, in a Workers Free invocation (50 D1 queries,
+ * until it runs out of rows, of chunks or of time. 20 chunks (plus one for the per-tool usage rows) leave room, in a Workers Free invocation (50 D1 queries,
  * ADR-0016), for the boot, the re-seal and the two job rows. At most 20 000 rows per run.
  */
 export const PURGE_CHUNK_ROWS = 1000;
@@ -22,7 +23,10 @@ export const PURGE_MAX_MS = 20_000;
 export const RESEAL_MAX_RECORDS = 100;
 
 export interface JobDeps {
-  readonly storage: Pick<Storage, 'purgeAudit' | 'appendAudit' | 'listSealedPage' | 'resealCredentials'>;
+  readonly storage: Pick<
+    Storage,
+    'purgeAudit' | 'purgeToolUsage' | 'appendAudit' | 'listSealedPage' | 'resealCredentials'
+  >;
   readonly ring: KeyRing;
   readonly now: () => number;
   readonly auditRetentionDays: number;
@@ -102,11 +106,14 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
       deleted += n;
       if (n < PURGE_CHUNK_ROWS) break;
     }
+    // The per-tool usage counters follow the audit retention: one more chunk-bounded delete (one query).
+    const toolRows = await deps.storage.purgeToolUsage(utcDay(before), PURGE_CHUNK_ROWS);
+    if (toolRows >= PURGE_CHUNK_ROWS) more = true;
     report = {
       job: AUDIT_PURGE_JOB,
       status: more ? 'partial' : 'ok',
-      didWork: deleted > 0,
-      summary: `deleted=${deleted}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
+      didWork: deleted > 0 || toolRows > 0,
+      summary: `deleted=${deleted}${toolRows > 0 ? ` toolUsageDeleted=${toolRows}` : ''}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
     };
   } catch (error) {
     report = { job: AUDIT_PURGE_JOB, status: 'error', didWork: true, summary: `failed=${errorName(error)}` };

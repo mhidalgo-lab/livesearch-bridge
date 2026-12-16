@@ -203,6 +203,29 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `ALTER TABLE audit ADD COLUMN session_id TEXT`,
     ],
   },
+  {
+    version: 6,
+    name: 'audit-viewer-and-tool-usage',
+    statements: [
+      // Filtered audit pages (newest first, keyset on id) stay bounded: each filter has an index that ends in id.
+      `CREATE INDEX audit_name ON audit (name, id)`,
+      `CREATE INDEX audit_outcome ON audit (outcome, id)`,
+      // "Errors only": a partial index of the rows that are not ok, so the filter never walks the ok rows.
+      `CREATE INDEX audit_errors ON audit (id) WHERE outcome <> 'ok'`,
+      // Calls and upstream requests per workspace, day and tool; written in the batch of recordToolCall.
+      `CREATE TABLE tool_usage (
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        upstream_requests INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (workspace_id, day, tool)
+      )`,
+      // Range reads over all workspaces, and the retention purge, go by day.
+      `CREATE INDEX tool_usage_day ON tool_usage (day)`,
+      `CREATE INDEX usage_day ON usage (day)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

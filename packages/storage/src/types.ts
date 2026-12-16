@@ -220,6 +220,12 @@ export interface AuditQuery {
   readonly userId?: string;
   readonly workspaceId?: string;
   readonly action?: AuditAction;
+  /** Exact `name`: a tool name for `action: 'tool'`, an admin action otherwise. */
+  readonly name?: string;
+  /** Exact outcome: `ok` or an `LB_*` code. */
+  readonly outcome?: string;
+  /** Only rows whose outcome is not `ok`. Combined with `outcome`, both must hold. */
+  readonly errorsOnly?: boolean;
   readonly since?: number;
   readonly until?: number;
   /** Rows with id below this (paging backwards); newest first. */
@@ -253,6 +259,23 @@ export interface DailyUsage {
   readonly day: string;
   readonly calls: number;
   readonly upstreamRequests: number;
+}
+
+/** Calls and upstream requests of one tool in one workspace on one day. */
+export interface ToolUsageRow {
+  readonly workspaceId: string;
+  /** `YYYY-MM-DD`, UTC. */
+  readonly day: string;
+  readonly tool: string;
+  readonly calls: number;
+  readonly upstreamRequests: number;
+}
+
+/** A range of days (inclusive, `YYYY-MM-DD`), optionally of one workspace. */
+export interface UsageRange {
+  readonly workspaceId?: string;
+  readonly fromDay: string;
+  readonly toDay: string;
 }
 
 /** A change and the audit row that records it, written together (ADR-0015: the audit row goes first). */
@@ -523,9 +546,16 @@ export interface Storage {
   /**
    * One finished tool call: the audit row and the day's counters in ONE batch (one D1 query, atomic: both or neither).
    * Counts `calls` and `upstreamRequests` like `addUsage`; pass 0 upstream requests when the attempts were already
-   * counted one by one with `takeUsage` (a workspace with a quota).
+   * counted one by one with `takeUsage` (a workspace with a quota). The same batch adds one call and the row's own
+   * `upstreamRequests` to the per-tool counters of `row.name`.
    */
   recordToolCall(row: NewAuditRow, usage: ToolCallUsage): Promise<void>;
+  /** Daily totals of a range of days, oldest day first. At most 10 000 rows. */
+  listUsage(range: UsageRange): Promise<DailyUsage[]>;
+  /** Per-tool totals of a range of days, oldest day first. At most 10 000 rows. The same batch as `recordToolCall` writes them. */
+  listToolUsage(range: UsageRange): Promise<ToolUsageRow[]>;
+  /** Deletes per-tool rows of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
+  purgeToolUsage(beforeDay: string, limit?: number): Promise<number>;
   /**
    * Atomically adds `n` upstream requests to the day's counter if the total stays at or below `quota`, and returns the
    * new totals; returns `undefined` (and changes nothing) when it would not fit. Concurrent takes never overshoot.

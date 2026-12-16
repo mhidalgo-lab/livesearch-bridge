@@ -5,6 +5,8 @@
 //
 //   GET /admin                  overview (any signed-in role)
 //   GET /admin/account          who I am, sign out
+//   GET /admin/audit            audit log with filters (owner, admin)
+//   GET /admin/usage            usage per day and tool against quotas (owner, admin)
 //   GET /admin/assets/:file     static assets (public, hashed names, immutable)
 //   ALL /admin/*                signed-in 404 page (signed-out requests: redirect to sign-in)
 //
@@ -14,7 +16,9 @@ import { assetResponse } from './assets.ts';
 import { createUiKit, requestIdOf, type UiKit } from './kit.ts';
 import { errorPage, notFoundPage } from './pages.tsx';
 import { registerAccount } from './screens/account.tsx';
+import { registerAudit } from './screens/audit.tsx';
 import { registerOverview } from './screens/overview.tsx';
+import { registerUsage } from './screens/usage.tsx';
 import type { AdminUiDeps } from './types.ts';
 
 /** Where the panel is mounted. */
@@ -24,6 +28,8 @@ export const ADMIN_UI_BASE: '/admin' = '/admin';
 function registerScreens(ui: Hono, kit: UiKit): void {
   registerOverview(ui, kit);
   registerAccount(ui, kit);
+  registerAudit(ui, kit);
+  registerUsage(ui, kit);
 }
 
 /** The panel's routes, relative to {@link ADMIN_UI_BASE}. */

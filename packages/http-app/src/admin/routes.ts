@@ -1305,7 +1305,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       id: 'queryAudit',
       summary: 'Query the audit log, newest first',
       description:
-        'Rows hold argument names, never values. Filters combine; page backwards with `beforeId` from `nextBeforeId`.',
+        'Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.',
       access: 'owner or admin',
       status: 200,
       query: S.auditQuery,
@@ -1317,6 +1317,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(query.userId === undefined ? {} : { userId: query.userId }),
           ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
           ...(query.action === undefined ? {} : { action: query.action }),
+          ...(query.name === undefined ? {} : { name: query.name }),
+          ...(query.outcome === undefined ? {} : { outcome: query.outcome }),
+          ...(query.errorsOnly === true ? { errorsOnly: true } : {}),
           ...(query.since === undefined ? {} : { since: query.since }),
           ...(query.until === undefined ? {} : { until: query.until }),
           ...(query.beforeId === undefined ? {} : { beforeId: query.beforeId }),
@@ -1326,6 +1329,67 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           items: rows.map((r) => ({ ...r, scopes: [...r.scopes], argNames: [...r.argNames] })),
           nextBeforeId: rows.length === limit ? (rows[rows.length - 1]?.id ?? null) : null,
         };
+      },
+    }),
+  );
+
+  // ================= usage
+  const dayMs = 86_400_000;
+  const MAX_USAGE_DAYS = 90;
+  /** The validated range of a usage query: both ends inclusive, at most 90 days, `to` defaulting to today (UTC). */
+  function usageRange(
+    query: { workspace?: string | undefined; from?: string | undefined; to?: string | undefined },
+    now: number,
+  ): { fromDay: string; toDay: string; workspaceId?: string } {
+    const parse = (day: string): number => {
+      const t = Date.parse(`${day}T00:00:00Z`);
+      if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== day) {
+        throw invalid('Query: from and to must be real dates, YYYY-MM-DD.');
+      }
+      return t;
+    };
+    const toDay = query.to ?? new Date(now).toISOString().slice(0, 10);
+    const toT = parse(toDay);
+    const fromDay = query.from ?? new Date(toT - 29 * dayMs).toISOString().slice(0, 10);
+    const fromT = parse(fromDay);
+    if (fromT > toT) throw invalid('Query: from must not be after to.');
+    if ((toT - fromT) / dayMs + 1 > MAX_USAGE_DAYS) {
+      throw invalid(`Query: the range is at most ${MAX_USAGE_DAYS} days.`);
+    }
+    return { fromDay, toDay, ...(query.workspace === undefined ? {} : { workspaceId: query.workspace }) };
+  }
+  routes.push(
+    route({
+      method: 'get',
+      path: '/usage',
+      id: 'getUsage',
+      summary: 'Calls and upstream requests per workspace and day',
+      description:
+        'Daily totals, UTC days, at most 90 days (default: the last 30). Compare `upstreamRequests` with the workspace `dailyQuota`. Days without calls are left out.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.usageQuery,
+      response: S.usagePage,
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const range = usageRange(query, now);
+        return { from: range.fromDay, to: range.toDay, items: await st.listUsage(range) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/usage/tools',
+      id: 'getToolUsage',
+      summary: 'Calls and upstream requests per workspace, day and tool',
+      description: 'Same range rules as `/usage`. Counts started when per-tool counting was introduced.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.usageQuery,
+      response: S.toolUsagePage,
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const range = usageRange(query, now);
+        return { from: range.fromDay, to: range.toDay, items: await st.listToolUsage(range) };
       },
     }),
   );

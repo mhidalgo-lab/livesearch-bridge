@@ -67,7 +67,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P5-05: Audit viewer and usage statistics](phase-5/P5-05-audit-viewer-and-usage-statistics.md) | todo |
 | [P5-06: Connect page](phase-5/P5-06-connect-page.md) | todo |
 | [P5-07: Member self-service](phase-5/P5-07-member-self-service.md) | todo |
-| [P5-08: Browser E2E and DAST baseline](phase-5/P5-08-browser-e2e-and-dast-baseline.md) | todo |
+| [P5-08: Browser E2E and DAST baseline](phase-5/P5-08-browser-e2e-and-dast-baseline.md) | done (screens added later add their specs and screenshots) |
 | [P5-09: Admin security review, docs and release 0.5.0](phase-5/P5-09-admin-security-review-docs-and-release-0-5-0.md) | todo |
 | [P6-01: OAuth 2.1 authorization server](phase-6/P6-01-oauth-2-1-authorization-server.md) | todo |
 | [P6-02: Protected resource metadata per workspace](phase-6/P6-02-protected-resource-metadata-per-workspace.md) | todo |

@@ -74,6 +74,20 @@ function GroupBoxes(props: { readonly selected: readonly string[]; readonly lege
   );
 }
 
+const MEMBER_SCOPES_HINT =
+  'Their audit and quota still count against this workspace. Stored workspaces only.';
+
+function MemberScopesBox(props: { readonly checked: boolean }): JSX.Element {
+  return (
+    <Checkbox
+      name="memberScopes"
+      label="Members may bring their own scopes"
+      checked={props.checked}
+      hint={MEMBER_SCOPES_HINT}
+    />
+  );
+}
+
 /** Whole-number field value for the API: undefined when blank, null when not a number (the API refuses it). */
 const numberOf = (form: VerifiedForm, name: string): number | null | undefined => whole(form, name);
 
@@ -184,6 +198,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
           error={errors?.fields['dailyQuota']}
           hint="The most upstream requests the workspace may make per day (UTC). Empty means no limit."
         />
+        <MemberScopesBox checked={values['memberScopes'] === '1'} />
         <TextAreaField
           name="scopes"
           label="Scopes"
@@ -218,6 +233,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         ...valuesOfForm(form),
         groups: checked(form, 'groups').join(' '),
         mode: field(form, 'mode') || 'stored',
+        memberScopes: form.fields.has('memberScopes') ? '1' : '',
       };
       const tools = names(form, 'tools');
       const result = await kit.api(
@@ -232,6 +248,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
           ...(numberOf(form, 'callBudget') === undefined ? {} : { callBudget: numberOf(form, 'callBudget') }),
           dailyQuota: numberOf(form, 'dailyQuota') ?? null,
           defaultScope: optional(form, 'defaultScope') ?? null,
+          memberScopes: form.fields.has('memberScopes'),
           scopes: names(form, 'scopes'),
         },
         form,
@@ -249,10 +266,18 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
     ws: ApiWorkspace,
     grants: { items: readonly ApiGrant[]; next: string | null; prev: string | null },
     users: readonly ApiUser[],
-    extra: { flash?: Parameters<typeof Screen>[0]['flash']; errors?: FormErrorSummary | null },
+    extra: {
+      flash?: Parameters<typeof Screen>[0]['flash'];
+      errors?: FormErrorSummary | null;
+      /** What was submitted to the form that was refused, to draw it again as typed. */
+      submitted?: { readonly form: 'settings' | 'scopes' | 'grants'; readonly values: Values };
+    },
   ) => {
     const here = wsHref(ws.id);
     const e = (n: string): string | undefined => extra.errors?.fields[n];
+    // The value of a field of `form`: as submitted when that form was refused, else as stored.
+    const typed = (form: 'settings' | 'scopes' | 'grants', n: string): string | undefined =>
+      extra.submitted?.form === form ? (extra.submitted.values[n] ?? '') : undefined;
     return (
       <Screen
         title={`Workspace ${ws.name}`}
@@ -268,6 +293,14 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
               ['Mode', ws.mode],
               ['State', ws.disabled ? 'disabled' : 'enabled'],
               ['Scopes', listText(ws.scopes, 'none')],
+              ...(ws.mode === 'stored'
+                ? [
+                    ['Personal scopes', ws.memberScopes === true ? 'allowed' : 'not allowed'] as [
+                      string,
+                      string,
+                    ],
+                  ]
+                : []),
               ['Connection address', <code>{`/mcp/${ws.name}`}</code>],
             ]}
           />
@@ -288,12 +321,19 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         </Card>
         <Card id="settings" title="Settings">
           <Form action={here} csrf={panel.csrfToken} label="Workspace settings">
-            <GroupBoxes legend="Tool groups served" selected={ws.groups} />
+            <GroupBoxes
+              legend="Tool groups served"
+              selected={
+                typed('settings', 'groups') === undefined
+                  ? ws.groups
+                  : (typed('settings', 'groups') ?? '').split(' ').filter(Boolean)
+              }
+            />
             <TextAreaField
               name="tools"
               label="Tool allow-list (optional)"
               rows={3}
-              value={(ws.tools ?? []).join('\n')}
+              value={typed('settings', 'tools') ?? (ws.tools ?? []).join('\n')}
               error={e('tools')}
               spellcheck={false}
               hint="Tool names, one per line. Empty serves every tool of the groups."
@@ -304,7 +344,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
               type="number"
               min={1}
               inputmode="numeric"
-              value={ws.callBudget}
+              value={typed('settings', 'callBudget') ?? ws.callBudget}
               error={e('callBudget')}
               hint="The most upstream requests one tool call may make."
             />
@@ -314,7 +354,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
               type="number"
               min={1}
               inputmode="numeric"
-              value={ws.dailyQuota ?? undefined}
+              value={typed('settings', 'dailyQuota') ?? ws.dailyQuota ?? undefined}
               error={e('dailyQuota')}
               hint="Upstream requests per day (UTC). Empty means no limit."
             />
@@ -323,10 +363,22 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
                 name="defaultScope"
                 label="Default scope (optional)"
                 maxlength={32}
-                value={ws.defaultScope ?? undefined}
+                value={typed('settings', 'defaultScope') ?? ws.defaultScope ?? undefined}
                 error={e('defaultScope')}
                 hint="One of the scopes of this workspace."
               />
+            ) : null}
+            {ws.mode === 'stored' ? (
+              <>
+                <input type="hidden" name="memberScopesShown" value="1" />
+                <MemberScopesBox
+                  checked={
+                    extra.submitted?.form === 'settings'
+                      ? extra.submitted.values['memberScopes'] === '1'
+                      : ws.memberScopes === true
+                  }
+                />
+              </>
             ) : null}
             <Button>Save settings</Button>
           </Form>
@@ -338,7 +390,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
                 name="scopes"
                 label="Scopes"
                 rows={4}
-                value={ws.scopes.join('\n')}
+                value={typed('scopes', 'scopes') ?? ws.scopes.join('\n')}
                 error={e('scopes')}
                 spellcheck={false}
                 hint="Scope names, one per line. The default scope must stay in the list."
@@ -393,7 +445,11 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
               ]}
               hint={users.length >= 200 ? 'The first 200 users, by id.' : undefined}
             />
-            <NarrowingFields workspace={ws} values={{}} errors={extra.errors} />
+            <NarrowingFields
+              workspace={ws}
+              values={extra.submitted?.form === 'grants' ? extra.submitted.values : {}}
+              errors={extra.errors}
+            />
             <Button>Give access</Button>
           </Form>
         </Card>
@@ -441,6 +497,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
     form: VerifiedForm,
     id: string,
     result: Parameters<typeof kit.fail>[1],
+    which: 'settings' | 'scopes' | 'grants',
   ): Promise<Response> => {
     const back = wsHref(id);
     if (result.status !== 400 && result.status !== 409) return kit.fail(c, result, back);
@@ -449,7 +506,19 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
     const grants = await readPage<ApiGrant>(kit, c, '/admin/v1/grants', { workspaceId: id }, BASE);
     if (grants instanceof Response) return grants;
     const users = await readPicker<ApiUser>(kit, c, '/admin/v1/users');
-    return rejected(kit, c, result, back, (errors) => detail(form.panel, ws, grants, users, { errors }));
+    return rejected(kit, c, result, back, (errors) =>
+      detail(form.panel, ws, grants, users, {
+        errors,
+        submitted: {
+          form: which,
+          values: {
+            ...valuesOfForm(form),
+            groups: checked(form, 'groups').join(' '),
+            memberScopes: form.fields.has('memberScopes') ? '1' : '',
+          },
+        },
+      }),
+    );
   };
   ui.post(
     '/workspaces/:id',
@@ -462,9 +531,11 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         dailyQuota: numberOf(form, 'dailyQuota') ?? null,
         ...(numberOf(form, 'callBudget') === undefined ? {} : { callBudget: numberOf(form, 'callBudget') }),
         ...(form.fields.has('defaultScope') ? { defaultScope: optional(form, 'defaultScope') ?? null } : {}),
+        // Only when the box was drawn (pass-through workspaces have none).
+        ...(form.fields.has('memberScopesShown') ? { memberScopes: form.fields.has('memberScopes') } : {}),
       };
       const result = await kit.api(c, 'PATCH', adminPath`/admin/v1/workspaces/${id}`, body, form);
-      if (result.status !== 200) return failDetail(c, form, id, result);
+      if (result.status !== 200) return failDetail(c, form, id, result, 'settings');
       return kit.redirect(wsHref(id), 'saved');
     }),
   );
@@ -480,7 +551,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         { scopes: names(form, 'scopes') },
         form,
       );
-      if (result.status !== 200) return failDetail(c, form, id, result);
+      if (result.status !== 200) return failDetail(c, form, id, result, 'scopes');
       return kit.redirect(wsHref(id), 'saved');
     }),
   );
@@ -538,7 +609,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         { workspaceId: id, userId, ...narrowing(form) },
         form,
       );
-      if (result.status !== 201) return failDetail(c, form, id, result);
+      if (result.status !== 201) return failDetail(c, form, id, result, 'grants');
       return kit.redirect(wsHref(id), 'created');
     }),
   );

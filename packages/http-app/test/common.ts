@@ -164,6 +164,7 @@ export function seeders(storage: Storage, ring: KeyRing, clock: { now(): number 
         callBudget: 20,
         dailyQuota: null,
         defaultScope: null,
+        memberScopes: false,
         disabledAt: null,
         createdAt: now,
         updatedAt: now,

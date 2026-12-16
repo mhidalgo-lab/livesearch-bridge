@@ -155,6 +155,9 @@ export async function exportCommand(
     };
     const human = [
       `Exported ${c.users} users, ${c.credentials} credentials, ${c.scopes} scopes, ${c.workspaces} workspaces, ${c.grants} grants and ${c.tokens} device tokens.`,
+      ...(c.personalScopes > 0
+        ? [`Also ${c.personalScopes} personal scopes of members, with their keys.`]
+        : []),
       `Bundle:       ${plain(out)} (encrypted; ${modeText(platform)})`,
       ...(keyFile === undefined
         ? []
@@ -330,6 +333,9 @@ function report(p: ReturnType<typeof printer>, result: ImportReport): void {
   const c = result.imported;
   p.result(result, () => [
     `Imported ${c['users']} users, ${c['credentials']} credentials, ${c['scopes']} scopes, ${c['workspaces']} workspaces and ${c['grants']} grants.`,
+    ...((c['personalScopes'] ?? 0) > 0
+      ? [`${c['personalScopes']} personal scopes of members were carried over.`]
+      : []),
     `${c['tokens']} device tokens were carried over and keep working (revoked and expired ones are not moved).`,
     `Credentials are sealed under master key ${plain(String(result.sealedUnder))}.`,
     'Next: delete the bundle and the transfer key, then remove the bootstrap secret from the Worker (the setup script does it, or: wrangler secret delete LB_BOOTSTRAP_SECRET).',

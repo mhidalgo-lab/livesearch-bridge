@@ -17,7 +17,9 @@ import { createUiKit, requestIdOf, type UiKit } from './kit.ts';
 import { errorPage, notFoundPage } from './pages.tsx';
 import { registerAccount } from './screens/account.tsx';
 import { registerAudit } from './screens/audit.tsx';
+import { registerConnect } from './screens/connect.tsx';
 import { registerCredentials } from './screens/credentials.tsx';
+import { registerMe } from './screens/me.tsx';
 import { registerOverview } from './screens/overview.tsx';
 import { registerScopes } from './screens/scopes.tsx';
 import { registerTokens } from './screens/tokens.tsx';
@@ -40,6 +42,8 @@ function registerScreens(ui: Hono, kit: UiKit): void {
   registerTokens(ui, kit);
   registerAudit(ui, kit);
   registerUsage(ui, kit);
+  registerMe(ui, kit);
+  registerConnect(ui, kit);
 }
 
 /** The panel's routes, relative to {@link ADMIN_UI_BASE}. */

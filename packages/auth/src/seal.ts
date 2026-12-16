@@ -108,7 +108,7 @@ export function needsReseal(ring: KeyRing, sealed: string): boolean {
 export interface RotateOptions {
   /** Rows per page (default 100, 1-1000). */
   readonly batchSize?: number;
-  /** The kind the rows were sealed as (default `storefront-key`). */
+  /** The kind rows without one of their own were sealed as (default `storefront-key`); the storage names it per row. */
   readonly kind?: string;
   /** Stop re-sealing after this many rows (scheduled jobs); the rest is left for the next pass. Default: no bound. */
   readonly limit?: number;
@@ -163,11 +163,12 @@ export async function rotate(
           skipped++;
           continue;
         }
-        const secret = await open(ring, kind, row.id, row.sealed);
+        const rowKind = row.kind ?? kind;
+        const secret = await open(ring, rowKind, row.id, row.sealed);
         updates.push({
           id: row.id,
           previous: row.sealed,
-          sealed: await seal(ring, kind, row.id, secret.reveal()),
+          sealed: await seal(ring, rowKind, row.id, secret.reveal()),
         });
       } catch (error) {
         if (!(error instanceof SealError)) throw error;

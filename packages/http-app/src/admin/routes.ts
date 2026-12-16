@@ -10,6 +10,7 @@ import {
   type KeyRing,
   MAX_LIVE_TOKENS_PER_USER,
   open,
+  resolveAccess,
   SealError,
   seal,
   tokenExpiry,
@@ -33,6 +34,7 @@ import {
   type DeviceTokenRow,
   type GrantRow,
   type IdentityRow,
+  type MemberScopeRow,
   type NewAuditRow,
   type Role,
   type ScopeRow,
@@ -75,7 +77,15 @@ export interface AdminDeps {
   readonly tools: readonly ToolDefinition[];
   /** Replaces the Live Search probe of credential checks. */
   readonly probe?: ProbeFn;
+  /**
+   * The server's hard per-call limit, which narrows what `GET /me/grants` says a user is offered (default: the
+   * built-in hard limit). Pass what the MCP routes pass to the access resolver.
+   */
+  readonly hardCallBudget?: number;
 }
+
+/** A personal scope is checked at most this often: a check is one request to Live Search with the member's own key. */
+const MEMBER_CHECK_MIN_INTERVAL_MS = 10_000;
 
 const MAX_BODY_CHARS = 64 * 1024;
 const SECRET_FIELDS = ['apiKey', 'credentialId', 'key', 'secret', 'token', 'password'];
@@ -112,7 +122,7 @@ const credentialView = (c: CredentialRow): z.infer<typeof S.credentialView> => (
   createdAt: c.createdAt,
   updatedAt: c.updatedAt,
 });
-function storedConfig(s: ScopeRow): Record<string, unknown> {
+function storedConfig(s: Pick<ScopeRow, 'config'>): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(s.config);
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -132,6 +142,18 @@ const scopeView = (s: ScopeRow): z.infer<typeof S.scopeView> => ({
   createdAt: s.createdAt,
   updatedAt: s.updatedAt,
 });
+const memberScopeView = (m: MemberScopeRow): z.infer<typeof S.memberScopeView> => ({
+  id: m.id,
+  userId: m.userId,
+  name: m.name,
+  config: storedConfig(m),
+  hint: m.hint,
+  status: m.status,
+  statusCode: m.statusCode,
+  checkedAt: m.checkedAt,
+  createdAt: m.createdAt,
+  updatedAt: m.updatedAt,
+});
 const workspaceView = (w: WorkspaceRow, scopes: string[]): z.infer<typeof S.workspaceView> => ({
   id: w.id,
   name: w.name,
@@ -141,6 +163,7 @@ const workspaceView = (w: WorkspaceRow, scopes: string[]): z.infer<typeof S.work
   callBudget: w.callBudget,
   dailyQuota: w.dailyQuota,
   defaultScope: w.defaultScope,
+  memberScopes: w.memberScopes,
   disabled: w.disabledAt !== null,
   disabledAt: w.disabledAt,
   scopes,
@@ -1132,6 +1155,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (body.defaultScope !== null && !body.scopes.includes(body.defaultScope)) {
           throw invalid('defaultScope must be one of the workspace scopes.');
         }
+        if (body.mode === 'pass-through' && body.memberScopes) {
+          throw invalid(
+            'A pass-through workspace takes the key from each request, so it has no personal scopes.',
+          );
+        }
         const ids = await scopeIds(body.scopes);
         const row: WorkspaceRow = {
           id: newId(),
@@ -1142,6 +1170,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           callBudget: Math.min(body.callBudget, HARD_LIMITS.callBudget),
           dailyQuota: body.dailyQuota,
           defaultScope: body.defaultScope,
+          memberScopes: body.memberScopes,
           disabledAt: null,
           createdAt: now,
           updatedAt: now,
@@ -1189,6 +1218,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (defaultScope !== null && !scopes.includes(defaultScope)) {
           throw invalid('defaultScope must be one of the workspace scopes.');
         }
+        if (mode === 'pass-through' && (body.memberScopes ?? w.memberScopes)) {
+          throw invalid(
+            'A pass-through workspace takes the key from each request, so it has no personal scopes. Turn memberScopes off first.',
+          );
+        }
         const patch: Parameters<Storage['updateWorkspace']>[1] = {
           ...(body.mode === undefined ? {} : { mode: body.mode }),
           ...(body.groups === undefined ? {} : { groups: [...new Set(body.groups)] }),
@@ -1198,6 +1232,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
           ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
           ...(body.defaultScope === undefined ? {} : { defaultScope: body.defaultScope }),
+          ...(body.memberScopes === undefined ? {} : { memberScopes: body.memberScopes }),
           ...(body.disabled === undefined
             ? {}
             : { disabledAt: body.disabled ? (w.disabledAt ?? now) : null }),
@@ -1674,6 +1709,376 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         // Another person's session looks like no session at all.
         if (session === undefined || session.userId !== principal.user.id) throw notFound('session');
         await st.revokeSession(session.id, now, audited('session.revoke', session.id));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= self-service: tokens, grants and personal scopes (ADR-0017, ADR-0018)
+  // Every route here is `audience: 'me'`: a panel session only (a device token of any scope gets the refusal in the
+  // dispatcher), and each one acts on the caller's own records: another user's id looks like no record at all.
+  const mineOnly = 'any role, with a panel session (a device token is refused)';
+
+  /** Opens the stored key of a personal scope and checks it against `raw`; the result is stored with its audit row. */
+  async function checkMine(
+    row: MemberScopeRow,
+    raw: RawScope,
+    audited: AuditedFn,
+    name = 'member-scope.check',
+    knownKey?: Secret,
+  ): Promise<CheckResult> {
+    const run = deps.probe ?? ((k: Secret, r: RawScope) => checkKey(validateDeps, k, r));
+    let result: CheckResult;
+    try {
+      const key = knownKey ?? (await open(deps.ring, 'member-scope', row.id, row.sealed));
+      result = await run(key, raw);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      result = {
+        ok: false,
+        status: 'failed',
+        code: 'LB_INTERNAL',
+        message:
+          'The stored key cannot be opened with the configured master keys. Set the key again, or ask an administrator.',
+        checkedAt: clock.now(),
+        scope: raw.name,
+      };
+    }
+    await storage.setMemberScopeStatus(
+      row.id,
+      result.status,
+      result.code,
+      result.checkedAt,
+      statusAudit(audited, row.id, name)(result),
+    );
+    return result;
+  }
+  function memberScopeRaw(row: MemberScopeRow): RawScope {
+    const parsed = S.commerceScopeConfig.safeParse(storedConfig(row));
+    if (!parsed.success) throw conflict(`The stored configuration of scope "${row.name}" is not valid.`);
+    return checkedScope(row.name, parsed.data);
+  }
+  /** A personal scope of the caller; another user's looks like no record. */
+  async function myScope(p: Principal, id: string): Promise<MemberScopeRow> {
+    const row = await storage.getMemberScope(id);
+    if (row === undefined || row.userId !== p.user.id) throw notFound('personal scope');
+    return row;
+  }
+  const checkedAtRecently = (row: MemberScopeRow, now: number): boolean =>
+    row.checkedAt !== null && now - row.checkedAt < MEMBER_CHECK_MIN_INTERVAL_MS;
+
+  routes.push(
+    route({
+      method: 'get',
+      path: '/me/grants',
+      id: 'listMyGrants',
+      summary: 'Your workspaces with what you are offered in each',
+      description:
+        'For every grant: the effective groups, tools, call budget, workspace scopes after the grant, your personal scopes (when the workspace allows them) and the MCP path.',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      response: z.object({ items: z.array(S.myGrantView) }),
+      async handle({ principal, now, storage: st }) {
+        const grants = (await st.listGrants({ userId: principal.user.id })).slice(0, 50);
+        const workspaces = new Map((await st.listWorkspaces()).map((w) => [w.id, w]));
+        const items: Array<z.infer<typeof S.myGrantView>> = [];
+        for (const g of grants) {
+          const w = workspaces.get(g.workspaceId);
+          if (w === undefined) continue;
+          const resolved = resolveAccess(await st.loadAccess(principal.user.id, w.name), {
+            now,
+            tools: deps.tools,
+            hardCallBudget: deps.hardCallBudget ?? HARD_LIMITS.callBudget,
+          });
+          const a = resolved.ok ? resolved.access : undefined;
+          items.push({
+            workspace: w.name,
+            mode: w.mode,
+            available: a !== undefined,
+            groups: a === undefined ? [] : [...a.groups],
+            tools: a === undefined ? [] : [...a.toolNames],
+            hiddenByBudget: a === undefined ? [] : [...a.hiddenByBudget],
+            callBudget: a?.callBudget ?? null,
+            dailyQuota: a?.dailyQuota ?? null,
+            scopes: a === undefined ? [] : a.scopes.map((x) => x.scope.name),
+            defaultScope: a?.defaultScope ?? null,
+            memberScopes: w.memberScopes && w.mode === 'stored',
+            personalScopes: a === undefined ? [] : a.personalScopes.map((m) => m.name),
+            skippedPersonal: a === undefined ? [] : [...a.skippedPersonal],
+            mcpPath: `/mcp/${w.name}`,
+          });
+        }
+        items.sort((x, y) => (x.workspace < y.workspace ? -1 : x.workspace > y.workspace ? 1 : 0));
+        return { items };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/tokens',
+      id: 'listMyTokens',
+      summary: 'Your own device tokens (prefix, name and dates; never the token)',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      response: z.object({ items: z.array(S.tokenView) }),
+      async handle({ principal, storage: st }) {
+        return { items: (await st.listTokens(principal.user.id)).map(tokenView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/me/tokens',
+      id: 'createMyToken',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Create an `mcp` device token for yourself',
+      description:
+        'For your own agent configuration: it reaches `/mcp/*` only, with exactly your access. The token is in the response once and cannot be read again. At most 20 live tokens per user. An `admin` token is never created here.',
+      access: mineOnly,
+      audience: 'me',
+      status: 201,
+      body: S.meTokenCreate,
+      response: S.tokenCreated,
+      async handle({ principal, body, now, audited, storage: st }) {
+        if ((await st.countLiveTokens(principal.user.id, now)) >= MAX_LIVE_TOKENS_PER_USER) {
+          throw conflict(`You hold at most ${MAX_LIVE_TOKENS_PER_USER} live tokens. Revoke one first.`);
+        }
+        for (let attempt = 1; ; attempt++) {
+          const generated = await generateToken((n) => random.bytes(n));
+          const row: DeviceTokenRow = {
+            id: newId(),
+            userId: principal.user.id,
+            name: body.name,
+            scope: 'mcp',
+            prefix: generated.prefix,
+            hash: generated.hash,
+            createdAt: now,
+            expiresAt: tokenExpiry(now, body.expiresInDays),
+            lastUsedAt: null,
+            revokedAt: null,
+          };
+          try {
+            await st.createToken(row, audited('token.create', row.id));
+          } catch (error) {
+            if (error instanceof StorageConflictError && attempt < 3) continue;
+            throw error;
+          }
+          return { ...tokenView(row), token: generated.token };
+        }
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/tokens/:id',
+      id: 'revokeMyToken',
+      summary: 'Revoke one of your own device tokens',
+      access: mineOnly,
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        const token = await st.getToken(params.id);
+        // Another person's token looks like no token at all.
+        if (token === undefined || token.userId !== principal.user.id) throw notFound('token');
+        await st.revokeToken(token.id, now, audited('token.revoke', token.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/scopes',
+      id: 'listMyScopes',
+      summary: 'Your personal scopes (name, hint and last check; never the key)',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      response: z.object({ items: z.array(S.memberScopeView) }),
+      async handle({ principal, storage: st }) {
+        return { items: (await st.listMemberScopes(principal.user.id)).map(memberScopeView) };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/me/scopes',
+      id: 'createMyScope',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Add a personal scope with your own storefront key, and check it',
+      description:
+        'Usable only by you, and only in workspaces that allow personal scopes (ADR-0018). The key travels in the body only and is stored sealed; nobody can read it back, not even an owner. The scope never replaces a workspace scope of the same name. A failed check still saves the scope, with status `failed`. At most 10 per user. Commerce scopes only (`catalog-service` or `search`).',
+      access: mineOnly,
+      audience: 'me',
+      status: 201,
+      body: S.memberScopeCreate,
+      response: S.memberScopeWithCheck,
+      async handle({ principal, body, now, audited, storage: st }) {
+        const mine = await st.listMemberScopes(principal.user.id);
+        if (mine.length >= S.MAX_MEMBER_SCOPES_PER_USER) {
+          throw conflict(
+            `You may hold at most ${S.MAX_MEMBER_SCOPES_PER_USER} personal scopes. Delete one first.`,
+          );
+        }
+        if (mine.some((m) => m.name === body.name))
+          throw conflict('You already have a personal scope with this name.');
+        const [grants, workspaces] = await Promise.all([
+          st.listGrants({ userId: principal.user.id }),
+          st.listWorkspaces(),
+        ]);
+        const granted = new Set(grants.map((g) => g.workspaceId));
+        if (!workspaces.some((w) => granted.has(w.id) && w.memberScopes && w.mode === 'stored')) {
+          throw conflict(
+            'None of your workspaces allows personal scopes. Ask an administrator to allow them.',
+          );
+        }
+        const raw = checkedScope(body.name, body.config);
+        const id = newId();
+        const key = new Secret(body.key);
+        const row: MemberScopeRow = {
+          id,
+          userId: principal.user.id,
+          name: body.name,
+          config: configJson(raw),
+          sealed: await seal(deps.ring, 'member-scope', id, body.key),
+          hint: key.hint(),
+          status: 'unknown',
+          statusCode: null,
+          checkedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await st.createMemberScope(row, audited('member-scope.create', id));
+        const check = await checkMine(row, raw, audited, 'member-scope.check', key);
+        return { ...memberScopeView((await st.getMemberScope(id)) as MemberScopeRow), check };
+      },
+    }),
+    route({
+      method: 'patch',
+      path: '/me/scopes/:id',
+      id: 'updateMyScope',
+      summary: 'Change the configuration of a personal scope, and check it',
+      description: 'The name and the key do not change here. The configuration is replaced as a whole.',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      body: S.memberScopePatch,
+      response: S.memberScopeWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        const row = await myScope(principal, params.id);
+        const raw = checkedScope(row.name, body.config);
+        await st.updateMemberScopeConfig(
+          row.id,
+          configJson(raw),
+          now,
+          audited('member-scope.update', row.id),
+        );
+        const next = (await st.getMemberScope(row.id)) as MemberScopeRow;
+        const check = await checkMine(next, raw, audited);
+        return { ...memberScopeView((await st.getMemberScope(row.id)) as MemberScopeRow), check };
+      },
+    }),
+    route({
+      method: 'put',
+      path: '/me/scopes/:id/key',
+      id: 'setMyScopeKey',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Replace the key of a personal scope, and check it',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      body: S.memberScopeKeyBody,
+      response: S.memberScopeWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        const row = await myScope(principal, params.id);
+        const key = new Secret(body.key);
+        await st.updateMemberScopeSecret(
+          row.id,
+          await seal(deps.ring, 'member-scope', row.id, body.key),
+          key.hint(),
+          now,
+          audited('member-scope.set-key', row.id),
+        );
+        const next = (await st.getMemberScope(row.id)) as MemberScopeRow;
+        const check = await checkMine(next, memberScopeRaw(next), audited, 'member-scope.check', key);
+        return { ...memberScopeView((await st.getMemberScope(row.id)) as MemberScopeRow), check };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/me/scopes/:id/test',
+      id: 'testMyScope',
+      summary: 'Check a personal scope now with one minimal search (cost 1)',
+      description:
+        'Uses your own key. At most once every 10 seconds per scope. The answer is our own code and sentence, never the key or upstream text.',
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      response: S.checkResult,
+      async handle({ principal, params, now, audited }) {
+        const row = await myScope(principal, params.id);
+        if (checkedAtRecently(row, now))
+          throw conflict('This scope was checked a moment ago. Wait a few seconds.');
+        return checkMine(row, memberScopeRaw(row), audited);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/scopes/:id',
+      id: 'deleteMyScope',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Delete a personal scope and its sealed key',
+      access: mineOnly,
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        const row = await myScope(principal, params.id);
+        await st.deleteMemberScope(row.id, audited('member-scope.delete', row.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/users/:id/member-scopes',
+      id: 'listUserMemberScopes',
+      summary: "List a user's personal scopes (name, hint and status; never the key)",
+      description:
+        'For oversight only: an owner or admin sees that a personal scope exists and its state, never its key, and cannot change it. They can delete it.',
+      access: 'owner or admin (owner for owners and admins)',
+      status: 200,
+      params: S.idParams,
+      response: z.object({ items: z.array(S.memberScopeView) }),
+      async handle({ principal, params, storage: st }) {
+        requireAdmin(principal);
+        const target = await loadUser(params.id);
+        if (!mayManageTokens(principal, target)) {
+          throw forbidden('Only an owner sees the personal scopes of owners and admins.');
+        }
+        return { items: (await st.listMemberScopes(target.id)).map(memberScopeView) };
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/member-scopes/:id',
+      id: 'deleteMemberScope',
+      summary: "Delete a user's personal scope",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await st.getMemberScope(params.id);
+        if (row === undefined) throw notFound('personal scope');
+        const owner = await loadUser(row.userId);
+        if (!mayManageTokens(principal, owner)) {
+          throw forbidden('Only an owner deletes the personal scopes of owners and admins.');
+        }
+        await st.deleteMemberScope(row.id, audited('member-scope.delete', row.id));
         return undefined;
       },
     }),

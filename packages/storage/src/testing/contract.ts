@@ -11,6 +11,7 @@ import type {
   GrantRow,
   IdentityRow,
   LoginTransactionRow,
+  MemberScopeRow,
   NewAuditRow,
   ScopeRow,
   SessionRow,
@@ -100,7 +101,23 @@ const workspace = (id: string, over: Partial<WorkspaceRow> = {}): WorkspaceRow =
   callBudget: 30,
   dailyQuota: null,
   defaultScope: null,
+  memberScopes: false,
   disabledAt: null,
+  createdAt: T0,
+  updatedAt: T0,
+  ...over,
+});
+
+const memberScope = (id: string, userId: string, over: Partial<MemberScopeRow> = {}): MemberScopeRow => ({
+  id,
+  userId,
+  name: `mine-${id}`,
+  config: JSON.stringify({ api: 'search', environmentId: `env-${id}` }),
+  sealed: `v1.k1.n-${id}.m-${id}`,
+  hint: 'wxyz',
+  status: 'unknown',
+  statusCode: null,
+  checkedAt: null,
   createdAt: T0,
   updatedAt: T0,
   ...over,
@@ -270,6 +287,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'grants',
                   'identities',
                   'login_transactions',
+                  'member_scopes',
                   'schema_version',
                   'scopes',
                   'sessions',
@@ -672,6 +690,116 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
       });
     });
 
+    describe('personal scopes (ADR-0018)', () => {
+      test('create, read, list per user, update config and key, status, delete; each change writes its audit row', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'zeta' }), audit('member-scope.create'));
+        await s.createMemberScope(memberScope('m2', 'u1', { name: 'alpha' }), audit('member-scope.create'));
+        await s.createMemberScope(memberScope('m3', 'u2', { name: 'zeta' }), audit('member-scope.create'));
+        expect(await s.getMemberScope('m1')).toEqual(memberScope('m1', 'u1', { name: 'zeta' }));
+        expect((await s.listMemberScopes('u1')).map((m) => m.id)).toEqual(['m2', 'm1']);
+        expect((await s.listMemberScopes('u2')).map((m) => m.id)).toEqual(['m3']);
+        expect((await s.listMemberScopes()).map((m) => m.id)).toEqual(['m2', 'm1', 'm3']);
+        await s.setMemberScopeStatus('m1', 'failed', 'LB_UPSTREAM_AUTH', T0 + 5, audit('member-scope.check'));
+        expect(await s.getMemberScope('m1')).toMatchObject({
+          status: 'failed',
+          statusCode: 'LB_UPSTREAM_AUTH',
+          checkedAt: T0 + 5,
+        });
+        await s.updateMemberScopeConfig('m1', '{"api":"search"}', T0 + 6, audit('member-scope.update'));
+        expect(await s.getMemberScope('m1')).toMatchObject({
+          config: '{"api":"search"}',
+          status: 'unknown',
+          statusCode: null,
+          checkedAt: null,
+          updatedAt: T0 + 6,
+        });
+        await s.updateMemberScopeSecret('m1', 'v1.k2.n.new', 'new1', T0 + 7, audit('member-scope.set-key'));
+        expect(await s.getMemberScope('m1')).toMatchObject({ sealed: 'v1.k2.n.new', hint: 'new1' });
+        expect(await auditCount(s)).toBe(2 + 3 + 3);
+        await s.deleteMemberScope('m1', audit('member-scope.delete'));
+        expect(await s.getMemberScope('m1')).toBeUndefined();
+        await expect(s.deleteMemberScope('m1', audit('d'))).rejects.toBeInstanceOf(StorageNotFoundError);
+        await expect(s.setMemberScopeStatus('nope', 'ok', null, T0, audit('d'))).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        );
+      });
+
+      test('a name is unique per user, not across users', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'same' }), audit('a'));
+        await s.createMemberScope(memberScope('m2', 'u2', { name: 'same' }), audit('a'));
+        await expect(
+          s.createMemberScope(memberScope('m3', 'u1', { name: 'same' }), audit('a')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+      });
+
+      test('deleting the user deletes their personal scopes', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1'), audit('a'));
+        await s.deleteUser('u1', audit('user.delete'));
+        expect(await s.getMemberScope('m1')).toBeUndefined();
+      });
+
+      test('loadAccess returns only the callers own scopes, and only for a stored workspace that allows them', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        await s.createWorkspace(workspace('on', { memberScopes: true }), [], audit('a'));
+        await s.createWorkspace(workspace('off'), [], audit('a'));
+        await s.createWorkspace(
+          workspace('pt', { mode: 'pass-through', memberScopes: true }),
+          [],
+          audit('a'),
+        );
+        for (const w of ['on', 'off', 'pt']) {
+          await s.createGrant(grant(`g1${w}`, w, 'u1'), audit('a'));
+          await s.createGrant(grant(`g2${w}`, w, 'u2'), audit('a'));
+        }
+        await s.createMemberScope(memberScope('m1', 'u1', { name: 'b' }), audit('a'));
+        await s.createMemberScope(memberScope('m2', 'u1', { name: 'a' }), audit('a'));
+        await s.createMemberScope(memberScope('m3', 'u2'), audit('a'));
+        expect((await s.loadAccess('u1', 'ws-on'))?.memberScopes.map((m) => m.id)).toEqual(['m2', 'm1']);
+        expect((await s.loadAccess('u2', 'ws-on'))?.memberScopes.map((m) => m.id)).toEqual(['m3']);
+        expect((await s.loadAccess('u1', 'ws-off'))?.memberScopes).toEqual([]);
+        expect((await s.loadAccess('u1', 'ws-pt'))?.memberScopes).toEqual([]);
+      });
+
+      test('the workspace switch is stored and updated', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(false);
+        await s.updateWorkspace('w1', { memberScopes: true }, T0 + 1, audit('workspace.update'));
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(true);
+        expect((await s.listWorkspaces())[0]?.memberScopes).toBe(true);
+        await s.updateWorkspace('w1', { memberScopes: false }, T0 + 2, audit('workspace.update'));
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(false);
+      });
+
+      test('sealed pages and re-sealing cover personal scopes with their kind', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.createCredential(credential('c2'), audit('a'));
+        await s.createMemberScope(memberScope('m1', 'u1'), audit('a'));
+        await s.createMemberScope(memberScope('m3', 'u1', { name: 'other' }), audit('a'));
+        const page = await s.listSealedPage(null, 10);
+        expect(page.map((r) => [r.id, r.kind])).toEqual([
+          ['c2', 'storefront-key'],
+          ['m1', 'member-scope'],
+          ['m3', 'member-scope'],
+        ]);
+        expect((await s.listSealedPage('c2', 1)).map((r) => r.id)).toEqual(['m1']);
+        const written = await s.resealCredentials([
+          { id: 'm1', previous: 'v1.k1.n-m1.m-m1', sealed: 'v1.k2.n.m1' },
+          { id: 'c2', previous: 'v1.k1.n-c2.c-c2', sealed: 'v1.k2.n.c2' },
+          { id: 'm3', previous: 'changed-meanwhile', sealed: 'v1.k2.n.m3' },
+        ]);
+        expect(written).toBe(2);
+        expect((await s.getMemberScope('m1'))?.sealed).toBe('v1.k2.n.m1');
+        expect((await s.getMemberScope('m3'))?.sealed).toBe('v1.k1.n-m3.m-m3');
+        expect((await s.getCredential('c2'))?.sealed).toBe('v1.k2.n.c2');
+      });
+    });
+
     describe('cascades', () => {
       test('deleting a user removes grants, tokens and identities, and keeps the audit rows', async (s, d) => {
         await s.createUser(user('u1'), audit('a'));
@@ -1016,8 +1144,9 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           users: [user('o1', { role: 'owner' }), user('u2')],
           credentials: [credential('c1')],
           scopes: [scope('s1', { credentialId: 'c1' }), scope('s2')],
+          memberScopes: [memberScope('m1', 'u2')],
           workspaces: [
-            { row: workspace('w1'), scopeIds: ['s1', 's2', 's1'] },
+            { row: workspace('w1', { memberScopes: true }), scopeIds: ['s1', 's2', 's1'] },
             { row: workspace('w2'), scopeIds: [] },
           ],
           grants: [grant('g1', 'w1', 'o1'), grant('g2', 'w1', 'u2', { scopes: ['scope-s1'] })],
@@ -1030,6 +1159,8 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await s.importAll(input);
         expect((await s.listUsers()).map((u) => u.id).sort()).toEqual(['o1', 'u2']);
         expect((await s.getCredential('c1'))?.sealed).toBe('v1.k1.n-c1.c-c1');
+        expect((await s.getMemberScope('m1'))?.sealed).toBe('v1.k1.n-m1.m-m1');
+        expect((await s.getWorkspace('w1'))?.memberScopes).toBe(true);
         expect((await s.workspaceScopeIds('w1')).sort()).toEqual(['s1', 's2']);
         expect(await s.workspaceScopeIds('w2')).toEqual([]);
         expect((await s.listGrants()).map((g) => g.id).sort()).toEqual(['g1', 'g2']);
@@ -1050,6 +1181,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           users: [user('o1', { role: 'owner' })],
           credentials: [],
           scopes: [],
+          memberScopes: [],
           workspaces: [],
           grants: [],
           tokens: [],
@@ -1068,6 +1200,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             users: [user('o1', { role: 'owner' })],
             credentials: [credential('c1'), credential('c2', { name: 'cred-c1' })],
             scopes: [],
+            memberScopes: [],
             workspaces: [],
             grants: [],
             tokens: [],

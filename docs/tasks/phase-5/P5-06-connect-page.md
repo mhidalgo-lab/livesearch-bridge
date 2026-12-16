@@ -1,7 +1,7 @@
 ---
 id: P5-06
 title: Connect page
-status: todo
+status: done
 depends: [P5-04]
 adr: ADR-0002
 ---
@@ -12,5 +12,5 @@ Client config snippets for the workspace URL, per client.
 
 ## Acceptance
 
-- [ ] Claude Code, Claude Desktop, IDE clients; token created from the page and shown once
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Claude Code, Claude Desktop, IDE clients; token created from the page and shown once
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

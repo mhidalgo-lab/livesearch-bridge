@@ -19,10 +19,13 @@ import type {
   IdentityRow,
   KeysetPage,
   LoginTransactionRow,
+  MemberScopeRow,
   NewAuditRow,
   PageResult,
   RunResult,
   ScopeRow,
+  SealedKind,
+  SealedRow,
   SessionRow,
   SetupCodeRow,
   SqlDriver,
@@ -68,7 +71,21 @@ const WORKSPACE = [
   'call_budget',
   'daily_quota',
   'default_scope',
+  'member_scopes',
   'disabled_at',
+  'created_at',
+  'updated_at',
+] as const;
+const MEMBER_SCOPE = [
+  'id',
+  'user_id',
+  'name',
+  'config',
+  'sealed',
+  'hint',
+  'status',
+  'status_code',
+  'checked_at',
   'created_at',
   'updated_at',
 ] as const;
@@ -200,6 +217,49 @@ const scopeFrom = (r: Row): ScopeRow => ({
   updatedAt: num(r['updated_at']),
 });
 
+const memberScopeFrom = (r: Row): MemberScopeRow => ({
+  id: str(r['id']),
+  userId: str(r['user_id']),
+  name: str(r['name']),
+  config: str(r['config']),
+  sealed: str(r['sealed']),
+  hint: str(r['hint']),
+  status: str(r['status']) as CredentialStatus,
+  statusCode: strOrNull(r['status_code']),
+  checkedAt: numOrNull(r['checked_at']),
+  createdAt: num(r['created_at']),
+  updatedAt: num(r['updated_at']),
+});
+
+const workspaceParams = (w: WorkspaceRow): SqlValue[] => [
+  w.id,
+  w.name,
+  w.mode,
+  json(w.groups),
+  jsonOrNull(w.tools),
+  w.callBudget,
+  w.dailyQuota,
+  w.defaultScope,
+  w.memberScopes ? 1 : 0,
+  w.disabledAt,
+  w.createdAt,
+  w.updatedAt,
+];
+
+const memberScopeParams = (m: MemberScopeRow): SqlValue[] => [
+  m.id,
+  m.userId,
+  m.name,
+  m.config,
+  m.sealed,
+  m.hint,
+  m.status,
+  m.statusCode,
+  m.checkedAt,
+  m.createdAt,
+  m.updatedAt,
+];
+
 const workspaceFrom = (r: Row): WorkspaceRow => ({
   id: str(r['id']),
   name: str(r['name']),
@@ -209,6 +269,7 @@ const workspaceFrom = (r: Row): WorkspaceRow => ({
   callBudget: num(r['call_budget']),
   dailyQuota: numOrNull(r['daily_quota']),
   defaultScope: strOrNull(r['default_scope']),
+  memberScopes: num(r['member_scopes']) === 1,
   disabledAt: numOrNull(r['disabled_at']),
   createdAt: num(r['created_at']),
   updatedAt: num(r['updated_at']),
@@ -692,20 +753,31 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
     async listSealedPage(afterId, limit) {
       const rows = await all({
-        sql: 'SELECT id, sealed FROM credentials WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?',
+        sql: `SELECT id, sealed, kind FROM (
+                SELECT id, sealed, 'storefront-key' AS kind FROM credentials
+                UNION ALL
+                SELECT id, sealed, 'member-scope' AS kind FROM member_scopes
+              ) WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?`,
         params: [afterId, afterId, Math.max(1, Math.floor(limit))],
       });
-      return rows.map((r) => ({ id: str(r['id']), sealed: str(r['sealed']) }));
+      return rows.map(
+        (r): SealedRow => ({
+          id: str(r['id']),
+          sealed: str(r['sealed']),
+          kind: str(r['kind']) as SealedKind,
+        }),
+      );
     },
     async resealCredentials(rows, audit) {
       if (rows.length === 0) return 0;
       const results = await batch([
         ...(audit === undefined ? [] : [auditStatement({ audit })]),
-        ...rows.map(
-          (r): SqlStatement => ({
-            sql: 'UPDATE credentials SET sealed = ? WHERE id = ? AND sealed = ?',
+        // Credentials and personal scopes share one id space (random ids): the statement of the other table changes nothing.
+        ...rows.flatMap((r): SqlStatement[] =>
+          ['credentials', 'member_scopes'].map((table) => ({
+            sql: `UPDATE ${table} SET sealed = ? WHERE id = ? AND sealed = ?`,
             params: [r.sealed, r.id, r.previous],
-          }),
+          })),
         ),
       ]);
       return results.slice(audit === undefined ? 0 : 1).reduce((n, r) => n + r.changes, 0);
@@ -746,22 +818,70 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return rows.map(scopeFrom);
     },
 
+    // ---- personal scopes (ADR-0018)
+    async createMemberScope(m, a) {
+      await create(a, [insert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))]);
+    },
+    async updateMemberScopeConfig(id, config, now, a) {
+      await changeExisting('member_scopes', id, a, [
+        updateStatement('member_scopes', id, [
+          ['config', config],
+          ['status', 'unknown'],
+          ['status_code', null],
+          ['checked_at', null],
+          ['updated_at', now],
+        ]),
+      ]);
+    },
+    async updateMemberScopeSecret(id, sealed, hint, now, a) {
+      await changeExisting('member_scopes', id, a, [
+        updateStatement('member_scopes', id, [
+          ['sealed', sealed],
+          ['hint', hint],
+          ['status', 'unknown'],
+          ['status_code', null],
+          ['checked_at', null],
+          ['updated_at', now],
+        ]),
+      ]);
+    },
+    async setMemberScopeStatus(id, status, code, at, a) {
+      await changeExisting('member_scopes', id, a, [
+        updateStatement('member_scopes', id, [
+          ['status', status],
+          ['status_code', code],
+          ['checked_at', at],
+        ]),
+      ]);
+    },
+    async deleteMemberScope(id, a) {
+      await changeExisting('member_scopes', id, a, [
+        { sql: 'DELETE FROM member_scopes WHERE id = ?', params: [id] },
+      ]);
+    },
+    async getMemberScope(id) {
+      const r = await one({
+        sql: `SELECT ${MEMBER_SCOPE.join(', ')} FROM member_scopes WHERE id = ?`,
+        params: [id],
+      });
+      return r && memberScopeFrom(r);
+    },
+    async listMemberScopes(userId) {
+      const rows = await all(
+        userId === undefined
+          ? { sql: `SELECT ${MEMBER_SCOPE.join(', ')} FROM member_scopes ORDER BY user_id, name` }
+          : {
+              sql: `SELECT ${MEMBER_SCOPE.join(', ')} FROM member_scopes WHERE user_id = ? ORDER BY name`,
+              params: [userId],
+            },
+      );
+      return rows.map(memberScopeFrom);
+    },
+
     // ---- workspaces
     async createWorkspace(w, scopeIds, a) {
       await create(a, [
-        insert('workspaces', WORKSPACE, [
-          w.id,
-          w.name,
-          w.mode,
-          json(w.groups),
-          jsonOrNull(w.tools),
-          w.callBudget,
-          w.dailyQuota,
-          w.defaultScope,
-          w.disabledAt,
-          w.createdAt,
-          w.updatedAt,
-        ]),
+        insert('workspaces', WORKSPACE, [...workspaceParams(w)]),
         ...uniqueIds(scopeIds).map((s) =>
           insert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, s]),
         ),
@@ -775,6 +895,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (patch.callBudget !== undefined) sets.push(['call_budget', patch.callBudget]);
       if (patch.dailyQuota !== undefined) sets.push(['daily_quota', patch.dailyQuota]);
       if (patch.defaultScope !== undefined) sets.push(['default_scope', patch.defaultScope]);
+      if (patch.memberScopes !== undefined) sets.push(['member_scopes', patch.memberScopes ? 1 : 0]);
       if (patch.disabledAt !== undefined) sets.push(['disabled_at', patch.disabledAt]);
       sets.push(['updated_at', now]);
       await changeExisting('workspaces', id, a, [updateStatement('workspaces', id, sets)]);
@@ -884,7 +1005,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
                FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
                        JOIN scopes s ON s.id = ws.scope_id
                        JOIN credentials c ON c.id = s.credential_id
-                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json
+                      WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json,
+            (SELECT json_group_array(${jsonObject(MEMBER_SCOPE, 'm')})
+               FROM (SELECT m.* FROM member_scopes m
+                      WHERE m.user_id = u.id AND w.member_scopes = 1 AND w.mode = 'stored'
+                      ORDER BY m.name) m) AS member_scopes_json
           FROM users u
           JOIN workspaces w ON w.name = ?
           JOIN grants g ON g.user_id = u.id AND g.workspace_id = w.id
@@ -900,6 +1025,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         grant: grantFrom(parse('grant_json')),
         scopes: parseList('scopes_json').map(scopeFrom),
         credentials: parseList('credentials_json').map(credentialFrom),
+        memberScopes: parseList('member_scopes_json').map(memberScopeFrom),
       };
     },
 
@@ -925,19 +1051,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           return guardedInsert('audit', cols, auditParams(row));
         }),
         guardedInsert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
-        guardedInsert('workspaces', WORKSPACE, [
-          w.id,
-          w.name,
-          w.mode,
-          json(w.groups),
-          jsonOrNull(w.tools),
-          w.callBudget,
-          w.dailyQuota,
-          w.defaultScope,
-          w.disabledAt,
-          w.createdAt,
-          w.updatedAt,
-        ]),
+        guardedInsert('workspaces', WORKSPACE, [...workspaceParams(w)]),
         guardedInsert('grants', GRANT, [
           g.id,
           g.workspaceId,
@@ -1001,23 +1115,12 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             c.updatedAt,
           ]),
         ),
+        ...input.memberScopes.map((m) => guardedInsert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))),
         ...input.scopes.map((s) =>
           guardedInsert('scopes', SCOPE, [s.id, s.name, s.config, s.credentialId, s.createdAt, s.updatedAt]),
         ),
         ...input.workspaces.flatMap(({ row: w, scopeIds }) => [
-          guardedInsert('workspaces', WORKSPACE, [
-            w.id,
-            w.name,
-            w.mode,
-            json(w.groups),
-            jsonOrNull(w.tools),
-            w.callBudget,
-            w.dailyQuota,
-            w.defaultScope,
-            w.disabledAt,
-            w.createdAt,
-            w.updatedAt,
-          ]),
+          guardedInsert('workspaces', WORKSPACE, [...workspaceParams(w)]),
           ...uniqueIds(scopeIds).map((sid) =>
             guardedInsert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, sid]),
           ),

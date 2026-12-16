@@ -51,7 +51,7 @@ export interface UiKit {
   /** `303` to a same-origin path, optionally with a flash message on the next page. */
   redirect(path: string, flash?: FlashCode): Response;
   /**
-   * The answer to an admin API result that is not a success: `reauth_required` becomes a 303 to
+   * The answer to an admin API result that is not a success: `LB_ADMIN_REAUTH_REQUIRED` becomes a 303 to
    * `/auth/reauth?next=<back>`, a lost session (401) the sign-in redirect, anything else a redirect to `back` with a fixed
    * message chosen from the status. Nothing from the response body is shown. Use {@link formErrors} to show field
    * errors instead.
@@ -82,9 +82,12 @@ export function errorCodeOf(body: unknown): string | null {
   return typeof error?.code === 'string' ? error.code : null;
 }
 
-/** Whether an API result asks for a fresh authentication. */
+/** The admin API's code for "this needs a sign-in from the last 10 minutes" (403). */
+export const REAUTH_REQUIRED_CODE = 'LB_ADMIN_REAUTH_REQUIRED';
+
+/** Whether an API result asks for a fresh authentication: exactly status 403 and {@link REAUTH_REQUIRED_CODE}. */
 export const needsReauth = (result: ApiResult): boolean =>
-  result.status === 403 && errorCodeOf(result.body)?.toLowerCase().endsWith('reauth_required') === true;
+  result.status === 403 && errorCodeOf(result.body) === REAUTH_REQUIRED_CODE;
 
 /** The `/auth/reauth?next=` address that returns to `back` (a same-origin path) after signing in again. */
 export const reauthHref = (back: string): string =>
@@ -103,7 +106,7 @@ const FLASH_BY_STATUS = (status: number): FlashCode => {
 export interface FormErrorSummary {
   /** One sentence for the top of the form. */
   readonly message: string;
-  /** Per-field messages, keyed by the first path segment the API named. */
+  /** Per-field messages, keyed by the first and the last path segment the API named. */
   readonly fields: Readonly<Record<string, string>>;
 }
 
@@ -125,11 +128,16 @@ export function formErrors(body: unknown): FormErrorSummary | null {
   const fields: Record<string, string> = {};
   const rest = message.replace(/^Invalid [^:]{1,40}:\s*/, '').replace(/\s*\(and \d+ more\)\.?$/, '');
   for (const part of rest.split('; ')) {
-    const m = /^([A-Za-z0-9_-]{1,24})(?:\.[^:]{0,60})?:\s*(.{1,200}?)\.?$/.exec(part);
-    const key = m?.[1];
-    const text = m?.[2];
-    if (key !== undefined && text !== undefined && key !== 'body' && !Object.hasOwn(fields, key)) {
-      fields[key] = text;
+    const m = /^([A-Za-z0-9_-]{1,24})((?:\.[A-Za-z0-9_-]{1,24}){0,3}):\s*(.{1,200}?)\.?$/.exec(part);
+    const first = m?.[1];
+    const text = m?.[3];
+    if (first === undefined || text === undefined) continue;
+    // A nested path (`config.environmentId`) is keyed by its first segment and by its last, so a form field with that name
+    // shows the message.
+    const last = m?.[2]?.split('.').pop();
+    for (const key of [first, last]) {
+      if (key !== undefined && key !== '' && key !== 'body' && !Object.hasOwn(fields, key))
+        fields[key] = text;
     }
   }
   return { message, fields: Object.freeze(fields) };
@@ -143,17 +151,19 @@ export function readCursor(c: Context, name = 'cursor'): string | null {
 
 /**
  * A same-origin link to another page of a list: `path` plus the other query `params` (undefined and empty ones are left
- * out) plus the `cursor`, everything percent-encoded. A null cursor gives null (no such page).
+ * out) plus the cursor (query parameter `name`, default `cursor`; give a page's own name when a page shows several
+ * lists), everything percent-encoded. A null cursor gives null (no such page).
  */
 export function cursorHref(
   path: string,
   cursor: string | null | undefined,
   params: Readonly<Record<string, string | undefined>> = {},
+  name = 'cursor',
 ): string | null {
   if (cursor === null || cursor === undefined || cursor === '') return null;
   const query = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') query.set(k, v);
-  query.set('cursor', cursor);
+  query.set(name, cursor);
   return `${localHref(path)}?${query}`;
 }
 
@@ -162,8 +172,12 @@ export function pagerLinks(
   path: string,
   cursors: { readonly next?: string | null | undefined; readonly prev?: string | null | undefined },
   params: Readonly<Record<string, string | undefined>> = {},
+  name = 'cursor',
 ): { readonly prev: string | null; readonly next: string | null } {
-  return { prev: cursorHref(path, cursors.prev, params), next: cursorHref(path, cursors.next, params) };
+  return {
+    prev: cursorHref(path, cursors.prev, params, name),
+    next: cursorHref(path, cursors.next, params, name),
+  };
 }
 
 const tokensEqual = (a: string, b: string): boolean => {

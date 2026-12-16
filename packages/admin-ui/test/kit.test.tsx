@@ -117,9 +117,12 @@ describe('forms', () => {
 });
 
 describe('failures from the API', () => {
-  it('reauth_required becomes a redirect to /auth/reauth with the page to come back to', async () => {
+  it('LB_ADMIN_REAUTH_REQUIRED becomes a redirect to /auth/reauth with the page to come back to', async () => {
     const { app, fake } = appWith();
-    fake.answer = { status: 403, body: { error: { code: 'reauth_required', message: 'Sign in again.' } } };
+    fake.answer = {
+      status: 403,
+      body: { error: { code: 'LB_ADMIN_REAUTH_REQUIRED', message: 'Sign in again.' } },
+    };
     const res = await app.request('/f', post('_csrf=csrf-token-1&id=1'));
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe('/auth/reauth?next=%2Fadmin%2Fthings');
@@ -160,6 +163,7 @@ describe('failures from the API', () => {
   it('needsReauth looks at the status and the code only', () => {
     expect(needsReauth({ status: 403, body: { error: { code: 'LB_ADMIN_REAUTH_REQUIRED' } } })).toBe(true);
     expect(needsReauth({ status: 403, body: { error: { code: 'LB_ADMIN_FORBIDDEN' } } })).toBe(false);
+    expect(needsReauth({ status: 403, body: { error: { code: 'reauth_required' } } })).toBe(false);
     expect(needsReauth({ status: 200, body: { error: { code: 'reauth_required' } } })).toBe(false);
     expect(needsReauth({ status: 403, body: null })).toBe(false);
     expect(reauthHref('/admin/users?cursor=a')).toBe('/auth/reauth?next=%2Fadmin%2Fusers%3Fcursor%3Da');
@@ -183,6 +187,16 @@ describe('formErrors', () => {
     });
     expect(r?.fields).toEqual({ name: 'Too small', email: 'Invalid email' });
     expect(r?.message).toContain('Too small');
+  });
+
+  it('keys a nested path by its first and its last segment', () => {
+    const r = formErrors({
+      error: {
+        code: 'LB_INPUT_INVALID',
+        message: 'Invalid body: config.environmentId: Too small; name: Bad.',
+      },
+    });
+    expect(r?.fields).toEqual({ config: 'Too small', environmentId: 'Too small', name: 'Bad' });
   });
 
   it('keeps unstructured messages as the summary only', () => {
@@ -227,6 +241,13 @@ describe('paging links', () => {
     expect(url.searchParams.get('cursor')).toBe(cursor);
     expect([...url.searchParams.keys()]).toEqual(['q', 'cursor']);
     expect(link).not.toMatch(/[<>"' ]/);
+  });
+
+  it('names the cursor of each list when a page shows several', () => {
+    expect(pagerLinks('/admin/users/u1', { next: 'n', prev: 'p' }, { scursor: 's' }, 'gcursor')).toEqual({
+      prev: '/admin/users/u1?scursor=s&gcursor=p',
+      next: '/admin/users/u1?scursor=s&gcursor=n',
+    });
   });
 
   it('gives no link without a cursor', () => {

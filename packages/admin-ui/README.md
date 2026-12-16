@@ -27,7 +27,7 @@ app.route('/admin', createAdminUi({ panel, api, publicUrl, version, now }));
 4. Talk to the server with `kit.api(c, 'POST', adminPath`/admin/v1/things/${id}`, body, form)`. Values in `adminPath`
    are percent-encoded as one segment each. Changes need the verified `form` of the same request.
 5. Finish a post with `kit.redirect('/admin/x', 'saved')` (303 plus a flash code) or, when the API refused,
-   `kit.fail(c, result, '/admin/x')`: `reauth_required` becomes a 303 to `/auth/reauth?next=`, a lost session goes to
+   `kit.fail(c, result, '/admin/x')`: `LB_ADMIN_REAUTH_REQUIRED` becomes a 303 to `/auth/reauth?next=`, a lost session goes to
    sign-in, anything else redirects back with a fixed message. To show field errors on the form instead, render
    `formErrors(result.body)` (`message` for `<FormErrors>`, `fields[name]` for a field's `error`).
 6. Add an entry to `NAV_ITEMS` in `src/components.tsx` with its least role.

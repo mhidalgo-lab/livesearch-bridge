@@ -1,7 +1,7 @@
 ---
 id: P6-06
 title: Abuse controls for unauthenticated endpoints
-status: todo
+status: done
 depends: [P6-03]
 adr: ADR-0009
 ---
@@ -12,5 +12,5 @@ Registration, metadata fetch and the consent post are reachable without a token:
 
 ## Acceptance
 
-- [ ] Edge rate limits on Workers; operator view of refusals
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Edge rate limits on Workers; operator view of refusals
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

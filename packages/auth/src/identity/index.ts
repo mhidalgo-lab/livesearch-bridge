@@ -15,6 +15,7 @@ export {
   type IdentitySettings,
   identityHosts,
   identitySettingsFromEnv,
+  type OAuthSettings,
   type ProviderSettings,
   parsePublicUrl,
   providerRouteId,

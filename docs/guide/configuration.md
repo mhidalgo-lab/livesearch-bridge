@@ -213,9 +213,12 @@ wrong or half-set group fails the start and names the setting, never its value.
 | `LB_LOGIN_AUTO_PROVISION` | `off` | `member`: an allowed email with no user gets a new `member`. Needs an allowlist (otherwise the start fails). |
 | `LB_PANEL_TOKEN_SIGNIN` | `off` | `on`: an owner or admin can sign in by pasting an admin-scope device token. Failures count against the authentication throttle. |
 | `LB_SESSION_IDLE_MINUTES`, `LB_SESSION_MAX_HOURS` | `30`, `12` | Session idle timeout and absolute lifetime. |
+| `LB_OAUTH` | `off` | `on`: serve the OAuth 2.1 authorization server for MCP clients (ADR-0019). Needs `LB_PUBLIC_URL` and a sign-in method. See [OAuth](oauth.md). |
+| `LB_OAUTH_CLIENT_METADATA_HOSTS` | empty | Hosts allowed to serve client ID metadata documents: comma-separated exact host names (optional `:port`), or `*` (any public host; on `serve` a host resolving to a private address is refused). Empty: CIMD off. Refused while `LB_OAUTH` is off. |
 
 Callback URLs to register at the provider are the ones in the table. See [Managing the team server](admin.md#signing-in-to-the-panel)
-for the first owner and the setup code.
+for the first owner and the setup code, and [OAuth](oauth.md) for connecting claude.ai, the mobile apps and other OAuth
+clients. Dynamic client registration is not a variable: an owner switches it in the panel.
 
 **Workspace limits.** A workspace has a per-call budget and an optional daily quota of upstream requests (UTC day,
 counted in the database, and enforced atomically). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`;

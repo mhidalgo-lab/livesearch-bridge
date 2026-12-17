@@ -1,7 +1,7 @@
 ---
 id: P6-09
 title: OAuth docs, review and release 0.6.0
-status: todo
+status: doing
 depends: [P6-06, P6-07, P6-08]
 adr: ADR-0001
 ---

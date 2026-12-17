@@ -74,6 +74,9 @@ const SCOPE_CONFIG = {
   storeViewCode: 'default',
   customerGroup: '0',
 };
+/** The OAuth client every seeded connection goes through (a client metadata document URL, ADR-0019). */
+const CIMD_CLIENT = 'https://client.example.test/oauth/metadata.json';
+const DCR_CLIENT = 'lbc_MMMMMMMMMMMMMMMMMMMMMM';
 /** One sample per operation id. `subject` is the user id the route is about (users, tokens). */
 const SAMPLES: Record<string, Sample> = {
   getMe: {},
@@ -133,6 +136,15 @@ const SAMPLES: Record<string, Sample> = {
   deleteMyScope: { params: () => ({ id: 'ms-memberb' }) },
   listUserMemberScopes: { params: (u) => ({ id: u }) },
   deleteMemberScope: { params: () => ({ id: 'ms-memberb' }) },
+  listMyConnections: {},
+  revokeMyConnection: { params: (u) => ({ id: `con-${u}` }) },
+  listConnections: { query: '?limit=5' },
+  revokeConnection: { params: (u) => ({ id: `con-${u}` }) },
+  listOAuthClients: { query: '?limit=5' },
+  deleteOAuthClient: { query: `?id=${encodeURIComponent(CIMD_CLIENT)}` },
+  approveOAuthClient: { query: `?id=${DCR_CLIENT}` },
+  getOAuthSettings: {},
+  updateOAuthSettings: { body: { dcr: true } },
 };
 
 const fill = (template: string, params: Record<string, string>): string =>
@@ -186,6 +198,78 @@ export function defineAdminIsolationMatrix(target: Target): void {
           { id: `idn-${user}`, userId: user, provider: 'github', subject: `sub-${user}`, createdAt: now },
           noAudit(),
         );
+      }
+      // One OAuth connection (a connected app) per user, through one client (ADR-0019).
+      await world.h.storage.registerOAuthClient(
+        {
+          id: CIMD_CLIENT,
+          kind: 'cimd',
+          name: 'Client App',
+          redirectUris: ['https://client.example.test/callback'],
+          authMethod: 'none',
+          secretHash: null,
+          createdAt: now,
+          updatedAt: now,
+          lastUsedAt: null,
+          grantTypes: ['authorization_code', 'refresh_token'],
+          approvedAt: null,
+        },
+        1000,
+        noAudit(),
+      );
+      // A registered client awaiting approval.
+      await world.h.storage.registerOAuthClient(
+        {
+          id: DCR_CLIENT,
+          kind: 'dcr',
+          name: 'Pending App',
+          redirectUris: ['https://client.example.test/callback'],
+          authMethod: 'none',
+          secretHash: null,
+          createdAt: now,
+          updatedAt: now,
+          lastUsedAt: null,
+          grantTypes: ['authorization_code', 'refresh_token'],
+          approvedAt: null,
+        },
+        1000,
+        noAudit(),
+      );
+      for (const [i, user] of ['memberb', 'admin', 'owner'].entries()) {
+        const token = (kind: 'access' | 'refresh') => ({
+          id: `ot-${user}-${kind}`,
+          connectionId: `con-${user}`,
+          kind,
+          prefix: `${kind === 'access' ? 'a' : 'r'}${String(i).padStart(7, '0')}`,
+          hash: `${i}`.padEnd(64, kind === 'access' ? 'a' : 'b'),
+          createdAt: now,
+          expiresAt: now + 3_600_000,
+          rotatedAt: null,
+          replacedBy: null,
+          graceBy: null,
+          revokedAt: null,
+        });
+        const result = await world.h.storage.exchangeOAuthCode({
+          connection: {
+            id: `con-${user}`,
+            userId: user,
+            clientId: CIMD_CLIENT,
+            workspaceId: 'id-ws-north',
+            clientName: 'Client App',
+            createdAt: now,
+            lastUsedAt: null,
+            expiresAt: now + 90 * 86_400_000,
+            revokedAt: null,
+            revokedReason: null,
+            codeHash: null,
+          },
+          access: token('access'),
+          refresh: token('refresh'),
+          cap: 10,
+          now,
+          audit: noAudit().audit,
+        });
+        if (!result.ok) throw new Error(`seeding a connection failed: ${result.reason}`);
       }
       return world;
     }
@@ -409,6 +493,7 @@ export function defineAdminIsolationMatrix(target: Target): void {
             'createToken',
             'revokeAllTokens',
             'revokeToken',
+            'revokeConnection',
           ]),
         );
       });
@@ -423,6 +508,7 @@ export function defineAdminIsolationMatrix(target: Target): void {
                 await world.h.storage.listTokens('owner'),
                 await world.h.storage.listSessions('owner', 0),
                 await world.h.storage.listIdentities('owner'),
+                await world.h.storage.getOAuthConnection('con-owner'),
               ]);
             const before = await snapshot();
             const res = await api(world, 'admin', op, 'owner');

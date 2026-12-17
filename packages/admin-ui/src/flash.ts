@@ -14,6 +14,7 @@ export type FlashCode =
   | 'saved'
   | 'created'
   | 'deleted'
+  | 'approved'
   | 'revoked'
   | 'checked'
   | 'disabled'
@@ -42,6 +43,7 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
   saved: { kind: 'success', text: 'Saved.' },
   created: { kind: 'success', text: 'Created.' },
   deleted: { kind: 'success', text: 'Deleted.' },
+  approved: { kind: 'success', text: 'Approved. People can now connect this app.' },
   revoked: { kind: 'success', text: 'Revoked. It stopped working at once.' },
   checked: { kind: 'info', text: 'Checked. The status is shown below.' },
   disabled: { kind: 'success', text: 'Disabled.' },

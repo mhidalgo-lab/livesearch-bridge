@@ -2,6 +2,7 @@
 // The pages of the sign-in routes (`/auth/*`) and the renderer contract the panel package fills in. The built-in
 // renderer is deliberately plain: escaped text, no inline script or style (ADR-0017 CSP), forms that post with a CSRF
 // field. The panel package supplies a nicer one with the same structure.
+import type { ConsentPageInput } from './oauth/pages.ts';
 
 export interface AuthProviderLink {
   /** URL key: `google`, `github`, `oidc`, `cf-access`, or `token`. */
@@ -45,6 +46,11 @@ export interface AuthPageRenderer {
   }): string;
   /** A generic error page with the request id. */
   error(p: { requestId: string; status: number; title: string }): string;
+  /**
+   * The OAuth consent page (`GET /oauth/authorize`, ADR-0019): a form that posts the fields, `_csrf` and `decision`
+   * (`allow` or `deny`) to `/oauth/authorize`. Optional: the built-in page is used when a renderer has none.
+   */
+  consent?(p: ConsentPageInput): string;
 }
 
 const ESCAPES: Readonly<Record<string, string>> = {

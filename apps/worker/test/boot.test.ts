@@ -118,6 +118,32 @@ describe('boot', () => {
     const { AUTH_FAILURES: _omit, ...rest } = bindings;
     await expect(boot({ DB, ...rest, LB_MASTER_KEY: key } as never)).rejects.toThrow(/AUTH_FAILURES/);
   });
+
+  it('needs the OAuth Rate Limiting bindings only while LB_OAUTH=on (ADR-0019)', async () => {
+    const key = randomKey();
+    const oauthEnv = {
+      LB_PUBLIC_URL: 'https://bridge.example.test',
+      LB_PANEL_TOKEN_SIGNIN: 'on',
+      LB_OAUTH: 'on',
+    };
+    const withoutOAuth = bindings;
+    await expect(
+      boot({ DB: await freshDb(), ...withoutOAuth, LB_MASTER_KEY: key } as never),
+    ).resolves.toBeDefined();
+    await expect(
+      boot({ DB: await freshDb(), ...withoutOAuth, ...oauthEnv, LB_MASTER_KEY: key } as never),
+    ).rejects.toThrow(/RATE_LIMIT_OAUTH/);
+    await expect(
+      boot({
+        DB: await freshDb(),
+        ...withoutOAuth,
+        RATE_LIMIT_OAUTH: allow,
+        RATE_LIMIT_OAUTH_REGISTER: allow,
+        ...oauthEnv,
+        LB_MASTER_KEY: key,
+      } as never),
+    ).resolves.toBeDefined();
+  });
 });
 
 describe('createBooter', () => {

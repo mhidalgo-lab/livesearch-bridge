@@ -24,6 +24,11 @@ export interface PanelContext {
   /** Authenticated in the last 10 minutes (the admin API asks for it before high-impact changes). */
   readonly recentAuth: boolean;
   readonly requestId: string;
+  /**
+   * OAuth for MCP clients is on (ADR-0019): the navigation shows the OAuth screens. Set by the kit from
+   * {@link AdminUiDeps.oauth}; a host need not set it.
+   */
+  readonly oauth?: boolean;
 }
 
 export type ApiMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -43,6 +48,8 @@ export interface AdminUiDeps {
   readonly publicUrl: string;
   readonly version: string;
   readonly now: () => number;
+  /** OAuth for MCP clients is on (`LB_OAUTH=on`, ADR-0019): the "Connected apps" and "OAuth" entries are shown. */
+  readonly oauth?: boolean;
 }
 
 /** A sign-in method the host offers. `redirect`: identity provider; `header`: Cloudflare Access; `token`: admin token. */
@@ -76,4 +83,29 @@ export interface AuthPageRenderer {
     tokenSignIn: boolean;
   }): string;
   error(p: { requestId: string; status: number; title: string }): string;
+  /** The OAuth consent page (ADR-0019); see `ConsentPageInput`. */
+  consent?(p: ConsentPageInput): string;
+}
+
+/**
+ * What the OAuth consent page shows (ADR-0019, P6-04). The same shape as the host's `ConsentPageInput`. The client's
+ * name is untrusted text: rendered through JSX escaping only.
+ */
+export interface ConsentPageInput {
+  readonly requestId: string;
+  readonly csrfToken: string;
+  readonly clientName: string | null;
+  /** The host of a CIMD `client_id` URL, or "a registered client". */
+  readonly clientOrigin: string;
+  readonly clientKind: 'cimd' | 'dcr';
+  /** DCR: how long ago it was registered here ("5 minutes ago"); such a client is labelled unverified. */
+  readonly registeredAgo?: string;
+  readonly redirectHost: string;
+  readonly workspace: string;
+  readonly tools: readonly string[];
+  readonly replaces: boolean;
+  readonly atCap: boolean;
+  readonly maxConnections: number;
+  readonly connectionsHref: string;
+  readonly fields: ReadonlyArray<readonly [string, string]>;
 }

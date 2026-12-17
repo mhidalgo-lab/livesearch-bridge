@@ -7,14 +7,19 @@
 import type { JSX } from 'hono/jsx/jsx-runtime';
 import { Layout, localHref, RadioGroup } from './components.tsx';
 import { errorText, renderDocument } from './pages.tsx';
-import type { AuthPageRenderer, AuthProviderLink } from './types.ts';
+import type { AuthPageRenderer, AuthProviderLink, ConsentPageInput } from './types.ts';
 
 /** Where a sign-in sends the person when `next` is missing or is not a local path. */
 export const DEFAULT_NEXT = '/admin';
 
+/** The OAuth authorization endpoint (ADR-0019): its query may be up to 2 048 characters long. */
+const OAUTH_AUTHORIZE = '/oauth/authorize';
+
 /** A same-origin path to return to after sign-in, or the panel's start page. Never an absolute URL. */
 export function safeNext(next: string | undefined): string {
-  if (next === undefined || next.length > 512) return DEFAULT_NEXT;
+  if (next === undefined) return DEFAULT_NEXT;
+  const oauth = next === OAUTH_AUTHORIZE || next.startsWith(`${OAUTH_AUTHORIZE}?`);
+  if (next.length > (oauth ? 2048 : 512)) return DEFAULT_NEXT;
   try {
     return localHref(next);
   } catch {
@@ -229,8 +234,96 @@ function ErrorPage(p: Parameters<AuthPageRenderer['error']>[0]): JSX.Element {
   );
 }
 
-/** The pages of `/auth/*`. */
+function ConsentPage(p: ConsentPageInput): JSX.Element {
+  const name = p.clientName ?? 'An application';
+  const hidden = (
+    <>
+      <input type="hidden" name="_csrf" value={p.csrfToken} />
+      {p.fields.map(([k, v]) => (
+        <input type="hidden" name={k} value={v} />
+      ))}
+    </>
+  );
+  return (
+    <Layout title="Connect an application">
+      {p.clientKind === 'dcr' ? (
+        <>
+          <div class="flash flash-error" role="alert">
+            <strong>{`Unverified app, registered here ${p.registeredAgo ?? ''}.`}</strong> This server cannot
+            confirm who made it. Its name below is its own claim.
+          </div>
+          <p>
+            An application that calls itself <strong>{name}</strong> wants to use the workspace{' '}
+            <strong>{p.workspace}</strong> as you.
+          </p>
+        </>
+      ) : (
+        <p>
+          <strong>{name}</strong> (published by <code>{p.clientOrigin}</code>) wants to use the workspace{' '}
+          <strong>{p.workspace}</strong> as you.
+        </p>
+      )}
+      <p>
+        After you answer, your browser goes to{' '}
+        <strong>
+          <code>{p.redirectHost}</code>
+        </strong>
+        . Allow only if you expect that.
+      </p>
+      <section class="card" aria-labelledby="consent-tools">
+        <h2 id="consent-tools">It will be able to call these tools</h2>
+        {p.tools.length === 0 ? (
+          <p class="muted">No tools.</p>
+        ) : (
+          <ul>
+            {p.tools.map((t) => (
+              <li>
+                <code>{t}</code>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p class="muted">
+          It cannot change anything on this server. You can disconnect it at any time in{' '}
+          <a href={localHref(p.connectionsHref)}>Connected apps</a>.
+        </p>
+      </section>
+      {p.replaces ? (
+        <div class="flash flash-info" role="status">
+          This replaces the connection this application already has to this workspace.
+        </div>
+      ) : null}
+      {p.atCap ? (
+        <>
+          <div class="flash flash-error" role="alert">
+            {`You already have ${p.maxConnections} connected apps. Disconnect one in Connected apps, then try again.`}
+          </div>
+          <form method="post" action="/oauth/authorize" aria-label="Cancel the connection">
+            {hidden}
+            <button type="submit" class="button button-secondary" name="decision" value="deny">
+              Cancel
+            </button>
+          </form>
+        </>
+      ) : (
+        <form method="post" action="/oauth/authorize" aria-label="Allow or deny the connection">
+          {hidden}
+          <button type="submit" class="button" name="decision" value="allow">
+            Allow
+          </button>{' '}
+          <button type="submit" class="button button-secondary" name="decision" value="deny">
+            Deny
+          </button>
+        </form>
+      )}
+      <RequestId id={p.requestId} />
+    </Layout>
+  );
+}
+
+/** The pages of `/auth/*` and the OAuth consent page. */
 export const authPages: AuthPageRenderer = {
+  consent: (p) => renderDocument(<ConsentPage {...p} />),
   signIn: (p) => renderDocument(<SignInPage {...p} />),
   setup: (p) => renderDocument(<SetupPage {...p} />),
   reauth: (p) => renderDocument(<ReauthPage {...p} />),

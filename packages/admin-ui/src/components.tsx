@@ -27,6 +27,13 @@ export interface NavItem {
   readonly label: string;
   /** Least role that sees the entry (the route checks again). */
   readonly minRole: UiRole;
+  /** Shown only while this feature is on (`oauth`: OAuth for MCP clients, ADR-0019). */
+  readonly feature?: 'oauth';
+}
+
+/** Features of the server that add navigation entries. */
+export interface NavFeatures {
+  readonly oauth?: boolean | undefined;
 }
 
 /** Owners and admins manage the server; everyone sees their own access, the connect page and their account. */
@@ -39,14 +46,20 @@ export const NAV_ITEMS: readonly NavItem[] = Object.freeze([
   { href: '/admin/tokens', label: 'Tokens', minRole: 'admin' },
   { href: '/admin/audit', label: 'Audit', minRole: 'admin' },
   { href: '/admin/usage', label: 'Usage', minRole: 'admin' },
+  { href: '/admin/oauth', label: 'OAuth', minRole: 'admin', feature: 'oauth' },
   { href: '/admin/me', label: 'My access', minRole: 'member' },
   { href: '/admin/connect', label: 'Connect', minRole: 'member' },
+  { href: '/admin/connections', label: 'Connected apps', minRole: 'member', feature: 'oauth' },
   { href: '/admin/account', label: 'Account', minRole: 'member' },
 ]);
 
 /** The navigation entries a role sees. */
-export const navFor = (role: UiRole): readonly NavItem[] =>
-  NAV_ITEMS.filter((item) => UI_ROLE_RANK[role] >= UI_ROLE_RANK[item.minRole]);
+export const navFor = (role: UiRole, features: NavFeatures = {}): readonly NavItem[] =>
+  NAV_ITEMS.filter(
+    (item) =>
+      UI_ROLE_RANK[role] >= UI_ROLE_RANK[item.minRole] &&
+      (item.feature === undefined || features[item.feature] === true),
+  );
 
 /**
  * Same-origin path for `href` / `action`: starts with one `/`, no backslash, printable ASCII. Anything else throws, so
@@ -113,7 +126,9 @@ export function Layout(props: LayoutProps): JSX.Element {
           <a class="brand" href={panel ? '/admin' : '/auth/login'}>
             {PRODUCT_NAME}
           </a>
-          {panel ? <Nav role={panel.viewer.role} current={props.current} /> : null}
+          {panel ? (
+            <Nav role={panel.viewer.role} current={props.current} features={{ oauth: panel.oauth }} />
+          ) : null}
         </div>
       </header>
       <main id="main" tabindex={-1}>
@@ -140,11 +155,15 @@ export function Layout(props: LayoutProps): JSX.Element {
 }
 
 /** The main navigation for `role`. */
-export function Nav(props: { readonly role: UiRole; readonly current?: string | undefined }): JSX.Element {
+export function Nav(props: {
+  readonly role: UiRole;
+  readonly current?: string | undefined;
+  readonly features?: NavFeatures | undefined;
+}): JSX.Element {
   return (
     <nav class="nav" aria-label="Main">
       <ul>
-        {navFor(props.role).map((item) => (
+        {navFor(props.role, props.features).map((item) => (
           <li>
             <a href={localHref(item.href)} aria-current={item.href === props.current ? 'page' : undefined}>
               {item.label}

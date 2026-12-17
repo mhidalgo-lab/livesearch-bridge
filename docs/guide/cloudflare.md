@@ -134,7 +134,7 @@ Flags: `--worker-name`, `--database-name`, `--plan free|paid`, `--owner-name`, `
 Without `--owner-name` it asks on a terminal. Run `pnpm build` first only if you also use the CLI from this clone.
 
 The Rate Limiting namespace ids are shared by every Worker of an account that uses the same number, so the generated
-file gives each Worker four ids derived from its name (stable on every run). Pass `--ratelimit-namespace-base <n>` to
+file gives each Worker six ids derived from its name (stable on every run). Pass `--ratelimit-namespace-base <n>` to
 pick them yourself. `--no-cron` leaves out the hourly trigger when the account has none left.
 
 ### The master key
@@ -162,6 +162,11 @@ variables `LB_PUBLIC_URL` (your custom domain, `https:`) and the provider's id, 
 Redeploy with `--keep-vars` (the script does when the Worker exists) so these variables stay. A code that expired:
 `livesearch-bridge admin setup-code --server <url>` with an admin token in `LB_ADMIN_TOKEN`. With Cloudflare Access in
 front, use `LB_CF_ACCESS_TEAM` and `LB_CF_ACCESS_AUD` instead of a client secret.
+
+OAuth for MCP clients (claude.ai, the mobile apps) is the variable `LB_OAUTH=on` plus, optionally,
+`LB_OAUTH_CLIENT_METADATA_HOSTS`; the Worker limits the anonymous OAuth endpoints with the `RATE_LIMIT_OAUTH` and
+`RATE_LIMIT_OAUTH_REGISTER` bindings. See [OAuth](oauth.md), including what to exclude from a Cloudflare Access
+application.
 
 ### Running it again
 

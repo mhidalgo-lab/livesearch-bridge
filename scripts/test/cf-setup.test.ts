@@ -731,11 +731,11 @@ describe('configuration and options', () => {
         ),
       ).ratelimits.map((r: { namespace_id: string }) => r.namespace_id);
     const a = ids('worker-a');
-    expect(a).toHaveLength(4);
-    expect(new Set(a).size).toBe(4);
+    expect(a).toHaveLength(6);
+    expect(new Set(a).size).toBe(6);
     expect(ids('worker-a')).toEqual(a);
     expect(ids('worker-b')).not.toEqual(a);
-    expect(ids('worker-a', 777)).toEqual(['777', '778', '779', '780']);
+    expect(ids('worker-a', 777)).toEqual(['777', '778', '779', '780', '781', '782']);
     expect(parseOptions(['--ratelimit-namespace-base', '5000'])).toMatchObject({ rateLimitBase: 5000 });
     expect(() => parseOptions(['--ratelimit-namespace-base', 'x'])).toThrow(/positive integer/);
   });

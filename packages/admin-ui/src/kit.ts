@@ -208,6 +208,10 @@ export function createUiKit(deps: AdminUiDeps): UiKit {
     });
   };
 
+  // The panel context of a request, with the server's features the navigation needs (a new object per request).
+  const withFeatures = (panel: PanelContext | undefined): PanelContext | undefined =>
+    panel === undefined ? undefined : Object.freeze({ ...panel, oauth: deps.oauth === true });
+
   const allowed = (panel: PanelContext, minRole: UiRole): boolean =>
     UI_ROLE_RANK[panel.viewer.role] >= UI_ROLE_RANK[minRole];
 
@@ -215,7 +219,7 @@ export function createUiKit(deps: AdminUiDeps): UiKit {
     deps,
 
     page: (minRole, handler) => async (c) => {
-      const panel = deps.panel(c);
+      const panel = withFeatures(deps.panel(c));
       if (panel === undefined) return toLogin(c);
       if (!allowed(panel, minRole)) return errorPage(403, panel.requestId, panel);
       const flash = readFlash(c.req.header('cookie'), secure);
@@ -228,7 +232,7 @@ export function createUiKit(deps: AdminUiDeps): UiKit {
     },
 
     form: (minRole, handler) => async (c) => {
-      const panel = deps.panel(c);
+      const panel = withFeatures(deps.panel(c));
       if (panel === undefined) return toLogin(c);
       if (!FORM_TYPE.test(c.req.header('content-type') ?? '')) return errorPage(415, panel.requestId, panel);
       const declared = c.req.header('content-length');

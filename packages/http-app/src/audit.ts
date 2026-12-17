@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Storage } from '@livesearch-bridge/storage';
+import type { OAuthPurgeCounts, Storage } from '@livesearch-bridge/storage';
 
 const DAY_MS = 86_400_000;
 
@@ -20,11 +20,22 @@ export interface StalePurged {
   readonly sessions: number;
   readonly loginTransactions: number;
   readonly setupCodes: number;
+  /** OAuth codes, tokens, connections and unused registered clients (ADR-0019), together. */
+  readonly oauth: number;
+}
+
+/** The OAuth rows one `purgeAuthState` call deleted, and whether any kind filled its chunk. */
+export function oauthPurged(
+  r: OAuthPurgeCounts,
+  chunk: number,
+): { readonly rows: number; readonly full: boolean } {
+  const counts = [r.oauthCodes, r.oauthTokens, r.oauthConnections, r.oauthClients];
+  return { rows: counts.reduce((a, b) => a + b, 0), full: counts.some((n) => n >= chunk) };
 }
 
 /**
  * What `serve` removes next to the audit rows: daily and per-tool usage counters older than the audit retention, and
- * sessions, login transactions and setup codes that can no longer be used. Chunk by chunk until nothing is left.
+ * sessions, login transactions, setup codes and OAuth state that can no longer be used. Chunk by chunk until nothing is left.
  */
 export async function purgeStaleState(
   storage: Pick<Storage, 'purgeUsage' | 'purgeToolUsage' | 'purgeAuthState'>,
@@ -40,6 +51,7 @@ export async function purgeStaleState(
   let sessions = 0;
   let loginTransactions = 0;
   let setupCodes = 0;
+  let oauth = 0;
   for (let n = CHUNK; n >= CHUNK; ) usage += n = await storage.purgeUsage(day, CHUNK);
   for (let n = CHUNK; n >= CHUNK; ) toolUsage += n = await storage.purgeToolUsage(day, CHUNK);
   for (let more = true; more; ) {
@@ -47,9 +59,11 @@ export async function purgeStaleState(
     sessions += r.sessions;
     loginTransactions += r.loginTransactions;
     setupCodes += r.setupCodes;
-    more = r.sessions >= CHUNK || r.loginTransactions >= CHUNK || r.setupCodes >= CHUNK;
+    const o = oauthPurged(r, CHUNK);
+    oauth += o.rows;
+    more = r.sessions >= CHUNK || r.loginTransactions >= CHUNK || r.setupCodes >= CHUNK || o.full;
   }
-  return { usage, toolUsage, sessions, loginTransactions, setupCodes };
+  return { usage, toolUsage, sessions, loginTransactions, setupCodes, oauth };
 }
 
 /** `YYYY-MM-DD` in UTC, the day a quota counts in. */

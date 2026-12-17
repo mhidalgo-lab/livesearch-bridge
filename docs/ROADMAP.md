@@ -19,8 +19,8 @@
 | 2 | Storefront breadth and agent quality | Categories by name, suggestions, configurable selections, search quality checks, listing scans, facet diagnosis, customer-group comparison, storefront links, cache, completion; Commerce Optimizer and recommendations spikes | 0.2 | released (0.2.0) |
 | 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | released (0.3.0) |
 | 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | released (0.4.0) |
-| 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | built; 0.5.0 release pending |
-| 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | planned |
+| 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | released (0.5.0) |
+| 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | in progress |
 | 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance, sync status | 0.7 | planned, after P0-04 |
 | 8 | Opt-in writes | Synonym and rule changes with preview, diff, human approval, audit and undo | 0.8 | planned |
 | 9 | Power features | MCP Tasks, MCP Apps charts, scheduled search quality monitors, telemetry, keychain, import/export, quotas, schema drift watch | 0.9 | planned |

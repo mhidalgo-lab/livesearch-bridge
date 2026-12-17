@@ -21,6 +21,12 @@ import type {
   LoginTransactionRow,
   MemberScopeRow,
   NewAuditRow,
+  OAuthClientListRow,
+  OAuthClientRow,
+  OAuthCodeRow,
+  OAuthConnectionListRow,
+  OAuthConnectionRow,
+  OAuthTokenRow,
   PageResult,
   RunResult,
   ScopeRow,
@@ -128,6 +134,7 @@ const AUDIT = [
   'outcome',
   'key_fingerprint',
   'session_id',
+  'connection_id',
 ] as const;
 const IDENTITY = ['id', 'user_id', 'provider', 'subject', 'created_at'] as const;
 const SESSION = [
@@ -156,7 +163,66 @@ const LOGIN_TRANSACTION = [
 ] as const;
 const SETUP_CODE = ['id', 'hash', 'user_id', 'created_by', 'created_at', 'expires_at', 'used_at'] as const;
 /** Dead sessions, expired setup codes: kept this long, then dropped by the next write of their kind. */
+const OAUTH_CLIENT = [
+  'id',
+  'kind',
+  'name',
+  'redirect_uris',
+  'auth_method',
+  'secret_hash',
+  'created_at',
+  'updated_at',
+  'last_used_at',
+  'grant_types',
+  'approved_at',
+] as const;
+const OAUTH_CODE = [
+  'hash',
+  'client_id',
+  'user_id',
+  'workspace_id',
+  'redirect_uri',
+  'resource',
+  'challenge',
+  'created_at',
+  'expires_at',
+] as const;
+const OAUTH_CONNECTION = [
+  'id',
+  'user_id',
+  'client_id',
+  'workspace_id',
+  'client_name',
+  'created_at',
+  'last_used_at',
+  'expires_at',
+  'revoked_at',
+  'revoked_reason',
+  'code_hash',
+] as const;
+const OAUTH_TOKEN = [
+  'id',
+  'connection_id',
+  'kind',
+  'prefix',
+  'hash',
+  'created_at',
+  'expires_at',
+  'rotated_at',
+  'replaced_by',
+  'revoked_at',
+  'grace_by',
+] as const;
+
 const DEAD_ROW_GRACE_MS = 86_400_000;
+/** Revoked or expired OAuth connections are kept this long for the lists, then purged (ADR-0019). */
+const OAUTH_DEAD_GRACE_MS = 30 * 86_400_000;
+/** A registered client never used for a connection is purged after this long (ADR-0019). */
+const OAUTH_UNUSED_CLIENT_MS = 3_600_000;
+/** A registered client with no live connection and no use for this long is purged. */
+const OAUTH_IDLE_CLIENT_MS = 30 * 86_400_000;
+/** Rotated refresh tokens are kept this long for reuse detection. */
+const OAUTH_ROTATED_KEEP_MS = 7 * 86_400_000;
 const SESSION_PAGE_DEFAULT = 50;
 const SESSION_PAGE_MAX = 200;
 const AUDIT_INSERT = AUDIT.slice(1);
@@ -361,7 +427,101 @@ const auditFrom = (r: Row): AuditRow => ({
   outcome: str(r['outcome']),
   keyFingerprint: strOrNull(r['key_fingerprint']),
   sessionId: strOrNull(r['session_id']),
+  connectionId: strOrNull(r['connection_id']),
 });
+
+const oauthClientFrom = (r: Row, p = ''): OAuthClientRow => ({
+  id: str(r[`${p}id`]),
+  kind: str(r[`${p}kind`]) as OAuthClientRow['kind'],
+  name: strOrNull(r[`${p}name`]),
+  redirectUris: strList(r[`${p}redirect_uris`]),
+  authMethod: str(r[`${p}auth_method`]) as OAuthClientRow['authMethod'],
+  secretHash: strOrNull(r[`${p}secret_hash`]),
+  createdAt: num(r[`${p}created_at`]),
+  updatedAt: num(r[`${p}updated_at`]),
+  lastUsedAt: numOrNull(r[`${p}last_used_at`]),
+  grantTypes: strList(r[`${p}grant_types`]) as OAuthClientRow['grantTypes'],
+  approvedAt: numOrNull(r[`${p}approved_at`]),
+});
+const oauthClientParams = (c: OAuthClientRow): SqlValue[] => [
+  c.id,
+  c.kind,
+  c.name,
+  json(c.redirectUris),
+  c.authMethod,
+  c.secretHash,
+  c.createdAt,
+  c.updatedAt,
+  c.lastUsedAt,
+  json(c.grantTypes),
+  c.approvedAt,
+];
+
+const oauthCodeFrom = (r: Row): OAuthCodeRow => ({
+  hash: str(r['hash']),
+  clientId: str(r['client_id']),
+  userId: str(r['user_id']),
+  workspaceId: str(r['workspace_id']),
+  redirectUri: str(r['redirect_uri']),
+  resource: str(r['resource']),
+  challenge: str(r['challenge']),
+  createdAt: num(r['created_at']),
+  expiresAt: num(r['expires_at']),
+});
+
+const oauthConnectionFrom = (r: Row, p = ''): OAuthConnectionRow => ({
+  id: str(r[`${p}id`]),
+  userId: str(r[`${p}user_id`]),
+  clientId: str(r[`${p}client_id`]),
+  workspaceId: str(r[`${p}workspace_id`]),
+  clientName: strOrNull(r[`${p}client_name`]),
+  createdAt: num(r[`${p}created_at`]),
+  lastUsedAt: numOrNull(r[`${p}last_used_at`]),
+  expiresAt: num(r[`${p}expires_at`]),
+  revokedAt: numOrNull(r[`${p}revoked_at`]),
+  revokedReason: strOrNull(r[`${p}revoked_reason`]) as OAuthConnectionRow['revokedReason'],
+  codeHash: strOrNull(r[`${p}code_hash`]),
+});
+const oauthConnectionParams = (c: OAuthConnectionRow): SqlValue[] => [
+  c.id,
+  c.userId,
+  c.clientId,
+  c.workspaceId,
+  c.clientName,
+  c.createdAt,
+  c.lastUsedAt,
+  c.expiresAt,
+  c.revokedAt,
+  c.revokedReason,
+  c.codeHash,
+];
+
+const oauthTokenFrom = (r: Row, p = ''): OAuthTokenRow => ({
+  id: str(r[`${p}id`]),
+  connectionId: str(r[`${p}connection_id`]),
+  kind: str(r[`${p}kind`]) as OAuthTokenRow['kind'],
+  prefix: str(r[`${p}prefix`]),
+  hash: str(r[`${p}hash`]),
+  createdAt: num(r[`${p}created_at`]),
+  expiresAt: num(r[`${p}expires_at`]),
+  rotatedAt: numOrNull(r[`${p}rotated_at`]),
+  replacedBy: strOrNull(r[`${p}replaced_by`]),
+  revokedAt: numOrNull(r[`${p}revoked_at`]),
+  graceBy: strOrNull(r[`${p}grace_by`]),
+});
+const oauthTokenParams = (t: OAuthTokenRow): SqlValue[] => [
+  t.id,
+  t.connectionId,
+  t.kind,
+  t.prefix,
+  t.hash,
+  t.createdAt,
+  t.expiresAt,
+  t.rotatedAt,
+  t.replacedBy,
+  t.revokedAt,
+  t.graceBy,
+];
 
 const auditParams = (a: NewAuditRow): SqlValue[] => [
   a.at,
@@ -379,6 +539,7 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
   a.outcome,
   a.keyFingerprint,
   a.sessionId ?? null,
+  a.connectionId ?? null,
 ];
 
 // ---- statements ----------------------------------------------------------------------------------------------
@@ -484,6 +645,10 @@ export function auditQuerySql(q: AuditQuery): SqlStatement {
   add('workspace_id = ?', q.workspaceId);
   add('action = ?', q.action);
   add('name = ?', q.name);
+  if (q.namePrefix !== undefined && q.namePrefix !== '') {
+    where.push('name >= ? AND name < ?');
+    params.push(q.namePrefix, `${q.namePrefix}\x7f`);
+  }
   add('outcome = ?', q.outcome);
   if (q.errorsOnly === true) where.push("outcome <> 'ok'");
   add('at >= ?', q.since);
@@ -702,11 +867,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       const r = await one({ sql: 'SELECT value FROM settings WHERE key = ?', params: [key] });
       return r === undefined ? undefined : str(r['value']);
     },
-    async setSetting(key, value) {
-      await run({
+    async setSetting(key, value, a) {
+      const upsert: SqlStatement = {
         sql: 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
         params: [key, value],
-      });
+      };
+      if (a === undefined) await run(upsert);
+      else await create(a, [upsert]);
     },
 
     // ---- users
@@ -758,6 +925,19 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           },
           {
             sql: `UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ? AND revoked_at IS NULL
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
+            params: [a.audit.at, id, id],
+          },
+          // And no OAuth connection (ADR-0019): their tokens stop at once.
+          {
+            sql: `UPDATE oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE revoked_at IS NULL
+                    AND connection_id IN (SELECT id FROM oauth_connections WHERE user_id = ? AND revoked_at IS NULL)
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
+            params: [a.audit.at, id, id],
+          },
+          {
+            sql: `UPDATE oauth_connections SET revoked_at = ?, revoked_reason = 'user-disabled'
+                    WHERE user_id = ? AND revoked_at IS NULL
                     AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)`,
             params: [a.audit.at, id, id],
           },
@@ -1685,6 +1865,341 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       return r && loginTransactionFrom(r);
     },
 
+    // ---- OAuth (ADR-0019)
+    async registerOAuthClient(c, cap, a, options = {}) {
+      // The caps are part of both statements, so parallel registrations cannot pass a count made earlier. Clients that
+      // never connected hold at most `unconnectedCap` slots: the rest is kept for clients people really use.
+      const unconnected = options.unconnectedCap ?? cap;
+      const recent = options.recent;
+      const under = {
+        sql: `(SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr') < ?
+                AND (SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr' AND last_used_at IS NULL) < ?${
+                  recent === undefined
+                    ? ''
+                    : `
+                AND (SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr' AND created_at > ?) < ?`
+                }`,
+        params: (recent === undefined
+          ? [cap, unconnected]
+          : [cap, unconnected, recent.since, recent.max]) as SqlValue[],
+      };
+      const results = await batch([
+        guardedAudit(a, under),
+        conditionalInsert('oauth_clients', OAUTH_CLIENT, oauthClientParams(c), under),
+      ]);
+      if ((results[0]?.changes ?? 0) === 0)
+        throw new StorageGuardError('the registered client cap is reached');
+    },
+    async getOAuthClient(id) {
+      const r = await one({
+        sql: `SELECT ${OAUTH_CLIENT.join(', ')} FROM oauth_clients WHERE id = ?`,
+        params: [id],
+      });
+      return r && oauthClientFrom(r);
+    },
+    async approveOAuthClient(id, now, a) {
+      await changeExisting('oauth_clients', id, a, [
+        {
+          sql: "UPDATE oauth_clients SET approved_at = COALESCE(approved_at, ?) WHERE id = ? AND kind = 'dcr'",
+          params: [now, id],
+        },
+      ]);
+    },
+    async countPendingOAuthClients() {
+      const r = await one({
+        sql: "SELECT COUNT(*) AS n FROM oauth_clients WHERE kind = 'dcr' AND approved_at IS NULL",
+        params: [],
+      });
+      return num(r?.['n']);
+    },
+    async countOAuthClients(kind) {
+      const r = await one({
+        sql: `SELECT COUNT(*) AS n FROM oauth_clients${kind === undefined ? '' : ' WHERE kind = ?'}`,
+        params: kind === undefined ? [] : [kind],
+      });
+      return num(r?.['n']);
+    },
+    listOAuthClientsPage(filter, now, page) {
+      const where: string[] = [];
+      const params: SqlValue[] = [now];
+      if (filter.kind !== undefined) {
+        where.push('c.kind = ?');
+        params.push(filter.kind);
+      }
+      if (filter.pending === true) where.push("c.kind = 'dcr' AND c.approved_at IS NULL");
+      return keyset<OAuthClientListRow>(
+        {
+          select: `${list(OAUTH_CLIENT, 'c')}, (SELECT COUNT(*) FROM oauth_connections o
+                     WHERE o.client_id = c.id AND o.revoked_at IS NULL AND o.expires_at > ?) AS live_connections`,
+          from: 'oauth_clients c',
+          key: 'c.id',
+          where,
+          params,
+          map: (r) => ({ ...oauthClientFrom(r), liveConnections: num(r['live_connections']) }),
+        },
+        page,
+      );
+    },
+    async deleteOAuthClient(id, a) {
+      await changeExisting('oauth_clients', id, a, [
+        { sql: 'DELETE FROM oauth_clients WHERE id = ?', params: [id] },
+      ]);
+    },
+    async insertOAuthCode(row, options = {}) {
+      const statements: SqlStatement[] = [];
+      if (options.audit !== undefined) statements.push(auditStatement(options.audit));
+      statements.push({ sql: 'DELETE FROM oauth_codes WHERE expires_at <= ?', params: [row.createdAt] });
+      const c = options.client;
+      if (c !== undefined) {
+        statements.push({
+          sql: `INSERT INTO oauth_clients (${OAUTH_CLIENT.join(', ')}) VALUES (${marks(OAUTH_CLIENT.length)})
+                ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris,
+                  auth_method = excluded.auth_method, grant_types = excluded.grant_types,
+                  updated_at = excluded.updated_at
+                WHERE oauth_clients.kind = excluded.kind`,
+          params: oauthClientParams(c),
+        });
+      }
+      statements.push(
+        insert('oauth_codes', OAUTH_CODE, [
+          row.hash,
+          row.clientId,
+          row.userId,
+          row.workspaceId,
+          row.redirectUri,
+          row.resource,
+          row.challenge,
+          row.createdAt,
+          row.expiresAt,
+        ]),
+      );
+      await batch(statements);
+    },
+    async consumeOAuthCode(hash, now) {
+      const r = await one({
+        sql: `DELETE FROM oauth_codes WHERE hash = ? AND expires_at > ? RETURNING ${OAUTH_CODE.join(', ')}`,
+        params: [hash, now],
+      });
+      return r && oauthCodeFrom(r);
+    },
+    async exchangeOAuthCode(input) {
+      const { connection: c, access, refresh, cap, now } = input;
+      // The same condition guards every statement. It does not count the (user, client, workspace) being replaced,
+      // so its value is the same before and after the replacement and the insert of this batch.
+      const cond = {
+        sql: `EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL)
+                AND (SELECT COUNT(*) FROM oauth_connections WHERE user_id = ? AND revoked_at IS NULL
+                       AND expires_at > ? AND NOT (client_id = ? AND workspace_id = ?)) < ?`,
+        params: [c.userId, c.userId, now, c.clientId, c.workspaceId, cap] as SqlValue[],
+      };
+      const created = {
+        sql: 'EXISTS (SELECT 1 FROM oauth_connections WHERE id = ?)',
+        params: [c.id] as SqlValue[],
+      };
+      const results = await batch([
+        guardedAudit({ audit: input.audit }, cond),
+        {
+          sql: `UPDATE oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE connection_id IN (
+                  SELECT id FROM oauth_connections WHERE user_id = ? AND client_id = ? AND workspace_id = ?
+                    AND revoked_at IS NULL) AND ${cond.sql}`,
+          params: [now, c.userId, c.clientId, c.workspaceId, ...cond.params],
+        },
+        {
+          sql: `UPDATE oauth_connections SET revoked_at = ?, revoked_reason = 'replaced'
+                  WHERE user_id = ? AND client_id = ? AND workspace_id = ? AND revoked_at IS NULL AND ${cond.sql}`,
+          params: [now, c.userId, c.clientId, c.workspaceId, ...cond.params],
+        },
+        conditionalInsert('oauth_connections', OAUTH_CONNECTION, oauthConnectionParams(c), cond),
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(access), created),
+        ...(refresh === undefined
+          ? []
+          : [conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(refresh), created)]),
+        {
+          sql: `UPDATE oauth_clients SET last_used_at = ? WHERE id = ? AND ${created.sql}`,
+          params: [now, c.clientId, ...created.params],
+        },
+      ]);
+      if ((results[0]?.changes ?? 0) === 1) return { ok: true };
+      const u = await one({
+        sql: 'SELECT 1 AS x FROM users WHERE id = ? AND disabled_at IS NULL',
+        params: [c.userId],
+      });
+      return { ok: false, reason: u === undefined ? 'user' : 'cap' };
+    },
+    async findOAuthToken(prefix) {
+      const r = await one({
+        sql: `SELECT ${list(OAUTH_TOKEN, 't', 't_')}, ${list(OAUTH_CONNECTION, 'c', 'c_')}, ${list(USER, 'u', 'u_')}
+                FROM oauth_tokens t JOIN oauth_connections c ON c.id = t.connection_id
+                JOIN users u ON u.id = c.user_id WHERE t.prefix = ?`,
+        params: [prefix],
+      });
+      return (
+        r && {
+          token: oauthTokenFrom(r, 't_'),
+          connection: oauthConnectionFrom(r, 'c_'),
+          user: userFrom(r, 'u_'),
+        }
+      );
+    },
+    async rotateOAuthRefresh(input) {
+      const { refreshId, access, refresh, now } = input;
+      // The claim names the new refresh token, so only the batch whose claim landed inserts (as setup codes do).
+      const claimed = {
+        sql: 'EXISTS (SELECT 1 FROM oauth_tokens WHERE id = ? AND replaced_by = ?)',
+        params: [refreshId, refresh.id] as SqlValue[],
+      };
+      const results = await batch([
+        {
+          sql: `UPDATE oauth_tokens SET rotated_at = ?, replaced_by = ?
+                  WHERE id = ? AND kind = 'refresh' AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+                    AND EXISTS (SELECT 1 FROM oauth_connections c WHERE c.id = oauth_tokens.connection_id
+                      AND c.revoked_at IS NULL AND c.expires_at > ?)`,
+          params: [now, refresh.id, refreshId, now, now],
+        },
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(access), claimed),
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(refresh), claimed),
+        {
+          sql: `UPDATE oauth_connections SET last_used_at = ? WHERE id = ? AND ${claimed.sql}`,
+          params: [now, refresh.connectionId, ...claimed.params],
+        },
+      ]);
+      return (results[0]?.changes ?? 0) === 1;
+    },
+    async graceOAuthRefresh(input) {
+      const { refreshId, access, refresh, now, rotatedSince } = input;
+      const claimed = {
+        sql: 'EXISTS (SELECT 1 FROM oauth_tokens WHERE id = ? AND grace_by = ?)',
+        params: [refreshId, refresh.id] as SqlValue[],
+      };
+      const results = await batch([
+        {
+          sql: `UPDATE oauth_tokens SET grace_by = ?
+                  WHERE id = ? AND kind = 'refresh' AND rotated_at IS NOT NULL AND rotated_at >= ? AND grace_by IS NULL
+                    AND revoked_at IS NULL AND expires_at > ?
+                    AND EXISTS (SELECT 1 FROM oauth_connections c WHERE c.id = oauth_tokens.connection_id
+                      AND c.revoked_at IS NULL AND c.expires_at > ?)`,
+          params: [refresh.id, refreshId, rotatedSince, now, now],
+        },
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(access), claimed),
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(refresh), claimed),
+      ]);
+      return (results[0]?.changes ?? 0) === 1;
+    },
+    async getOAuthConnection(id) {
+      const r = await one({
+        sql: `SELECT ${OAUTH_CONNECTION.join(', ')} FROM oauth_connections WHERE id = ?`,
+        params: [id],
+      });
+      return r && oauthConnectionFrom(r);
+    },
+    async findLiveOAuthConnection(userId, clientId, workspaceId, now) {
+      const r = await one({
+        sql: `SELECT ${OAUTH_CONNECTION.join(', ')} FROM oauth_connections
+                WHERE user_id = ? AND client_id = ? AND workspace_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+        params: [userId, clientId, workspaceId, now],
+      });
+      return r && oauthConnectionFrom(r);
+    },
+    async revokeOAuthConnection(id, reason, now, a) {
+      await changeExisting('oauth_connections', id, a, [
+        {
+          sql: 'UPDATE oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE connection_id = ?',
+          params: [now, id],
+        },
+        {
+          sql: `UPDATE oauth_connections SET revoked_reason = CASE WHEN revoked_at IS NULL THEN ? ELSE revoked_reason END,
+                  revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`,
+          params: [reason, now, id],
+        },
+      ]);
+    },
+    async revokeOAuthConnectionByCode(codeHash, now, a) {
+      const live = {
+        sql: 'EXISTS (SELECT 1 FROM oauth_connections WHERE code_hash = ? AND revoked_at IS NULL)',
+        params: [codeHash] as SqlValue[],
+      };
+      const results = await batch([
+        guardedAudit(a, live),
+        {
+          sql: `UPDATE oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE connection_id IN (
+                  SELECT id FROM oauth_connections WHERE code_hash = ? AND revoked_at IS NULL)`,
+          params: [now, codeHash],
+        },
+        {
+          sql: `UPDATE oauth_connections SET revoked_at = ?, revoked_reason = 'code-reuse'
+                  WHERE code_hash = ? AND revoked_at IS NULL`,
+          params: [now, codeHash],
+        },
+      ]);
+      return results[2]?.changes ?? 0;
+    },
+    async revokeUserOAuthConnections(userId, reason, now, a) {
+      const results = await batch([
+        auditStatement(a),
+        {
+          sql: `UPDATE oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE connection_id IN (
+                  SELECT id FROM oauth_connections WHERE user_id = ? AND revoked_at IS NULL)`,
+          params: [now, userId],
+        },
+        {
+          sql: 'UPDATE oauth_connections SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL',
+          params: [now, reason, userId],
+        },
+      ]);
+      return results[2]?.changes ?? 0;
+    },
+    async touchOAuthConnection(id, now, minIntervalMs) {
+      await run({
+        sql: `UPDATE oauth_connections SET last_used_at = ?
+                WHERE id = ? AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at <= ?)`,
+        params: [now, id, now - minIntervalMs],
+      });
+    },
+    async countLiveOAuthConnections(userId, now) {
+      const r = await one({
+        sql: 'SELECT COUNT(*) AS n FROM oauth_connections WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?',
+        params: [userId, now],
+      });
+      return num(r?.['n']);
+    },
+    listOAuthConnectionsPage(filter, page) {
+      const where: string[] = [];
+      const params: SqlValue[] = [];
+      if (filter.userId !== undefined) {
+        where.push('o.user_id = ?');
+        params.push(filter.userId);
+      }
+      if (filter.memberOrSelf !== undefined) {
+        where.push("(u.role = 'member' OR u.id = ?)");
+        params.push(filter.memberOrSelf);
+      }
+      if (filter.liveAt !== undefined) {
+        where.push('o.revoked_at IS NULL AND o.expires_at > ?');
+        params.push(filter.liveAt);
+      }
+      return keyset<OAuthConnectionListRow>(
+        {
+          select: `${list(OAUTH_CONNECTION, 'o')}, u.name AS user_name, u.email AS user_email, u.role AS user_role,
+                   w.name AS workspace_name, c.kind AS client_kind`,
+          from: `oauth_connections o JOIN users u ON u.id = o.user_id JOIN workspaces w ON w.id = o.workspace_id
+                 JOIN oauth_clients c ON c.id = o.client_id`,
+          key: 'o.id',
+          composite: { first: 'o.created_at', second: 'o.id' },
+          where,
+          params,
+          map: (r) => ({
+            ...oauthConnectionFrom(r),
+            userName: str(r['user_name']),
+            userEmail: strOrNull(r['user_email']),
+            userRole: str(r['user_role']) as OAuthConnectionListRow['userRole'],
+            workspaceName: str(r['workspace_name']),
+            clientKind: str(r['client_kind']) as OAuthConnectionListRow['clientKind'],
+          }),
+        },
+        page,
+      );
+    },
+
     // ---- audit
     async appendAudit(row) {
       await run(auditStatement({ audit: row }));
@@ -1770,6 +2285,10 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       const grace = options.graceMs ?? DEAD_ROW_GRACE_MS;
       const limit = Math.max(1, Math.floor(options.limit ?? PURGE_CHUNK));
       const dead = now - grace;
+      const oauthDead = now - (options.oauthGraceMs ?? OAUTH_DEAD_GRACE_MS);
+      const unusedBefore = now - (options.unusedClientMs ?? OAUTH_UNUSED_CLIENT_MS);
+      const idleBefore = now - (options.idleClientMs ?? OAUTH_IDLE_CLIENT_MS);
+      const rotatedBefore = now - (options.rotatedKeepMs ?? OAUTH_ROTATED_KEEP_MS);
       // One batch: three bounded deletes, each walking an index or a small table.
       const results = await batch([
         {
@@ -1784,11 +2303,46 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           sql: 'DELETE FROM setup_codes WHERE id IN (SELECT id FROM setup_codes WHERE expires_at < ? OR used_at < ? LIMIT ?)',
           params: [dead, dead, limit],
         },
+        // ADR-0019: dead codes, expired tokens, connections ended a while ago (their tokens cascade), and
+        // registrations that never led to a connection.
+        {
+          sql: 'DELETE FROM oauth_codes WHERE hash IN (SELECT hash FROM oauth_codes WHERE expires_at <= ? LIMIT ?)',
+          params: [now, limit],
+        },
+        // Tokens past use: expired, rotated more than a week ago (reuse detection keeps them that long), or of a
+        // revoked connection (which can mint nothing again; the connection row itself stays for the lists).
+        {
+          sql: `DELETE FROM oauth_tokens WHERE id IN (
+                  SELECT id FROM oauth_tokens WHERE expires_at <= ? UNION
+                  SELECT id FROM oauth_tokens WHERE rotated_at < ? UNION
+                  SELECT t.id FROM oauth_tokens t JOIN oauth_connections c ON c.id = t.connection_id
+                    WHERE c.revoked_at IS NOT NULL LIMIT ?)`,
+          params: [now, rotatedBefore, limit],
+        },
+        {
+          sql: `DELETE FROM oauth_connections WHERE id IN (
+                  SELECT id FROM oauth_connections WHERE revoked_at < ? UNION
+                  SELECT id FROM oauth_connections WHERE expires_at < ? LIMIT ?)`,
+          params: [oauthDead, oauthDead, limit],
+        },
+        {
+          sql: `DELETE FROM oauth_clients WHERE id IN (
+                  SELECT id FROM oauth_clients c WHERE c.kind = 'dcr' AND c.created_at < ? AND c.last_used_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM oauth_connections o WHERE o.client_id = c.id) UNION
+                  SELECT id FROM oauth_clients c WHERE c.kind = 'dcr' AND c.last_used_at < ?
+                    AND NOT EXISTS (SELECT 1 FROM oauth_connections o WHERE o.client_id = c.id
+                      AND o.revoked_at IS NULL AND o.expires_at > ?) LIMIT ?)`,
+          params: [unusedBefore, idleBefore, now, limit],
+        },
       ]);
       return {
         sessions: results[0]?.changes ?? 0,
         loginTransactions: results[1]?.changes ?? 0,
         setupCodes: results[2]?.changes ?? 0,
+        oauthCodes: results[3]?.changes ?? 0,
+        oauthTokens: results[4]?.changes ?? 0,
+        oauthConnections: results[5]?.changes ?? 0,
+        oauthClients: results[6]?.changes ?? 0,
       };
     },
     async purgeToolUsage(beforeDay, limit = PURGE_CHUNK) {

@@ -31,6 +31,7 @@ Any of these appearing in a log line is a bug.
 - Request or response bodies, query strings, tool argument values, search phrases, SKUs, catalog text.
 - The `Authorization`, `Cookie` and `LB-*` headers; the `Set-Cookie` values, `state`, `code`, `_csrf` and `next` of the sign-in routes (the access log drops the query string, and form bodies are never logged);
 - Anything an identity provider returned: ID tokens, access tokens, email addresses and names, error text. A refused sign-in is an audit row with our own reason code (`not_allowed`, `identity_conflict`, `invalid_token`, ...), not a log line;
+- OAuth access and refresh tokens, authorization codes, PKCE verifiers and challenges, `client_secret`, and the query of `/oauth/authorize` (the access log drops it); the text of a fetched client metadata document. A refused OAuth request is an audit row with our own reason code (`oauth.token.denied` with `invalid_grant` reasons such as `resource` or `repeated`, `oauth.register.denied`, `oauth.authorize.denied`, ...), not a log line;
 - Setup codes and client secrets; the client IP address (it is used in memory for the failed-login
   throttle only).
 - The text of an upstream error message beyond our own error codes; the text of a rejected header value.
@@ -54,6 +55,7 @@ Any of these appearing in a log line is a bug.
 | `upstream network error` | info | `attempt`, `error` (class name), `op`, `scope` | `client.ts` |
 | `sign-in is on` | info | `publicUrl` (the configured origin), `providers` (kinds), `tokenSignIn` | `serve.ts` |
 | Sign-in configuration warnings (an allowlist without auto-provisioning, token sign-in on) | warn | none | `serve.ts`, `apps/worker/src/boot.ts` |
+| `oauth request failed` | error | `requestId`, `error` (class name) | `http-app/src/oauth/routes.ts` |
 | `auth request failed` | error | `requestId`, `error` (class name) | `http-app/src/auth-routes.ts` |
 | `serving` | info | `version`, `host`, `port`, `db` (path), `tools`, `allowedHosts`, `trustProxy`, `auditRetentionDays` | `apps/cli/src/serve.ts` |
 | `listening on a non-loopback address ...` (two variants) | warn | `host` | `serve.ts` |
@@ -85,3 +87,16 @@ control characters first (strings, list items and object values alike). A secret
   log, or shorter: it has no user identity in it.
 - To see who did something, query the audit log (`admin audit list`); to see that something failed or was refused, use
   the `request` line's status.
+
+### OAuth audit actions (ADR-0019)
+
+OAuth events are audit rows (action `auth`), never log lines: `oauth.consent`, `oauth.denied` (the person refused),
+`oauth.connect` (a code exchanged for a connection), `oauth.revoke`, `oauth.register`, `oauth.code.reused`,
+`oauth.refresh.reused`, `oauth.connection.revoke`, `oauth.client.approve`, `oauth.client.delete`, `oauth.dcr.enable` /
+`oauth.dcr.disable`, and the refusals `oauth.authorize.denied` (for example `client_pending`), `oauth.token.denied`,
+`oauth.revoke.denied`, `oauth.register.denied` with our own reason code in `outcome`. Refusals of an unverified client
+are written only while the address is under the failure throttle, and a signed-in person's authorization refusals only
+while that person is under it, so a flood writes at most the throttle's budget. The `target` of a client metadata
+document client is its host and the first 12 hex characters of the SHA-256 of its URL (`client.example.com#0a1b2c3d4e5f`),
+never the URL; a registered client's is its `lbc_…` id. The panel's audit viewer shows them all with the name filter
+`oauth.*`.

@@ -17,6 +17,8 @@ const ABOUT: Readonly<Record<string, string>> = Object.freeze({
   '/admin/tokens': 'Device tokens of every user: create, revoke.',
   '/admin/audit': 'What happened: tool calls, admin changes and sign-ins.',
   '/admin/usage': 'How much each workspace used.',
+  '/admin/oauth': 'OAuth clients, every connected app, and whether apps may register themselves.',
+  '/admin/connections': 'Apps you connected with OAuth (claude.ai, mobile, IDEs): see and disconnect them.',
   '/admin/me': 'The workspaces you can use.',
   '/admin/connect': 'How to connect your tools to this server.',
   '/admin/account': 'Your sign-in, and signing out.',
@@ -37,7 +39,7 @@ export function registerOverview(ui: Hono, kit: UiKit): void {
               : 'Here you find the access you were given and how to connect your tools.'}
           </p>
           <div class="cards">
-            {navFor(panel.viewer.role)
+            {navFor(panel.viewer.role, { oauth: panel.oauth })
               .filter((item) => item.href !== OVERVIEW)
               .map((item) => (
                 <Card id={`card-${item.href.slice('/admin/'.length)}`} title={item.label}>

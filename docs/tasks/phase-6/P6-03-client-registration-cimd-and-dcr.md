@@ -1,7 +1,7 @@
 ---
 id: P6-03
 title: Client registration: CIMD and DCR
-status: todo
+status: done
 depends: [P6-01]
 adr: ADR-0005
 ---
@@ -12,6 +12,6 @@ Support client ID metadata documents, and dynamic registration behind an owner s
 
 ## Acceptance
 
-- [ ] Metadata document policy (hosts, redirect URIs, size, fetch timeout)
-- [ ] Registration bounded for anonymous callers
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Metadata document policy (hosts, redirect URIs, size, fetch timeout)
+- [x] Registration bounded for anonymous callers
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

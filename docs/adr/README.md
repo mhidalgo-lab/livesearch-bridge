@@ -22,3 +22,4 @@ See ADR-0001 for when an ADR is needed.
 | [0016](0016-worker-host.md) | Worker host: D1, bootstrap, plan presets, limits on Workers |
 | [0017](0017-identity-sessions-and-admin-panel.md) | Identity, browser sessions and the admin panel |
 | [0018](0018-member-personal-scopes.md) | Members bring personal scopes with their own keys |
+| [0019](0019-oauth-authorization-server.md) | OAuth 2.1 authorization server for MCP clients |

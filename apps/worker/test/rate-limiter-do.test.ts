@@ -47,7 +47,7 @@ function makeObject() {
   return { object, rows, alarmAt: () => alarm, faults };
 }
 
-const PER_MINUTE = { token: 5, user: 10, credential: 20 };
+const PER_MINUTE = { token: 5, user: 10, credential: 20, oauth: 3, 'oauth-register': 2, 'oauth-global': 4 };
 
 describe('RateLimiterDO', () => {
   beforeEach(() => {

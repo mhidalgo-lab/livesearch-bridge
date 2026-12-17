@@ -304,6 +304,10 @@ Then bind the first owner with `livesearch-bridge admin setup-code` and `/auth/s
 proxy must not add `Cache-Control` or CSP changes to `/admin` and `/auth`, and must forward `Host` and `Origin` as the
 browser sent them.
 
+To let claude.ai, the Claude mobile apps and other OAuth clients connect without a device token, add `LB_OAUTH=on` (and
+the client metadata hosts you trust); see [OAuth](oauth.md). The proxy must forward `/.well-known/*` and `/oauth/*`
+unchanged.
+
 ## Backups
 
 The state is one SQLite file in WAL mode. **Do not copy the `.db` file while the server runs**: recent writes live in

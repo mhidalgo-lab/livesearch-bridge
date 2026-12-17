@@ -330,29 +330,36 @@ export const auditView = z.object({
   keyFingerprint: z.string().nullable(),
   sessionId: z.string().nullable().describe('The panel session that made the request, if any.'),
 });
-export const auditQuery = z.strictObject({
-  userId: idParam.optional(),
-  workspaceId: idParam.optional(),
-  action: z.enum(['tool', 'admin', 'auth']).optional(),
-  name: z
-    .string()
-    .regex(/^[A-Za-z0-9_.:-]{1,100}$/, 'must be a tool or action name')
-    .optional()
-    .describe('Exact tool name (for action=tool) or admin action name.'),
-  outcome: z
-    .string()
-    .regex(/^(ok|LB_[A-Z0-9_]{1,60})$/, 'must be ok or an LB_* error code')
-    .optional(),
-  errorsOnly: z
-    .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .optional()
-    .describe('true: only rows whose outcome is not ok.'),
-  since: intFlag(/^\d{1,16}$/).optional(),
-  until: intFlag(/^\d{1,16}$/).optional(),
-  beforeId: intFlag(/^\d{1,16}$/).optional(),
-  limit: intFlag(/^\d{1,4}$/).optional(),
-});
+export const auditQuery = z
+  .strictObject({
+    userId: idParam.optional(),
+    workspaceId: idParam.optional(),
+    action: z.enum(['tool', 'admin', 'auth']).optional(),
+    name: z
+      .string()
+      .regex(/^[A-Za-z0-9_.:-]{1,100}$/, 'must be a tool or action name')
+      .optional()
+      .describe('Exact tool name (for action=tool) or admin action name.'),
+    namePrefix: z
+      .string()
+      .regex(/^[A-Za-z0-9_.:-]{1,99}$/, 'must be the start of a tool or action name')
+      .optional()
+      .describe('Names that start with this, for example `oauth.` for every OAuth action. Not with `name`.'),
+    outcome: z
+      .string()
+      .regex(/^(ok|LB_[A-Z0-9_]{1,60})$/, 'must be ok or an LB_* error code')
+      .optional(),
+    errorsOnly: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional()
+      .describe('true: only rows whose outcome is not ok.'),
+    since: intFlag(/^\d{1,16}$/).optional(),
+    until: intFlag(/^\d{1,16}$/).optional(),
+    beforeId: intFlag(/^\d{1,16}$/).optional(),
+    limit: intFlag(/^\d{1,4}$/).optional(),
+  })
+  .refine((q) => q.name === undefined || q.namePrefix === undefined, 'give name or namePrefix, not both');
 export const auditPage = z.object({
   items: z.array(auditView),
   nextBeforeId: z.number().nullable().describe('Pass as beforeId to read the next (older) page.'),
@@ -505,6 +512,84 @@ export const setupCodeCreated = z.object({
   code: z.string().describe('The setup code. Shown once; it cannot be read again.'),
   expiresAt: z.number(),
   userId: z.string().nullable(),
+});
+
+// ---- OAuth connected apps and clients (ADR-0019)
+const OAUTH_REASONS = [
+  'replaced',
+  'user',
+  'admin',
+  'client',
+  'code-reuse',
+  'refresh-reuse',
+  'user-disabled',
+] as const;
+export const connectionView = z.object({
+  id: z.string(),
+  userId: z.string(),
+  userName: z.string(),
+  userRole: roleSchema,
+  clientId: z.string().describe('The client metadata document URL, or `lbc_…` for a registered client.'),
+  clientKind: z.enum(['cimd', 'dcr']),
+  clientName: z
+    .string()
+    .nullable()
+    .describe("The client's own name at consent time. Untrusted text: escape it wherever it is shown."),
+  workspaceId: z.string(),
+  workspaceName: z.string(),
+  createdAt: z.number(),
+  lastUsedAt: z.number().nullable(),
+  expiresAt: z.number().describe('The absolute end (90 days after consent); a refresh never extends it.'),
+  revokedAt: z.number().nullable(),
+  revokedReason: z.enum(OAUTH_REASONS).nullable(),
+});
+const connectionState = z
+  .enum(['live', 'all'])
+  .optional()
+  .describe('`live` (default): unrevoked and unexpired; `all`: revoked and expired ones too.');
+export const myConnectionQuery = z.strictObject({ state: connectionState, ...pageQueryFields });
+export const connectionQuery = z.strictObject({
+  userId: idParam.optional(),
+  state: connectionState,
+  ...pageQueryFields,
+});
+export const oauthClientView = z.object({
+  id: z.string(),
+  kind: z.enum(['cimd', 'dcr']).describe('`cimd`: a client metadata document URL; `dcr`: registered here.'),
+  name: z.string().nullable().describe("The client's own name. Untrusted text."),
+  redirectUris: z.array(z.string()),
+  authMethod: z.enum(['none', 'client_secret_basic', 'client_secret_post']),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  lastUsedAt: z.number().nullable(),
+  liveConnections: z.number(),
+  approvedAt: z
+    .number()
+    .nullable()
+    .describe(
+      'A registered client: when an owner approved it. Null for a client metadata document (none needed).',
+    ),
+  pending: z.boolean().describe('A registered client nobody approved yet: no one can connect it.'),
+});
+/** A client id: a CIMD URL (printable ASCII, at most 512) or `lbc_…`. */
+export const clientIdText = z.string().regex(/^[\x21-\x7e]{1,512}$/, 'must be an OAuth client id');
+export const oauthClientQuery = z.strictObject({
+  kind: z.enum(['cimd', 'dcr']).optional(),
+  state: z.enum(['pending']).optional().describe('`pending`: only registered clients awaiting approval.'),
+  limit: pageQueryFields.limit,
+  cursor: z.string().max(800).optional().describe('Opaque; pass `next` or `prev` of a previous page.'),
+});
+export const oauthClientDelete = z.strictObject({ id: clientIdText });
+export const oauthSettingsView = z.object({
+  enabled: z.boolean().describe('`LB_OAUTH`: read-only, set in the configuration.'),
+  metadataHosts: z
+    .union([z.literal('any'), z.array(z.string())])
+    .describe('`LB_OAUTH_CLIENT_METADATA_HOSTS`: read-only. Empty: client metadata documents are off.'),
+  dcr: z.boolean().describe('Dynamic client registration (`/oauth/register`) is open.'),
+  pendingClients: z.number().describe("Registered clients awaiting an owner's approval."),
+});
+export const oauthSettingsUpdate = z.strictObject({
+  dcr: z.boolean().describe('Open (true) or close (false) dynamic client registration.'),
 });
 
 export const idParams = z.object({ id: idParam });

@@ -22,6 +22,7 @@ import type {
   WorkspaceRow,
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
+import { oauthContract } from './contract-oauth.ts';
 import { pagingContract } from './contract-paging.ts';
 
 export interface ContractTarget {
@@ -289,6 +290,10 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'identities',
                   'login_transactions',
                   'member_scopes',
+                  'oauth_clients',
+                  'oauth_codes',
+                  'oauth_connections',
+                  'oauth_tokens',
                   'schema_version',
                   'scopes',
                   'sessions',
@@ -1074,6 +1079,28 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect([first[0]?.outcome, next[0]?.outcome]).toEqual(['LB_UPSTREAM_AUTH', 'ok']);
       });
 
+      test('filters by a name prefix (every OAuth action), nothing outside it', async (s) => {
+        const rows = [
+          'oauth.token.denied',
+          'oauth.connection.revoke',
+          'oauth',
+          'oauthx.y',
+          'oauth-z',
+          'user.create',
+        ];
+        for (const [i, name] of rows.entries()) {
+          await s.appendAudit(newAuditRow(i + 1, { action: 'admin', name, outcome: 'ok' }));
+        }
+        const names = async (q: Parameters<Storage['queryAudit']>[0]): Promise<string[]> =>
+          (await s.queryAudit(q)).map((r) => r.name);
+        expect(await names({ namePrefix: 'oauth.' })).toEqual([
+          'oauth.connection.revoke',
+          'oauth.token.denied',
+        ]);
+        expect(await names({ namePrefix: 'oauth.', limit: 1 })).toEqual(['oauth.connection.revoke']);
+        expect(await names({ namePrefix: 'user.' })).toEqual(['user.create']);
+      });
+
       test('filtered pages use an index (query plan), not a table scan', async (_s, d) => {
         const cases: Array<[string, Parameters<Storage['queryAudit']>[0], RegExp]> = [
           ['name', { name: 'x' }, /audit_name/],
@@ -1083,6 +1110,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           ['workspace', { workspaceId: 'w' }, /audit_workspace/],
           ['action', { action: 'tool' }, /audit_action/],
           ['name with a cursor', { name: 'x', beforeId: 500 }, /audit_name/],
+          ['name prefix', { namePrefix: 'oauth.' }, /audit_name|audit_pkey|PRIMARY KEY|INTEGER PRIMARY KEY/],
         ];
         for (const [label, query, index] of cases) {
           const { sql, params } = auditQuerySql(query);
@@ -1623,18 +1651,26 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await s.createSetupCode(setupCode('c-old', { expiresAt: T0 + 1 }), audit('x'));
         await s.createSetupCode(setupCode('c-live', { expiresAt: now + DAY }), audit('x'));
         await s.createSetupCode(setupCode('c-used', { expiresAt: now + DAY, usedAt: T0 + 5 }), audit('x'));
-        expect(await s.purgeAuthState(now, { limit: 1 })).toEqual({
+        expect(await s.purgeAuthState(now, { limit: 1 })).toMatchObject({
           sessions: 1,
           loginTransactions: 1,
           setupCodes: 1,
         });
-        expect(await s.purgeAuthState(now)).toEqual({ sessions: 1, loginTransactions: 0, setupCodes: 1 });
+        expect(await s.purgeAuthState(now)).toMatchObject({
+          sessions: 1,
+          loginTransactions: 0,
+          setupCodes: 1,
+        });
         expect(await s.getSession('live')).toBeDefined();
         expect(await s.getSession('old')).toBeUndefined();
         expect(await s.getSession('gone')).toBeUndefined();
         expect(await s.consumeLoginTransaction('b'.padEnd(64, '0'), now)).toBeDefined();
         expect((await s.findUsableSetupCode(setupCode('c-live').hash, now))?.id).toBe('c-live');
-        expect(await s.purgeAuthState(now)).toEqual({ sessions: 0, loginTransactions: 0, setupCodes: 0 });
+        expect(await s.purgeAuthState(now)).toMatchObject({
+          sessions: 0,
+          loginTransactions: 0,
+          setupCodes: 0,
+        });
       });
 
       test('purgeUsage deletes old days in bounded chunks and keeps the rest', async (s) => {
@@ -1950,5 +1986,6 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
     });
 
     pagingContract(withStorage);
+    oauthContract(withStorage);
   });
 }

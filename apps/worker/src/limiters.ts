@@ -7,7 +7,13 @@
 // answers "ok" and logs, so an outage of the limiter never becomes an outage of the server.
 
 import type { Logger } from '@livesearch-bridge/core';
-import type { AuthFailureThrottle, RateClass, RateDecision, RateLimiter } from '@livesearch-bridge/http-app';
+import {
+  type AuthFailureThrottle,
+  type RateClass,
+  type RateDecision,
+  type RateLimiter,
+  rateCapacities,
+} from '@livesearch-bridge/http-app';
 import { ConfigError, type WorkerConfig } from './config.ts';
 import { classOf, objectNameFor } from './rate-buckets.ts';
 
@@ -27,6 +33,10 @@ export interface LimiterBindings {
   readonly RATE_LIMIT_TOKEN?: RateLimitBinding | undefined;
   readonly RATE_LIMIT_USER?: RateLimitBinding | undefined;
   readonly RATE_LIMIT_CREDENTIAL?: RateLimitBinding | undefined;
+  /** Anonymous OAuth endpoints per client address (ADR-0019); needed only while `LB_OAUTH=on`. */
+  readonly RATE_LIMIT_OAUTH?: RateLimitBinding | undefined;
+  /** Client registrations per client address (ADR-0019); needed only while `LB_OAUTH=on`. */
+  readonly RATE_LIMIT_OAUTH_REGISTER?: RateLimitBinding | undefined;
   readonly AUTH_FAILURES?: RateLimitBinding | undefined;
   readonly RATE_LIMITER?: RateLimiterNamespace | undefined;
 }
@@ -131,22 +141,31 @@ export function createLimiters(config: WorkerConfig, env: LimiterBindings, logge
     return {
       rateLimiter: createDurableObjectLimiter(
         need(env.RATE_LIMITER, 'RATE_LIMITER'),
-        {
+        rateCapacities({
           token: config.rateLimitPerMinute,
           user: config.rateLimitPerMinute * 2,
           credential: config.credentialRateLimitPerMinute,
-        },
+        }),
         logger,
       ),
       throttle,
     };
   }
+  const token = need(env.RATE_LIMIT_TOKEN, 'RATE_LIMIT_TOKEN');
+  // The OAuth bindings are needed only while OAuth is on (a deployment made before 0.6 lacks them); otherwise no
+  // `oauth` key is ever taken, and the token binding stands in.
+  const oauthOn = config.identity?.oauth.enabled === true;
   return {
     rateLimiter: createBindingLimiter(
       {
-        token: need(env.RATE_LIMIT_TOKEN, 'RATE_LIMIT_TOKEN'),
+        token,
         user: need(env.RATE_LIMIT_USER, 'RATE_LIMIT_USER'),
         credential: need(env.RATE_LIMIT_CREDENTIAL, 'RATE_LIMIT_CREDENTIAL'),
+        oauth: oauthOn ? need(env.RATE_LIMIT_OAUTH, 'RATE_LIMIT_OAUTH') : token,
+        'oauth-register': oauthOn ? need(env.RATE_LIMIT_OAUTH_REGISTER, 'RATE_LIMIT_OAUTH_REGISTER') : token,
+        // The global registration bucket shares the registration binding (10 a minute: a binding has no hourly
+        // period); the Durable Object limiter enforces the exact 30 an hour.
+        'oauth-global': oauthOn ? need(env.RATE_LIMIT_OAUTH_REGISTER, 'RATE_LIMIT_OAUTH_REGISTER') : token,
       },
       logger,
     ),

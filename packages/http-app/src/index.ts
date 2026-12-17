@@ -44,10 +44,16 @@ export {
 export { MAX_BATCH_MESSAGES } from './mcp.ts';
 export { PASS_THROUGH_HEADERS, type PassThroughResult, parsePassThrough } from './passthrough.ts';
 export {
+  type ConfiguredRateClass,
   createTokenBucketLimiter,
+  OAUTH_RATE_LIMIT_PER_MINUTE,
+  OAUTH_REGISTER_LIMIT_PER_HOUR,
+  RATE_CLASS_PERIOD_MS,
   type RateClass,
   type RateDecision,
   type RateLimiter,
+  rateCapacities,
+  rateClassOf,
   type SyncRateLimiter,
   type TokenBucketOptions,
 } from './ratelimit.ts';

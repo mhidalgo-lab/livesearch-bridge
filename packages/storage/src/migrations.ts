@@ -251,6 +251,87 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       )`,
     ],
   },
+  {
+    version: 8,
+    name: 'oauth',
+    statements: [
+      // ADR-0019. A CIMD row caches the client's document (upserted at consent); a DCR row is the registration.
+      `CREATE TABLE oauth_clients (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('cimd', 'dcr')),
+        name TEXT,
+        redirect_uris TEXT NOT NULL,
+        auth_method TEXT NOT NULL CHECK (auth_method IN ('none', 'client_secret_basic', 'client_secret_post')),
+        secret_hash TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        grant_types TEXT NOT NULL DEFAULT '["authorization_code","refresh_token"]',
+        approved_at INTEGER
+      )`,
+      // The registration cap counts by kind; the purge of unused registrations walks by creation time.
+      `CREATE INDEX oauth_clients_kind ON oauth_clients (kind, created_at)`,
+      `CREATE TABLE oauth_codes (
+        hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        redirect_uri TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        challenge TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX oauth_codes_expires ON oauth_codes (expires_at)`,
+      `CREATE INDEX oauth_codes_client ON oauth_codes (client_id)`,
+      `CREATE INDEX oauth_codes_user ON oauth_codes (user_id)`,
+      `CREATE INDEX oauth_codes_workspace ON oauth_codes (workspace_id)`,
+      `CREATE TABLE oauth_connections (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        client_id TEXT NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        client_name TEXT,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        revoked_reason TEXT,
+        code_hash TEXT
+      )`,
+      // One live connection per (user, client, workspace): a new consent replaces the old one in the same batch.
+      `CREATE UNIQUE INDEX oauth_connections_live ON oauth_connections (user_id, client_id, workspace_id)
+        WHERE revoked_at IS NULL`,
+      // A user's list and the cap count; the list across users (admins) by creation time.
+      `CREATE INDEX oauth_connections_user ON oauth_connections (user_id, created_at, id)`,
+      `CREATE INDEX oauth_connections_created ON oauth_connections (created_at, id)`,
+      `CREATE INDEX oauth_connections_client ON oauth_connections (client_id)`,
+      `CREATE INDEX oauth_connections_workspace ON oauth_connections (workspace_id)`,
+      `CREATE INDEX oauth_connections_code ON oauth_connections (code_hash) WHERE code_hash IS NOT NULL`,
+      `CREATE INDEX oauth_connections_expires ON oauth_connections (expires_at)`,
+      `CREATE INDEX oauth_connections_revoked ON oauth_connections (revoked_at) WHERE revoked_at IS NOT NULL`,
+      // `replaced_by` marks which rotation won (the claim the inserts of the same batch check); `grace_by` the one
+      // pair a just-rotated token may still mint inside the reuse grace (a client racing itself).
+      `CREATE TABLE oauth_tokens (
+        id TEXT PRIMARY KEY,
+        connection_id TEXT NOT NULL REFERENCES oauth_connections (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+        prefix TEXT NOT NULL UNIQUE,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        rotated_at INTEGER,
+        replaced_by TEXT,
+        revoked_at INTEGER,
+        grace_by TEXT
+      )`,
+      `CREATE INDEX oauth_tokens_connection ON oauth_tokens (connection_id)`,
+      // Rotated refresh tokens are kept a while for reuse detection, then purged by rotation time.
+      `CREATE INDEX oauth_tokens_rotated ON oauth_tokens (rotated_at) WHERE rotated_at IS NOT NULL`,
+      `CREATE INDEX oauth_tokens_expires ON oauth_tokens (expires_at)`,
+      `ALTER TABLE audit ADD COLUMN connection_id TEXT`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

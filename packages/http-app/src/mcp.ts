@@ -34,7 +34,10 @@ export interface SharedMcpServices {
 interface RequestState {
   readonly requestId: string;
   readonly userId: string;
-  readonly tokenId: string;
+  /** The device token of the request, or null for an OAuth access token. */
+  readonly tokenId: string | null;
+  /** The OAuth connection of the request (ADR-0019), or null for a device token. */
+  readonly connectionId: string | null;
   readonly access: EffectiveAccess;
   readonly scopes: ScopeSet;
   /** Scope names the call could touch (our own labels). */
@@ -98,7 +101,12 @@ function declaredNames(tool: ToolDefinition | undefined, names: readonly string[
   return [...new Set(names.filter((n) => declared.has(n)))].sort();
 }
 
-export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv> {
+export function mcpRoutes(
+  deps: AppDeps,
+  shared: SharedMcpServices,
+  /** The 401 challenge of a refused OAuth token (ADR-0019); unset while OAuth is off. */
+  challenge?: (path: string) => string,
+): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
   const contextFor = (state: RequestState): ToolContext => {
@@ -147,6 +155,7 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
             requestId: state.requestId,
             userId: state.userId,
             tokenId: state.tokenId,
+            connectionId: state.connectionId,
             workspaceId: state.access.workspace.id,
             scopes: state.scopeNames,
             action: 'tool',
@@ -199,14 +208,20 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
   routes.post('/:workspace', async (c) => {
     const principal = c.get('principal');
     // Sessions never reach `/mcp/*` (the bearer middleware is the only one there); this keeps the types honest.
-    if (principal.via !== 'token') return httpError(c, 401, 'unauthorized', 'Authentication required.');
-    const { user, token } = principal;
+    if (principal.via === 'session') return httpError(c, 401, 'unauthorized', 'Authentication required.');
+    const { user } = principal;
+    const tokenId = principal.via === 'token' ? principal.token.id : null;
+    const connection = principal.via === 'oauth' ? principal.connection : null;
     const requestId = c.get('requestId');
     const now = deps.clock.now();
 
     // Every request costs one unit; a request carrying several `tools/call` messages (a JSON-RPC batch) is charged one
-    // unit each, once the body is read (below). Both buckets are debited together or not at all.
-    const rateKeys = [`token:${token.id}`, `user:${user.id}`];
+    // unit each, once the body is read (below). Both buckets are debited together or not at all. An OAuth connection
+    // has its own bucket, as a device token has.
+    const rateKeys = [
+      connection === null ? `token:${tokenId}` : `connection:${connection.id}`,
+      `user:${user.id}`,
+    ];
     const refused = (retryAfterSeconds: number) =>
       httpError(c, 429, 'rate_limited', 'Too many requests for this token or user. Try again shortly.', {
         'Retry-After': String(retryAfterSeconds),
@@ -248,6 +263,20 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
           hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
         })
       : ({ ok: false } as const);
+    // An OAuth token is bound to the workspace of its connection (ADR-0019, P6-02): on any other workspace it is
+    // refused like an invalid token. On its own workspace, when the person no longer reaches it (grant removed,
+    // workspace disabled), the token is valid but useless: 403, so the client does not refresh and retry in a loop. Only
+    // a token bound to this very workspace ever sees that 403, so it says nothing about other workspaces.
+    if (connection !== null && (!resolved.ok || resolved.access.workspace.id !== connection.workspaceId)) {
+      if (!resolved.ok) {
+        const own = await deps.storage.getWorkspace(connection.workspaceId);
+        if (own !== undefined && own.name === name)
+          return httpError(c, 403, 'insufficient_scope', 'You no longer have access to this workspace.');
+      }
+      return httpError(c, 401, 'unauthorized', 'Authentication required.', {
+        'WWW-Authenticate': challenge?.(new URL(c.req.url).pathname) ?? 'Bearer error="invalid_token"',
+      });
+    }
     if (!resolved.ok) return httpError(c, 404, 'LB_NOT_FOUND', 'Workspace not found.');
     const { access } = resolved;
 
@@ -298,7 +327,8 @@ export function mcpRoutes(deps: AppDeps, shared: SharedMcpServices): Hono<AppEnv
     const state: RequestState = {
       requestId,
       userId: user.id,
-      tokenId: token.id,
+      tokenId,
+      connectionId: connection?.id ?? null,
       access,
       scopes,
       scopeNames,

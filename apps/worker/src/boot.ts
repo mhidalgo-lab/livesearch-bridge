@@ -104,6 +104,14 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
       tools: CORE_TOOLS,
       rateLimiter,
       hardCallBudget: Math.min(config.limits.callBudget, config.plan.upstreamRequestsPerHttpRequest),
+      ...(config.identity === undefined
+        ? {}
+        : {
+            oauth: {
+              enabled: config.identity.oauth.enabled,
+              metadataHosts: config.identity.oauth.metadataHosts,
+            },
+          }),
     }),
     ...(config.bootstrapSecret === undefined ? {} : { bootstrapSecret: config.bootstrapSecret }),
     ...(config.identity === undefined ? {} : { identity: config.identity }),

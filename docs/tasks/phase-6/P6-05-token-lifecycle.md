@@ -1,7 +1,7 @@
 ---
 id: P6-05
 title: Token lifecycle
-status: todo
+status: done
 depends: [P6-04]
 adr: ADR-0005
 ---
@@ -12,5 +12,5 @@ Expiry, refresh-token rotation with reuse detection, revocation, and concurrent 
 
 ## Acceptance
 
-- [ ] Idle expiry and last-used time
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Idle expiry and last-used time
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

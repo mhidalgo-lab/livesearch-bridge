@@ -42,6 +42,12 @@
     { "name": "RATE_LIMIT_TOKEN", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
     { "name": "RATE_LIMIT_USER", "namespace_id": "1002", "simple": { "limit": 240, "period": 60 } },
     { "name": "RATE_LIMIT_CREDENTIAL", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } },
+    // The anonymous OAuth endpoints (/oauth/token, /oauth/revoke, /oauth/register) per client address (ADR-0019).
+    { "name": "RATE_LIMIT_OAUTH", "namespace_id": "1005", "simple": { "limit": 60, "period": 60 } },
+    // Client registrations per client address. `serve` and the Durable Object limiter allow 10 an hour; a binding's
+    // period is 10 or 60 seconds only, so here it is 10 a minute per location. The global bound (30 registrations an
+    // hour, the 1 000-client cap with its reserve, the 1-hour purge of unused clients) is counted in D1.
+    { "name": "RATE_LIMIT_OAUTH_REGISTER", "namespace_id": "1006", "simple": { "limit": 10, "period": 60 } },
     // Failed authentications per client address.
     { "name": "AUTH_FAILURES", "namespace_id": "1004", "simple": { "limit": 20, "period": 60 } }
   ],

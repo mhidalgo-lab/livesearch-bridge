@@ -28,6 +28,7 @@ import { createSqlStorage } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
 import type { Hono } from 'hono';
 import { ConfigError } from './config.ts';
+import { pinnedFetch, systemResolveHost } from './pinned-fetch.ts';
 import { isLoopbackHost, type ServeConfig } from './serve-config.ts';
 
 const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -102,6 +103,14 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         rateLimiter,
         hardCallBudget: config.limits.callBudget,
         ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
+        ...(config.identity === undefined
+          ? {}
+          : {
+              oauth: {
+                enabled: config.identity.oauth.enabled,
+                metadataHosts: config.identity.oauth.metadataHosts,
+              },
+            }),
       });
     const app = createApp({
       storage,
@@ -124,6 +133,12 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       adminRoutes: admin,
       ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
+      // Client metadata documents (ADR-0019, T51): every address of the host is vetted (public only) and the
+      // connection goes to a vetted address. Not in the loopback test mode, where the document is on 127.0.0.1, nor
+      // when a test injects its own fetch.
+      ...(options.fetch !== undefined || config.identity?.oauth.allowLoopbackMetadata === true
+        ? {}
+        : { oauthFetch: pinnedFetch(systemResolveHost), oauthResolveHost: systemResolveHost }),
     });
 
     const purge = (): void => {

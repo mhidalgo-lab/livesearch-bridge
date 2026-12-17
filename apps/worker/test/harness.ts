@@ -92,6 +92,8 @@ export const DEFAULT_RATE_LIMITS = {
   RATE_LIMIT_USER: 240,
   RATE_LIMIT_CREDENTIAL: 600,
   AUTH_FAILURES: 20,
+  RATE_LIMIT_OAUTH: 60,
+  RATE_LIMIT_OAUTH_REGISTER: 10,
 } as const;
 
 export async function startWorker(
@@ -111,7 +113,7 @@ export async function startWorker(
       // No compatibility flags: the Worker must run without `nodejs_compat`.
       compatibilityDate: COMPATIBILITY_DATE,
       d1Databases: { DB: crypto.randomUUID() },
-      // The bindings of wrangler.jsonc: four Rate Limiting namespaces and the SQLite-backed Durable Object.
+      // The bindings of wrangler.jsonc: six Rate Limiting namespaces and the SQLite-backed Durable Object.
       ratelimits: Object.fromEntries(
         Object.entries({ ...DEFAULT_RATE_LIMITS, ...options.rateLimits }).map(([name, limit], i) => [
           name,

@@ -71,6 +71,8 @@ export interface HarnessOptions {
   readonly identityEnv?: Readonly<Record<string, string>>;
   /** The fetch identity requests use (a fake provider). */
   readonly identityFetch?: FetchLike;
+  /** The fetch client metadata documents (CIMD) are read with (a fake client host). */
+  readonly oauthFetch?: FetchLike;
   readonly panel?: Hono<AppEnv>;
   readonly authPages?: AuthPageRenderer;
 }
@@ -132,6 +134,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   const rateLimiter =
     options.rateLimiter ??
     createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } });
+  const identityForAdmin = options.identityEnv === undefined ? undefined : identityFrom(options.identityEnv);
   const admin =
     options.adminRoutes ??
     (options.admin === true
@@ -144,6 +147,14 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           logger,
           tools: CORE_TOOLS,
           rateLimiter,
+          ...(identityForAdmin === undefined
+            ? {}
+            : {
+                oauth: {
+                  enabled: identityForAdmin.oauth.enabled,
+                  metadataHosts: identityForAdmin.oauth.metadataHosts,
+                },
+              }),
         })
       : undefined);
   const identity = options.identityEnv === undefined ? undefined : identityFrom(options.identityEnv);
@@ -171,6 +182,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     ...(admin === undefined ? {} : { adminRoutes: admin }),
     ...(identity === undefined ? {} : { identity }),
     ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
+    ...(options.oauthFetch === undefined ? {} : { oauthFetch: options.oauthFetch }),
     ...(options.panel === undefined ? {} : { panel: options.panel }),
     ...(options.authPages === undefined ? {} : { authPages: options.authPages }),
   });

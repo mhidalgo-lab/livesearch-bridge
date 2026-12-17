@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { IdentitySettings, KeyRing } from '@livesearch-bridge/auth';
+import type { IdentitySettings, KeyRing, ResolveHost } from '@livesearch-bridge/auth';
 import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
 import type { Storage } from '@livesearch-bridge/storage';
 import type { Context, Hono } from 'hono';
@@ -68,6 +68,16 @@ export interface AppDeps {
    * configured providers, so it is only ever called for their hosts; tests pass a fake provider here.
    */
   readonly identityFetch?: FetchLike;
+  /**
+   * The fetch client metadata documents (CIMD, ADR-0019) are read with (default: `fetch`, the outbound fetch). The app
+   * only ever calls it for URLs on the hosts of `LB_OAUTH_CLIENT_METADATA_HOSTS`; tests pass a fake client host here.
+   */
+  readonly oauthFetch?: FetchLike;
+  /**
+   * Resolves a client metadata host to its addresses before the fetch (Node: `node:dns`); every address must be public
+   * (T51). The Worker passes none: it cannot reach a private network.
+   */
+  readonly oauthResolveHost?: ResolveHost;
   /**
    * The panel (`packages/admin-ui`), mounted at `/admin` behind the session middleware, after `/admin/v1`. Its routes
    * are relative to `/admin`. Mounted only together with `identity`.

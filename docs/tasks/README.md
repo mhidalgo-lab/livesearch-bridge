@@ -68,16 +68,16 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P5-06: Connect page](phase-5/P5-06-connect-page.md) | done |
 | [P5-07: Member self-service](phase-5/P5-07-member-self-service.md) | done |
 | [P5-08: Browser E2E and DAST baseline](phase-5/P5-08-browser-e2e-and-dast-baseline.md) | done |
-| [P5-09: Admin security review, docs and release 0.5.0](phase-5/P5-09-admin-security-review-docs-and-release-0-5-0.md) | todo |
-| [P6-01: OAuth 2.1 authorization server](phase-6/P6-01-oauth-2-1-authorization-server.md) | todo |
-| [P6-02: Protected resource metadata per workspace](phase-6/P6-02-protected-resource-metadata-per-workspace.md) | todo |
-| [P6-03: Client registration: CIMD and DCR](phase-6/P6-03-client-registration-cimd-and-dcr.md) | todo |
-| [P6-04: Consent and device handling](phase-6/P6-04-consent-and-device-handling.md) | todo |
-| [P6-05: Token lifecycle](phase-6/P6-05-token-lifecycle.md) | todo |
-| [P6-06: Abuse controls for unauthenticated endpoints](phase-6/P6-06-abuse-controls-for-unauthenticated-endpoints.md) | todo |
-| [P6-07: Admin: connected apps and devices](phase-6/P6-07-admin-connected-apps-and-devices.md) | todo |
-| [P6-08: Client compatibility matrix](phase-6/P6-08-client-compatibility-matrix.md) | todo |
-| [P6-09: OAuth docs, review and release 0.6.0](phase-6/P6-09-oauth-docs-review-and-release-0-6-0.md) | todo |
+| [P5-09: Admin security review, docs and release 0.5.0](phase-5/P5-09-admin-security-review-docs-and-release-0-5-0.md) | done |
+| [P6-01: OAuth 2.1 authorization server](phase-6/P6-01-oauth-2-1-authorization-server.md) | done |
+| [P6-02: Protected resource metadata per workspace](phase-6/P6-02-protected-resource-metadata-per-workspace.md) | done |
+| [P6-03: Client registration: CIMD and DCR](phase-6/P6-03-client-registration-cimd-and-dcr.md) | done |
+| [P6-04: Consent and device handling](phase-6/P6-04-consent-and-device-handling.md) | done |
+| [P6-05: Token lifecycle](phase-6/P6-05-token-lifecycle.md) | done |
+| [P6-06: Abuse controls for unauthenticated endpoints](phase-6/P6-06-abuse-controls-for-unauthenticated-endpoints.md) | done |
+| [P6-07: Admin: connected apps and devices](phase-6/P6-07-admin-connected-apps-and-devices.md) | done |
+| [P6-08: Client compatibility matrix](phase-6/P6-08-client-compatibility-matrix.md) | doing |
+| [P6-09: OAuth docs, review and release 0.6.0](phase-6/P6-09-oauth-docs-review-and-release-0-6-0.md) | doing |
 | [P7-01: ADR: admin read tier](phase-7/P7-01-adr-admin-read-tier.md) | todo |
 | [P7-02: Admin client and fake](phase-7/P7-02-admin-client-and-fake.md) | todo |
 | [P7-03: Tool: list_synonyms](phase-7/P7-03-tool-list-synonyms.md) | todo |

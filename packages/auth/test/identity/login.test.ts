@@ -194,4 +194,25 @@ describe('safeNext', () => {
     expect(safeNext(null)).toBe('/admin');
     expect(safeNext(undefined)).toBe('/admin');
   });
+
+  it('keeps an OAuth authorization request (ADR-0019), up to 2 048 characters', () => {
+    const query = `/oauth/authorize?client_id=${encodeURIComponent('https://c.example/m')}&state=${'s'.repeat(600)}`;
+    expect(query.length).toBeGreaterThan(512);
+    expect(safeNext(query)).toBe(query);
+    expect(safeNext('/oauth/authorize')).toBe('/oauth/authorize');
+    for (const bad of [
+      `/oauth/authorize?${'a'.repeat(2048)}`,
+      '/oauth/authorizex?a=1',
+      '/oauth/./authorize?a=1',
+      '/oauth/authorize/../../admin/v1?a=1',
+      '/oauth/token?a=1',
+      '/oauth/authorize?a=\u0000',
+      '//oauth/authorize?a=1',
+      '/oauth/authorize?a=1\r\nX: y',
+    ]) {
+      expect(safeNext(bad), bad.slice(0, 50)).toBe('/admin');
+    }
+    // A panel path keeps its 512-character limit.
+    expect(safeNext(`/admin/${'a'.repeat(600)}`)).toBe('/admin');
+  });
 });

@@ -65,6 +65,7 @@ export type {
   ApiResult,
   AuthPageRenderer,
   AuthProviderLink,
+  ConsentPageInput,
   PanelContext,
   PanelRole,
   PanelViewer,

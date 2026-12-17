@@ -28,12 +28,16 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C16 | Login transaction | `state` and the binding value are 32 random bytes each; the row keeps their SHA-256. The PKCE verifier (S256) and the OIDC nonce are sealed with the key ring (C1, kind `login`, associated data the row id). Consumed once (delete that must remove exactly one row), 10 minutes | WebCrypto random, master key | `packages/auth/src/identity/login.ts` | Expires; removed at use |
 | C17 | Setup code | `lbs_` plus 32 random bytes in base64url; stored as SHA-256, valid 30 minutes by default (5 to 120), one use (claimed by an update in the batch that binds the identity) | WebCrypto random | `packages/auth/src/identity/setup.ts` | Expires or is used |
 | C18 | ID token and assertion verification | `jose` (the only added runtime dependency): asymmetric algorithms only (`none` and HMAC refused, so a public key can never act as a secret), `iss`, `aud`, `exp` and `nonce` checked, 60 s clock skew, JWKS from the provider's own host cached 10 minutes with a 30 s refetch cooldown | Provider public keys | `packages/auth/src/identity/jwt.ts` | The provider rotates its keys; the cache follows |
+| C19 | OAuth access and refresh tokens (ADR-0019) | `lba_` / `lbr_` + 8 random base32 characters (prefix, public) + 32 random bytes in base64url; only the prefix and the SHA-256 of the whole token are stored (`oauth_tokens`), looked up by prefix with a constant-time digest comparison that also runs for unknown prefixes | WebCrypto random | `packages/auth/src/oauth/tokens.ts`, `packages/http-app/src/oauth/bearer.ts` | Access 1 hour; refresh rotates on every use, 30 days idle, never past the connection's 90 days; a reused refresh token revokes the connection |
+| C20 | OAuth authorization code | 32 random bytes in base64url; stored as SHA-256 with the client, user, workspace, exact redirect URI, resource and the PKCE challenge; consumed once (a delete that must remove exactly one row), 2 minutes | WebCrypto random | `tokens.ts`, `packages/http-app/src/oauth/routes.ts` | Expires or is used; a second use revokes its connection |
+| C21 | PKCE (clients of this server) | `S256` only: the SHA-256 of the 43 to 128 character verifier, base64url, compared with the stored challenge | WebCrypto digest | `packages/auth/src/oauth/pkce.ts` | Per authorization |
+| C22 | OAuth client secret (DCR confidential clients) | 32 random bytes in base64url, shown once in the registration answer; only its SHA-256 is stored (`oauth_clients.secret_hash`), compared in constant time on the digests (HTTP Basic or `client_secret` form field) | WebCrypto random | `packages/auth/src/oauth/client-auth.ts` | Until the client is deleted |
 
 ## Random sources
 
 | Use | Source | Where |
 |---|---|---|
-| Nonces, token prefix and secret, session secrets, CSRF tokens, `state`, binding values, setup codes | `crypto.getRandomValues` | `seal.ts`, `tokens.ts`, `identity/*` |
+| Nonces, token prefix and secret, session secrets, CSRF tokens, `state`, binding values, setup codes, OAuth tokens, codes, client ids and secrets | `crypto.getRandomValues` | `seal.ts`, `tokens.ts`, `identity/*` |
 | Record ids, request ids (UUID v4), tool request ids, envelope ids | `Random.bytes` of the host: `webCryptoRandom` (`crypto.getRandomValues`) in `serve`; a fixed source in tests | `packages/core/src/context.ts` (`uuidV4`, `webCryptoRandom`), `apps/cli/src/serve.ts` |
 | Retry jitter | `Math.random` (timing only, not a secret) | `packages/core/src/graphql/client.ts` |
 
@@ -50,6 +54,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | Identity-provider client secret | The environment (`LB_*_CLIENT_SECRET`, or a 0600 file through `LB_*_CLIENT_SECRET_FILE` on `serve`), a Worker secret on a Worker. Never in the database | Wrapped in `Secret`, used in the token request only |
 | Setup code | Only its SHA-256 (C17); the code is shown once to whoever created it | The form body of `POST /auth/setup` (never a URL), until the callback consumes it |
 | Bootstrap secret (Worker) | A Worker secret; on the operator's machine only in the file they chose | The `LB-Bootstrap-Secret` header for the request; compared as a hash in constant time |
+| OAuth access and refresh tokens, authorization codes, client secrets | Only their SHA-256 (C19, C20, C22); the client holds the tokens and its secret | The request header or form field, for the request |
 | Opened storefront keys during a move | Plain only inside the sealed bundle | Export: all credentials at once; import: all credentials at once until the batch is written (a bundle holds at most a few hundred) |
 
 ## Rotation
@@ -67,6 +72,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 - **Device token**: revoke and create; `revoke-all` for a user.
 - **Session**: sign out (or `DELETE /admin/v1/sessions/{id}`); disabling a user or changing a role ends every session of the user.
 - **Identity-provider client secret**: replace it at the provider and in the environment, restart.
+- **OAuth connection**: revoke it in "Connected apps" (the person) or on the OAuth screen (owners and admins), or the client calls `/oauth/revoke`; disabling the user revokes all of theirs. Deleting a registered client revokes its connections. There is no signing key: OAuth tokens are random values looked up by hash.
 - **No other key exists**: no signing key and no TLS key in this process. Sessions are random values looked up by hash, not signed cookies, so there is no session signing key to rotate.
 
 ## Limits worth knowing

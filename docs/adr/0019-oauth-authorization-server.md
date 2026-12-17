@@ -245,6 +245,50 @@ Changes to existing tables: `audit.connection_id` is added, and foreign keys cas
 and connections. The transfer bundle carries none of these tables: a moved server makes clients connect again, as it
 does for sessions.
 
+## Amendments
+
+These were recorded while building the phase, before release.
+
+### Storage
+
+- `oauth_tokens` gains a `replaced_by` column. It names the refresh token that won a rotation, in the same way as
+  `setup_codes.used_by`. The two inserts of a rotation run only when that claim exists, so exactly one of several
+  parallel refreshes inserts anything.
+- Connection and client lists page oldest first, by `(created_at, id)` with opaque cursors, like the other admin lists.
+- Deleting a client removes its connections and their tokens by cascade, rather than leaving revoked rows behind.
+- A CIMD upsert never changes a row's kind, so a metadata document cannot overwrite a registered (DCR) client.
+
+### Client metadata documents
+
+- A failed fetch is cached for 30 seconds, so a broken client cannot cause a fetch per request.
+- Grant types the server does not support are dropped from a document instead of failing it. DCR stays strict.
+- The `client_id` must already be in its canonical serialised form: the URL parser's `href` must equal the value.
+- With `*`, the resolver refuses these hosts, but cannot see what a name resolves to (T51):
+  - IP literals and loopback names;
+  - single-label names and numeric last labels;
+  - the private suffixes `.local`, `.internal`, `.localhost`, `.home.arpa`, `.lan`, `.intranet` and `.corp`.
+
+### Registration
+
+- A DCR `scope`, when sent, must include `mcp`.
+- A confidential client may authenticate with either secret method (HTTP Basic or `client_secret_post`).
+
+### Discovery and rate limits
+
+- The authorization server metadata reads the DCR switch, which each process or isolate caches for 30 seconds. A
+  change of the switch can take that long to appear in the metadata and at `/oauth/register`.
+- The Worker has a second Rate Limiting binding, `RATE_LIMIT_OAUTH_REGISTER`, for registration. A binding's period can
+  only be 10 or 60 seconds, so with the bindings the registration limit is 10 per minute per location. `serve` and the
+  Durable Object limiter enforce 10 per hour exactly.
+
+### Admin API
+
+- Deleting a client is owner-only. It cuts every user's connections through that client, the owner's included. Admins
+  disconnect members one by one, under the owner boundary.
+- The client id travels in the query (`DELETE /admin/v1/oauth/clients?id=…`), because a CIMD id is a URL and its `%2F`
+  would be decoded before routing.
+- The audit API gains a `namePrefix` filter, which the panel uses as `oauth.*`.
+
 ## Consequences
 
 - Hard rule 7 gains a fourth allow-list: the CIMD hosts the operator lists.

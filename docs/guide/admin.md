@@ -221,6 +221,15 @@ The answer is our own code and sentence, never the key or upstream text. A faile
 
 A credential that a scope still uses cannot be deleted.
 
+## Connected apps and OAuth
+
+With `LB_OAUTH=on`, people connect claude.ai, the Claude mobile apps and other OAuth clients from the client itself:
+they paste `{LB_PUBLIC_URL}/mcp/{workspace}`, sign in and allow on a consent page. Each person sees and disconnects
+their own connections under **Connected apps**; owners and admins see every connection on the **OAuth** screen (with
+the owner boundary), owners delete clients and switch dynamic registration there, and the audit viewer filtered by
+`oauth.*` shows consents, connections and refusals. The same operations are in the admin API (`/me/connections`,
+`/connections`, `/oauth/clients`, `/oauth/settings`). See [OAuth](oauth.md).
+
 ## My access, Connect and personal scopes
 
 Every signed-in person, whatever the role, has two panel pages.

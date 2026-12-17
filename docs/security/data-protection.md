@@ -12,12 +12,16 @@ and counters; confidential to the deployment, not secret).
 | Table | Columns | Class | Retention | Deleted by |
 |---|---|---|---|---|
 | `schema_version` | `version`, `name`, `applied_at` | operational | Forever | n/a |
-| `settings` | `key`, `value` | operational | Reserved: nothing writes it in 0.3 | n/a |
+| `settings` | `key`, `value` | operational | `oauth.dcr` (`on` / `off`, ADR-0019) is the one key written; changed by an owner, audited | n/a |
 | `users` | `id`, `email`, `name`, `role`, `disabled_at`, `created_at` | **personal** (`email`, `name`); operational (rest) | Until deleted. A disabled user stays | `admin users delete`: removes the user, their tokens, grants and identities (cascade). Audit rows keep the user id |
 | `identities` | `provider`, `subject` (the provider's stable id, never shown by the admin API), `user_id`, `created_at` | **personal** | Until unbound (`DELETE /admin/v1/identities/{id}`) | With the user |
 | `sessions` | `id`, `user_id`, `hash` (SHA-256 of the cookie secret), `csrf`, `provider`, `created_at`, `last_seen_at`, `auth_at`, `expires_at`, `revoked_at`, `token_id` | **secret-derived** (`hash`, `csrf`) and **personal** (when a person worked). The admin API returns neither `hash` nor `csrf` | Dead rows (revoked or expired) are purged a day after they end, whenever a new session is created and by the scheduled job (Worker) or the periodic purge (`serve`). A token sign-in session also records `token_id` and ends with that token | With the user |
 | `login_transactions` | `state_hash`, `binding_hash`, `provider`, sealed PKCE verifier and nonce, `next`, optional `setup_hash` and re-authentication user, `expires_at` | **secret-derived**; operational | Consumed at the callback; expired rows are purged when a transaction is created (10 minutes) and by the scheduled job or periodic purge | n/a |
 | `setup_codes` | `hash` (SHA-256), `user_id`, `created_by`, `expires_at`, `used_at` | **secret-derived** | Used or expired codes are purged a day later (opportunistically when a code is created, and by the scheduled job or periodic purge) | With the user |
+| `oauth_clients` (ADR-0019) | `id` (the CIMD URL or `lbc_…`), `kind`, `name` (text from the client: untrusted), `redirect_uris`, `auth_method`, `secret_hash` (SHA-256 of a DCR client's secret), `created_at`, `updated_at`, `last_used_at` | operational; **secret-derived** (`secret_hash`, never returned by the admin API) | A CIMD row is written at consent; a DCR client never used for a connection is purged 24 hours after registration | `DELETE /admin/v1/oauth/clients` (owner), which also removes its connections and their tokens |
+| `oauth_codes` | `hash` (SHA-256), client, user, workspace, `redirect_uri`, `resource`, `challenge`, `expires_at` | **secret-derived** | Consumed at the token endpoint; expired rows are purged by the scheduled job or periodic purge (2 minutes) | With the user, workspace or client |
+| `oauth_connections` | `id`, `user_id`, `client_id`, `workspace_id`, `client_name`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`, `revoked_reason`, `code_hash` | **personal** (which app a person connected, and when it was last used) and operational | Live for at most 90 days; revoked or expired rows are purged 30 days after they end | The person ("Connected apps"), an owner or admin, `/oauth/revoke`, the client's deletion, the user's deletion (cascade) |
+| `oauth_tokens` | `prefix` (public), `hash`, `kind`, `created_at`, `expires_at`, `rotated_at`, `replaced_by`, `revoked_at` | **secret-derived** (SHA-256 of 256-bit random values) | Purged once expired (access 1 hour, refresh 30 days) | With the connection |
 | `credentials` | `sealed` | **secret** (sealed under the master key) | Until deleted or replaced | `admin credentials delete` (refused while a scope uses it) |
 | | `hint` (last four characters of the key), `name`, `status`, `status_code`, `checked_at` | operational (the hint is a small part of a secret: treat as internal) | | |
 | `member_scopes` (ADR-0018) | `sealed` | **secret** (sealed under the master key, bound to the record) | Until deleted or replaced | The person (`DELETE /me/scopes/{id}`), an owner or admin (`DELETE /member-scopes/{id}`), or the user's deletion (cascade) |
@@ -27,7 +31,7 @@ and counters; confidential to the deployment, not secret).
 | `grants` | who may use which workspace, with narrowing | operational (it links a person to what they may reach) | Until deleted | With the user or the workspace |
 | `device_tokens` | `prefix` (public), `hash` | **secret-derived**: SHA-256 of a 256-bit random value, not reversible, but whoever has the hash cannot use it as a token | Revoked and expired tokens stay until the user is deleted (nothing purges them) | With the user |
 | | `scope` (`mcp` or `admin`), `name` (free text the creator chose), `created_at`, `expires_at`, `last_used_at`, `revoked_at` | **personal** (a name such as "Ada's laptop"; last-used reveals when a person worked) | | |
-| `audit` | `at`, `request_id`, `user_id`, `token_id`, `workspace_id`, `scopes` (names), `action`, `name` (tool or admin action), `target` (record id), `arg_names`, `upstream_requests`, `duration_ms`, `outcome`, `key_fingerprint` (8 hex characters, pass-through only), `session_id` (the panel session that made the request, null for a device token) | **personal** (it says who used what, when) and operational. Holds no argument value, key, search phrase or catalog text | `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650): purged at start-up and every 6 hours; `admin audit purge --older-than-days N` by hand | Rows have no foreign keys: deleting a user, token or workspace leaves its rows with the old id. With the user's row gone nothing in the database maps that id to a name or email |
+| `audit` | `at`, `request_id`, `user_id`, `token_id`, `connection_id` (the OAuth connection of a tool call, ADR-0019), `workspace_id`, `scopes` (names), `action`, `name` (tool or admin action), `target` (record id), `arg_names`, `upstream_requests`, `duration_ms`, `outcome`, `key_fingerprint` (8 hex characters, pass-through only), `session_id` (the panel session that made the request, null for a device token) | **personal** (it says who used what, when) and operational. Holds no argument value, key, search phrase or catalog text | `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650): purged at start-up and every 6 hours; `admin audit purge --older-than-days N` by hand | Rows have no foreign keys: deleting a user, token or workspace leaves its rows with the old id. With the user's row gone nothing in the database maps that id to a name or email |
 | `usage` | `workspace_id`, `day`, `calls`, `upstream_requests` | operational | One row per workspace and day; purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`) by the same job | With the workspace |
 | `tool_usage` | `workspace_id`, `day`, `tool`, `calls`, `upstream_requests` | operational (counts only, no user, no argument) | Purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`) by the same scheduled job, in bounded chunks | With the workspace |
 
@@ -38,7 +42,8 @@ and counters; confidential to the deployment, not secret).
   restart.
 - Pass-through keys: held for one request.
 - The master key: configuration of the host, not data.
-- The client IP address: used in memory by the failed-login throttle and discarded.
+- The client IP address: used in memory by the failed-login throttle and the OAuth rate limits, and discarded.
+- Client metadata documents: cached in process memory (at most 500, 5 minutes; failures 30 seconds); only the name and redirect URIs reach `oauth_clients`, at consent.
 
 ## What deletion does and does not do
 
@@ -53,7 +58,7 @@ and counters; confidential to the deployment, not secret).
 
 ## Moving a database (transfer bundle)
 
-`admin export` copies users (personal: name, email), their sign-in identities (provider and subject: personal, not secret; never sessions, logins in flight or setup codes), credentials and members' personal scopes (secret: opened and sealed inside the bundle), scopes,
+`admin export` copies users (personal: name, email), their sign-in identities (provider and subject: personal, not secret; never sessions, logins in flight, setup codes or any OAuth table: clients connect again after a move), credentials and members' personal scopes (secret: opened and sealed inside the bundle), scopes,
 workspaces, grants and device-token hashes into one encrypted file. It does not copy the audit log, usage counters or
 revoked and expired tokens. The bundle is a **backup-class artifact**: it holds every storefront key, protected by
 the transfer key alone. Keep the transfer key apart from the bundle, delete both after the import, and treat a bundle

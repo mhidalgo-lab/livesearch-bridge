@@ -6,8 +6,8 @@
 |---|---|---|---|
 | A. stdio, environment | `npx livesearch-bridge` started by the MCP client | `LB_*` variables of the client config | 1 |
 | B. stdio, YAML | same, with `LB_CONFIG=path.yaml` | YAML with named scopes; keys as `${ENV}` references | 1 |
-| C. serve | `livesearch-bridge serve` (Node, Docker) for a team | encrypted in SQLite; users sign in with device tokens | 3 |
-| D. Worker | Cloudflare Worker | encrypted in D1; device tokens, OAuth 2.1 from phase 6 | 4 |
+| C. serve | `livesearch-bridge serve` (Node, Docker) for a team | encrypted in SQLite; device tokens, OAuth 2.1 (`LB_OAUTH=on`, ADR-0019) | 3, 6 |
+| D. Worker | Cloudflare Worker | encrypted in D1; device tokens, OAuth 2.1 (`LB_OAUTH=on`, ADR-0019) | 4, 6 |
 | E. pass-through | C or D without stored credentials | each request brings its own storefront key | 3–4 |
 
 ## Request flow (one tool call)
@@ -92,6 +92,33 @@ panel   ─ callAdminApi(c, 'GET', '/users') ─▶ the admin app, in process, w
 Outbound requests of sign-in go through `outbound.ts` with a per-configuration allow-list (the provider hosts, fixed
 when the configuration is loaded), no redirects and a byte cap. The panel's own pages come from `packages/admin-ui`
 through `AppDeps.panel`; sign-in pages use the minimal built-in renderer unless the host passes `authPages`.
+
+## OAuth for MCP clients (`serve` and the Worker, ADR-0019)
+
+With `LB_OAUTH=on` the same origin is an OAuth 2.1 authorization server whose resources are the workspace URLs.
+
+```
+client ─ POST /mcp/{ws} (no token) ─▶ 401 WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp/{ws}"
+client ─ GET /.well-known/oauth-protected-resource/mcp/{ws} ─▶ { resource, authorization_servers: [issuer] }  (same for any valid name)
+client ─ GET /.well-known/oauth-authorization-server ─▶ endpoints, S256, CIMD flag, registration_endpoint while DCR is on
+[DCR] client ─ POST /oauth/register ─▶ limiter oauth + oauth-register → validateRegistration → oauth_clients (cap 1 000)
+browser ─ GET /oauth/authorize?client_id&redirect_uri&code_challenge&resource… ─▶ client + redirect checked first (error page)
+                       no session → /auth/login?next=/oauth/authorize?… ; with a session: CIMD fetch (listed hosts only,
+                       packages/http-app/src/oauth/runtime.ts) → resource → workspace → effectiveAccess → consent page
+browser ─ POST /oauth/authorize (panel CSRF layers) ─▶ oauth_codes row (SHA-256, 2 min; CIMD client upserted) ─▶ 303 redirect_uri?code&state&iss
+client ─ POST /oauth/token (authorization_code) ─▶ limiter → client auth → consume code (exactly one row) → PKCE, redirect, resource
+                       → exchangeOAuthCode: one batch (replace same client+workspace, cap 10, access + refresh, audit)
+client ─ POST /mcp/{ws} Bearer lba_… ─▶ verifyAccessToken (packages/http-app/src/oauth/bearer.ts) → workspace must be the
+                       connection's → principal {via: 'oauth', connection} → mcp.ts as for a device token
+                       (rate keys connection:{id} + user:{id}; audit.connection_id)
+client ─ POST /oauth/token (refresh_token) ─▶ rotateOAuthRefresh (one conditional claim; reuse after 10 s revokes the connection)
+```
+
+Protocol logic without storage (PKCE, redirect URIs, resources, CIMD validation and fetch, DCR validation, client
+authentication, metadata) is in `packages/auth/src/oauth/`; the routes, the bearer check and the consent page renderer in
+`packages/http-app/src/oauth/`; the consent page itself in `packages/admin-ui` (`auth-pages.tsx`); the connected-apps
+screens and admin routes beside the other panel screens. The anonymous endpoints are the only paths with CORS
+(`Access-Control-Allow-Origin: *`, no credentials). See [the OAuth guide](guide/oauth.md).
 
 ## The Worker host (mode D)
 

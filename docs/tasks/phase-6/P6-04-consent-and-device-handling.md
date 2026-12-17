@@ -1,7 +1,7 @@
 ---
 id: P6-04
 title: Consent and device handling
-status: todo
+status: done
 depends: [P6-01]
 adr: ADR-0005
 ---
@@ -12,5 +12,5 @@ A consent screen that says which workspace and which tools; one device record pe
 
 ## Acceptance
 
-- [ ] Device replacement policy; per-user device cap
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Device replacement policy; per-user device cap
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

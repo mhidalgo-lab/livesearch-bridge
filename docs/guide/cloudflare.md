@@ -163,6 +163,11 @@ Redeploy with `--keep-vars` (the script does when the Worker exists) so these va
 `livesearch-bridge admin setup-code --server <url>` with an admin token in `LB_ADMIN_TOKEN`. With Cloudflare Access in
 front, use `LB_CF_ACCESS_TEAM` and `LB_CF_ACCESS_AUD` instead of a client secret.
 
+OAuth for MCP clients (claude.ai, the mobile apps) is the variable `LB_OAUTH=on` plus, optionally,
+`LB_OAUTH_CLIENT_METADATA_HOSTS`; the Worker limits the anonymous OAuth endpoints with the `RATE_LIMIT_OAUTH` and
+`RATE_LIMIT_OAUTH_REGISTER` bindings. See [OAuth](oauth.md), including what to exclude from a Cloudflare Access
+application.
+
 ### Running it again
 
 `pnpm cf:setup` is safe to repeat, and is also the way to deploy an update. It reads the state from Cloudflare:

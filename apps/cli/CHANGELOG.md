@@ -1,5 +1,32 @@
 # livesearch-bridge
 
+## 0.6.0
+
+### Minor Changes
+
+- 31d98a1: OAuth 2.1 for MCP clients (ADR-0019), off unless `LB_OAUTH=on`. With it on, `serve` and the Worker add the discovery
+  documents (`/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp/{workspace}`) and
+  `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`. An MCP client that receives a 401 from `/mcp/{workspace}` can then
+  sign its user in through the panel, show a consent page and get a token bound to that one workspace, with PKCE (S256)
+  and refresh token rotation. Clients identify themselves with a metadata document URL from a host in
+  `LB_OAUTH_CLIENT_METADATA_HOSTS`, or register at `/oauth/register` while an owner has opened registration. Access tokens
+  last 1 hour; refresh tokens 30 days unused and 90 days at most; each user can have 10 connected apps. Device tokens keep
+  working unchanged. On the Worker, OAuth needs the `RATE_LIMIT_OAUTH` and `RATE_LIMIT_OAUTH_REGISTER` Rate Limiting
+  bindings (see `wrangler.jsonc`).
+- cf9ddf6: Admin panel and API for OAuth (ADR-0019): "Connected apps" lets everyone see and disconnect the apps they connected; the
+  "OAuth" screen and `/admin/v1/connections`, `/admin/v1/oauth/clients` and `/admin/v1/oauth/settings` let owners and admins
+  list and disconnect apps, delete clients and (owners) open or close dynamic client registration. The audit log takes a
+  `namePrefix` filter (`oauth.` for every OAuth action).
+- d472523: OAuth hardening from the phase 6 security review (ADR-0019 amendments). A client registered at `/oauth/register` now
+  waits for an owner's approval (OAuth screen, or `POST /admin/v1/oauth/clients/approve?id=…`) before anyone can connect
+  it, and its consent page labels it "Unverified app". On `serve`, a client metadata host is resolved and refused unless
+  every address is public, and the document is fetched from a checked address only. `redirect_uri` is now required at
+  `/oauth/authorize` and `/oauth/token`. Unknown scopes are ignored (the grant is `mcp`). A token on a workspace its
+  person can no longer reach gets `403 insufficient_scope`. Within 10 seconds of a refresh, one replay of the old refresh
+  token gets a new pair instead of an error. Expired or revoked tokens no longer count against the failure throttle.
+  Registration is also limited to 30 an hour from everyone together, and unused registered clients are removed after 1
+  hour.
+
 ## 0.5.0
 
 ### Minor Changes

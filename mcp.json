@@ -4,7 +4,7 @@
     "livesearch": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "livesearch-bridge@0.5.0"]
+      "args": ["-y", "livesearch-bridge@0.6.0"]
     }
   }
 }

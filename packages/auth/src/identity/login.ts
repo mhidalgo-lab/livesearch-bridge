@@ -117,13 +117,19 @@ export async function finishLogin(
   return { transaction: tx, codeVerifier: secrets.v, nonce: secrets.n };
 }
 
+/** Longest `next` for a panel path. */
+const MAX_PANEL_NEXT = 512;
+/** Longest `next` for `/oauth/authorize?…`. */
+const MAX_OAUTH_NEXT = 2048;
+
 /**
- * A post-sign-in path that stays on this site's panel: it must start with a single `/`, use no backslash, control or
- * non-ASCII character, stay short, and name `/admin` (not the API under it) or `/auth/reauth`. Anything else is the
- * default `/admin` (an open redirect through `next` is refused, THREAT_MODEL).
+ * A post-sign-in path that stays on this site: it must start with a single `/`, use no backslash, control or
+ * non-ASCII character, stay short (512 characters), and name `/admin` (not the API under it) or `/auth/reauth`; or be
+ * the OAuth authorization request `/oauth/authorize?…` of ADR-0019 (2 048 characters, the path exactly that).
+ * Anything else is the default `/admin` (an open redirect through `next` is refused, THREAT_MODEL).
  */
 export function safeNext(value: string | null | undefined, fallback = '/admin'): string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 512) return fallback;
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_OAUTH_NEXT) return fallback;
   if (!/^\/[\x21-\x7e]*$/.test(value) || value.startsWith('//') || value.includes('\\')) return fallback;
   let path: string;
   try {
@@ -133,6 +139,10 @@ export function safeNext(value: string | null | undefined, fallback = '/admin'):
   } catch {
     return fallback;
   }
+  // The authorization request of an OAuth client (ADR-0019) carries its parameters in the query, so it may be longer.
+  if (path === '/oauth/authorize')
+    return value.startsWith('/oauth/authorize?') || value === path ? value : fallback;
+  if (value.length > MAX_PANEL_NEXT) return fallback;
   const inPanel =
     (path === '/admin' || path.startsWith('/admin/')) &&
     path !== '/admin/v1' &&

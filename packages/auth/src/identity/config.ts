@@ -37,6 +37,8 @@ export const IDENTITY_SETTING_NAMES: readonly string[] = Object.freeze([
   'LB_PANEL_TOKEN_SIGNIN',
   'LB_SESSION_IDLE_MINUTES',
   'LB_SESSION_MAX_HOURS',
+  'LB_OAUTH',
+  'LB_OAUTH_CLIENT_METADATA_HOSTS',
 ]);
 
 /** The client secrets that Node also accepts from a 0600 file (`<name>_FILE`). */
@@ -73,8 +75,24 @@ export interface IdentitySettings {
   /** `LB_PANEL_TOKEN_SIGNIN=on`: an admin device token may start a session. */
   readonly tokenSignIn: boolean;
   readonly sessionTimeouts: SessionTimeouts;
+  /** The OAuth authorization server for MCP clients (ADR-0019). */
+  readonly oauth: OAuthSettings;
   /** Startup warnings (never values). */
   readonly warnings: readonly string[];
+}
+
+export interface OAuthSettings {
+  /** `LB_OAUTH=on`. Off: no OAuth route exists. */
+  readonly enabled: boolean;
+  /** The issuer: the origin of `LB_PUBLIC_URL`, without a path or trailing slash. */
+  readonly issuer: string;
+  /**
+   * `LB_OAUTH_CLIENT_METADATA_HOSTS`: the hosts CIMD documents may be fetched from (exact, lower case, with an optional
+   * port), or `any` for `*`. Empty: CIMD is off.
+   */
+  readonly metadataHosts: 'any' | readonly string[];
+  /** Test mode (`LB_TEST_ENDPOINT` set): `http:` loopback client metadata URLs are accepted. */
+  readonly allowLoopbackMetadata: boolean;
 }
 
 export interface IdentityConfigOptions {
@@ -85,6 +103,9 @@ export interface IdentityConfigOptions {
 const EMAIL_RE = /^[^\s@,]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,63}$/;
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const CLIENT_ID_RE = /^[\x21-\x7e]{1,512}$/;
+
+const METADATA_HOST_RE =
+  /^(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\[[0-9a-f:.]{2,45}\])(?::(\d{1,5}))?$/;
 
 const get = (env: IdentityEnv, name: string): string | undefined => {
   const v = env[name]?.trim();
@@ -260,8 +281,27 @@ export function identitySettingsFromEnv(
     );
   }
 
+  const oauthRaw = (get(env, 'LB_OAUTH') ?? 'off').toLowerCase();
+  if (oauthRaw !== 'on' && oauthRaw !== 'off') {
+    throw new IdentityConfigError('LB_OAUTH', 'LB_OAUTH must be on or off.');
+  }
+  const oauthEnabled = oauthRaw === 'on';
+  const metadataHosts = oauthMetadataHosts(env);
+  if (!oauthEnabled && get(env, 'LB_OAUTH_CLIENT_METADATA_HOSTS') !== undefined) {
+    throw new IdentityConfigError(
+      'LB_OAUTH_CLIENT_METADATA_HOSTS',
+      'LB_OAUTH_CLIENT_METADATA_HOSTS is set but LB_OAUTH is not on.',
+    );
+  }
+
   const publicRaw = get(env, 'LB_PUBLIC_URL');
   if (providers.length === 0 && !tokenSignIn) {
+    if (oauthEnabled) {
+      throw new IdentityConfigError(
+        'LB_OAUTH',
+        'LB_OAUTH=on needs the panel: LB_PUBLIC_URL and a sign-in method (an identity provider or LB_PANEL_TOKEN_SIGNIN=on), because people approve connections there.',
+      );
+    }
     const stray = ['LB_LOGIN_ALLOW_EMAILS', 'LB_LOGIN_ALLOW_DOMAINS']
       .concat(autoProvision === 'off' ? [] : ['LB_LOGIN_AUTO_PROVISION'])
       .filter((n) => get(env, n) !== undefined);
@@ -296,6 +336,21 @@ export function identitySettingsFromEnv(
       'LB_PANEL_TOKEN_SIGNIN=on: an admin device token can sign in to the panel. Leave it off once an identity provider works.',
     );
   }
+  if (oauthEnabled && metadataHosts === 'any') {
+    warnings.push(
+      'LB_OAUTH_CLIENT_METADATA_HOSTS=*: the server fetches client metadata documents from any public host a client names. On Node a host name that resolves to a private address is not refused; prefer a list of hosts.',
+    );
+  } else if (oauthEnabled && metadataHosts.length === 0) {
+    warnings.push(
+      'LB_OAUTH=on without LB_OAUTH_CLIENT_METADATA_HOSTS: clients can connect only through dynamic registration, which an owner turns on in the panel.',
+    );
+  }
+  const oauth: OAuthSettings = Object.freeze({
+    enabled: oauthEnabled,
+    issuer: publicUrl,
+    metadataHosts,
+    allowLoopbackMetadata: options.allowLoopbackIdp === true,
+  });
   return Object.freeze({
     publicUrl,
     providers: Object.freeze(providers),
@@ -306,8 +361,47 @@ export function identitySettingsFromEnv(
     }),
     tokenSignIn,
     sessionTimeouts,
+    oauth,
     warnings: Object.freeze(warnings),
   });
+}
+
+/** `LB_OAUTH_CLIENT_METADATA_HOSTS`: `*` alone, or exact host names (lower case, an optional port 1-65535). */
+function oauthMetadataHosts(env: IdentityEnv): 'any' | readonly string[] {
+  const raw = get(env, 'LB_OAUTH_CLIENT_METADATA_HOSTS');
+  if (raw === undefined) return Object.freeze([]);
+  const entries = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '');
+  if (entries.includes('*')) {
+    if (entries.length > 1) {
+      throw new IdentityConfigError(
+        'LB_OAUTH_CLIENT_METADATA_HOSTS',
+        'LB_OAUTH_CLIENT_METADATA_HOSTS is either * alone or a list of host names.',
+      );
+    }
+    return 'any';
+  }
+  const hosts: string[] = [];
+  for (const e of entries) {
+    const m = METADATA_HOST_RE.exec(e);
+    const port = m?.[1];
+    if (m === null || e.length > 260 || (port !== undefined && (Number(port) < 1 || Number(port) > 65535))) {
+      throw new IdentityConfigError(
+        'LB_OAUTH_CLIENT_METADATA_HOSTS',
+        'LB_OAUTH_CLIENT_METADATA_HOSTS has an entry that is not a lower-case host name (with an optional port).',
+      );
+    }
+    if (!hosts.includes(e)) hosts.push(e);
+  }
+  if (hosts.length > 50) {
+    throw new IdentityConfigError(
+      'LB_OAUTH_CLIENT_METADATA_HOSTS',
+      'LB_OAUTH_CLIENT_METADATA_HOSTS lists more than 50 hosts.',
+    );
+  }
+  return Object.freeze(hosts);
 }
 
 /**

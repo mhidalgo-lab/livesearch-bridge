@@ -102,6 +102,14 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         rateLimiter,
         hardCallBudget: config.limits.callBudget,
         ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
+        ...(config.identity === undefined
+          ? {}
+          : {
+              oauth: {
+                enabled: config.identity.oauth.enabled,
+                metadataHosts: config.identity.oauth.metadataHosts,
+              },
+            }),
       });
     const app = createApp({
       storage,

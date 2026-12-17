@@ -13,11 +13,13 @@ import {
 } from '@livesearch-bridge/auth';
 import type { FetchLike } from '@livesearch-bridge/core';
 import type { OAuthClientRow } from '@livesearch-bridge/storage';
+import { dcrEnabled } from '../admin/oauth-settings.ts';
 import type { AppDeps } from '../deps.ts';
 
-/** The setting key of the owner's DCR switch (`on` or anything else). */
-export const DCR_SETTING = 'oauth.dcr';
-/** How long one process or isolate reuses the DCR switch it read. */
+/**
+ * How long one process or isolate reuses the DCR switch it read (`dcrEnabled`, the one reader of the setting). An
+ * owner's change reaches every isolate within this time.
+ */
 export const DCR_CACHE_MS = 30_000;
 
 export type ClientResolution =
@@ -32,8 +34,6 @@ export interface OAuthRuntime {
   readonly cimd: boolean;
   /** The owner's DCR switch, read through storage at most once per `DCR_CACHE_MS`. */
   dcrEnabled(): Promise<boolean>;
-  /** Forget the cached switch (after an owner changed it in this process). */
-  forgetDcr(): void;
   /** The client behind a `client_id` at the authorization endpoint: a registered client, or a fetched CIMD document. */
   resolveClient(clientId: string): Promise<ClientResolution>;
 }
@@ -82,16 +82,10 @@ export function oauthRuntime(deps: AppDeps, settings: OAuthSettings): OAuthRunti
     dcrEnabled() {
       const now = deps.clock.now();
       if (dcr === undefined || now - dcr.at >= DCR_CACHE_MS || now < dcr.at) {
-        const value = deps.storage.getSetting(DCR_SETTING).then(
-          (v) => v === 'on',
-          () => false,
-        );
+        const value = dcrEnabled(deps.storage).catch(() => false);
         dcr = { at: now, value };
       }
       return dcr.value;
-    },
-    forgetDcr() {
-      dcr = undefined;
     },
     async resolveClient(clientId) {
       if (isDcrClientId(clientId)) {

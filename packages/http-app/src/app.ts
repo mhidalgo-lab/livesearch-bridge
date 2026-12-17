@@ -253,6 +253,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
             publicUrl: panel.settings.publicUrl,
             version: deps.version,
             now: () => deps.clock.now(),
+            oauth: oauth !== undefined,
           }),
         );
         const unsafe = c.req.method !== 'GET' && c.req.method !== 'HEAD';

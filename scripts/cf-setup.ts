@@ -169,8 +169,8 @@ export function localConfig(input: LocalConfigInput): string {
   if (input.noCron === true) config['triggers'] = { crons: [] };
   if (input.rateLimitBase !== undefined) {
     const limits = config['ratelimits'];
-    if (!Array.isArray(limits) || limits.length > 4) {
-      throw new SetupError('wrangler.jsonc has no ratelimits list of at most four bindings.');
+    if (!Array.isArray(limits) || limits.length > 8) {
+      throw new SetupError('wrangler.jsonc has no ratelimits list of at most eight bindings.');
     }
     limits.forEach((l, i) => {
       (l as Record<string, unknown>)['namespace_id'] = String((input.rateLimitBase as number) + i);

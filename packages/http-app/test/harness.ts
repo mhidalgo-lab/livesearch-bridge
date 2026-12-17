@@ -134,6 +134,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   const rateLimiter =
     options.rateLimiter ??
     createTokenBucketLimiter({ perMinute: { token: 1000, user: 2000, credential: 1000 } });
+  const identityForAdmin = options.identityEnv === undefined ? undefined : identityFrom(options.identityEnv);
   const admin =
     options.adminRoutes ??
     (options.admin === true
@@ -146,6 +147,14 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           logger,
           tools: CORE_TOOLS,
           rateLimiter,
+          ...(identityForAdmin === undefined
+            ? {}
+            : {
+                oauth: {
+                  enabled: identityForAdmin.oauth.enabled,
+                  metadataHosts: identityForAdmin.oauth.metadataHosts,
+                },
+              }),
         })
       : undefined);
   const identity = options.identityEnv === undefined ? undefined : identityFrom(options.identityEnv);

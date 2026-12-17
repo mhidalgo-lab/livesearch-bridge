@@ -134,7 +134,7 @@ Flags: `--worker-name`, `--database-name`, `--plan free|paid`, `--owner-name`, `
 Without `--owner-name` it asks on a terminal. Run `pnpm build` first only if you also use the CLI from this clone.
 
 The Rate Limiting namespace ids are shared by every Worker of an account that uses the same number, so the generated
-file gives each Worker four ids derived from its name (stable on every run). Pass `--ratelimit-namespace-base <n>` to
+file gives each Worker six ids derived from its name (stable on every run). Pass `--ratelimit-namespace-base <n>` to
 pick them yourself. `--no-cron` leaves out the hourly trigger when the account has none left.
 
 ### The master key

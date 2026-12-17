@@ -32,7 +32,13 @@ const failing: RateLimitBinding = {
 
 describe('binding limiter', () => {
   const make = (token = 3, user = 100, credential = 100) => {
-    const b = { token: fakeBinding(token), user: fakeBinding(user), credential: fakeBinding(credential) };
+    const b = {
+      token: fakeBinding(token),
+      user: fakeBinding(user),
+      credential: fakeBinding(credential),
+      oauth: fakeBinding(2),
+      'oauth-register': fakeBinding(1),
+    };
     return { b, limiter: createBindingLimiter(b, silentLogger) };
   };
 
@@ -43,6 +49,15 @@ describe('binding limiter', () => {
     expect(b.user.calls).toEqual(['user:u1', 'user:u1']);
     await limiter.takeAll(['credential:c1', 'credential:user:u1'], 1, 0);
     expect(b.credential.calls).toEqual(['credential:c1', 'credential:user:u1']);
+  });
+
+  it('sends the anonymous OAuth keys to their own bindings (ADR-0019)', async () => {
+    const { b, limiter } = make();
+    expect(await limiter.takeAll(['oauth:1.2.3.4', 'oauth-register:1.2.3.4'], 1, 0)).toEqual({ ok: true });
+    expect(b.oauth.calls).toEqual(['oauth:1.2.3.4']);
+    expect(b['oauth-register'].calls).toEqual(['oauth-register:1.2.3.4']);
+    expect(b.token.calls).toEqual([]);
+    expect((await limiter.take('oauth-register:1.2.3.4', 1, 0)).ok).toBe(false);
   });
 
   it('refuses after the limit with the binding period as Retry-After', async () => {
@@ -63,7 +78,7 @@ describe('binding limiter', () => {
 
   it('never throws: a failing binding answers ok', async () => {
     const limiter = createBindingLimiter(
-      { token: failing, user: failing, credential: failing },
+      { token: failing, user: failing, credential: failing, oauth: failing, 'oauth-register': failing },
       silentLogger,
     );
     expect(await limiter.takeAll(['token:t1', 'user:u1'], 3, 0)).toEqual({ ok: true });
@@ -84,7 +99,7 @@ describe('auth failure throttle', () => {
 });
 
 describe('durable object limiter (client)', () => {
-  const perMinute = { token: 5, user: 10, credential: 20 };
+  const perMinute = { token: 5, user: 10, credential: 20, oauth: 60, 'oauth-register': 10 };
   const recorder = () => {
     const seen: Array<{ name: string; keys: string[]; cost: number }> = [];
     const ns = {
@@ -151,6 +166,18 @@ describe('bucket arithmetic', () => {
     expect(takeAll([{ state: undefined, capacity: cap }], 61, 0).decision).toEqual({
       ok: false,
       retryAfterSeconds: 60,
+    });
+  });
+
+  it('classifies the OAuth keys, and refills the registration bucket over an hour', () => {
+    expect(classOf('oauth:1.2.3.4')).toBe('oauth');
+    expect(classOf('oauth-register:1.2.3.4')).toBe('oauth-register');
+    expect(classOf('connection:c1')).toBe('token');
+    const used = takeAll([{ state: undefined, capacity: 10, periodMs: 3_600_000 }], 10, 0).next[0];
+    const soon = takeAll([{ state: used, capacity: 10, periodMs: 3_600_000 }], 1, 60_000);
+    expect(soon.decision).toEqual({ ok: false, retryAfterSeconds: 300 });
+    expect(takeAll([{ state: used, capacity: 10, periodMs: 3_600_000 }], 1, 360_000).decision).toEqual({
+      ok: true,
     });
   });
 

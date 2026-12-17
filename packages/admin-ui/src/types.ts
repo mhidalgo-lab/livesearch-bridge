@@ -24,6 +24,11 @@ export interface PanelContext {
   /** Authenticated in the last 10 minutes (the admin API asks for it before high-impact changes). */
   readonly recentAuth: boolean;
   readonly requestId: string;
+  /**
+   * OAuth for MCP clients is on (ADR-0019): the navigation shows the OAuth screens. Set by the kit from
+   * {@link AdminUiDeps.oauth}; a host need not set it.
+   */
+  readonly oauth?: boolean;
 }
 
 export type ApiMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -43,6 +48,8 @@ export interface AdminUiDeps {
   readonly publicUrl: string;
   readonly version: string;
   readonly now: () => number;
+  /** OAuth for MCP clients is on (`LB_OAUTH=on`, ADR-0019): the "Connected apps" and "OAuth" entries are shown. */
+  readonly oauth?: boolean;
 }
 
 /** A sign-in method the host offers. `redirect`: identity provider; `header`: Cloudflare Access; `token`: admin token. */

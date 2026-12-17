@@ -281,3 +281,33 @@ describe('paging links', () => {
     expect(await read('?cursor=')).toBeNull();
   });
 });
+
+describe('features', () => {
+  it('tells pages and forms whether OAuth is on, from the deps only', async () => {
+    for (const oauth of [true, false, undefined]) {
+      const fake = fakeDeps('member');
+      const kit = createUiKit({ ...fake.deps, ...(oauth === undefined ? {} : { oauth }) });
+      const seen: Array<boolean | undefined> = [];
+      const app = new Hono();
+      app.get(
+        '/p',
+        kit.page('member', (_c, page) => {
+          seen.push(page.panel.oauth);
+          return page.html((<p>x</p>) as never);
+        }),
+      );
+      app.post(
+        '/f',
+        kit.form('member', (_c, form) => {
+          seen.push(form.panel.oauth);
+          return kit.redirect('/admin');
+        }),
+      );
+      // A host that sets the flag itself does not decide it.
+      fake.panel = { ...panelFor('member'), oauth: !oauth };
+      await app.request('/p');
+      await app.request('/f', post('_csrf=csrf-token-1'));
+      expect(seen).toEqual([oauth === true, oauth === true]);
+    }
+  });
+});

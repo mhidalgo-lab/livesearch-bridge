@@ -100,6 +100,40 @@ export interface ApiIdentity {
   readonly createdAt: number;
 }
 
+export interface ApiConnection {
+  readonly id: string;
+  readonly userId: string;
+  readonly userName: string;
+  readonly userRole: 'owner' | 'admin' | 'member';
+  readonly clientId: string;
+  readonly clientKind: 'cimd' | 'dcr';
+  /** What the client calls itself: untrusted text. */
+  readonly clientName: string | null;
+  readonly workspaceId: string;
+  readonly workspaceName: string;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+  readonly revokedReason: string | null;
+}
+export interface ApiOAuthClient {
+  readonly id: string;
+  readonly kind: 'cimd' | 'dcr';
+  /** What the client calls itself: untrusted text. */
+  readonly name: string | null;
+  readonly redirectUris: readonly string[];
+  readonly authMethod: string;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+  readonly liveConnections: number;
+}
+export interface ApiOAuthSettings {
+  readonly enabled: boolean;
+  readonly metadataHosts: 'any' | readonly string[];
+  readonly dcr: boolean;
+}
+
 /** Page size of every panel table (the API allows up to 200). */
 export const PAGE_SIZE = 25;
 /** Rows of a picker (a select of users or credentials): one bounded read, the API's largest page. */
@@ -271,6 +305,37 @@ export function Screen(
     </Layout>
   );
 }
+
+/** The host of a client metadata document URL, or null when it is not a URL. */
+export function clientHost(clientId: string): string | null {
+  try {
+    return new URL(clientId).host || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An OAuth client for a table cell: its own name (untrusted, escaped, cut to 100 characters) and what the server knows
+ * for sure about it: the host of its metadata document, or that it registered itself here.
+ */
+export function ClientLabel(props: {
+  readonly name: string | null;
+  readonly id: string;
+  readonly kind: 'cimd' | 'dcr';
+}): JSX.Element {
+  const host = props.kind === 'cimd' ? clientHost(props.id) : null;
+  const name = props.name === null || props.name === '' ? null : props.name.slice(0, 100);
+  return (
+    <span>
+      {name ?? 'Unnamed app'}{' '}
+      <span class="hint">{host !== null ? `(from ${host})` : '(registered here)'}</span>
+    </span>
+  );
+}
+export const clientLabel = (name: string | null, id: string, kind: 'cimd' | 'dcr'): JSX.Element => (
+  <ClientLabel name={name} id={id} kind={kind} />
+);
 
 /** Text of a list of names for a table cell: all of them, or a dash. */
 export const listText = (items: readonly string[] | null | undefined, whenNull = 'all'): string =>

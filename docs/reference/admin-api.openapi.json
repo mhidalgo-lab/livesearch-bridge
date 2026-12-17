@@ -24,7 +24,7 @@
       "get": {
         "operationId": "queryAudit",
         "summary": "Query the audit log, newest first",
-        "description": "Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.\n\nAccess: owner or admin.",
+        "description": "Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name` or `namePrefix`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "userId",
@@ -65,6 +65,16 @@
               "description": "Exact tool name (for action=tool) or admin action name.",
               "type": "string",
               "pattern": "^[A-Za-z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "namePrefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Names that start with this, for example `oauth.` for every OAuth action. Not with `name`.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,99}$"
             }
           },
           {
@@ -648,6 +658,316 @@
           },
           "429": {
             "description": "Too many failed attempts (Retry-After says when to retry).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections": {
+      "get": {
+        "operationId": "listConnections",
+        "summary": "List users' connected apps (OAuth connections), optionally of one user; never a token",
+        "description": "Always a page (default 50, at most 200) ordered by creation time, each with its user, workspace and client. Owners see every connection; admins those of members and their own.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "`live` (default): unrevoked and unexpired; `all`: revoked and expired ones too.",
+              "type": "string",
+              "enum": [
+                "live",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "userName": {
+                            "type": "string"
+                          },
+                          "userRole": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "description": "The client metadata document URL, or `lbc_…` for a registered client."
+                          },
+                          "clientKind": {
+                            "type": "string",
+                            "enum": [
+                              "cimd",
+                              "dcr"
+                            ]
+                          },
+                          "clientName": {
+                            "description": "The client's own name at consent time. Untrusted text: escape it wherever it is shown.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "workspaceName": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": "number",
+                            "description": "The absolute end (90 days after consent); a refresh never extends it."
+                          },
+                          "revokedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "revokedReason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "replaced",
+                                  "user",
+                                  "admin",
+                                  "client",
+                                  "code-reuse",
+                                  "refresh-reuse",
+                                  "user-disabled"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "userName",
+                          "userRole",
+                          "clientId",
+                          "clientKind",
+                          "clientName",
+                          "workspaceId",
+                          "workspaceName",
+                          "createdAt",
+                          "lastUsedAt",
+                          "expiresAt",
+                          "revokedAt",
+                          "revokedReason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections/{id}": {
+      "delete": {
+        "operationId": "revokeConnection",
+        "summary": "Disconnect a user's connected app",
+        "description": "Access: owner or admin (owner for owners and admins).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3591,6 +3911,307 @@
         }
       }
     },
+    "/me/connections": {
+      "get": {
+        "operationId": "listMyConnections",
+        "summary": "List your own connected apps (OAuth connections), oldest first; never a token",
+        "description": "A page (default 50) ordered by creation time. A person holds at most 10 live connections; connecting the same app to the same workspace again replaces the old one.\n\nAccess: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "`live` (default): unrevoked and unexpired; `all`: revoked and expired ones too.",
+              "type": "string",
+              "enum": [
+                "live",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "userName": {
+                            "type": "string"
+                          },
+                          "userRole": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "description": "The client metadata document URL, or `lbc_…` for a registered client."
+                          },
+                          "clientKind": {
+                            "type": "string",
+                            "enum": [
+                              "cimd",
+                              "dcr"
+                            ]
+                          },
+                          "clientName": {
+                            "description": "The client's own name at consent time. Untrusted text: escape it wherever it is shown.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "workspaceName": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": "number",
+                            "description": "The absolute end (90 days after consent); a refresh never extends it."
+                          },
+                          "revokedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "revokedReason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "replaced",
+                                  "user",
+                                  "admin",
+                                  "client",
+                                  "code-reuse",
+                                  "refresh-reuse",
+                                  "user-disabled"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "userName",
+                          "userRole",
+                          "clientId",
+                          "clientKind",
+                          "clientName",
+                          "workspaceId",
+                          "workspaceName",
+                          "createdAt",
+                          "lastUsedAt",
+                          "expiresAt",
+                          "revokedAt",
+                          "revokedReason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/connections/{id}": {
+      "delete": {
+        "operationId": "revokeMyConnection",
+        "summary": "Disconnect one of your own connected apps",
+        "description": "Its access and refresh tokens stop working at once; the app has to ask for consent again.\n\nAccess: any role, with a panel session (a device token is refused).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/me/grants": {
       "get": {
         "operationId": "listMyGrants",
@@ -5708,6 +6329,485 @@
         "responses": {
           "204": {
             "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/clients": {
+      "get": {
+        "operationId": "listOAuthClients",
+        "summary": "List OAuth clients (registered, and client metadata documents seen at consent) with their live connections",
+        "description": "Always a page (default 50, at most 200) ordered by client id. A client name and redirect URIs are what the client said about itself: untrusted text. Never a client secret or its hash.\n\nAccess: owner or admin.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cimd",
+                "dcr"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Page size, 1 to 200. Giving `limit` or `cursor` returns a page; neither returns every row.",
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Opaque; pass `next` or `prev` of a previous page.",
+              "type": "string",
+              "maxLength": 800
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "cimd",
+                              "dcr"
+                            ],
+                            "description": "`cimd`: a client metadata document URL; `dcr`: registered here."
+                          },
+                          "name": {
+                            "description": "The client's own name. Untrusted text.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "redirectUris": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "authMethod": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "client_secret_basic",
+                              "client_secret_post"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "updatedAt": {
+                            "type": "number"
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "liveConnections": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name",
+                          "redirectUris",
+                          "authMethod",
+                          "createdAt",
+                          "updatedAt",
+                          "lastUsedAt",
+                          "liveConnections"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "next": {
+                      "description": "Pass as `cursor` to read the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prev": {
+                      "description": "Pass as `cursor` to read the previous page; null on the first page.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteOAuthClient",
+        "summary": "Delete an OAuth client and every connection made through it",
+        "description": "The client id goes in the query (`?id=`), because a client metadata document URL is not one path segment. Every connection of the client, whoever holds it, ends at once. A registered client must register again; a client metadata document is read again at the next consent.\n\nAccess: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7e]{1,512}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/settings": {
+      "get": {
+        "operationId": "getOAuthSettings",
+        "summary": "Read the OAuth settings: the configuration (read-only) and the dynamic registration switch",
+        "description": "Access: owner or admin.",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "`LB_OAUTH`: read-only, set in the configuration."
+                    },
+                    "metadataHosts": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "const": "any"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ],
+                      "description": "`LB_OAUTH_CLIENT_METADATA_HOSTS`: read-only. Empty: client metadata documents are off."
+                    },
+                    "dcr": {
+                      "type": "boolean",
+                      "description": "Dynamic client registration (`/oauth/register`) is open."
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "metadataHosts",
+                    "dcr"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateOAuthSettings",
+        "summary": "Open or close dynamic client registration (`/oauth/register`)",
+        "description": "Closed by default. Closing it stops new registrations; clients registered already keep working until deleted.\n\nAccess: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dcr": {
+                    "type": "boolean",
+                    "description": "Open (true) or close (false) dynamic client registration."
+                  }
+                },
+                "required": [
+                  "dcr"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "`LB_OAUTH`: read-only, set in the configuration."
+                    },
+                    "metadataHosts": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "const": "any"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ],
+                      "description": "`LB_OAUTH_CLIENT_METADATA_HOSTS`: read-only. Empty: client metadata documents are off."
+                    },
+                    "dcr": {
+                      "type": "boolean",
+                      "description": "Dynamic client registration (`/oauth/register`) is open."
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "metadataHosts",
+                    "dcr"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",

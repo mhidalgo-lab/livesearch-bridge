@@ -3,6 +3,7 @@
 export { AlreadyInitialisedError, createFirstOwner, type FirstOwnerResult } from './bootstrap.ts';
 export { AdminCode, AdminError } from './errors.ts';
 export { type OwnerInput, parseOwnerInput } from './input.ts';
+export { dcrEnabled, OAUTH_DCR_SETTING } from './oauth-settings.ts';
 export { type AdminDeps, adminOpenApi, adminRoutes } from './routes.ts';
 export {
   ExportError,

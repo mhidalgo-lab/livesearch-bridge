@@ -1,5 +1,6 @@
 # Release (docs/dev/releasing.md). Off until the repository variable LB_RELEASE_ENABLED is 'true'.
-#   plan      pending changesets → open the version PR; an unpublished version → build and publish; else nothing
+#   plan      pending changesets, or shipped dependencies changed since the release tag → open the version PR; an
+#             unpublished version → build and publish; else nothing
 #   build     lint, test, pack, checksums (no credentials)
 #   publish   npm staged publish with provenance (trusted publishing, approval in the `release` environment and on
 #             npmjs.com), then the GitHub Release
@@ -67,6 +68,12 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: pnpm install --frozen-lockfile
+      # Renovate's pull requests carry no changeset. This writes one (a patch) listing what ships differently from the
+      # release tag; `changeset version` consumes it in this run, so it never lands on main.
+      - name: Changeset for shipped dependency updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.ts dependency-changeset
       - uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           script: pnpm version-packages

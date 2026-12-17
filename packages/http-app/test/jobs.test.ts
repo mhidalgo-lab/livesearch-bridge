@@ -11,6 +11,8 @@ import {
   runAuditPurgeJob,
 } from '../src/index.ts';
 
+const NO_OAUTH = { oauthCodes: 0, oauthTokens: 0, oauthConnections: 0, oauthClients: 0 };
+
 async function run(rows: number, clock: () => number = () => 1_000_000_000) {
   let remaining = rows;
   let calls = 0;
@@ -29,7 +31,7 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
     },
     purgeToolUsage: async () => 0,
     purgeUsage: async () => 0,
-    purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0 }),
+    purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
     appendAudit: async (row: { name: string; target: string | null; outcome: string }) => {
       appended.push(`${row.name} ${row.outcome} ${row.target}`);
     },
@@ -53,7 +55,7 @@ describe('audit purge job', () => {
     const storage = {
       purgeAudit: async () => 0,
       purgeUsage: async () => 0,
-      purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0 }),
+      purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
       purgeToolUsage: async (day: string, limit?: number) => {
         days.push(`${day} ${limit}`);
         return 4;
@@ -86,7 +88,7 @@ describe('audit purge job', () => {
       },
       purgeAuthState: async (now: number, o?: { limit?: number }) => {
         seen.push(`auth ${now} ${o?.limit}`);
-        return { sessions: 3, loginTransactions: 4, setupCodes: 1 };
+        return { sessions: 3, loginTransactions: 4, setupCodes: 1, ...NO_OAUTH };
       },
       appendAudit: async (row: { target: string | null }) => {
         appended.push(String(row.target));
@@ -162,11 +164,18 @@ describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
       purgeAuthState: async (_now: number, o?: { limit?: number }) => {
         const n = Math.min(sessions, o?.limit ?? 0);
         sessions -= n;
-        return { sessions: n, loginTransactions: 0, setupCodes: 0 };
+        return { sessions: n, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH };
       },
     };
     const r = await purgeStaleState(storage, Date.UTC(2026, 5, 11, 12), 30);
-    expect(r).toEqual({ usage: 2_300, toolUsage: 0, sessions: 1_500, loginTransactions: 0, setupCodes: 0 });
+    expect(r).toEqual({
+      usage: 2_300,
+      toolUsage: 0,
+      sessions: 1_500,
+      loginTransactions: 0,
+      setupCodes: 0,
+      oauth: 0,
+    });
     expect(new Set(days)).toEqual(new Set(['2026-05-12']));
     await expect(purgeStaleState(storage, 0, 0)).rejects.toThrow(RangeError);
   });

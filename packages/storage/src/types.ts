@@ -211,6 +211,139 @@ export interface SetupCodeRow {
   readonly usedAt: number | null;
 }
 
+// ---- OAuth (ADR-0019) ----------------------------------------------------------------------------------------
+
+/** How a client got its id: a client ID metadata document URL (`cimd`) or dynamic registration (`dcr`). */
+export type OAuthClientKind = 'cimd' | 'dcr';
+export const OAUTH_CLIENT_KINDS: readonly OAuthClientKind[] = Object.freeze(['cimd', 'dcr']);
+export type OAuthAuthMethod = 'none' | 'client_secret_basic' | 'client_secret_post';
+export const OAUTH_AUTH_METHODS: readonly OAuthAuthMethod[] = Object.freeze([
+  'none',
+  'client_secret_basic',
+  'client_secret_post',
+]);
+
+/** An OAuth client. A CIMD row is a cache of the document, upserted at consent; a DCR row is the registration. */
+export interface OAuthClientRow {
+  /** The CIMD URL, or `lbc_…` for a registered client. */
+  readonly id: string;
+  readonly kind: OAuthClientKind;
+  /** The client's own name: untrusted text, escaped wherever it is shown. */
+  readonly name: string | null;
+  readonly redirectUris: readonly string[];
+  readonly authMethod: OAuthAuthMethod;
+  /** SHA-256 of a confidential DCR client's secret, lower-case hex; null for public clients. */
+  readonly secretHash: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** When a connection was last created for it (a code exchange); null if never. */
+  readonly lastUsedAt: number | null;
+}
+
+/** An authorization code (ADR-0019): only its SHA-256 is stored; consumed once. */
+export interface OAuthCodeRow {
+  /** SHA-256 of the code, lower-case hex. */
+  readonly hash: string;
+  readonly clientId: string;
+  readonly userId: string;
+  readonly workspaceId: string;
+  /** The exact redirect URI of the authorization request. */
+  readonly redirectUri: string;
+  /** The canonical resource (`{issuer}/mcp/{name}`). */
+  readonly resource: string;
+  /** The PKCE S256 code challenge. */
+  readonly challenge: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/** Why a connection ended. Our own codes. */
+export type OAuthRevokedReason =
+  'replaced' | 'user' | 'admin' | 'client' | 'code-reuse' | 'refresh-reuse' | 'user-disabled';
+
+/** A connected app ("device"): one per (user, client, workspace) while live (ADR-0019). */
+export interface OAuthConnectionRow {
+  readonly id: string;
+  readonly userId: string;
+  readonly clientId: string;
+  readonly workspaceId: string;
+  /** The client's name at consent time (untrusted text). */
+  readonly clientName: string | null;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+  /** Absolute end: creation + 90 days. A refresh never extends it. */
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+  readonly revokedReason: OAuthRevokedReason | null;
+  /** SHA-256 of the code it was issued from, to revoke it when that code is presented again. */
+  readonly codeHash: string | null;
+}
+
+export type OAuthTokenKind = 'access' | 'refresh';
+
+/** An access or refresh token of a connection. Only the prefix and the SHA-256 of the whole token are stored. */
+export interface OAuthTokenRow {
+  readonly id: string;
+  readonly connectionId: string;
+  readonly kind: OAuthTokenKind;
+  /** Public, unique across both kinds, 8 base32 characters. */
+  readonly prefix: string;
+  /** SHA-256 of the whole token, lower-case hex. */
+  readonly hash: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  /** Refresh tokens: when it was used (and replaced); null while unused. */
+  readonly rotatedAt: number | null;
+  /** Refresh tokens: the id of the refresh token that replaced it. */
+  readonly replacedBy: string | null;
+  readonly revokedAt: number | null;
+}
+
+/** A connection with the names an admin list shows (one joined query). */
+export interface OAuthConnectionListRow extends OAuthConnectionRow {
+  readonly userName: string;
+  readonly userEmail: string | null;
+  readonly userRole: Role;
+  readonly workspaceName: string;
+  readonly clientKind: OAuthClientKind;
+}
+
+/** A client with the number of its live connections at the time of the read. */
+export interface OAuthClientListRow extends OAuthClientRow {
+  readonly liveConnections: number;
+}
+
+/** A code exchange (ADR-0019): replace the same (user, client, workspace), create the connection and its tokens. */
+export interface OAuthExchangeInput {
+  readonly connection: OAuthConnectionRow;
+  readonly access: OAuthTokenRow;
+  readonly refresh: OAuthTokenRow;
+  /** Most live connections a user may hold after this one is created (10). */
+  readonly cap: number;
+  readonly now: number;
+  readonly audit: NewAuditRow;
+}
+
+/** Why an exchange wrote nothing: the cap, or the user is missing or disabled. */
+export type OAuthExchangeResult =
+  { readonly ok: true } | { readonly ok: false; readonly reason: 'cap' | 'user' };
+
+/** A refresh: the used refresh token is marked rotated and replaced by `refresh`, with a new `access`. */
+export interface OAuthRotateInput {
+  readonly refreshId: string;
+  readonly access: OAuthTokenRow;
+  readonly refresh: OAuthTokenRow;
+  readonly now: number;
+}
+
+/** What `purgeAuthState` deleted of the OAuth state. */
+export interface OAuthPurgeCounts {
+  readonly oauthCodes: number;
+  readonly oauthTokens: number;
+  readonly oauthConnections: number;
+  readonly oauthClients: number;
+}
+
 export type AuditAction = 'tool' | 'admin' | 'auth';
 
 export interface AuditRow {
@@ -237,10 +370,18 @@ export interface AuditRow {
   readonly keyFingerprint: string | null;
   /** The browser session that made the request, when there was one. */
   readonly sessionId: string | null;
+  /** The OAuth connection whose access token made the request (ADR-0019), when there was one. */
+  readonly connectionId: string | null;
 }
 
-/** An audit row to write. `sessionId` may be left out (null) by writers that have no session. */
-export type NewAuditRow = Omit<AuditRow, 'id' | 'sessionId'> & { readonly sessionId?: string | null };
+/**
+ * An audit row to write. `sessionId` and `connectionId` may be left out (null) by writers that have no session or
+ * OAuth connection.
+ */
+export type NewAuditRow = Omit<AuditRow, 'id' | 'sessionId' | 'connectionId'> & {
+  readonly sessionId?: string | null;
+  readonly connectionId?: string | null;
+};
 
 export interface AuditQuery {
   readonly userId?: string;
@@ -315,7 +456,8 @@ export interface Audited {
  * Makes a user change refuse, in SQL and in the same batch as the audit row, when it would leave the server
  * without an enabled owner (ADR-0014). Refusal throws `StorageGuardError`. Demoting to member or disabling a user
  * also revokes the user's admin-scope tokens in that batch. Disabling a user, or changing the role to `admin` or
- * `member`, also revokes the user's sessions in that batch (ADR-0017).
+ * `member`, also revokes the user's sessions in that batch (ADR-0017). Disabling a user also revokes their OAuth
+ * connections and tokens in that batch (ADR-0019); a role change does not.
  */
 export interface KeepOwner {
   readonly keepOwner?: boolean;
@@ -430,7 +572,8 @@ export interface Storage {
   close(): Promise<void>;
 
   getSetting(key: string): Promise<string | undefined>;
-  setSetting(key: string, value: string): Promise<void>;
+  /** With `a`, the audit row is written first, in the same batch (an owner's switch such as `oauth.dcr`). */
+  setSetting(key: string, value: string, a?: Audited): Promise<void>;
 
   // users
   createUser(user: UserRow, a: Audited): Promise<void>;
@@ -686,6 +829,90 @@ export interface Storage {
   /** Deletes the transaction with this state hash and returns it; exactly one caller gets it. Undefined when unknown, used or expired. */
   consumeLoginTransaction(stateHash: string, now: number): Promise<LoginTransactionRow | undefined>;
 
+  // OAuth (ADR-0019)
+  /**
+   * A registered (DCR) client and its audit row, only while fewer than `cap` registered clients exist (checked inside
+   * the insert, so parallel registrations cannot pass the count together); otherwise `StorageGuardError`.
+   */
+  registerOAuthClient(row: OAuthClientRow, cap: number, a: Audited): Promise<void>;
+  getOAuthClient(id: string): Promise<OAuthClientRow | undefined>;
+  /** Registered and cached clients, optionally of one kind. */
+  countOAuthClients(kind?: OAuthClientKind): Promise<number>;
+  /** A page of clients ordered by id, with their live connections at `now`, optionally of one kind. */
+  listOAuthClientsPage(
+    filter: { readonly kind?: OAuthClientKind },
+    now: number,
+    page?: KeysetPage,
+  ): Promise<PageResult<OAuthClientListRow>>;
+  /** Deletes a client; its codes, connections and their tokens go with it (cascade). Audited, not found if missing. */
+  deleteOAuthClient(id: string, a: Audited): Promise<void>;
+  /**
+   * Stores an authorization code (consent given) and drops expired codes. With `client` (a CIMD document just
+   * fetched), the client row is upserted in the same batch (name, redirect URIs, `updated_at`; never its kind), so the
+   * token endpoint never fetches. With `a`, its audit row goes first.
+   */
+  insertOAuthCode(
+    row: OAuthCodeRow,
+    options?: { readonly client?: OAuthClientRow; readonly audit?: Audited },
+  ): Promise<void>;
+  /** Deletes the unexpired code with this hash and returns it; exactly one caller gets it. */
+  consumeOAuthCode(hash: string, now: number): Promise<OAuthCodeRow | undefined>;
+  /**
+   * The exchange of a consumed code, in ONE batch: the audit row, the revocation (reason `replaced`) of the live
+   * connection of the same (user, client, workspace), the new connection and its two tokens, and the client's
+   * `last_used_at`. Writes nothing when the user is missing or disabled, or when the user's other live connections
+   * already number `cap` or more (the one replaced does not count): both checked inside the statements.
+   */
+  exchangeOAuthCode(input: OAuthExchangeInput): Promise<OAuthExchangeResult>;
+  /**
+   * The token with this prefix (either kind), its connection and the connection's user, in one query; undefined if
+   * the prefix is unknown. Returned whatever its state: the caller compares the digest in constant time, then checks
+   * kind, expiry, revocation, rotation, the connection's state and workspace, and the user.
+   */
+  findOAuthToken(
+    prefix: string,
+  ): Promise<
+    | { readonly token: OAuthTokenRow; readonly connection: OAuthConnectionRow; readonly user: UserRow }
+    | undefined
+  >;
+  /**
+   * Rotates a refresh token in ONE batch: marks it used (only while unused, unrevoked, unexpired at `now`, and its
+   * connection live at `now`), and only if that mark landed, inserts the new access and refresh tokens and touches
+   * the connection. True when this caller won; of parallel callers exactly one wins.
+   */
+  rotateOAuthRefresh(input: OAuthRotateInput): Promise<boolean>;
+  getOAuthConnection(id: string): Promise<OAuthConnectionRow | undefined>;
+  /** The live (unrevoked, unexpired at `now`) connection of (user, client, workspace), for the consent page. */
+  findLiveOAuthConnection(
+    userId: string,
+    clientId: string,
+    workspaceId: string,
+    now: number,
+  ): Promise<OAuthConnectionRow | undefined>;
+  /** Revokes a connection and its tokens with a reason (the first reason stays). Audited; not found if missing. */
+  revokeOAuthConnection(id: string, reason: OAuthRevokedReason, now: number, a: Audited): Promise<void>;
+  /** Revokes the live connection issued from this code (a code presented twice); returns how many (0 or 1). */
+  revokeOAuthConnectionByCode(codeHash: string, now: number, a: Audited): Promise<number>;
+  /** Revokes every live connection of a user and their tokens; returns how many connections. */
+  revokeUserOAuthConnections(
+    userId: string,
+    reason: OAuthRevokedReason,
+    now: number,
+    a: Audited,
+  ): Promise<number>;
+  /** Sets last-used only if it is older than `minIntervalMs` (at most one write a minute per connection). */
+  touchOAuthConnection(id: string, now: number, minIntervalMs: number): Promise<void>;
+  countLiveOAuthConnections(userId: string, now: number): Promise<number>;
+  /**
+   * A page of connections by (created_at, id) (`userPageKey` makes the key), with user, workspace and client kind.
+   * `userId` limits to one user; `memberOrSelf` to members and that user (what an admin may manage); `liveAt` to
+   * connections unrevoked and unexpired at that time.
+   */
+  listOAuthConnectionsPage(
+    filter: { readonly userId?: string; readonly memberOrSelf?: string; readonly liveAt?: number },
+    page?: KeysetPage,
+  ): Promise<PageResult<OAuthConnectionListRow>>;
+
   // audit
   appendAudit(row: NewAuditRow): Promise<void>;
   queryAudit(query: AuditQuery): Promise<AuditRow[]>;
@@ -719,13 +946,21 @@ export interface Storage {
   purgeUsage(beforeDay: string, limit?: number): Promise<number>;
   /**
    * Deletes sign-in state that can no longer be used: sessions expired or revoked before `now - graceMs`, login
-   * transactions expired before `now`, and setup codes used or expired before `now - graceMs`. At most `limit` rows
-   * of each kind (default 1000), so a job's query count stays bounded; returns how many of each.
+   * transactions expired before `now`, and setup codes used or expired before `now - graceMs`. Also the OAuth state
+   * of ADR-0019: codes expired before `now`, tokens expired before `now`, connections revoked or expired before
+   * `now - oauthGraceMs` (default 30 days; their tokens go with them), and registered (DCR) clients never used for a
+   * connection and created before `now - unusedClientMs` (default 24 hours). At most `limit` rows of each kind
+   * (default 1000), in one batch, so a job's query count stays bounded; returns how many of each.
    */
   purgeAuthState(
     now: number,
-    options?: { readonly graceMs?: number; readonly limit?: number },
-  ): Promise<{ sessions: number; loginTransactions: number; setupCodes: number }>;
+    options?: {
+      readonly graceMs?: number;
+      readonly limit?: number;
+      readonly oauthGraceMs?: number;
+      readonly unusedClientMs?: number;
+    },
+  ): Promise<{ sessions: number; loginTransactions: number; setupCodes: number } & OAuthPurgeCounts>;
   /** Deletes per-tool rows of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
   purgeToolUsage(beforeDay: string, limit?: number): Promise<number>;
   /**

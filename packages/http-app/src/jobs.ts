@@ -5,7 +5,7 @@
 // server's audit log does not fill with job rows.
 import { type KeyRing, rotate } from '@livesearch-bridge/auth';
 import type { NewAuditRow, Storage } from '@livesearch-bridge/storage';
-import { utcDay } from './audit.ts';
+import { oauthPurged, utcDay } from './audit.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -118,13 +118,15 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
     const usageRows = await deps.storage.purgeUsage(utcDay(before), PURGE_CHUNK_ROWS);
     // Sessions, login transactions and setup codes that can no longer be used: one batch of bounded deletes.
     const auth = await deps.storage.purgeAuthState(startedAt, { limit: PURGE_CHUNK_ROWS });
-    const authRows = auth.sessions + auth.loginTransactions + auth.setupCodes;
+    const oauth = oauthPurged(auth, PURGE_CHUNK_ROWS);
+    const authRows = auth.sessions + auth.loginTransactions + auth.setupCodes + oauth.rows;
     if (
       toolRows >= PURGE_CHUNK_ROWS ||
       usageRows >= PURGE_CHUNK_ROWS ||
       auth.sessions >= PURGE_CHUNK_ROWS ||
       auth.loginTransactions >= PURGE_CHUNK_ROWS ||
-      auth.setupCodes >= PURGE_CHUNK_ROWS
+      auth.setupCodes >= PURGE_CHUNK_ROWS ||
+      oauth.full
     ) {
       more = true;
     }
@@ -132,7 +134,7 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
       job: AUDIT_PURGE_JOB,
       status: more ? 'partial' : 'ok',
       didWork: deleted > 0 || toolRows > 0 || usageRows > 0 || authRows > 0,
-      summary: `deleted=${deleted}${toolRows > 0 ? ` toolUsageDeleted=${toolRows}` : ''}${usageRows > 0 ? ` usageDeleted=${usageRows}` : ''}${authRows > 0 ? ` sessionsDeleted=${auth.sessions} loginsDeleted=${auth.loginTransactions} setupCodesDeleted=${auth.setupCodes}` : ''}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
+      summary: `deleted=${deleted}${toolRows > 0 ? ` toolUsageDeleted=${toolRows}` : ''}${usageRows > 0 ? ` usageDeleted=${usageRows}` : ''}${authRows > 0 ? ` sessionsDeleted=${auth.sessions} loginsDeleted=${auth.loginTransactions} setupCodesDeleted=${auth.setupCodes}` : ''}${oauth.rows > 0 ? ` oauthDeleted=${oauth.rows}` : ''}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
     };
   } catch (error) {
     report = { job: AUDIT_PURGE_JOB, status: 'error', didWork: true, summary: `failed=${errorName(error)}` };

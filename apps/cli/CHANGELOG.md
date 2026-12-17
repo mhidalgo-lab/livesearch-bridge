@@ -1,5 +1,52 @@
 # livesearch-bridge
 
+## 0.5.0
+
+### Minor Changes
+
+- 0ad03a4: Admin panel screens for owners and admins at `/admin`: credentials, scopes (with a "Test scope" button and a form that
+  explains the store, store view and customer group codes), workspaces with their grants, users (roles, sessions,
+  sign-in identities, setup codes) and device tokens. Lists are paged by keyset. New admin API: `POST
+  /admin/v1/scopes/{id}/test` runs the whoami probe, `GET /admin/v1/tokens` lists tokens of all users, and the list
+  routes for users, credentials, scopes, workspaces and grants take `limit` and `cursor` and answer `next` and `prev`
+  (without them the full list is returned as before). Deleting a user now needs a recent sign-in when done from the panel.
+- 23142f2: Audit and usage screens in the admin panel. **Audit** filters the log by user, workspace, tool or action name, kind,
+  outcome (ok, errors only, or one error code) and day range, with paging and a row detail that shows argument names
+  only. **Usage** shows calls and upstream requests per workspace and day against the daily quota, and per tool. New
+  admin API routes `GET /admin/v1/usage` and `GET /admin/v1/usage/tools` (at most 90 days), and `GET /admin/v1/audit`
+  accepts `name`, `outcome` and `errorsOnly`. A schema migration (version 6) adds the per-tool counters and the audit
+  indexes; it runs on start-up. Per-tool rows are purged with `LB_AUDIT_RETENTION_DAYS`.
+- a9a1722: Browser sign-in for the team server and the Worker. Set `LB_PUBLIC_URL` and a provider (Google, GitHub, Cloudflare
+  Access or one generic OpenID Connect provider) and people can sign in at `/auth/login`; nothing changes while they are
+  unset. The first owner binds a provider account with a one-time setup code (`livesearch-bridge admin setup-code`, also
+  printed by `admin init` and by the Worker bootstrap; typed into `/auth/setup`, never in a URL). Sessions are
+  `HttpOnly` cookies with 30 minute idle and 12 hour absolute limits, at most 5 per user, CSRF protection on every form
+  and a recent sign-in for sensitive actions (`403 LB_ADMIN_REAUTH_REQUIRED` on the admin API). New admin API routes list
+  and end sessions and identities, create setup codes and serve `/me/sessions`. New settings: `LB_PUBLIC_URL`,
+  `LB_GOOGLE_*`, `LB_GITHUB_*`, `LB_CF_ACCESS_*`, `LB_OIDC_*`, `LB_LOGIN_ALLOW_EMAILS`, `LB_LOGIN_ALLOW_DOMAINS`,
+  `LB_LOGIN_AUTO_PROVISION`, `LB_PANEL_TOKEN_SIGNIN`, `LB_SESSION_IDLE_MINUTES` and `LB_SESSION_MAX_HOURS`.
+  The database migrates to schema version 5.
+- 1bea6ac: The panel gets "My access" and "Connect" for every role. My access shows a person's workspaces and what they are offered,
+  their device tokens (create an `mcp` token, shown once, and revoke), their sessions and their personal scopes. Connect
+  gives the MCP address of a workspace and the configuration for Claude Code, Claude Desktop, VS Code, Cursor, Windsurf
+  and other clients, with an optional token created for the snippet and shown once. Members can bring personal scopes with
+  their own storefront key into a workspace that allows it (new workspace setting `memberScopes`, off by default, stored
+  workspaces only): sealed, usable only by their owner, never readable by administrators, and covered by key rotation and
+  by export and import. New admin API routes: `/me/grants`, `/me/tokens`, `/me/scopes`, `/users/{id}/member-scopes` and
+  `/member-scopes/{id}`. The database migrates to schema version 7.
+- d2503f9: Hardening of the panel API after an audit. Checks of a personal scope (create, change of configuration or key, test)
+  now claim their slot atomically, so parallel requests make one upstream request, and are charged to the scope's and the
+  user's rate-limit buckets (429 `LB_ADMIN_RATE_LIMITED`); a change that alters nothing no longer probes. Creating a user
+  with an email, changing any email, and creating or changing a grant need a sign-in from the last 10 minutes. The caps of
+  10 personal scopes and 20 live tokens hold under parallel requests. `GET /me/grants` and the unpaged workspace list use a
+  fixed number of queries, the audit log returns a cursor only when another page exists, and users page by creation time
+  then id.
+- 322d931: Sign-in hardening: a token sign-in session ends with its token, anonymous sign-in requests are rate limited before
+  anything is written, re-authentication fails closed without proof of freshness, and a Cloudflare Access session keeps the
+  assertion's age. `admin export` and `import` now carry sign-in identities (older bundles still import). Dead sessions,
+  login transactions, setup codes and daily usage rows are purged by the scheduled job and by `serve`. The Worker accepts
+  the `LB_PUBLIC_URL` host next to `LB_ALLOWED_HOSTS`.
+
 ## 0.4.0
 
 ### Minor Changes

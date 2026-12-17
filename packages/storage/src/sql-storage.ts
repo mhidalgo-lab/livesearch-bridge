@@ -632,6 +632,10 @@ export function auditQuerySql(q: AuditQuery): SqlStatement {
   add('workspace_id = ?', q.workspaceId);
   add('action = ?', q.action);
   add('name = ?', q.name);
+  if (q.namePrefix !== undefined && q.namePrefix !== '') {
+    where.push('name >= ? AND name < ?');
+    params.push(q.namePrefix, `${q.namePrefix}\x7f`);
+  }
   add('outcome = ?', q.outcome);
   if (q.errorsOnly === true) where.push("outcome <> 'ok'");
   add('at >= ?', q.since);

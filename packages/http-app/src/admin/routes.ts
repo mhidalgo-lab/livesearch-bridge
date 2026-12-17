@@ -37,6 +37,8 @@ import {
   type IdentityRow,
   type MemberScopeRow,
   type NewAuditRow,
+  type OAuthClientListRow,
+  type OAuthConnectionListRow,
   type Role,
   type ScopeRow,
   type SessionRow,
@@ -64,8 +66,9 @@ import {
   rateLimited,
   toAdminError,
 } from './errors.ts';
+import { dcrEnabled, OAUTH_DCR_SETTING } from './oauth-settings.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
-import { isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
+import { CLIENT_CURSOR_KEY, isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
 import * as S from './schemas.ts';
 import { type CheckResult, checkKey, type ProbeFn, validateCredential } from './validate.ts';
 
@@ -93,6 +96,11 @@ export interface AdminDeps {
   readonly rateLimiter?: RateLimiter;
   /** The loopback test endpoint (`LB_TEST_ENDPOINT`): key and scope checks go where MCP tool calls go. */
   readonly endpointOverride?: string;
+  /**
+   * The OAuth configuration (ADR-0019: `LB_OAUTH`, `LB_OAUTH_CLIENT_METADATA_HOSTS`), shown read-only by
+   * `GET /oauth/settings`. Unset: OAuth is off.
+   */
+  readonly oauth?: { readonly enabled: boolean; readonly metadataHosts: 'any' | readonly string[] };
 }
 
 /** A personal scope is checked at most this often: a check is one request to Live Search with the member's own key. */
@@ -1510,7 +1518,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       id: 'queryAudit',
       summary: 'Query the audit log, newest first',
       description:
-        'Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.',
+        'Rows hold argument names, never values. Filters (`userId`, `workspaceId`, `action`, `name` or `namePrefix`, `outcome`, `errorsOnly`, `since`, `until`) combine; page backwards with `beforeId` from `nextBeforeId`.',
       access: 'owner or admin',
       status: 200,
       query: S.auditQuery,
@@ -1523,6 +1531,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
           ...(query.action === undefined ? {} : { action: query.action }),
           ...(query.name === undefined ? {} : { name: query.name }),
+          ...(query.namePrefix === undefined ? {} : { namePrefix: query.namePrefix }),
           ...(query.outcome === undefined ? {} : { outcome: query.outcome }),
           ...(query.errorsOnly === true ? { errorsOnly: true } : {}),
           ...(query.since === undefined ? {} : { since: query.since }),
@@ -2184,6 +2193,221 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         }
         await st.deleteMemberScope(row.id, audited('member-scope.delete', row.id));
         return undefined;
+      },
+    }),
+  );
+
+  // ================= OAuth connected apps, clients and the registration switch (ADR-0019, P6-07)
+  // A connection is a user's record like a token: owners manage anyone's, admins those of members and their own, and a
+  // person manages their own in the panel. Tokens and their hashes are never in an answer.
+  const connectionView = (r: OAuthConnectionListRow): z.infer<typeof S.connectionView> => ({
+    id: r.id,
+    userId: r.userId,
+    userName: r.userName,
+    userRole: r.userRole,
+    clientId: r.clientId,
+    clientKind: r.clientKind,
+    clientName: r.clientName,
+    workspaceId: r.workspaceId,
+    workspaceName: r.workspaceName,
+    createdAt: r.createdAt,
+    lastUsedAt: r.lastUsedAt,
+    expiresAt: r.expiresAt,
+    revokedAt: r.revokedAt,
+    revokedReason: r.revokedReason,
+  });
+  const clientView = (r: OAuthClientListRow): z.infer<typeof S.oauthClientView> => ({
+    id: r.id,
+    kind: r.kind,
+    name: r.name,
+    redirectUris: [...r.redirectUris],
+    authMethod: r.authMethod,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    lastUsedAt: r.lastUsedAt,
+    liveConnections: r.liveConnections,
+  });
+  const connectionKey = (r: OAuthConnectionListRow): string => userPageKey(r);
+  const oauthSettings = async (st: Storage): Promise<z.infer<typeof S.oauthSettingsView>> => ({
+    enabled: deps.oauth?.enabled === true,
+    metadataHosts:
+      deps.oauth === undefined
+        ? []
+        : deps.oauth.metadataHosts === 'any'
+          ? 'any'
+          : [...deps.oauth.metadataHosts],
+    dcr: await dcrEnabled(st),
+  });
+  routes.push(
+    route({
+      method: 'get',
+      path: '/me/connections',
+      id: 'listMyConnections',
+      summary: 'List your own connected apps (OAuth connections), oldest first; never a token',
+      description: `A page (default 50) ordered by creation time. A person holds at most 10 live connections; connecting the same app to the same workspace again replaces the old one.`,
+      access: mineOnly,
+      audience: 'me',
+      status: 200,
+      query: S.myConnectionQuery,
+      response: S.listOf(S.connectionView),
+      async handle({ principal, query, now, storage: st }) {
+        const filter = { userId: principal.user.id, ...(query.state === 'all' ? {} : { liveAt: now }) };
+        return pageEnvelope(
+          await st.listOAuthConnectionsPage(filter, pageArgs(query, USER_CURSOR_KEY)),
+          query,
+          connectionKey,
+          connectionView,
+          USER_CURSOR_KEY,
+        );
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/me/connections/:id',
+      id: 'revokeMyConnection',
+      summary: 'Disconnect one of your own connected apps',
+      description:
+        'Its access and refresh tokens stop working at once; the app has to ask for consent again.',
+      access: mineOnly,
+      audience: 'me',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        const row = await st.getOAuthConnection(params.id);
+        // Another person's connection looks like no connection at all.
+        if (row === undefined || row.userId !== principal.user.id) throw notFound('connection');
+        await st.revokeOAuthConnection(row.id, 'user', now, audited('oauth.connection.revoke', row.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/connections',
+      id: 'listConnections',
+      summary: "List users' connected apps (OAuth connections), optionally of one user; never a token",
+      description:
+        'Always a page (default 50, at most 200) ordered by creation time, each with its user, workspace and client. Owners see every connection; admins those of members and their own.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.connectionQuery,
+      response: S.listOf(S.connectionView),
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const filter = {
+          ...(query.userId === undefined ? {} : { userId: query.userId }),
+          ...(principal.user.role === 'owner' ? {} : { memberOrSelf: principal.user.id }),
+          ...(query.state === 'all' ? {} : { liveAt: now }),
+        };
+        return pageEnvelope(
+          await st.listOAuthConnectionsPage(filter, pageArgs(query, USER_CURSOR_KEY)),
+          query,
+          connectionKey,
+          connectionView,
+          USER_CURSOR_KEY,
+        );
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/connections/:id',
+      id: 'revokeConnection',
+      summary: "Disconnect a user's connected app",
+      access: 'owner or admin (owner for owners and admins)',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, now, audited, storage: st }) {
+        requireAdmin(principal);
+        const row = await st.getOAuthConnection(params.id);
+        if (row === undefined) throw notFound('connection');
+        const target = await loadUser(row.userId);
+        if (!mayManageTokens(principal, target)) {
+          throw forbidden('Only an owner disconnects the apps of owners and admins.');
+        }
+        await st.revokeOAuthConnection(row.id, 'admin', now, audited('oauth.connection.revoke', row.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/oauth/clients',
+      id: 'listOAuthClients',
+      summary:
+        'List OAuth clients (registered, and client metadata documents seen at consent) with their live connections',
+      description:
+        'Always a page (default 50, at most 200) ordered by client id. A client name and redirect URIs are what the client said about itself: untrusted text. Never a client secret or its hash.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.oauthClientQuery,
+      response: S.listOf(S.oauthClientView),
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        return pageEnvelope(
+          await st.listOAuthClientsPage(
+            query.kind === undefined ? {} : { kind: query.kind },
+            now,
+            pageArgs(query, CLIENT_CURSOR_KEY),
+          ),
+          query,
+          (r) => r.id,
+          clientView,
+          CLIENT_CURSOR_KEY,
+        );
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/oauth/clients',
+      id: 'deleteOAuthClient',
+      summary: 'Delete an OAuth client and every connection made through it',
+      description:
+        'The client id goes in the query (`?id=`), because a client metadata document URL is not one path segment. Every connection of the client, whoever holds it, ends at once. A registered client must register again; a client metadata document is read again at the next consent.',
+      access: 'owner',
+      reauth: true,
+      recentAuth: true,
+      status: 204,
+      query: S.oauthClientDelete,
+      async handle({ principal, query, audited, storage: st }) {
+        requireOwner(principal);
+        const client = await st.getOAuthClient(query.id);
+        if (client === undefined) throw notFound('client');
+        await st.deleteOAuthClient(client.id, audited('oauth.client.delete', client.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/oauth/settings',
+      id: 'getOAuthSettings',
+      summary: 'Read the OAuth settings: the configuration (read-only) and the dynamic registration switch',
+      access: 'owner or admin',
+      status: 200,
+      response: S.oauthSettingsView,
+      async handle({ principal, storage: st }) {
+        requireAdmin(principal);
+        return oauthSettings(st);
+      },
+    }),
+    route({
+      method: 'put',
+      path: '/oauth/settings',
+      id: 'updateOAuthSettings',
+      summary: 'Open or close dynamic client registration (`/oauth/register`)',
+      description:
+        'Closed by default. Closing it stops new registrations; clients registered already keep working until deleted.',
+      access: 'owner',
+      reauth: true,
+      recentAuth: true,
+      status: 200,
+      body: S.oauthSettingsUpdate,
+      response: S.oauthSettingsView,
+      async handle({ principal, body, audited, storage: st }) {
+        requireOwner(principal);
+        await st.setSetting(
+          OAUTH_DCR_SETTING,
+          body.dcr ? 'on' : 'off',
+          audited(body.dcr ? 'oauth.dcr.enable' : 'oauth.dcr.disable', OAUTH_DCR_SETTING),
+        );
+        return oauthSettings(st);
       },
     }),
   );

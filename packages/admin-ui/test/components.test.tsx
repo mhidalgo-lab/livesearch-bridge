@@ -221,6 +221,23 @@ describe('navigation', () => {
     expect(nav('member')).toEqual(['My access', 'Connect', 'Account']);
   });
 
+  it('shows the OAuth entries only while OAuth is on (ADR-0019)', () => {
+    const withOAuth = (role: 'owner' | 'admin' | 'member') =>
+      [
+        ...render(<Layout title="t" panel={{ ...panelFor(role), oauth: true }} />).matchAll(
+          /<a href="(\/admin[^"]*)"[^>]*>([^<]+)<\/a>/g,
+        ),
+      ].map((m) => m[2]);
+    expect(withOAuth('owner')).toEqual(expect.arrayContaining(['OAuth', 'Connected apps']));
+    expect(withOAuth('admin')).toEqual(expect.arrayContaining(['OAuth', 'Connected apps']));
+    expect(withOAuth('member')).toContain('Connected apps');
+    expect(withOAuth('member')).not.toContain('OAuth');
+    for (const role of ['owner', 'member'] as const) {
+      expect(nav(role)).not.toContain('Connected apps');
+      expect(nav(role)).not.toContain('OAuth');
+    }
+  });
+
   it('marks the current page', () => {
     const html = render(<Layout title="t" panel={panelFor('owner')} current="/admin/users" />);
     expect(html).toContain('<a href="/admin/users" aria-current="page">');

@@ -86,7 +86,11 @@ export function registerAudit(ui: Hono, kit: UiKit): void {
       if (/^[A-Za-z0-9_.:-]{1,64}$/.test(userId)) params.set('userId', userId);
       if (/^[A-Za-z0-9_.:-]{1,64}$/.test(workspaceId)) params.set('workspaceId', workspaceId);
       if (tool !== '') {
-        if (NAME.test(tool)) params.set('name', tool);
+        // A trailing `*` asks for every name that starts with the rest (`oauth.*`: every OAuth action).
+        const prefix = tool.endsWith('*') ? tool.slice(0, -1) : undefined;
+        if (prefix !== undefined && prefix.length < 100 && NAME.test(prefix))
+          params.set('namePrefix', prefix);
+        else if (prefix === undefined && NAME.test(tool)) params.set('name', tool);
         else problems.push('The tool name has characters a tool name cannot have.');
       }
       if ((ACTIONS as readonly string[]).includes(action)) params.set('action', action);
@@ -155,7 +159,7 @@ export function registerAudit(ui: Hono, kit: UiKit): void {
             <TextField
               name="tool"
               label="Tool or action name"
-              hint="Exact, for example search_products or user.create."
+              hint="Exact, for example search_products or user.create; end with * for a prefix, as in oauth.*"
               value={tool}
               maxlength={100}
               spellcheck={false}

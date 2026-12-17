@@ -34,12 +34,16 @@ const KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
 /** The key of the users list: `{createdAt}:{id}` (users are ordered by creation time, then id). */
 export const USER_CURSOR_KEY = /^\d{1,16}:[A-Za-z0-9_.-]{1,64}$/;
 
+/** The key of the OAuth clients list: the client id (a client metadata document URL, or `lbc_…`). */
+export const CLIENT_CURSOR_KEY = /^[\x21-\x7e]{1,512}$/;
+
 export const encodeCursor = (direction: 'a' | 'b', key: string): string =>
   btoa(`${direction}:${key}`).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
 function decodeCursor(cursor: string, keyPattern: RegExp = KEY): { direction: 'a' | 'b'; key: string } {
   const bad = invalid('The cursor is not valid.');
-  if (!/^[A-Za-z0-9_-]{1,120}$/.test(cursor)) throw bad;
+  // Each list's query schema bounds its cursor (120 characters; 800 for OAuth clients, whose key is a URL).
+  if (!/^[A-Za-z0-9_-]{1,800}$/.test(cursor)) throw bad;
   let text: string;
   try {
     text = atob(cursor.replaceAll('-', '+').replaceAll('_', '/'));

@@ -389,6 +389,11 @@ export interface AuditQuery {
   readonly action?: AuditAction;
   /** Exact `name`: a tool name for `action: 'tool'`, an admin action otherwise. */
   readonly name?: string;
+  /**
+   * `name` starts with this (for example `oauth.` for every OAuth action). Names are printable ASCII without `~`, so the
+   * range `[prefix, prefix + DEL)` holds exactly them and the `audit_name` index serves it.
+   */
+  readonly namePrefix?: string;
   /** Exact outcome: `ok` or an `LB_*` code. */
   readonly outcome?: string;
   /** Only rows whose outcome is not `ok`. Combined with `outcome`, both must hold. */

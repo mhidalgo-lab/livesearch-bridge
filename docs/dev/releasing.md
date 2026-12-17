@@ -9,6 +9,22 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
 2. On `main`, `plan` sees pending changesets and opens a "version packages" PR (`changeset version`, then
    `node scripts/release.ts sync-version`, which writes the version into `packages/core/src/version.ts`,
    `server.json`, both `plugin.json` files and both `.mcp.json` files).
+   Renovate's pull requests carry no changeset. So when the version is already released (on npm, in a GitHub
+   Release and in the MCP Registry), `plan` also compares what the package ships with the tag `v<version>`, read
+   through the GitHub contents API with the job's read-only token. What ships means:
+   - the third-party `dependencies` of `apps/cli`;
+   - those of the workspace packages tsdown bundles into it (`BUNDLED_PACKAGES` in `scripts/release-deps.ts`, kept in
+     step with `apps/cli/tsdown.config.ts` by a test);
+   - the runtime base image (the last `FROM` of `docker/Dockerfile`).
+
+   If any of these differs, the mode is `version` and a notice names the changes. The version job then runs
+   `node scripts/release.ts dependency-changeset`, which writes `.changeset/dependency-updates.md` (a patch of
+   `livesearch-bridge` listing the changes) before `pnpm version-packages`. The file is consumed in the same run and
+   never lands on `main`.
+
+   These do not count: dev tooling, `apps/worker` (not published), the build stage image, and transitive-only
+   updates. Those still need a changeset by hand when users would notice them. Nothing publishes on its own: the
+   version PR still has to be merged, and the release still needs its approvals.
 3. Merging that PR makes the version unpublished: `plan` says `publish`. `build` runs every check, packs the CLI and
    records checksums. `publish` (environment `release`, needs approval) verifies the checksums, attests provenance
    and **stages** the tarball on npm with provenance (npm trusted publishing). A maintainer approves it on npmjs.com
@@ -49,6 +65,7 @@ Release and the MCP Registry listing were skipped earlier in that run, so step 4
 ```sh
 node scripts/release.ts sync-version --check
 GH_TOKEN=$(gh auth token) node scripts/release.ts plan   # without a token GitHub may rate-limit the check
+GH_TOKEN=$(gh auth token) node scripts/release.ts dependency-changeset   # writes the changeset if shipped deps changed
 pnpm build && pnpm check:package && pnpm smoke:stdio
 docker build -f docker/Dockerfile -t livesearch-bridge . && docker run --rm --read-only livesearch-bridge version
 echo -e 'v0.2.0\nv0.3.0' | node scripts/docker-tags.ts 0.2.1   # the tags a release would get

@@ -28,6 +28,8 @@ import {
   OAUTH_ACCESS_TTL_SECONDS,
   OAUTH_CODE_TTL_MS,
   OAUTH_CONNECTION_MAX_MS,
+  OAUTH_DCR_RECENT_MAX,
+  OAUTH_DCR_RECENT_WINDOW_MS,
   OAUTH_MAX_BODY_BYTES,
   OAUTH_MAX_CONNECTIONS_PER_USER,
   OAUTH_MAX_DCR_CLIENTS,
@@ -896,16 +898,18 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
           });
           return won ? pair : undefined;
         });
-        if (got === undefined) return reused();
+        // Another request took the grace pair: still inside the window, so a client racing itself, not reuse.
+        if (got === undefined) return bad('refresh_race');
         return tokenAnswer(c, got.accessToken, got.refreshToken, got.access.expiresAt, now);
       };
 
-      // A rotated token outside its one grace replay is reuse, whatever else holds.
-      const graceable =
-        token.rotatedAt !== null &&
-        now - token.rotatedAt <= OAUTH_REFRESH_REUSE_GRACE_MS &&
-        token.graceBy === null;
-      if (token.rotatedAt !== null && !graceable) return reused();
+      // A rotated token presented after the grace window is reuse, whatever else holds. Inside the window it gets the
+      // one grace pair, and further replays are refused without revoking (three or more parallel refreshes from one
+      // client must not end its connection; ADR-0019 amendment).
+      const inGrace = token.rotatedAt !== null && now - token.rotatedAt <= OAUTH_REFRESH_REUSE_GRACE_MS;
+      if (token.rotatedAt !== null && !inGrace) return reused();
+      if (inGrace && token.graceBy !== null) return bad('refresh_race');
+      const graceable = inGrace;
       // The connection's workspace, and whether the person still reaches it: a refresh is no way around a lost grant.
       const workspace = await storage.getWorkspace(connection.workspaceId);
       if (resource !== undefined) {
@@ -1049,7 +1053,11 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
         },
         OAUTH_MAX_DCR_CLIENTS,
         { audit: oauthAudit(c, deps, { name: 'oauth.register', target: id }) },
-        { unconnectedCap: OAUTH_MAX_UNCONNECTED_DCR_CLIENTS },
+        {
+          unconnectedCap: OAUTH_MAX_UNCONNECTED_DCR_CLIENTS,
+          // The global hourly bound lives in the database, so it holds on every limiter (bindings count per location).
+          recent: { since: now - OAUTH_DCR_RECENT_WINDOW_MS, max: OAUTH_DCR_RECENT_MAX },
+        },
       );
     } catch (error) {
       if (error instanceof StorageGuardError) {

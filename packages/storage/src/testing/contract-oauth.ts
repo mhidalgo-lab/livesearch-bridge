@@ -397,6 +397,20 @@ export function oauthContract(withStorage: WithStorage): void {
     expect((await s.queryAudit({ name: 'oauth.register' })).length).toBe(2);
   });
 
+  test('registrations in a recent window are capped inside the insert', async (s) => {
+    const recent = { since: 0, max: 2 };
+    await s.registerOAuthClient(client('lbc_r1'), 10, audit('oauth.register'), { recent });
+    await s.registerOAuthClient(client('lbc_r2'), 10, audit('oauth.register'), { recent });
+    await expect(
+      s.registerOAuthClient(client('lbc_r3'), 10, audit('oauth.register'), { recent }),
+    ).rejects.toBeInstanceOf(StorageGuardError);
+    // A window that starts after those rows admits again.
+    await s.registerOAuthClient(client('lbc_r4'), 10, audit('oauth.register'), {
+      recent: { since: Number.MAX_SAFE_INTEGER, max: 2 },
+    });
+    expect(await s.countOAuthClients('dcr')).toBe(3);
+  });
+
   test('a confidential client keeps its secret hash', async (s) => {
     await s.registerOAuthClient(
       client('lbc_conf', { authMethod: 'client_secret_basic', secretHash: 'f'.repeat(64) }),

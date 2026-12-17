@@ -24,6 +24,9 @@ export const OAUTH_MAX_CONNECTIONS_PER_USER = 10;
 export const OAUTH_MAX_DCR_CLIENTS = 1000;
 /** A DCR client never used for a connection is purged this long after its registration. */
 export const OAUTH_DCR_UNUSED_TTL_MS: number = HOUR_MS;
+/** At most this many registrations per window, counted in storage (global on every host). */
+export const OAUTH_DCR_RECENT_MAX = 30;
+export const OAUTH_DCR_RECENT_WINDOW_MS: number = HOUR_MS;
 /** A DCR client with no live connection and no use for this long is purged. */
 export const OAUTH_DCR_IDLE_TTL_MS: number = 30 * DAY_MS;
 /** Registered clients that never led to a connection may hold at most this many of the `OAUTH_MAX_DCR_CLIENTS` slots. */

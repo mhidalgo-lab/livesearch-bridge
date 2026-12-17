@@ -272,7 +272,12 @@ export function createClientMetadataResolver(options: ClientMetadataResolverOpti
     if (options.resolveHost !== undefined && !loopbackTest) {
       let addresses: readonly string[];
       try {
-        addresses = await options.resolveHost(url.hostname);
+        // The lookup is bounded by the same timeout as the fetch, so a slow resolver cannot hold a fetch slot.
+        addresses = await new Promise<readonly string[]>((resolve, reject) => {
+          if (signal.aborted) return reject(new Error('timeout'));
+          signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+          options.resolveHost?.(url.hostname).then(resolve, reject);
+        });
       } catch {
         return { ok: false, error: 'unreachable' };
       }

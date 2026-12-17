@@ -50,7 +50,9 @@ export interface ClientDocumentFields {
 // Variation selectors are combining marks (Mn). The Hangul fillers stand alone in the alternation: inside a class they
 // would read as one character combining with its neighbour.
 const INVISIBLE_RE =
-  /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\uFFA0\u2800\u180E]|\u115F|\u1160|\u3164/gu;
+  /[\p{Cc}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Me}\uFFA0\u2800\u180E\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\p{Variation_Selector}\uFEFF\u{E0000}-\u{E0FFF}\u{1D173}-\u{1D17A}]|\u200D|\u034F|\u115F|\u1160|\u3164/gu;
+/** More than this many combining marks in a row are dropped (stacked marks can draw over neighbouring text). */
+const MARK_RUN_RE = /(\p{M}{3})\p{M}+/gu;
 const SPACE_RE = /[\s\p{Zs}]+/gu;
 
 /**
@@ -63,7 +65,11 @@ export function cleanClientName(value: unknown): string | null | undefined {
   if (typeof value !== 'string' || value.length > OAUTH_MAX_RAW_CLIENT_NAME) return undefined;
   // Whitespace (tabs and line breaks included) becomes a space first, so removing controls cannot glue words.
   const spaced = value.normalize('NFKC').replace(SPACE_RE, ' ');
-  const visible = cleanText(spaced).replace(INVISIBLE_RE, '').replace(SPACE_RE, ' ').trim();
+  const visible = cleanText(spaced)
+    .replace(INVISIBLE_RE, '')
+    .replace(MARK_RUN_RE, '$1')
+    .replace(SPACE_RE, ' ')
+    .trim();
   const cut = [...visible].slice(0, OAUTH_MAX_CLIENT_NAME).join('').trim();
   return cut === '' ? null : cut;
 }

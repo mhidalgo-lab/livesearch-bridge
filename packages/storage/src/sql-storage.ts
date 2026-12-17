@@ -1870,10 +1870,18 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       // The caps are part of both statements, so parallel registrations cannot pass a count made earlier. Clients that
       // never connected hold at most `unconnectedCap` slots: the rest is kept for clients people really use.
       const unconnected = options.unconnectedCap ?? cap;
+      const recent = options.recent;
       const under = {
         sql: `(SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr') < ?
-                AND (SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr' AND last_used_at IS NULL) < ?`,
-        params: [cap, unconnected] as SqlValue[],
+                AND (SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr' AND last_used_at IS NULL) < ?${
+                  recent === undefined
+                    ? ''
+                    : `
+                AND (SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr' AND created_at > ?) < ?`
+                }`,
+        params: (recent === undefined
+          ? [cap, unconnected]
+          : [cap, unconnected, recent.since, recent.max]) as SqlValue[],
       };
       const results = await batch([
         guardedAudit(a, under),

@@ -408,7 +408,7 @@ describe('token endpoint and the connection', () => {
     expect(await w.h.storage.queryAudit({ name: 'oauth.code.reused' })).toHaveLength(1);
   });
 
-  it('gives the first replay of a just-rotated token one fresh pair; a second replay, or a late one, is reuse', async () => {
+  it('gives the first replay of a just-rotated token one fresh pair; further replays inside the window are refused without revoking', async () => {
     const w = await world();
     const tokens = await connectClient(w);
     const refresh = (t: string) =>
@@ -422,9 +422,14 @@ describe('token endpoint and the connection', () => {
     expect(extra.refresh_token).not.toBe(next.refresh_token);
     expect((await mcpList(w.h, 'shop', extra.access_token)).status).toBe(200);
     expect((await mcpList(w.h, 'shop', next.access_token)).status).toBe(200);
-    // A second replay, still within the window: reuse. The whole connection ends.
+    // A second replay, still within the window: refused, but a client racing itself keeps its connection.
     const second = await refresh(tokens.refresh_token);
     expect(second.status).toBe(400);
+    expect((await mcpList(w.h, 'shop', next.access_token)).status).toBe(200);
+    expect(await w.h.storage.queryAudit({ name: 'oauth.refresh.reused' })).toHaveLength(0);
+    // After the window, the same token is reuse: the whole connection ends.
+    w.h.clock.advance(6_000);
+    expect((await refresh(tokens.refresh_token)).status).toBe(400);
     expect((await mcpList(w.h, 'shop', next.access_token)).status).toBe(401);
     expect((await mcpList(w.h, 'shop', extra.access_token)).status).toBe(401);
     expect((await refresh(next.refresh_token)).status).toBe(400);
@@ -445,7 +450,7 @@ describe('token endpoint and the connection', () => {
     expect(await w.h.storage.queryAudit({ name: 'oauth.refresh.reused' })).toHaveLength(1);
   });
 
-  it('answers both of two parallel refreshes (one rotation, one grace pair); a third is reuse', async () => {
+  it('answers two of three parallel refreshes (one rotation, one grace pair) and keeps the connection', async () => {
     const w = await world();
     const tokens = await connectClient(w);
     const form = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: CLIENT_ID };
@@ -454,8 +459,9 @@ describe('token endpoint and the connection', () => {
     const pairs = (await Promise.all(answers.map((r) => r.json()))) as Tokens[];
     expect(pairs[0]?.refresh_token).not.toBe(pairs[1]?.refresh_token);
     for (const pair of pairs) expect((await mcpList(w.h, 'shop', pair.access_token)).status).toBe(200);
+    // A third, inside the window: refused, nothing revoked.
     expect((await tokenRequest(w.h, form)).status).toBe(400);
-    for (const pair of pairs) expect((await mcpList(w.h, 'shop', pair.access_token)).status).toBe(401);
+    for (const pair of pairs) expect((await mcpList(w.h, 'shop', pair.access_token)).status).toBe(200);
   });
 
   it('expires the access token after an hour and the refresh token after 30 idle days', async () => {

@@ -108,8 +108,8 @@ These events end a connection at once:
 - the client revoking its own token;
 - disabling or deleting the person;
 - deleting the client;
-- a refresh token used again after its one grace replay, or more than 10 seconds after it was replaced (the server
-  treats this as theft);
+- a refresh token used again more than 10 seconds after it was replaced (the server treats this as theft; inside
+  those 10 seconds a repeat is refused but revokes nothing);
 - an authorization code presented twice.
 
 Changing a person's role does not end their connections. MCP access always depends on grants, never on the role.

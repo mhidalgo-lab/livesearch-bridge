@@ -855,6 +855,11 @@ export interface Storage {
     options?: {
       /** Registered clients that never led to a connection may number at most this (a reserve for real clients). */
       readonly unconnectedCap?: number;
+      /**
+       * At most `max` registrations after `since` (epoch ms), counted in the database, so the bound is global on every
+       * host and limiter (a Worker's Rate Limiting binding counts per location only).
+       */
+      readonly recent?: { readonly since: number; readonly max: number };
     },
   ): Promise<void>;
   /** Approves a pending registered (DCR) client (the first approval stays). Audited; not found if missing or CIMD. */

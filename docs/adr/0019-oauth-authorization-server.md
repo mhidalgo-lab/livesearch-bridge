@@ -155,7 +155,7 @@ Requests are form-encoded. Answers are JSON with `Cache-Control: no-store`, and 
 - A refresh token that was already rotated:
   - more than 10 seconds after its rotation, is reuse: the whole connection is revoked and audited
     (`oauth.refresh.reused`);
-  - within 10 seconds, the first replay gets one fresh pair (a client that raced itself); a second replay is reuse
+  - within 10 seconds, the first replay gets one fresh pair (a client that raced itself); later replays inside the window are refused without revoking
     (amended, see the security review).
 - A refused or revoked connection gives `invalid_grant`.
 - Expiry is checked first: the refresh token expires 30 days after its issue (the idle limit), and the connection 90
@@ -338,8 +338,9 @@ A code review and security audit of the phase changed these points. The owner de
   connections, and rotated refresh tokens a week after rotation, are deleted; a week covers reuse detection.
 - **Refresh rotation grace.** Within 10 seconds of a rotation, the first replay of the rotated token by the same client
   gets a fresh pair, recorded in `oauth_tokens.grace_by` by one conditional update, so of parallel replays one wins.
-  A second replay inside the window, or any replay after it, revokes the connection (`refresh-reuse`, audited
-  `oauth.refresh.reused`). The old access token is left to expire (one hour at most), so a client mid-call is not cut.
+  Further replays inside the window are refused with `invalid_grant` and revoke nothing (three or more parallel
+  refreshes from one client must not end its connection; verification review); any replay after the window revokes
+  the connection (`refresh-reuse`, audited `oauth.refresh.reused`). The old access token is left to expire (one hour at most), so a client mid-call is not cut.
 - **Lost access.** A valid OAuth token used on its own workspace, when its user no longer reaches that workspace,
   gets `403 insufficient_scope` instead of 401, so a client stops refreshing in a loop. Only a token bound to that
   very workspace can see the 403, so it reveals nothing about other workspaces. The refresh grant answers
@@ -385,3 +386,16 @@ A code review and security audit of the phase changed these points. The owner de
   - consent phishing;
   - anonymous endpoint floods.
 - Device tokens stay, for scripts and for clients that take a static header.
+
+### Verification review (2026-12-17)
+
+- **Global registration bound in storage.** At most 30 registrations an hour, counted inside the insert
+  (`registerOAuthClient` option `recent`), so the bound holds on every host and limiter. A Worker's Rate Limiting
+  binding counts per location and cannot express an hour; it stays as a per-address first line (10 a minute).
+- **Refresh races never revoke inside the grace window** (see the grace amendment above).
+- **Client names keep real scripts.** The sanitiser no longer strips every combining mark or format character: it
+  removes controls, bidi and zero-width characters (as all output does), tags, variation selectors, fillers and private-use or unassigned
+  code points, and cuts runs of more than three combining marks.
+- **The metadata host lookup shares the fetch timeout**, so a slow resolver cannot hold a fetch slot.
+- **Known and accepted:** a token purged after expiry or revocation reads as unknown and counts against the failure
+  throttle when a client keeps sending it; the per-address registration buckets are charged before the global one.

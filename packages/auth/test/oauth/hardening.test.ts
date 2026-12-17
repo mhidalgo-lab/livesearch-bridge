@@ -30,6 +30,11 @@ describe('client names (T52)', () => {
   it('removes invisible, filler and combining characters and normalises look-alikes', () => {
     expect(cleanClientName('Claude\u3164\u3164 \u{E0041}\u034F\u2800 (verified)')).toBe('Claude (verified)');
     expect(cleanClientName('\uFF23\uFF4C\uFF41\uFF55\uFF44\uFF45')).toBe('Claude');
+    // Real scripts keep their marks: Devanagari vowel signs, Thai marks (zero-width joiners go, as in all output).
+    expect(cleanClientName('हिन्दी')).toBe('हिन्दी');
+    expect(cleanClientName('ภาษาไทย')).toBe('ภาษาไทย');
+    // Stacked marks are cut to three.
+    expect(cleanClientName('a\u0301\u0301\u0301\u0301\u0301')).toBe('\u00E1\u0301\u0301\u0301'); // NFKC composes the first
     expect(cleanClientName('A\u202Eb\u200Bc\u2060d\uFE0Fe\u115F\u1160\uFFA0f')).toBe('Abcdef');
     expect(cleanClientName('  two\u2028lines\tand   spaces ')).toBe('two lines and spaces');
   });

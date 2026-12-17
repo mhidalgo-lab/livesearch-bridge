@@ -25,10 +25,12 @@ export interface SyncRateLimiter extends RateLimiter {
 }
 
 /**
- * Key classes. `oauth` (`oauth:{address}`) and `oauth-register` (`oauth-register:{address}`) bound the anonymous OAuth
- * endpoints (ADR-0019); every other prefix (`token:`, `connection:`, `login:` ...) counts in the `token` class.
+ * Key classes. `oauth` (`oauth:{address}`, and `oauth:user:{id}` for the signed-in authorization endpoint) and
+ * `oauth-register` (`oauth-register:{address}`) bound the OAuth endpoints (ADR-0019); `oauth-global`
+ * (`oauth-global:register`) caps registrations from everyone together. Every other prefix (`token:`, `connection:`,
+ * `login:` ...) counts in the `token` class.
  */
-export type RateClass = 'token' | 'user' | 'credential' | 'oauth' | 'oauth-register';
+export type RateClass = 'token' | 'user' | 'credential' | 'oauth' | 'oauth-register' | 'oauth-global';
 
 /** The classes whose limits come from configuration. */
 export type ConfiguredRateClass = 'token' | 'user' | 'credential';
@@ -37,6 +39,10 @@ export type ConfiguredRateClass = 'token' | 'user' | 'credential';
 export const OAUTH_RATE_LIMIT_PER_MINUTE = 60;
 /** Client registrations per hour, per client address (ADR-0019). */
 export const OAUTH_REGISTER_LIMIT_PER_HOUR = 10;
+/** Client registrations per hour from all addresses together (ADR-0019 amendment), so many addresses cannot fill the cap. */
+export const OAUTH_REGISTER_GLOBAL_LIMIT_PER_HOUR = 30;
+/** The bucket every registration also takes. */
+export const OAUTH_REGISTER_GLOBAL_KEY = 'oauth-global:register';
 
 /** How long a bucket of each class takes to refill completely; its capacity is the limit per that period. */
 export const RATE_CLASS_PERIOD_MS: Readonly<Record<RateClass, number>> = Object.freeze({
@@ -45,6 +51,7 @@ export const RATE_CLASS_PERIOD_MS: Readonly<Record<RateClass, number>> = Object.
   credential: 60_000,
   oauth: 60_000,
   'oauth-register': 3_600_000,
+  'oauth-global': 3_600_000,
 });
 
 /** The capacity of every class: the configured three plus the fixed OAuth limits. */
@@ -57,13 +64,18 @@ export function rateCapacities(
     credential: perMinute.credential,
     oauth: OAUTH_RATE_LIMIT_PER_MINUTE,
     'oauth-register': OAUTH_REGISTER_LIMIT_PER_HOUR,
+    'oauth-global': OAUTH_REGISTER_GLOBAL_LIMIT_PER_HOUR,
   };
 }
 
 /** The class of a bucket key, by its prefix. */
 export function rateClassOf(key: string): RateClass {
   const prefix = key.slice(0, key.indexOf(':'));
-  return prefix === 'user' || prefix === 'credential' || prefix === 'oauth' || prefix === 'oauth-register'
+  return prefix === 'user' ||
+    prefix === 'credential' ||
+    prefix === 'oauth' ||
+    prefix === 'oauth-register' ||
+    prefix === 'oauth-global'
     ? prefix
     : 'token';
 }
@@ -104,6 +116,7 @@ export function createTokenBucketLimiter(options: TokenBucketOptions): SyncRateL
     credential: new Map(),
     oauth: new Map(),
     'oauth-register': new Map(),
+    'oauth-global': new Map(),
   };
 
   /** The refilled bucket for `key`, marked most recently used (created full when unknown). */

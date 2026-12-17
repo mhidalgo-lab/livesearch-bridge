@@ -116,6 +116,40 @@ describe('audit purge job', () => {
     expect(r.remaining).toBe(0);
   });
 
+  it('keeps purging OAuth state while chunks come back full, within the budget', async () => {
+    const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
+    const run = async (tokens: number) => {
+      let left = tokens;
+      let calls = 0;
+      const storage = {
+        purgeAudit: async () => 0,
+        purgeToolUsage: async () => 0,
+        purgeUsage: async () => 0,
+        purgeAuthState: async (_now: number, o?: { limit?: number }) => {
+          calls++;
+          const n = Math.min(left, o?.limit ?? 0);
+          left -= n;
+          return { sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH, oauthTokens: n };
+        },
+        appendAudit: async () => undefined,
+      };
+      const report = await runAuditPurgeJob({
+        storage: storage as never,
+        ring,
+        now: () => 1,
+        auditRetentionDays: 30,
+      });
+      return { report, calls, left };
+    };
+    const some = await run(3 * PURGE_CHUNK_ROWS + 10);
+    expect(some.calls).toBe(4);
+    expect(some.left).toBe(0);
+    expect(some.report.status).toBe('ok');
+    const lots = await run(100 * PURGE_CHUNK_ROWS);
+    expect(lots.calls).toBe(PURGE_MAX_CHUNKS - 1); // one chunk went to the audit rows
+    expect(lots.report.status).toBe('partial');
+  });
+
   it('does nothing and writes no row when there is nothing old', async () => {
     const r = await run(0);
     expect(r.report.didWork).toBe(false);

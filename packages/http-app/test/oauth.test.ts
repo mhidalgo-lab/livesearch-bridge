@@ -17,6 +17,7 @@ import {
   REDIRECT,
   RESOURCE,
   signIn,
+  type Tokens,
   tokenRequest,
 } from './oauth-helpers.ts';
 
@@ -197,7 +198,7 @@ describe('authorization endpoint', () => {
       [{ response_type: 'token' }, 'unsupported_response_type'],
       [{ resource: undefined }, 'invalid_target'],
       [{ resource: 'https://other.example.test/mcp/shop' }, 'invalid_target'],
-      [{ scope: 'admin' }, 'invalid_scope'],
+      [{ scope: 'mcp "x"' }, 'invalid_scope'],
     ];
     for (const [extra, error] of cases) {
       const res = await w.b.go(authorizeQuery(p, extra));
@@ -407,36 +408,54 @@ describe('token endpoint and the connection', () => {
     expect(await w.h.storage.queryAudit({ name: 'oauth.code.reused' })).toHaveLength(1);
   });
 
-  it('treats a rotated refresh token as a race for 10 seconds, then as reuse that revokes the connection', async () => {
+  it('gives the first replay of a just-rotated token one fresh pair; a second replay, or a late one, is reuse', async () => {
     const w = await world();
     const tokens = await connectClient(w);
     const refresh = (t: string) =>
       tokenRequest(w.h, { grant_type: 'refresh_token', refresh_token: t, client_id: CLIENT_ID });
-    const next = (await (await refresh(tokens.refresh_token)).json()) as {
-      access_token: string;
-      refresh_token: string;
-    };
-    // Within the grace window: refused, nothing revoked.
+    const next = (await (await refresh(tokens.refresh_token)).json()) as Tokens;
+    // Within the grace window, the first replay (a client that lost the answer) gets a pair of its own.
     w.h.clock.advance(5_000);
-    expect((await refresh(tokens.refresh_token)).status).toBe(400);
+    const graced = await refresh(tokens.refresh_token);
+    expect(graced.status).toBe(200);
+    const extra = (await graced.json()) as Tokens;
+    expect(extra.refresh_token).not.toBe(next.refresh_token);
+    expect((await mcpList(w.h, 'shop', extra.access_token)).status).toBe(200);
     expect((await mcpList(w.h, 'shop', next.access_token)).status).toBe(200);
-    // After it: reuse. The whole connection ends.
-    w.h.clock.advance(6_000);
+    // A second replay, still within the window: reuse. The whole connection ends.
+    const second = await refresh(tokens.refresh_token);
+    expect(second.status).toBe(400);
+    expect((await mcpList(w.h, 'shop', next.access_token)).status).toBe(401);
+    expect((await mcpList(w.h, 'shop', extra.access_token)).status).toBe(401);
+    expect((await refresh(next.refresh_token)).status).toBe(400);
+    const reused = await w.h.storage.queryAudit({ name: 'oauth.refresh.reused' });
+    expect(reused).toHaveLength(1);
+    expect(reused[0]?.outcome).toBe('refresh-reuse');
+  });
+
+  it('treats any replay after the grace window as reuse', async () => {
+    const w = await world();
+    const tokens = await connectClient(w);
+    const refresh = (t: string) =>
+      tokenRequest(w.h, { grant_type: 'refresh_token', refresh_token: t, client_id: CLIENT_ID });
+    const next = (await (await refresh(tokens.refresh_token)).json()) as Tokens;
+    w.h.clock.advance(11_000);
     expect((await refresh(tokens.refresh_token)).status).toBe(400);
     expect((await mcpList(w.h, 'shop', next.access_token)).status).toBe(401);
-    expect((await refresh(next.refresh_token)).status).toBe(400);
     expect(await w.h.storage.queryAudit({ name: 'oauth.refresh.reused' })).toHaveLength(1);
   });
 
-  it('lets exactly one of two parallel refreshes win', async () => {
+  it('answers both of two parallel refreshes (one rotation, one grace pair); a third is reuse', async () => {
     const w = await world();
     const tokens = await connectClient(w);
     const form = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: CLIENT_ID };
     const answers = await Promise.all([tokenRequest(w.h, form), tokenRequest(w.h, form)]);
-    expect(answers.map((r) => r.status).sort()).toEqual([200, 400]);
-    const winner = answers.find((r) => r.status === 200) as Response;
-    const pair = (await winner.json()) as { access_token: string };
-    expect((await mcpList(w.h, 'shop', pair.access_token)).status).toBe(200);
+    expect(answers.map((r) => r.status)).toEqual([200, 200]);
+    const pairs = (await Promise.all(answers.map((r) => r.json()))) as Tokens[];
+    expect(pairs[0]?.refresh_token).not.toBe(pairs[1]?.refresh_token);
+    for (const pair of pairs) expect((await mcpList(w.h, 'shop', pair.access_token)).status).toBe(200);
+    expect((await tokenRequest(w.h, form)).status).toBe(400);
+    for (const pair of pairs) expect((await mcpList(w.h, 'shop', pair.access_token)).status).toBe(401);
   });
 
   it('expires the access token after an hour and the refresh token after 30 idle days', async () => {
@@ -495,11 +514,24 @@ describe('the workspace binding (P6-02)', () => {
     expect((await mcpList(w.h, 'shop', w.annToken)).status).toBe(200);
   });
 
-  it('stops serving a token once the grant is gone', async () => {
+  it('answers 403 on its own workspace once the grant is gone, and refuses the refresh', async () => {
     const w = await world();
+    await w.h.addWorkspace('other', 'ann');
     const tokens = await connectClient(w);
     await w.h.storage.deleteGrant('gr_shop_ann', { audit: auditRow(w.h) });
-    expect((await mcpList(w.h, 'shop', tokens.access_token)).status).toBe(401);
+    const lost = await mcpList(w.h, 'shop', tokens.access_token);
+    expect(lost.status).toBe(403);
+    expect(((await lost.json()) as { error: { code: string } }).error.code).toBe('insufficient_scope');
+    // Another workspace (one that exists and one that does not) still answers 401: no oracle.
+    expect((await mcpList(w.h, 'other', tokens.access_token)).status).toBe(401);
+    expect((await mcpList(w.h, 'nowhere', tokens.access_token)).status).toBe(401);
+    const refreshed = await tokenRequest(w.h, {
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token,
+      client_id: CLIENT_ID,
+    });
+    expect(refreshed.status).toBe(400);
+    expect(((await refreshed.json()) as { error: string }).error).toBe('invalid_grant');
   });
 });
 

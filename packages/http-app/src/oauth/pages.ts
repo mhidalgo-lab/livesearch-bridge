@@ -14,6 +14,8 @@ export interface ConsentPageInput {
   /** What we can vouch for: the host of a CIMD `client_id` URL, or "a registered client" for DCR. */
   readonly clientOrigin: string;
   readonly clientKind: 'cimd' | 'dcr';
+  /** DCR: how long ago it was registered here ("5 minutes ago"); such a client is labelled unverified. */
+  readonly registeredAgo?: string;
   /** Where the browser goes next: the redirect URI's host (or scheme, for an app). */
   readonly redirectHost: string;
   readonly workspace: string;
@@ -67,8 +69,13 @@ ${p.fields.map(([k, v]) => hidden(k, v)).join('\n')}
 <body>
 <main>
 <h1>Connect an application</h1>
-<p><strong>${escapeHtml(name)}</strong> (${p.clientKind === 'cimd' ? `published by <code>${escapeHtml(p.clientOrigin)}</code>` : escapeHtml(p.clientOrigin)}) wants to use the workspace <strong>${escapeHtml(p.workspace)}</strong> as you.</p>
-<p>After you answer, your browser goes to <code>${escapeHtml(p.redirectHost)}</code>.</p>
+${
+  p.clientKind === 'dcr'
+    ? `<p role="alert"><strong>Unverified app, registered here ${escapeHtml(p.registeredAgo ?? '')}.</strong> This server cannot confirm who made it. Its name below is its own claim.</p>
+<p>An application that calls itself <strong>${escapeHtml(name)}</strong> wants to use the workspace <strong>${escapeHtml(p.workspace)}</strong> as you.</p>`
+    : `<p><strong>${escapeHtml(name)}</strong> (published by <code>${escapeHtml(p.clientOrigin)}</code>) wants to use the workspace <strong>${escapeHtml(p.workspace)}</strong> as you.</p>`
+}
+<p>After you answer, your browser goes to <strong><code>${escapeHtml(p.redirectHost)}</code></strong>. Allow only if you expect that.</p>
 <p>It will be able to call these tools:</p>
 ${tools}
 ${replaces}

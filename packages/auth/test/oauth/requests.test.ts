@@ -61,10 +61,12 @@ describe('authorization request', () => {
     });
   });
 
-  it('uses the only registered redirect URI when none is sent, and keeps a loopback port', () => {
+  it('requires the redirect URI even when only one is registered, and keeps a loopback port', () => {
     const one = { ...CLIENT, redirectUris: ['https://client.example.com/cb'] };
-    const r = validate(good({ redirect_uri: undefined }), one);
-    expect(r.kind === 'ok' && r.request.redirectUri).toBe('https://client.example.com/cb');
+    expect(validate(good({ redirect_uri: undefined }), one)).toEqual({
+      kind: 'fatal',
+      reason: 'redirect_uri_missing',
+    });
     const loop = validate(good({ redirect_uri: 'http://127.0.0.1:40123/callback' }));
     expect(loop.kind === 'ok' && loop.request.redirectUri).toBe('http://127.0.0.1:40123/callback');
     expect(validate(good({ resource: `${ISSUER}/mcp/default/` }))).toMatchObject({
@@ -107,8 +109,7 @@ describe('authorization request', () => {
       [{ code_challenge: 'short' }, 'invalid_request'],
       [{ code_challenge_method: 'plain' }, 'invalid_request'],
       [{ code_challenge_method: undefined }, 'invalid_request'],
-      [{ scope: 'admin' }, 'invalid_scope'],
-      [{ scope: 'mcp admin' }, 'invalid_scope'],
+      [{ scope: 'mcp "quoted"' }, 'invalid_scope'],
       [{ resource: undefined }, 'invalid_target'],
       [{ resource: 'https://evil.example/mcp/default' }, 'invalid_target'],
       [{ resource: `${ISSUER}/admin/v1` }, 'invalid_target'],
@@ -123,6 +124,11 @@ describe('authorization request', () => {
       });
     }
     expect(validate(good({ scope: 'mcp' })).kind).toBe('ok');
+    // Unknown scopes are ignored (RFC 6749 §3.3): the grant is mcp.
+    for (const scope of ['admin', 'mcp offline_access', 'openid profile']) {
+      const r = validate(good({ scope }));
+      expect(r.kind === 'ok' && r.request.scope).toBe('mcp');
+    }
   });
 
   it('refuses repeated parameters and an overlong state without echoing it', () => {
@@ -228,7 +234,7 @@ describe('dynamic registration', () => {
         { redirect_uris: Array.from({ length: 11 }, (_, i) => `https://a.example/${i}`) },
         'invalid_redirect_uri',
       ],
-      [{ redirect_uris: ['https://a.example/cb'], client_name: 'x'.repeat(101) }, 'invalid_client_metadata'],
+      [{ redirect_uris: ['https://a.example/cb'], client_name: 'x'.repeat(1001) }, 'invalid_client_metadata'],
       [{ redirect_uris: ['https://a.example/cb'], client_name: 7 }, 'invalid_client_metadata'],
       [
         { redirect_uris: ['https://a.example/cb'], token_endpoint_auth_method: 'private_key_jwt' },
@@ -243,7 +249,7 @@ describe('dynamic registration', () => {
         'invalid_client_metadata',
       ],
       [{ redirect_uris: ['https://a.example/cb'], response_types: ['token'] }, 'invalid_client_metadata'],
-      [{ redirect_uris: ['https://a.example/cb'], scope: 'admin' }, 'invalid_client_metadata'],
+      [{ redirect_uris: ['https://a.example/cb'], scope: 7 }, 'invalid_client_metadata'],
     ];
     for (const [body, error] of cases) {
       const r = validateRegistration(body);

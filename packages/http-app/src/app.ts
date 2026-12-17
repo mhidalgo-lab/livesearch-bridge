@@ -303,22 +303,29 @@ function bearerAuth(
     const now = deps.clock.now();
     const header = c.req.header('authorization');
     // An OAuth access token reaches `/mcp/*` only (ADR-0019); its workspace binding is checked by the MCP route.
+    let reason: string;
     if (oauth !== undefined && looksLikeAccessToken(header)) {
       const verified = await verifyAccessToken(deps.storage, header, now);
       if (verified.ok) {
         c.set('principal', { user: verified.user, via: 'oauth', connection: verified.connection });
         return next();
       }
+      reason = verified.reason;
     } else {
       const result = await authenticate(deps.storage, header, now, { requiredScope });
       if (result.ok) {
         c.set('principal', { user: result.user, via: 'token', token: result.token });
         return next();
       }
+      reason = result.reason;
     }
-    // One generic answer for every reason (missing, malformed, unknown, expired, revoked, disabled).
+    // One generic answer for every reason (missing, malformed, unknown, expired, revoked, disabled). Only a guess (a
+    // malformed, unknown or wrong token) counts against the failure throttle: an expired or revoked token whose digest
+    // matched is routine (access tokens expire hourly), and a client address shared by many people (a hosted client's
+    // egress) must not be throttled for it.
+    const guessed = reason === 'malformed' || reason === 'unknown' || reason === 'mismatch';
     const client = c.get('clientAddress');
-    const wait = await deps.throttle.fail(client, now);
+    const wait = guessed ? await deps.throttle.fail(client, now) : 0;
     if (wait > 0) {
       return httpError(c, 429, 'rate_limited', 'Too many failed attempts. Try again later.', {
         'Retry-After': String(wait),

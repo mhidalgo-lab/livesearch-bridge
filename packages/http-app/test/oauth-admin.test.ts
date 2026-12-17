@@ -91,6 +91,8 @@ async function world() {
     createdAt: h.clock.now(),
     updatedAt: h.clock.now(),
     lastUsedAt: null,
+    grantTypes: ['authorization_code', 'refresh_token'],
+    approvedAt: null,
   });
   await h.storage.registerOAuthClient(client(DCR_ID, 'dcr', HOSTILE), 1000, noAudit());
   await h.storage.registerOAuthClient(client(CIMD_ID, 'cimd', 'Client App'), 1000, noAudit());
@@ -110,6 +112,7 @@ async function world() {
       expiresAt: now + (kind === 'access' ? 3_600_000 : 30 * DAY),
       rotatedAt: null,
       replacedBy: null,
+      graceBy: null,
       revokedAt: null,
     });
     const result = await h.storage.exchangeOAuthCode({
@@ -286,17 +289,68 @@ describe('admin API: OAuth clients and the registration switch', () => {
     expect((await w.api('DELETE', '/oauth/clients', w.owner)).status).toBe(400);
   });
 
+  it('approves a pending registered client for an owner only, with a recent sign-in, audited', async () => {
+    const w = await world();
+    await w.h.storage.registerOAuthClient(
+      {
+        id: 'lbc_PPPPPPPPPPPPPPPPPPPPPP',
+        kind: 'dcr',
+        name: 'Pending app',
+        redirectUris: ['https://client.example.test/cb'],
+        authMethod: 'none',
+        secretHash: null,
+        createdAt: w.h.clock.now(),
+        updatedAt: w.h.clock.now(),
+        lastUsedAt: null,
+        grantTypes: ['authorization_code', 'refresh_token'],
+        approvedAt: null,
+      },
+      1000,
+      noAudit(),
+    );
+    const settings = async () =>
+      ((await (await w.api('GET', '/oauth/settings', w.admin)).json()) as { pendingClients: number })
+        .pendingClients;
+    // The fixture's own registered client is pending too.
+    expect(await settings()).toBe(2);
+    const pending = (await (await w.api('GET', '/oauth/clients?state=pending', w.admin)).json()) as {
+      items: Array<{ id: string; pending: boolean; approvedAt: number | null }>;
+    };
+    expect(pending.items.map((i) => [i.id, i.pending])).toEqual([
+      [DCR_ID, true],
+      ['lbc_PPPPPPPPPPPPPPPPPPPPPP', true],
+    ]);
+    const query = '/oauth/clients/approve?id=lbc_PPPPPPPPPPPPPPPPPPPPPP';
+    expect((await w.api('POST', query, w.admin)).status).toBe(403);
+    expect((await w.api('POST', query, w.owner)).status).toBe(204);
+    expect((await w.h.storage.getOAuthClient('lbc_PPPPPPPPPPPPPPPPPPPPPP'))?.approvedAt).toBe(
+      w.h.clock.now(),
+    );
+    expect(await settings()).toBe(1);
+    expect(await w.auditNames()).toContain('oauth.client.approve');
+    // A client metadata document needs no approval and is not a registered client.
+    expect(
+      (await w.api('POST', `/oauth/clients/approve?id=${encodeURIComponent(CIMD_ID)}`, w.owner)).status,
+    ).toBe(404);
+    expect((await w.api('POST', '/oauth/clients/approve?id=lbc_nothing', w.owner)).status).toBe(404);
+    // Through the panel: asks for a recent sign-in.
+    w.h.clock.advance(11 * 60_000);
+    const late = await w.post('/admin/oauth/clients/approve', { confirm: 'yes', id: DCR_ID }, w.owner);
+    expect(late.headers.get('location')).toMatch(/^\/auth\/reauth/);
+    expect((await w.h.storage.getOAuthClient(DCR_ID))?.approvedAt).toBeNull();
+  });
+
   it('opens and closes dynamic registration for an owner, audited', async () => {
     const w = await world();
     const read = async (who: typeof w.owner) =>
       (await (await w.api('GET', '/oauth/settings', who)).json()) as Record<string, unknown>;
-    expect(await read(w.admin)).toEqual({ enabled: false, metadataHosts: [], dcr: false });
+    expect(await read(w.admin)).toEqual({ enabled: false, metadataHosts: [], dcr: false, pendingClients: 1 });
     expect((await w.api('PUT', '/oauth/settings', w.admin, { dcr: true })).status).toBe(403);
     expect(await w.h.storage.getSetting('oauth.dcr')).toBeUndefined();
     expect((await w.api('PUT', '/oauth/settings', w.owner, { dcr: true, extra: 1 })).status).toBe(400);
     const on = await w.api('PUT', '/oauth/settings', w.owner, { dcr: true });
     expect(on.status).toBe(200);
-    expect(await on.json()).toEqual({ enabled: false, metadataHosts: [], dcr: true });
+    expect(await on.json()).toEqual({ enabled: false, metadataHosts: [], dcr: true, pendingClients: 1 });
     expect(await w.h.storage.getSetting('oauth.dcr')).toBe('on');
     expect((await w.api('PUT', '/oauth/settings', w.owner, { dcr: false })).status).toBe(200);
     expect(await w.h.storage.getSetting('oauth.dcr')).toBe('off');
@@ -330,7 +384,12 @@ describe('admin API: OAuth clients and the registration switch', () => {
       .route('/admin/v1', app);
     const res = await host.request('/admin/v1/oauth/settings');
     expect(res.status, await res.clone().text()).toBe(200);
-    expect(await res.json()).toEqual({ enabled: true, metadataHosts: ['claude.ai'], dcr: false });
+    expect(await res.json()).toEqual({
+      enabled: true,
+      metadataHosts: ['claude.ai'],
+      dcr: false,
+      pendingClients: 1,
+    });
   });
 
   it('asks a panel session for a recent sign-in before the switch or a delete', async () => {
@@ -398,6 +457,15 @@ describe('the OAuth screen', () => {
       'revoked',
     ]);
     expect((await w.h.storage.getOAuthConnection(a))?.revokedReason).toBe('admin');
+    const listed = await (await w.get('/admin/oauth', w.owner)).text();
+    expect(listed).toContain('badge-error">awaiting approval');
+    expect(listed).toContain('/admin/oauth/clients/approve');
+    const approved = await w.post('/admin/oauth/clients/approve', { confirm: 'yes', id: DCR_ID }, w.owner);
+    expect([approved.status, flashOf(approved)]).toEqual([303, 'approved']);
+    expect((await w.h.storage.getOAuthClient(DCR_ID))?.approvedAt).not.toBeNull();
+    expect(await (await w.get('/admin/oauth', w.owner)).text()).not.toContain(
+      'badge-error">awaiting approval',
+    );
     const deleted = await w.post('/admin/oauth/clients/delete', { confirm: 'yes', id: DCR_ID }, w.owner);
     expect([deleted.status, flashOf(deleted)]).toEqual([303, 'deleted']);
     expect(await w.h.storage.getOAuthClient(DCR_ID)).toBeUndefined();

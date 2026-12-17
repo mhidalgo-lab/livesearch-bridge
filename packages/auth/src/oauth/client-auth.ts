@@ -66,7 +66,7 @@ export function readClientCredentials(
     if (!/^Basic /i.test(authorization)) return { ok: false, reason: 'malformed' };
     const basic = parseBasic(authorization);
     if (basic === undefined) return { ok: false, reason: 'malformed' };
-    if (formSecret !== undefined) return { ok: false, reason: 'multiple' };
+    if (formSecret !== undefined && formSecret !== '') return { ok: false, reason: 'multiple' };
     if (formId !== undefined && formId !== basic.id) return { ok: false, reason: 'multiple' };
     return {
       ok: true,
@@ -75,8 +75,9 @@ export function readClientCredentials(
   }
   if (formId === undefined || formId === '') return { ok: false, reason: 'missing' };
   if (formId.length > MAX_PART_LENGTH) return { ok: false, reason: 'malformed' };
-  if (formSecret !== undefined) {
-    if (formSecret === '' || formSecret.length > MAX_PART_LENGTH) return { ok: false, reason: 'malformed' };
+  // An empty `client_secret` (some public clients send one) counts as absent.
+  if (formSecret !== undefined && formSecret !== '') {
+    if (formSecret.length > MAX_PART_LENGTH) return { ok: false, reason: 'malformed' };
     return { ok: true, credentials: { clientId: formId, secret: formSecret, method: 'client_secret_post' } };
   }
   return { ok: true, credentials: { clientId: formId, method: 'none' } };

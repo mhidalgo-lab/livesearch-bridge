@@ -2,7 +2,7 @@
 // What the server knows about an OAuth client after validation (ADR-0019), whichever way it was identified. Every
 // value came from the client: names are untrusted text, cleaned here and escaped wherever they are shown.
 import { cleanText } from '@livesearch-bridge/core';
-import { OAUTH_MAX_CLIENT_NAME, OAUTH_MAX_REDIRECT_URIS } from './constants.ts';
+import { OAUTH_MAX_CLIENT_NAME, OAUTH_MAX_RAW_CLIENT_NAME, OAUTH_MAX_REDIRECT_URIS } from './constants.ts';
 import { isValidRedirectUri } from './redirect.ts';
 
 export type ClientAuthMethod = 'none' | 'client_secret_basic' | 'client_secret_post';
@@ -43,15 +43,29 @@ export interface ClientDocumentFields {
 }
 
 /**
- * A client name made safe to show: control, bidi and zero-width characters removed, whitespace collapsed. `null` for
- * an absent or empty name, `undefined` for one that is not a string or is longer than the limit after cleaning.
+ * Characters a client name may not carry: controls, format characters (bidi, zero-width, tags), combining marks,
+ * private-use and unassigned code points, line and paragraph separators, variation selectors, and the "blank"
+ * letters that render as nothing (Hangul fillers, the braille blank, the Mongolian vowel separator).
+ */
+// Variation selectors are combining marks (Mn). The Hangul fillers stand alone in the alternation: inside a class they
+// would read as one character combining with its neighbour.
+const INVISIBLE_RE =
+  /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\uFFA0\u2800\u180E]|\u115F|\u1160|\u3164/gu;
+const SPACE_RE = /[\s\p{Zs}]+/gu;
+
+/**
+ * A client name made safe to show: NFKC-normalised, invisible and combining characters removed, whitespace collapsed,
+ * cut to `OAUTH_MAX_CLIENT_NAME` characters. `null` for an absent name or one with nothing visible left (the page then
+ * shows the client's host or "Unnamed app"); `undefined` for a value that is not a string or is absurdly long.
  */
 export function cleanClientName(value: unknown): string | null | undefined {
   if (value === undefined || value === null) return null;
-  if (typeof value !== 'string' || value.length > 4 * OAUTH_MAX_CLIENT_NAME) return undefined;
-  const cleaned = cleanText(value).replace(/\s+/g, ' ').trim();
-  if (cleaned === '') return null;
-  return [...cleaned].length > OAUTH_MAX_CLIENT_NAME ? undefined : cleaned;
+  if (typeof value !== 'string' || value.length > OAUTH_MAX_RAW_CLIENT_NAME) return undefined;
+  // Whitespace (tabs and line breaks included) becomes a space first, so removing controls cannot glue words.
+  const spaced = value.normalize('NFKC').replace(SPACE_RE, ' ');
+  const visible = cleanText(spaced).replace(INVISIBLE_RE, '').replace(SPACE_RE, ' ').trim();
+  const cut = [...visible].slice(0, OAUTH_MAX_CLIENT_NAME).join('').trim();
+  return cut === '' ? null : cut;
 }
 
 /** 1 to 10 valid, distinct redirect URIs, else undefined. */

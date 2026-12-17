@@ -98,6 +98,8 @@ export interface ConsentPageInput {
   /** The host of a CIMD `client_id` URL, or "a registered client". */
   readonly clientOrigin: string;
   readonly clientKind: 'cimd' | 'dcr';
+  /** DCR: how long ago it was registered here ("5 minutes ago"); such a client is labelled unverified. */
+  readonly registeredAgo?: string;
   readonly redirectHost: string;
   readonly workspace: string;
   readonly tools: readonly string[];

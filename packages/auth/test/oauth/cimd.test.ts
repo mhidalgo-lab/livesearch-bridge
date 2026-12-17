@@ -133,7 +133,7 @@ describe('metadata document validation', () => {
       { ...DOC, token_endpoint_auth_method: 'client_secret_basic' },
       { ...DOC, redirect_uris: [] },
       { ...DOC, redirect_uris: ['http://evil.example/cb'] },
-      { ...DOC, client_name: 'x'.repeat(101) },
+      { ...DOC, client_name: 'x'.repeat(1001) },
       { ...DOC, grant_types: ['refresh_token'] },
       { ...DOC, response_types: ['token'] },
     ]) {

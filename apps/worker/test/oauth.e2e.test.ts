@@ -169,6 +169,12 @@ describe('worker: OAuth for MCP clients', () => {
     expect(reg.status).toBe(201);
     clientId = ((await reg.json()) as { client_id: string }).client_id;
     expect(clientId).toMatch(/^lbc_/);
+    // A registered client waits for an owner's approval (ADR-0019 amendment).
+    const approved = await w.json(`/admin/v1/oauth/clients/approve?id=${clientId}`, {
+      method: 'POST',
+      token: admin,
+    });
+    expect(approved.status).toBe(204);
 
     await b.go('/auth/login');
     const signedIn = await b.post('/auth/token', { token: admin, _csrf: b.formCookie(), next: '/admin' });

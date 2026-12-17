@@ -104,30 +104,45 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
     const before = startedAt - deps.auditRetentionDays * DAY_MS;
     let deleted = 0;
     let more = false;
-    for (let chunks = 0; ; chunks++) {
-      if (chunks >= PURGE_MAX_CHUNKS || deps.now() - startedAt >= PURGE_MAX_MS) {
+    let chunks = 0;
+    const spent = (): boolean => chunks >= PURGE_MAX_CHUNKS || deps.now() - startedAt >= PURGE_MAX_MS;
+    for (;;) {
+      if (spent()) {
         more = true; // the budget ended the run while the last chunk was still full
         break;
       }
       const n = await deps.storage.purgeAudit(before, undefined, { chunk: PURGE_CHUNK_ROWS, maxChunks: 1 });
+      chunks++;
       deleted += n;
       if (n < PURGE_CHUNK_ROWS) break;
     }
     // The usage counters (per tool and per day) follow the audit retention: one chunk-bounded delete each.
     const toolRows = await deps.storage.purgeToolUsage(utcDay(before), PURGE_CHUNK_ROWS);
     const usageRows = await deps.storage.purgeUsage(utcDay(before), PURGE_CHUNK_ROWS);
-    // Sessions, login transactions and setup codes that can no longer be used: one batch of bounded deletes.
-    const auth = await deps.storage.purgeAuthState(startedAt, { limit: PURGE_CHUNK_ROWS });
-    const oauth = oauthPurged(auth, PURGE_CHUNK_ROWS);
+    // Sessions, login transactions, setup codes and OAuth state that can no longer be used: batches of bounded
+    // deletes, again while a chunk came back full and the run's budget (shared with the audit loop) lasts. OAuth state
+    // can grow quickly (codes, rotated tokens, registrations), so one chunk a run could fall behind.
+    const auth = { sessions: 0, loginTransactions: 0, setupCodes: 0 };
+    let oauthRows = 0;
+    let authFull = false;
+    for (;;) {
+      const r = await deps.storage.purgeAuthState(startedAt, { limit: PURGE_CHUNK_ROWS });
+      chunks++;
+      auth.sessions += r.sessions;
+      auth.loginTransactions += r.loginTransactions;
+      auth.setupCodes += r.setupCodes;
+      const o = oauthPurged(r, PURGE_CHUNK_ROWS);
+      oauthRows += o.rows;
+      authFull =
+        r.sessions >= PURGE_CHUNK_ROWS ||
+        r.loginTransactions >= PURGE_CHUNK_ROWS ||
+        r.setupCodes >= PURGE_CHUNK_ROWS ||
+        o.full;
+      if (!authFull || spent()) break;
+    }
+    const oauth = { rows: oauthRows };
     const authRows = auth.sessions + auth.loginTransactions + auth.setupCodes + oauth.rows;
-    if (
-      toolRows >= PURGE_CHUNK_ROWS ||
-      usageRows >= PURGE_CHUNK_ROWS ||
-      auth.sessions >= PURGE_CHUNK_ROWS ||
-      auth.loginTransactions >= PURGE_CHUNK_ROWS ||
-      auth.setupCodes >= PURGE_CHUNK_ROWS ||
-      oauth.full
-    ) {
+    if (toolRows >= PURGE_CHUNK_ROWS || usageRows >= PURGE_CHUNK_ROWS || authFull) {
       more = true;
     }
     report = {

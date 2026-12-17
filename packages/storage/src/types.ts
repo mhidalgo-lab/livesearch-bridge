@@ -238,7 +238,13 @@ export interface OAuthClientRow {
   readonly updatedAt: number;
   /** When a connection was last created for it (a code exchange); null if never. */
   readonly lastUsedAt: number | null;
+  /** The grant types it may use; without `refresh_token` no refresh token is issued to it. */
+  readonly grantTypes: readonly OAuthGrantTypeName[];
+  /** DCR: when an owner approved it (nobody can consent to a client before); null while pending. CIMD: unused. */
+  readonly approvedAt: number | null;
 }
+
+export type OAuthGrantTypeName = 'authorization_code' | 'refresh_token';
 
 /** An authorization code (ADR-0019): only its SHA-256 is stored; consumed once. */
 export interface OAuthCodeRow {
@@ -297,6 +303,8 @@ export interface OAuthTokenRow {
   /** Refresh tokens: the id of the refresh token that replaced it. */
   readonly replacedBy: string | null;
   readonly revokedAt: number | null;
+  /** Refresh tokens: the refresh token of the one pair minted by a replay inside the reuse grace; null if none. */
+  readonly graceBy: string | null;
 }
 
 /** A connection with the names an admin list shows (one joined query). */
@@ -317,7 +325,8 @@ export interface OAuthClientListRow extends OAuthClientRow {
 export interface OAuthExchangeInput {
   readonly connection: OAuthConnectionRow;
   readonly access: OAuthTokenRow;
-  readonly refresh: OAuthTokenRow;
+  /** Absent for a client registered without the `refresh_token` grant. */
+  readonly refresh?: OAuthTokenRow;
   /** Most live connections a user may hold after this one is created (10). */
   readonly cap: number;
   readonly now: number;
@@ -839,13 +848,25 @@ export interface Storage {
    * A registered (DCR) client and its audit row, only while fewer than `cap` registered clients exist (checked inside
    * the insert, so parallel registrations cannot pass the count together); otherwise `StorageGuardError`.
    */
-  registerOAuthClient(row: OAuthClientRow, cap: number, a: Audited): Promise<void>;
+  registerOAuthClient(
+    row: OAuthClientRow,
+    cap: number,
+    a: Audited,
+    options?: {
+      /** Registered clients that never led to a connection may number at most this (a reserve for real clients). */
+      readonly unconnectedCap?: number;
+    },
+  ): Promise<void>;
+  /** Approves a pending registered (DCR) client (the first approval stays). Audited; not found if missing or CIMD. */
+  approveOAuthClient(id: string, now: number, a: Audited): Promise<void>;
+  /** Registered (DCR) clients still waiting for an owner's approval. */
+  countPendingOAuthClients(): Promise<number>;
   getOAuthClient(id: string): Promise<OAuthClientRow | undefined>;
   /** Registered and cached clients, optionally of one kind. */
   countOAuthClients(kind?: OAuthClientKind): Promise<number>;
   /** A page of clients ordered by id, with their live connections at `now`, optionally of one kind. */
   listOAuthClientsPage(
-    filter: { readonly kind?: OAuthClientKind },
+    filter: { readonly kind?: OAuthClientKind; readonly pending?: boolean },
     now: number,
     page?: KeysetPage,
   ): Promise<PageResult<OAuthClientListRow>>;
@@ -886,6 +907,12 @@ export interface Storage {
    * the connection. True when this caller won; of parallel callers exactly one wins.
    */
   rotateOAuthRefresh(input: OAuthRotateInput): Promise<boolean>;
+  /**
+   * The one replay a just-rotated refresh token is allowed (a client that raced itself, ADR-0019): in ONE batch, marks
+   * the token's grace used (only while it was rotated at or after `rotatedSince`, never graced before, unrevoked,
+   * unexpired, and its connection live), and only then inserts the new pair. True when this caller got the pair.
+   */
+  graceOAuthRefresh(input: OAuthRotateInput & { readonly rotatedSince: number }): Promise<boolean>;
   getOAuthConnection(id: string): Promise<OAuthConnectionRow | undefined>;
   /** The live (unrevoked, unexpired at `now`) connection of (user, client, workspace), for the consent page. */
   findLiveOAuthConnection(
@@ -952,9 +979,10 @@ export interface Storage {
   /**
    * Deletes sign-in state that can no longer be used: sessions expired or revoked before `now - graceMs`, login
    * transactions expired before `now`, and setup codes used or expired before `now - graceMs`. Also the OAuth state
-   * of ADR-0019: codes expired before `now`, tokens expired before `now`, connections revoked or expired before
-   * `now - oauthGraceMs` (default 30 days; their tokens go with them), and registered (DCR) clients never used for a
-   * connection and created before `now - unusedClientMs` (default 24 hours). At most `limit` rows of each kind
+   * of ADR-0019: codes expired before `now`; tokens expired before `now`, rotated before `now - rotatedKeepMs`, or of a
+   * revoked connection; connections revoked or expired before `now - oauthGraceMs` (default 30 days; their tokens go
+   * with them); and registered (DCR) clients never used for a connection and created before `now - unusedClientMs`
+   * (default 1 hour), or with no live connection and unused since `now - idleClientMs`. At most `limit` rows of each kind
    * (default 1000), in one batch, so a job's query count stays bounded; returns how many of each.
    */
   purgeAuthState(
@@ -964,6 +992,10 @@ export interface Storage {
       readonly limit?: number;
       readonly oauthGraceMs?: number;
       readonly unusedClientMs?: number;
+      /** Registered clients with no live connection and no use for this long are purged (default 30 days). */
+      readonly idleClientMs?: number;
+      /** Rotated refresh tokens are kept this long for reuse detection (default 7 days). */
+      readonly rotatedKeepMs?: number;
     },
   ): Promise<{ sessions: number; loginTransactions: number; setupCodes: number } & OAuthPurgeCounts>;
   /** Deletes per-tool rows of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */

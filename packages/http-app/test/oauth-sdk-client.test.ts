@@ -12,7 +12,7 @@ import {
 } from '@modelcontextprotocol/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Harness } from './harness.ts';
-import { HOST } from './harness.ts';
+import { HOST, noAudit } from './harness.ts';
 import { CLIENT_ID, type OAuthWorld, oauthWorld, REDIRECT, signIn } from './oauth-helpers.ts';
 
 const harnesses: Harness[] = [];
@@ -28,10 +28,6 @@ class MemoryProvider implements OAuthClientProvider {
   stored: StoredOAuthTokens | undefined;
   verifier = '';
   authorizationUrl: URL | undefined;
-  readonly clientMetadataUrl: string | undefined;
-  constructor(cimd: boolean) {
-    this.clientMetadataUrl = cimd ? CLIENT_ID : undefined;
-  }
   get redirectUrl(): string {
     return REDIRECT;
   }
@@ -77,12 +73,24 @@ function appFetch(h: Harness) {
 }
 
 /** The person in the browser: signs in, allows on the consent page, and hands the code back to the client. */
-async function consent(w: OAuthWorld, authorizationUrl: URL): Promise<{ code: string; iss: string | null }> {
+async function consent(
+  w: OAuthWorld,
+  authorizationUrl: URL,
+  approve: boolean,
+): Promise<{ code: string; iss: string | null }> {
   const path = `${authorizationUrl.pathname}${authorizationUrl.search}`;
   let page = await w.b.go(path);
   if (page.status === 303) {
     const back = await signIn(w, path);
     page = await w.b.go(back.headers.get('location') as string);
+  }
+  if (approve) {
+    // A registered client awaits the owner's approval: the page says so, and never redirects.
+    expect(page.status).toBe(403);
+    expect(page.headers.get('location')).toBeNull();
+    const id = authorizationUrl.searchParams.get('client_id') as string;
+    await w.h.storage.approveOAuthClient(id, w.h.clock.now(), noAudit());
+    page = await w.b.go(path);
   }
   expect(page.status).toBe(200);
   const html = await page.text();
@@ -101,13 +109,13 @@ async function consent(w: OAuthWorld, authorizationUrl: URL): Promise<{ code: st
   return { code: back.searchParams.get('code') as string, iss: back.searchParams.get('iss') };
 }
 
-async function connectWithSdk(w: OAuthWorld, provider: MemoryProvider): Promise<void> {
+async function connectWithSdk(w: OAuthWorld, provider: MemoryProvider, approve = false): Promise<void> {
   const fetchFn = appFetch(w.h);
   expect(await auth(provider, { serverUrl: SERVER_URL, fetchFn })).toBe('REDIRECT');
   const url = provider.authorizationUrl as URL;
   expect(url.searchParams.get('code_challenge_method')).toBe('S256');
   expect(url.searchParams.get('resource')).toBe(SERVER_URL);
-  const { code, iss } = await consent(w, url);
+  const { code, iss } = await consent(w, url, approve);
   const done = await auth(provider, {
     serverUrl: SERVER_URL,
     authorizationCode: code,
@@ -138,7 +146,7 @@ async function callWhoami(w: OAuthWorld, provider: MemoryProvider): Promise<void
 describe('the MCP SDK client (P6-08)', () => {
   it('connects with a client ID metadata document, calls a tool, and refreshes', async () => {
     const w = await oauthWorld({}, {}, harnesses);
-    const provider = new MemoryProvider(true);
+    const provider = Object.assign(new MemoryProvider(), { clientMetadataUrl: CLIENT_ID });
     await connectWithSdk(w, provider);
     expect(provider.info?.client_id).toBe(CLIENT_ID);
     await callWhoami(w, provider);
@@ -154,8 +162,8 @@ describe('the MCP SDK client (P6-08)', () => {
   it('registers dynamically while the owner switch is on, then connects', async () => {
     const w = await oauthWorld({ LB_OAUTH_CLIENT_METADATA_HOSTS: '' }, {}, harnesses);
     await w.h.storage.setSetting('oauth.dcr', 'on');
-    const provider = new MemoryProvider(false);
-    await connectWithSdk(w, provider);
+    const provider = new MemoryProvider();
+    await connectWithSdk(w, provider, true);
     expect(provider.info?.client_id).toMatch(/^lbc_/);
     await callWhoami(w, provider);
   });

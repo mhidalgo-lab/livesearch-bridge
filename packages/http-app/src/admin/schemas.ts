@@ -563,11 +563,19 @@ export const oauthClientView = z.object({
   updatedAt: z.number(),
   lastUsedAt: z.number().nullable(),
   liveConnections: z.number(),
+  approvedAt: z
+    .number()
+    .nullable()
+    .describe(
+      'A registered client: when an owner approved it. Null for a client metadata document (none needed).',
+    ),
+  pending: z.boolean().describe('A registered client nobody approved yet: no one can connect it.'),
 });
 /** A client id: a CIMD URL (printable ASCII, at most 512) or `lbc_…`. */
 export const clientIdText = z.string().regex(/^[\x21-\x7e]{1,512}$/, 'must be an OAuth client id');
 export const oauthClientQuery = z.strictObject({
   kind: z.enum(['cimd', 'dcr']).optional(),
+  state: z.enum(['pending']).optional().describe('`pending`: only registered clients awaiting approval.'),
   limit: pageQueryFields.limit,
   cursor: z.string().max(800).optional().describe('Opaque; pass `next` or `prev` of a previous page.'),
 });
@@ -578,6 +586,7 @@ export const oauthSettingsView = z.object({
     .union([z.literal('any'), z.array(z.string())])
     .describe('`LB_OAUTH_CLIENT_METADATA_HOSTS`: read-only. Empty: client metadata documents are off.'),
   dcr: z.boolean().describe('Dynamic client registration (`/oauth/register`) is open.'),
+  pendingClients: z.number().describe("Registered clients awaiting an owner's approval."),
 });
 export const oauthSettingsUpdate = z.strictObject({
   dcr: z.boolean().describe('Open (true) or close (false) dynamic client registration.'),

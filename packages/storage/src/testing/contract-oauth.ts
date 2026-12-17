@@ -74,6 +74,8 @@ const client = (id: string, over: Partial<OAuthClientRow> = {}): OAuthClientRow 
   createdAt: T0,
   updatedAt: T0,
   lastUsedAt: null,
+  grantTypes: ['authorization_code', 'refresh_token'],
+  approvedAt: null,
   ...over,
 });
 const code = (hash: string, over: Partial<OAuthCodeRow> = {}): OAuthCodeRow => ({
@@ -102,7 +104,7 @@ function exchange(
   clientId: string,
   workspaceId: string,
   over: { now?: number; cap?: number; codeHash?: string } = {},
-): OAuthExchangeInput & { connection: OAuthConnectionRow } {
+): OAuthExchangeInput & { connection: OAuthConnectionRow; refresh: OAuthTokenRow } {
   const now = over.now ?? T0;
   const n = ++serial;
   const connection: OAuthConnectionRow = {
@@ -128,6 +130,7 @@ function exchange(
     expiresAt: now + (kind === 'access' ? HOUR : 30 * DAY),
     rotatedAt: null,
     replacedBy: null,
+    graceBy: null,
     revokedAt: null,
   });
   return {
@@ -472,27 +475,140 @@ export function oauthContract(withStorage: WithStorage): void {
     await s.registerOAuthClient(client('lbc_used'), 10, audit('oauth.register'));
     await s.exchangeOAuthCode(exchange('u1', 'lbc_used', 'w3'));
 
-    // Two hours on: codes and access tokens are dead; nothing else yet.
+    // Two hours on: codes and access tokens are dead, so are the tokens of the revoked connection, and the
+    // registration nobody connected with within an hour; the connections stay for the lists.
     const now = T0 + 2 * HOUR;
     const one = await s.purgeAuthState(now, { limit: 1 });
     expect(one.oauthCodes).toBe(1);
     expect(one.oauthTokens).toBe(1);
+    expect(one.oauthClients).toBe(1);
     const rest = await s.purgeAuthState(now);
     expect(rest.oauthCodes).toBe(2); // the other dead code and the seed code
-    expect(rest.oauthTokens).toBe(2); // the other two access tokens
+    expect(rest.oauthTokens).toBe(3); // the other access tokens and the revoked connection's refresh token
     expect(rest.oauthConnections).toBe(0);
     expect(rest.oauthClients).toBe(0);
+    expect(await s.getOAuthClient('lbc_unused')).toBeUndefined();
     expect(await s.consumeOAuthCode('alive', now)).toBeDefined();
 
-    // 31 days on: the revoked connection goes (with its refresh token), the unused registration too.
+    // 31 days on: the revoked connection goes; the used registration has a live connection and stays.
     const later = await s.purgeAuthState(T0 + 31 * DAY);
     expect(later.oauthConnections).toBe(1);
-    expect(later.oauthClients).toBe(1);
+    expect(later.oauthClients).toBe(0);
     expect(await s.getOAuthConnection(old.connection.id)).toBeUndefined();
     expect(await s.getOAuthConnection(keep.connection.id)).toBeDefined();
-    expect(await s.getOAuthClient('lbc_unused')).toBeUndefined();
     expect(await s.getOAuthClient('lbc_used')).toBeDefined();
     expect(await s.getOAuthClient(CIMD)).toBeDefined();
+  });
+
+  test('rotated refresh tokens are kept a week for reuse detection, then purged', async (s) => {
+    await seed(s);
+    const x = exchange('u1', CIMD, 'w1');
+    await s.exchangeOAuthCode(x);
+    const pair = {
+      access: { ...x.access, id: 'pa', prefix: prefixOf(700), createdAt: T0 + 1, expiresAt: T0 + 30 * DAY },
+      refresh: { ...x.refresh, id: 'pr', prefix: prefixOf(701), createdAt: T0 + 1 },
+    };
+    expect(await s.rotateOAuthRefresh({ refreshId: x.refresh.id, ...pair, now: T0 + 1 })).toBe(true);
+    await s.purgeAuthState(T0 + 6 * DAY);
+    expect(await s.findOAuthToken(x.refresh.prefix)).toBeDefined();
+    await s.purgeAuthState(T0 + 8 * DAY);
+    expect(await s.findOAuthToken(x.refresh.prefix)).toBeUndefined();
+    expect(await s.findOAuthToken(pair.refresh.prefix)).toBeDefined();
+  });
+
+  test('a registered client with no live connection and no use for 30 days is purged', async (s) => {
+    await seed(s);
+    await s.registerOAuthClient(client('lbc_idle'), 10, audit('oauth.register'));
+    const x = exchange('u1', 'lbc_idle', 'w1');
+    await s.exchangeOAuthCode(x);
+    await s.revokeOAuthConnection(x.connection.id, 'user', T0 + 1, audit('oauth.connection.revoke'));
+    await s.purgeAuthState(T0 + 29 * DAY);
+    expect(await s.getOAuthClient('lbc_idle')).toBeDefined();
+    await s.purgeAuthState(T0 + 31 * DAY);
+    expect(await s.getOAuthClient('lbc_idle')).toBeUndefined();
+  });
+
+  test('registrations that never connected hold at most their share of the cap', async (s) => {
+    await seed(s);
+    await s.registerOAuthClient(client('lbc_a'), 3, audit('oauth.register'), { unconnectedCap: 2 });
+    await s.registerOAuthClient(client('lbc_b'), 3, audit('oauth.register'), { unconnectedCap: 2 });
+    await expect(
+      s.registerOAuthClient(client('lbc_c'), 3, audit('oauth.register'), { unconnectedCap: 2 }),
+    ).rejects.toBeInstanceOf(StorageGuardError);
+    // Once one of them is used, a new registration fits again (the total cap is 3).
+    await s.exchangeOAuthCode(exchange('u1', 'lbc_a', 'w1'));
+    await s.registerOAuthClient(client('lbc_c'), 3, audit('oauth.register'), { unconnectedCap: 2 });
+    expect(await s.countOAuthClients('dcr')).toBe(3);
+  });
+
+  test('a registered client is pending until approved, once, audited', async (s) => {
+    await seed(s);
+    await s.registerOAuthClient(client('lbc_p'), 10, audit('oauth.register'));
+    expect(await s.countPendingOAuthClients()).toBe(1);
+    expect((await s.listOAuthClientsPage({ pending: true }, T0)).items.map((r) => r.id)).toEqual(['lbc_p']);
+    await s.approveOAuthClient('lbc_p', T0 + 5, audit('oauth.client.approve'));
+    await s.approveOAuthClient('lbc_p', T0 + 9, audit('oauth.client.approve'));
+    expect((await s.getOAuthClient('lbc_p'))?.approvedAt).toBe(T0 + 5);
+    expect(await s.countPendingOAuthClients()).toBe(0);
+    expect((await s.queryAudit({ name: 'oauth.client.approve' })).length).toBe(2);
+    await expect(
+      s.approveOAuthClient('lbc_missing', T0, audit('oauth.client.approve')),
+    ).rejects.toBeInstanceOf(StorageNotFoundError);
+  });
+
+  test('an exchange without a refresh token issues the access token only; grant types are kept', async (s) => {
+    await seed(s);
+    await s.registerOAuthClient(
+      client('lbc_noref', { grantTypes: ['authorization_code'] }),
+      10,
+      audit('oauth.register'),
+    );
+    expect((await s.getOAuthClient('lbc_noref'))?.grantTypes).toEqual(['authorization_code']);
+    const x = exchange('u1', 'lbc_noref', 'w1');
+    const { refresh: _unused, ...input } = x;
+    expect(await s.exchangeOAuthCode(input)).toEqual({ ok: true });
+    expect(await s.findOAuthToken(x.access.prefix)).toBeDefined();
+    expect(await s.findOAuthToken(x.refresh.prefix)).toBeUndefined();
+  });
+
+  test('the reuse grace mints one pair for a just-rotated token, only once, only inside the window', async (s) => {
+    await seed(s);
+    const x = exchange('u1', CIMD, 'w1');
+    await s.exchangeOAuthCode(x);
+    const pair = (n: number) => ({
+      access: { ...x.access, id: `ga${n}`, prefix: prefixOf(600 + n), createdAt: T0 + 2 },
+      refresh: { ...x.refresh, id: `gr${n}`, prefix: prefixOf(650 + n), createdAt: T0 + 2 },
+    });
+    // Not rotated yet: no grace.
+    expect(
+      await s.graceOAuthRefresh({ refreshId: x.refresh.id, ...pair(1), now: T0 + 1, rotatedSince: T0 }),
+    ).toBe(false);
+    expect(await s.rotateOAuthRefresh({ refreshId: x.refresh.id, ...pair(2), now: T0 + 1 })).toBe(true);
+    // Two parallel replays: exactly one gets the pair.
+    const got = await Promise.all([
+      s.graceOAuthRefresh({ refreshId: x.refresh.id, ...pair(3), now: T0 + 2, rotatedSince: T0 }),
+      s.graceOAuthRefresh({ refreshId: x.refresh.id, ...pair(4), now: T0 + 2, rotatedSince: T0 }),
+    ]);
+    expect(got.filter(Boolean)).toHaveLength(1);
+    const winner = got[0] ? pair(3) : pair(4);
+    expect((await s.findOAuthToken(winner.refresh.prefix))?.token.id).toBe(winner.refresh.id);
+    expect((await s.findOAuthToken(x.refresh.prefix))?.token.graceBy).toBe(winner.refresh.id);
+    // Outside the window (rotated before `rotatedSince`): nothing.
+    const y = exchange('u1', CIMD, 'w1');
+    await s.exchangeOAuthCode(y);
+    const ypair = (n: number) => ({
+      access: { ...y.access, id: `ya${n}`, prefix: prefixOf(500 + n) },
+      refresh: { ...y.refresh, id: `yr${n}`, prefix: prefixOf(550 + n) },
+    });
+    expect(await s.rotateOAuthRefresh({ refreshId: y.refresh.id, ...ypair(1), now: T0 + 1 })).toBe(true);
+    expect(
+      await s.graceOAuthRefresh({
+        refreshId: y.refresh.id,
+        ...ypair(2),
+        now: T0 + 20_000,
+        rotatedSince: T0 + 10_000,
+      }),
+    ).toBe(false);
   });
 
   test('a setting change can carry its audit row', async (s) => {

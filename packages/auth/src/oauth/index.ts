@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The storage-free pieces of the OAuth 2.1 authorization server (ADR-0019).
+export * from './address.ts';
 export * from './authorize.ts';
 export * from './cimd.ts';
 export * from './client.ts';

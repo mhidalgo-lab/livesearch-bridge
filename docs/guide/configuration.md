@@ -214,7 +214,7 @@ wrong or half-set group fails the start and names the setting, never its value.
 | `LB_PANEL_TOKEN_SIGNIN` | `off` | `on`: an owner or admin can sign in by pasting an admin-scope device token. Failures count against the authentication throttle. |
 | `LB_SESSION_IDLE_MINUTES`, `LB_SESSION_MAX_HOURS` | `30`, `12` | Session idle timeout and absolute lifetime. |
 | `LB_OAUTH` | `off` | `on`: serve the OAuth 2.1 authorization server for MCP clients (ADR-0019). Needs `LB_PUBLIC_URL` and a sign-in method. See [OAuth](oauth.md). |
-| `LB_OAUTH_CLIENT_METADATA_HOSTS` | empty | Hosts allowed to serve client ID metadata documents: comma-separated exact host names (optional `:port`), or `*` (any public host; an SSRF risk on `serve`). Empty: CIMD off. Refused while `LB_OAUTH` is off. |
+| `LB_OAUTH_CLIENT_METADATA_HOSTS` | empty | Hosts allowed to serve client ID metadata documents: comma-separated exact host names (optional `:port`), or `*` (any public host; on `serve` a host resolving to a private address is refused). Empty: CIMD off. Refused while `LB_OAUTH` is off. |
 
 Callback URLs to register at the provider are the ones in the table. See [Managing the team server](admin.md#signing-in-to-the-panel)
 for the first owner and the setup code, and [OAuth](oauth.md) for connecting claude.ai, the mobile apps and other OAuth

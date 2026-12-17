@@ -3,7 +3,7 @@
 // owner switch, confidential clients, the OAuth rate limiter, the failure throttle and the body cap.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AuthFailureThrottle, RateLimiter } from '../src/index.ts';
-import type { Harness } from './harness.ts';
+import { type Harness, noAudit } from './harness.ts';
 import {
   authorizeCode,
   CLIENT_ID,
@@ -54,6 +54,8 @@ describe('dynamic client registration (P6-03)', () => {
     expect(reg['client_id']).toMatch(/^lbc_/);
     expect(reg['client_secret']).toBeUndefined();
     const clientId = reg['client_id'] as string;
+    // New registrations wait for an owner's approval (ADR-0019 amendment).
+    await w.h.storage.approveOAuthClient(clientId, w.h.clock.now(), noAudit());
 
     const p = await pkce();
     const code = await authorizeCode(w, p, {
@@ -86,6 +88,7 @@ describe('dynamic client registration (P6-03)', () => {
     expect(reg.client_secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const stored = await w.h.storage.getOAuthClient(reg.client_id);
     expect(JSON.stringify(stored)).not.toContain(reg.client_secret);
+    await w.h.storage.approveOAuthClient(reg.client_id, w.h.clock.now(), noAudit());
 
     const p = await pkce();
     const code = await authorizeCode(w, p, {

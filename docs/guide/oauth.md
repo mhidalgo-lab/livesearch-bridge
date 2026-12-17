@@ -41,17 +41,27 @@ A client presents its identity in one of two ways.
   that URL. It fetches only from the hosts you list, never follows a redirect, waits at most 5 seconds and reads at most
   64 KiB. A fetch happens only after a person has signed in on the consent page, never for an anonymous request.
   - List the hosts of the clients you use. The client's own documentation names the URL of its document.
-  - **`*` (any host) is a server-side request forgery risk on `serve`.** IP addresses, `localhost`, single-label names
-    and private suffixes such as `.local` and `.internal` are refused. However, the server cannot see which address a
-    public name resolves to, so a name that points into your network is still fetched. On a Worker the platform does not
-    reach private networks, but listing hosts is still the safer choice.
+  - With `*` (any host), IP addresses, `localhost`, single-label names and private suffixes such as `.local` and
+    `.internal` are refused. On `serve`, the host is also resolved, and refused unless every address it resolves to is
+    public; the connection then goes to one of those checked addresses, so a name that points into your network is never
+    fetched. A Worker needs no such check, because its requests leave from Cloudflare's network. Listing hosts is still
+    the safer choice: `*` lets any site on the internet present itself on your consent page.
+  - At most 4 documents are fetched at once per server process or Worker isolate, and 1 per person. Past that, the page
+    asks to try again in a moment.
 - **Dynamic client registration (DCR).** The client registers itself at `/oauth/register` and receives a `lbc_…` id.
   Registration is **off** by default. An owner turns it on in the panel (*OAuth* screen, after a recent sign-in) or with
   `PUT /admin/v1/oauth/settings {"dcr": true}`. Each change is audited.
-  - Each address may register 10 clients an hour. With the Rate Limiting binding on a Worker, the limit is 10 a minute
-    per Cloudflare location.
-  - At most 1 000 clients may be registered.
-  - A client that never connects is deleted after 24 hours.
+  - **A new registered client waits for an owner's approval.** Until then, its consent page says it awaits approval
+    and nobody can connect it. Approve it on the *OAuth* screen (the client list shows "awaiting approval" and the
+    settings show how many are waiting), or with `POST /admin/v1/oauth/clients/approve?id=lbc_…`. Approval needs an
+    owner and a recent sign-in, and is audited. Approve only a client you recognise, whose redirect address you expect:
+    its name is its own claim.
+  - Each address may register 10 clients an hour, and everyone together 30 an hour. With the Rate Limiting binding on a
+    Worker, both are 10 a minute per Cloudflare location.
+  - At most 1 000 clients may be registered, at most 900 of them never connected.
+  - A client that never connects is deleted after 1 hour. A client with no live connection, unused for 30 days, is
+    deleted too.
+  - A registered client asks for its grant types. Without `refresh_token`, it gets no refresh token.
   - Turn registration on for clients that do not support CIMD, and off again when you do not need it.
   - A change can take up to 30 seconds to reach every server process or Worker isolate.
 
@@ -68,11 +78,14 @@ For example, `https://bridge.example.com/mcp/shop`. The client then goes through
 1. It reads the metadata and opens your server's consent page in a browser.
 2. You sign in, if you have no panel session.
 3. The page names the client, where its tokens go (the redirect host), the workspace, the tools the connection will
-   reach, and whether it replaces an earlier connection of the same client.
+   reach, and whether it replaces an earlier connection of the same client. A registered client is labelled
+   "Unverified app, registered here" with its age, and its name is shown as the client's own claim. If the client's
+   description changes while the page is open, the page is shown again when you answer.
 4. You choose **Allow**. The client receives the tokens and can call tools.
 
 A connection reaches exactly what you can reach in that workspace, and no other workspace. If your grant changes, the
-connection follows it at once. If you lose access, the connection stops working.
+connection follows it at once. If you lose access, the connection stops working: its token gets `403` on that
+workspace, and refreshing it is refused.
 
 ## Connected apps
 
@@ -85,7 +98,7 @@ connection made through it.
 |---|---|
 | Connections per person | 10. Connecting the same client to the same workspace again replaces the old connection. An 11th connection is refused on the consent page. |
 | Access token | 1 hour |
-| Refresh token | Rotated on every use. It expires after 30 days without use. |
+| Refresh token | Rotated on every use. It expires after 30 days without use. Within 10 seconds of a rotation, the old token may be presented once more (a client that sent two refreshes at once) and gets a new pair. |
 | Connection | 90 days from consent, after which the person consents again |
 | Authorization code | 2 minutes, usable once |
 
@@ -95,7 +108,8 @@ These events end a connection at once:
 - the client revoking its own token;
 - disabling or deleting the person;
 - deleting the client;
-- a refresh token used twice (the server treats this as theft);
+- a refresh token used again after its one grace replay, or more than 10 seconds after it was replaced (the server
+  treats this as theft);
 - an authorization code presented twice.
 
 Changing a person's role does not end their connections. MCP access always depends on grants, never on the role.
@@ -105,10 +119,15 @@ Changing a person's role does not end their connections. MCP access always depen
 These endpoints answer anyone: the metadata documents, `/oauth/token`, `/oauth/revoke` and `/oauth/register`.
 
 - They allow cross-origin reads (`Access-Control-Allow-Origin: *`, never with credentials), because browser-based
-  clients call them from their own origin. No other path does.
+  clients call them from their own origin. No other path does; the protected resource document allows it only on
+  `/.well-known/oauth-protected-resource/mcp/{workspace}`.
 - `/oauth/token`, `/oauth/revoke` and `/oauth/register` take a unit of a per-address limit, 60 a minute, before they
   touch storage. On a Worker this is the `RATE_LIMIT_OAUTH` binding; `RATE_LIMIT_OAUTH_REGISTER` limits registration.
-- Each refused client counts against the failure throttle.
+- Each guess counts against the failure throttle: an unknown client, token or code, or a wrong secret. An expired or
+  revoked token does not count, so the clients of many people behind one address are not throttled when tokens expire.
+- Signed in, each person may open the consent page 60 times a minute.
+- `GET /oauth/authorize` checks a request before asking anyone to sign in: a request that cannot succeed shows an error
+  page instead.
 - Past either limit, the answer is `429` with `Retry-After`, and nothing is written.
 - The first refusals are written to the audit log. To see them, open the audit viewer with the name filter `oauth.*`,
   or follow the link on the OAuth screen.
@@ -161,6 +180,12 @@ To verify a client:
 - **The consent page says "You have no access to this workspace".** The person has no grant on the workspace, or the
   workspace name in the URL is wrong. The page reads the same in both cases, on purpose.
 - **The consent page refuses at 10 connections.** Disconnect one in Connected apps.
+- **The page says the application is waiting for the owner's approval.** The client registered itself. An owner
+  approves it on the OAuth screen; then try again.
+- **The page says to try again in a moment.** The server is already fetching other clients' metadata documents, or
+  you opened the page more than 60 times in a minute.
+- **The client gets `403` with `insufficient_scope`.** The connection is valid, but its person no longer has access to
+  the workspace. Restore the grant, or disconnect the app.
 - **The page shows an error and does not go back to the client.** The client id or the redirect URI is unknown or
   does not match. The server does not redirect to an address it cannot vouch for.
 - **The connection stops after a while.** Look in the audit log (`oauth.*`):

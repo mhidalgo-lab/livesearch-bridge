@@ -163,6 +163,9 @@ export function createLimiters(config: WorkerConfig, env: LimiterBindings, logge
         credential: need(env.RATE_LIMIT_CREDENTIAL, 'RATE_LIMIT_CREDENTIAL'),
         oauth: oauthOn ? need(env.RATE_LIMIT_OAUTH, 'RATE_LIMIT_OAUTH') : token,
         'oauth-register': oauthOn ? need(env.RATE_LIMIT_OAUTH_REGISTER, 'RATE_LIMIT_OAUTH_REGISTER') : token,
+        // The global registration bucket shares the registration binding (10 a minute: a binding has no hourly
+        // period); the Durable Object limiter enforces the exact 30 an hour.
+        'oauth-global': oauthOn ? need(env.RATE_LIMIT_OAUTH_REGISTER, 'RATE_LIMIT_OAUTH_REGISTER') : token,
       },
       logger,
     ),

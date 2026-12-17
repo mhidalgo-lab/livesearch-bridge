@@ -2226,6 +2226,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     updatedAt: r.updatedAt,
     lastUsedAt: r.lastUsedAt,
     liveConnections: r.liveConnections,
+    approvedAt: r.kind === 'dcr' ? r.approvedAt : null,
+    pending: r.kind === 'dcr' && r.approvedAt === null,
   });
   const connectionKey = (r: OAuthConnectionListRow): string => userPageKey(r);
   const oauthSettings = async (st: Storage): Promise<z.infer<typeof S.oauthSettingsView>> => ({
@@ -2237,6 +2239,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ? 'any'
           : [...deps.oauth.metadataHosts],
     dcr: await dcrEnabled(st),
+    pendingClients: await st.countPendingOAuthClients(),
   });
   routes.push(
     route({
@@ -2343,7 +2346,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireAdmin(principal);
         return pageEnvelope(
           await st.listOAuthClientsPage(
-            query.kind === undefined ? {} : { kind: query.kind },
+            {
+              ...(query.kind === undefined ? {} : { kind: query.kind }),
+              ...(query.state === 'pending' ? { pending: true } : {}),
+            },
             now,
             pageArgs(query, CLIENT_CURSOR_KEY),
           ),
@@ -2371,6 +2377,27 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const client = await st.getOAuthClient(query.id);
         if (client === undefined) throw notFound('client');
         await st.deleteOAuthClient(client.id, audited('oauth.client.delete', client.id));
+        return undefined;
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/oauth/clients/approve',
+      id: 'approveOAuthClient',
+      summary: 'Approve a dynamically registered client, so people can connect it',
+      description:
+        'A client registered at `/oauth/register` starts pending: its consent page says it awaits approval and never redirects. Approving it lets anyone signed in here consent to it; its name and redirect URIs remain its own claims. A client metadata document needs no approval. Approving twice keeps the first time.',
+      access: 'owner',
+      reauth: true,
+      recentAuth: true,
+      status: 204,
+      query: S.oauthClientDelete,
+      async handle({ principal, query, now, audited, storage: st }) {
+        requireOwner(principal);
+        const client = await st.getOAuthClient(query.id);
+        // Only a registered client is ever pending; a client metadata document looks like no client here.
+        if (client === undefined || client.kind !== 'dcr') throw notFound('client');
+        await st.approveOAuthClient(client.id, now, audited('oauth.client.approve', client.id));
         return undefined;
       },
     }),

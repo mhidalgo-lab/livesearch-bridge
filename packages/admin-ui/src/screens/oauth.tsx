@@ -102,11 +102,14 @@ export function registerOAuth(ui: Hono, kit: UiKit): void {
                 ['OAuth (LB_OAUTH)', settings.enabled ? 'on' : 'off'],
                 ['Client metadata hosts', hosts],
                 ['Dynamic registration', settings.dcr ? 'open' : 'closed'],
+                ['Registered apps awaiting approval', String(settings.pendingClients)],
               ]}
             />
             <p>
               The first two are set in the server configuration. Dynamic registration lets any app register
-              itself at /oauth/register; leave it closed unless an app you use needs it.
+              itself at /oauth/register; leave it closed unless an app you use needs it. A registered app
+              cannot be connected until an owner approves it below: approve only an app you recognise, whose
+              redirect address you expect.
             </p>
             {owner ? (
               <Form action={`${BASE}/settings`} csrf={panel.csrfToken} label="Dynamic registration">
@@ -196,14 +199,24 @@ export function registerOAuth(ui: Hono, kit: UiKit): void {
           <h2>Clients</h2>
           <p>
             A client with a metadata document is recorded when someone first allows it; a registered client
-            when it registers. Deleting a client disconnects every app made through it, for everyone.
+            when it registers. A registered client's name is its own claim: approve it only if you know which
+            app it is and where it redirects. Deleting a client disconnects every app made through it, for
+            everyone.
           </p>
           <DataTable<ApiOAuthClient>
             caption="OAuth clients"
             empty="No clients yet."
             rows={clients.items}
             columns={[
-              { header: 'App', cell: (k) => clientLabel(k.name, k.id, k.kind) },
+              {
+                header: 'App',
+                cell: (k) => (
+                  <span>
+                    {clientLabel(k.name, k.id, k.kind)}{' '}
+                    {k.pending ? <Badge tone="error">awaiting approval</Badge> : null}
+                  </span>
+                ),
+              },
               { header: 'Client id', cell: (k) => <code>{k.id}</code> },
               {
                 header: 'Redirects to',
@@ -213,6 +226,26 @@ export function registerOAuth(ui: Hono, kit: UiKit): void {
               {
                 header: 'Last connected',
                 cell: (k) => (k.lastUsedAt === null ? 'never' : <Time at={k.lastUsedAt} />),
+              },
+              {
+                header: 'Approve',
+                cell: (k) =>
+                  owner && k.pending ? (
+                    <ConfirmAction
+                      action={`${BASE}/clients/approve`}
+                      csrf={panel.csrfToken}
+                      summary="Approve"
+                      confirm="Approve app"
+                    >
+                      <input type="hidden" name="id" value={k.id} />
+                      <p>
+                        Anyone signed in here can then connect it. It redirects to{' '}
+                        <code>{k.redirectUris.join(' ')}</code>. Asks for a recent sign-in.
+                      </p>
+                    </ConfirmAction>
+                  ) : (
+                    '-'
+                  ),
               },
               {
                 header: 'Delete',
@@ -265,6 +298,24 @@ export function registerOAuth(ui: Hono, kit: UiKit): void {
       );
       if (result.status !== 204) return kit.fail(c, result, back);
       return kit.redirect(back, 'revoked');
+    }),
+  );
+
+  ui.post(
+    '/oauth/clients/approve',
+    kit.form('owner', async (c, form) => {
+      const id = field(form, 'id');
+      if (!confirmed(form)) return kit.redirect(BASE);
+      if (!/^[\x21-\x7e]{1,512}$/.test(id)) return kit.redirect(BASE, 'invalid');
+      const result = await kit.api(
+        c,
+        'POST',
+        withQuery('/admin/v1/oauth/clients/approve', { id }),
+        undefined,
+        form,
+      );
+      if (result.status !== 204) return kit.fail(c, result, BASE);
+      return kit.redirect(BASE, 'approved');
     }),
   );
 

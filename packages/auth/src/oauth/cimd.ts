@@ -5,6 +5,7 @@
 // validated result. Errors are our own codes: no response text is ever kept or shown.
 import { type Clock, type FetchLike, noRedirects } from '@livesearch-bridge/core';
 import { asRecord, isLoopbackHostname } from '../identity/http.ts';
+import { isPublicIpAddress, type ResolveHost } from './address.ts';
 import {
   type ClientDocumentFields,
   checkGrantTypes,
@@ -28,8 +29,10 @@ export const CIMD_FAILURE_TTL_MS = 30_000;
 export type CimdErrorCode =
   /** Not an acceptable client id URL (scheme, credentials, fragment, path, length). */
   | 'client_id_invalid'
-  /** The host is not in the operator's list (or, with `*`, is not a public DNS name). */
+  /** The host is not in the operator's list (or, with `*`, is not a public DNS name), or is this server itself. */
   | 'host_not_allowed'
+  /** The name resolves to an address that is not public (loopback, private, link-local...) or to none. */
+  | 'address_refused'
   | 'unreachable'
   | 'timeout'
   | 'redirect'
@@ -71,6 +74,8 @@ export function isPublicDnsHost(hostname: string): boolean {
 export interface ClientIdCheckOptions {
   /** Accept `http:` loopback URLs (tests only, mirroring the loopback identity provider of `LB_TEST_ENDPOINT`). */
   readonly allowLoopback?: boolean;
+  /** This server's origin: a client id on it is refused (the server would fetch its own pages). */
+  readonly issuer?: string;
 }
 
 /**
@@ -99,6 +104,7 @@ export function checkClientIdUrl(
   if (/(^|\/)\.\.?(\/|$)/.test(value.slice(u.origin.length))) return 'client_id_invalid';
   const loopback = options.allowLoopback === true && u.protocol === 'http:' && isLoopbackHostname(u.hostname);
   if (u.protocol !== 'https:' && !loopback) return 'client_id_invalid';
+  if (options.issuer !== undefined && u.origin === safeOrigin(options.issuer)) return 'host_not_allowed';
   if (hosts === 'any') {
     if (!loopback && !isPublicDnsHost(u.hostname)) return 'host_not_allowed';
   } else if (!hosts.includes(u.host.toLowerCase())) {
@@ -106,6 +112,14 @@ export function checkClientIdUrl(
   }
   return u;
 }
+
+const safeOrigin = (url: string): string | undefined => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Validate a fetched metadata document for `clientId`. */
 export function validateClientMetadataDocument(clientId: string, body: unknown): CimdResult {
@@ -151,11 +165,20 @@ export interface ClientMetadataResolverOptions {
   readonly allowLoopback?: boolean;
   /** The abort signal of one fetch (default `AbortSignal.timeout`); tests pass a controllable one. */
   readonly timeoutSignal?: (ms: number) => AbortSignal;
+  /** This server's origin: client ids on it are refused. */
+  readonly issuer?: string;
+  /**
+   * The host's resolver (Node: `node:dns`). When given, every address of the name must be public before the fetch
+   * (T51). The Worker passes none: it cannot reach a private network.
+   */
+  readonly resolveHost?: ResolveHost;
 }
 
 export interface ClientMetadataResolver {
   /** Resolve a CIMD client id: from the cache, from a fetch already in flight for it, or by fetching it. */
   resolve(clientId: string): Promise<CimdResult>;
+  /** The cached result for a client id, without any fetch (undefined when none is fresh). */
+  cached(clientId: string): CimdResult | undefined;
   /** Entries currently cached (tests and diagnostics). */
   readonly size: number;
 }
@@ -244,6 +267,18 @@ export function createClientMetadataResolver(options: ClientMetadataResolverOpti
 
   const fetchDocument = async (url: URL): Promise<CimdResult> => {
     const signal = timeoutSignal(timeoutMs);
+    const loopbackTest =
+      options.allowLoopback === true && url.protocol === 'http:' && isLoopbackHostname(url.hostname);
+    if (options.resolveHost !== undefined && !loopbackTest) {
+      let addresses: readonly string[];
+      try {
+        addresses = await options.resolveHost(url.hostname);
+      } catch {
+        return { ok: false, error: 'unreachable' };
+      }
+      if (addresses.length === 0 || !addresses.every(isPublicIpAddress))
+        return { ok: false, error: 'address_refused' };
+    }
     let res: Response;
     try {
       res = await fetch(url.href, {
@@ -286,11 +321,10 @@ export function createClientMetadataResolver(options: ClientMetadataResolverOpti
 
   return {
     async resolve(clientId: string): Promise<CimdResult> {
-      const checked = checkClientIdUrl(
-        clientId,
-        options.hosts,
-        options.allowLoopback === true ? { allowLoopback: true } : {},
-      );
+      const checked = checkClientIdUrl(clientId, options.hosts, {
+        ...(options.allowLoopback === true ? { allowLoopback: true } : {}),
+        ...(options.issuer === undefined ? {} : { issuer: options.issuer }),
+      });
       // A refused id never reaches the network and is not cached (it costs nothing to refuse again).
       if (typeof checked === 'string') return { ok: false, error: checked };
       const now = options.clock.now();
@@ -312,6 +346,11 @@ export function createClientMetadataResolver(options: ClientMetadataResolverOpti
       const tracked = run.finally(() => inFlight.delete(clientId));
       inFlight.set(clientId, tracked);
       return tracked;
+    },
+    cached(clientId: string): CimdResult | undefined {
+      const hit = cache.get(clientId);
+      const now = options.clock.now();
+      return hit !== undefined && now < hit.expires && now >= hit.at ? hit.result : undefined;
     },
     get size(): number {
       return cache.size;

@@ -13,6 +13,7 @@ import {
   cleanClientName,
   type OAuthGrantType,
 } from './client.ts';
+import { isOnOrigin } from './redirect.ts';
 
 export interface RegistrationRequest {
   readonly name: string | null;
@@ -34,7 +35,10 @@ const fail = (error: RegistrationErrorCode, description: string): RegistrationRe
 });
 
 /** Validate a parsed registration body. */
-export function validateRegistration(body: unknown): RegistrationResult {
+export function validateRegistration(
+  body: unknown,
+  options: { readonly issuer?: string } = {},
+): RegistrationResult {
   const doc = asRecord(body) as ClientDocumentFields | null;
   if (doc === null) return fail('invalid_client_metadata', 'The registration must be a JSON object.');
   if (doc.redirect_uris === undefined)
@@ -46,9 +50,12 @@ export function validateRegistration(body: unknown): RegistrationResult {
       'redirect_uris must hold 1 to 10 URIs: https, http to a loopback host, or a private-use scheme with a dot; no fragment, at most 512 characters.',
     );
   }
+  // A long name is cut, not refused (`cleanClientName`).
+  const issuer = options.issuer;
+  if (issuer !== undefined && redirectUris.some((u) => isOnOrigin(u, issuer)))
+    return fail('invalid_redirect_uri', 'A redirect URI may not point at this server.');
   const name = cleanClientName(doc.client_name);
-  if (name === undefined)
-    return fail('invalid_client_metadata', 'client_name must be text of at most 100 characters.');
+  if (name === undefined) return fail('invalid_client_metadata', 'client_name must be text.');
   const methodRaw = doc.token_endpoint_auth_method ?? 'none';
   if (!(CLIENT_AUTH_METHODS as readonly unknown[]).includes(methodRaw)) {
     return fail(
@@ -65,10 +72,9 @@ export function validateRegistration(body: unknown): RegistrationResult {
   }
   if (!checkResponseTypes(doc.response_types))
     return fail('invalid_client_metadata', 'response_types may only be code.');
-  if (doc.scope !== undefined) {
-    if (typeof doc.scope !== 'string' || doc.scope.length > 200 || !doc.scope.split(' ').includes('mcp'))
-      return fail('invalid_client_metadata', 'scope, when sent, must include mcp.');
-  }
+  // Scopes are ignored beyond their type: the server grants `mcp` whatever a client asks for.
+  if (doc.scope !== undefined && (typeof doc.scope !== 'string' || doc.scope.length > 1000))
+    return fail('invalid_client_metadata', 'scope, when sent, must be a space-separated string.');
   return {
     ok: true,
     request: Object.freeze({ name, redirectUris, authMethod: methodRaw as ClientAuthMethod, grantTypes }),

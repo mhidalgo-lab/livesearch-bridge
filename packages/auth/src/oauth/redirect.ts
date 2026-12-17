@@ -19,7 +19,29 @@ const FORBIDDEN_SCHEMES: ReadonlySet<string> = new Set([
   'ftp',
   'ws',
   'wss',
+  'chrome',
+  'chrome-extension',
+  'moz-extension',
+  'safari-extension',
+  'ms-browser-extension',
+  'view-source',
+  'resource',
+  'intent',
+  'mailto',
+  'tel',
+  'sms',
 ]);
+/** A private-use scheme: reverse-domain form, at least two non-empty labels (RFC 8252 §7.1). */
+const PRIVATE_SCHEME_RE = /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$/;
+/** Labels that make a scheme look like the web's own (`http.s`, `https.evil`). */
+const WEB_LOOKALIKE = /^(https?|wss?|ftp)$/;
+
+function privateScheme(scheme: string): boolean {
+  if (!PRIVATE_SCHEME_RE.test(scheme) || FORBIDDEN_SCHEMES.has(scheme)) return false;
+  const labels = scheme.split('.');
+  if (labels.some((l) => WEB_LOOKALIKE.test(l) || FORBIDDEN_SCHEMES.has(l))) return false;
+  return !WEB_LOOKALIKE.test(labels.join(''));
+}
 
 export type RedirectKind = 'https' | 'loopback' | 'private-use';
 
@@ -38,7 +60,7 @@ function parse(value: unknown): { url: URL; kind: RedirectKind } | undefined {
   if (url.username !== '' || url.password !== '' || url.hash !== '') return undefined;
   if (scheme === 'https') return url.hostname === '' ? undefined : { url, kind: 'https' };
   if (scheme === 'http') return LOOPBACK_HOSTS.has(url.hostname) ? { url, kind: 'loopback' } : undefined;
-  if (!scheme.includes('.') || FORBIDDEN_SCHEMES.has(scheme)) return undefined;
+  if (!privateScheme(scheme)) return undefined;
   return { url, kind: 'private-use' };
 }
 
@@ -72,4 +94,14 @@ export function redirectDisplayHost(value: string): string {
   const p = parse(value);
   if (p === undefined) return '';
   return p.kind === 'private-use' ? `${p.url.protocol}` : p.url.host;
+}
+
+/** True when the URI is a web URI on `origin` (the issuer): a client may not send codes back to this server. */
+export function isOnOrigin(value: string, origin: string): boolean {
+  try {
+    const u = new URL(value);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
 }

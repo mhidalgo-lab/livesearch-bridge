@@ -76,6 +76,7 @@ const SCOPE_CONFIG = {
 };
 /** The OAuth client every seeded connection goes through (a client metadata document URL, ADR-0019). */
 const CIMD_CLIENT = 'https://client.example.test/oauth/metadata.json';
+const DCR_CLIENT = 'lbc_MMMMMMMMMMMMMMMMMMMMMM';
 /** One sample per operation id. `subject` is the user id the route is about (users, tokens). */
 const SAMPLES: Record<string, Sample> = {
   getMe: {},
@@ -141,6 +142,7 @@ const SAMPLES: Record<string, Sample> = {
   revokeConnection: { params: (u) => ({ id: `con-${u}` }) },
   listOAuthClients: { query: '?limit=5' },
   deleteOAuthClient: { query: `?id=${encodeURIComponent(CIMD_CLIENT)}` },
+  approveOAuthClient: { query: `?id=${DCR_CLIENT}` },
   getOAuthSettings: {},
   updateOAuthSettings: { body: { dcr: true } },
 };
@@ -209,6 +211,26 @@ export function defineAdminIsolationMatrix(target: Target): void {
           createdAt: now,
           updatedAt: now,
           lastUsedAt: null,
+          grantTypes: ['authorization_code', 'refresh_token'],
+          approvedAt: null,
+        },
+        1000,
+        noAudit(),
+      );
+      // A registered client awaiting approval.
+      await world.h.storage.registerOAuthClient(
+        {
+          id: DCR_CLIENT,
+          kind: 'dcr',
+          name: 'Pending App',
+          redirectUris: ['https://client.example.test/callback'],
+          authMethod: 'none',
+          secretHash: null,
+          createdAt: now,
+          updatedAt: now,
+          lastUsedAt: null,
+          grantTypes: ['authorization_code', 'refresh_token'],
+          approvedAt: null,
         },
         1000,
         noAudit(),
@@ -224,6 +246,7 @@ export function defineAdminIsolationMatrix(target: Target): void {
           expiresAt: now + 3_600_000,
           rotatedAt: null,
           replacedBy: null,
+          graceBy: null,
           revokedAt: null,
         });
         const result = await world.h.storage.exchangeOAuthCode({

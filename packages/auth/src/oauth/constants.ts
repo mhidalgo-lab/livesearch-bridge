@@ -23,7 +23,13 @@ export const OAUTH_MAX_CONNECTIONS_PER_USER = 10;
 /** Registered (DCR) clients the server keeps at most. */
 export const OAUTH_MAX_DCR_CLIENTS = 1000;
 /** A DCR client never used for a connection is purged this long after its registration. */
-export const OAUTH_DCR_UNUSED_TTL_MS: number = DAY_MS;
+export const OAUTH_DCR_UNUSED_TTL_MS: number = HOUR_MS;
+/** A DCR client with no live connection and no use for this long is purged. */
+export const OAUTH_DCR_IDLE_TTL_MS: number = 30 * DAY_MS;
+/** Registered clients that never led to a connection may hold at most this many of the `OAUTH_MAX_DCR_CLIENTS` slots. */
+export const OAUTH_MAX_UNCONNECTED_DCR_CLIENTS = 900;
+/** A rotated refresh token is kept this long for reuse detection, then purged. */
+export const OAUTH_ROTATED_KEEP_MS: number = 7 * DAY_MS;
 /** Largest body accepted by the anonymous OAuth endpoints. */
 export const OAUTH_MAX_BODY_BYTES: number = 16 * 1024;
 /** The one scope the server issues. */
@@ -32,5 +38,7 @@ export const OAUTH_SCOPE = 'mcp';
 export const OAUTH_MAX_REDIRECT_URIS = 10;
 /** Longest redirect URI, `state` and CIMD client id. */
 export const OAUTH_MAX_URI_LENGTH = 512;
-/** Longest client name shown on the consent page. */
-export const OAUTH_MAX_CLIENT_NAME = 100;
+/** Longest client name kept and shown (longer names are cut). */
+export const OAUTH_MAX_CLIENT_NAME = 60;
+/** Longest raw `client_name` read at all. */
+export const OAUTH_MAX_RAW_CLIENT_NAME = 1000;

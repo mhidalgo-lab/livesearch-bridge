@@ -263,9 +263,16 @@ export function mcpRoutes(
           hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
         })
       : ({ ok: false } as const);
-    // An OAuth token is bound to the workspace of its connection (ADR-0019, P6-02): on any other workspace, or on one
-    // the person no longer reaches, it is refused like an invalid token, so the client signs in again.
+    // An OAuth token is bound to the workspace of its connection (ADR-0019, P6-02): on any other workspace it is
+    // refused like an invalid token. On its own workspace, when the person no longer reaches it (grant removed,
+    // workspace disabled), the token is valid but useless: 403, so the client does not refresh and retry in a loop. Only
+    // a token bound to this very workspace ever sees that 403, so it says nothing about other workspaces.
     if (connection !== null && (!resolved.ok || resolved.access.workspace.id !== connection.workspaceId)) {
+      if (!resolved.ok) {
+        const own = await deps.storage.getWorkspace(connection.workspaceId);
+        if (own !== undefined && own.name === name)
+          return httpError(c, 403, 'insufficient_scope', 'You no longer have access to this workspace.');
+      }
       return httpError(c, 401, 'unauthorized', 'Authentication required.', {
         'WWW-Authenticate': challenge?.(new URL(c.req.url).pathname) ?? 'Bearer error="invalid_token"',
       });

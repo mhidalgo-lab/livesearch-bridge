@@ -16,8 +16,8 @@ import {
 /** The capacity of each class per its period (`RATE_CLASS_PERIOD_MS`), sent with each call. */
 export type PerMinute = Readonly<Record<RateClass, number>>;
 
-/** Buckets of the hourly class are kept until they have refilled (one hour); every other class for a minute. */
-const HOURLY_PREFIX = 'oauth-register:';
+/** Buckets of the hourly classes are kept until they have refilled (one hour); every other class for a minute. */
+const HOURLY = "(substr(key, 1, 15) = 'oauth-register:' OR substr(key, 1, 13) = 'oauth-global:')";
 const HOUR_MS = 3_600_000;
 
 const MAX_KEYS_PER_CALL = 4;
@@ -102,18 +102,8 @@ export class RateLimiterDO extends DurableObject {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     // `substr` rather than LIKE: `_` and `%` in a key would be wildcards.
-    sql.exec(
-      'DELETE FROM buckets WHERE at < ? AND substr(key, 1, ?) <> ?',
-      now - FULL_REFILL_MS,
-      HOURLY_PREFIX.length,
-      HOURLY_PREFIX,
-    );
-    sql.exec(
-      'DELETE FROM buckets WHERE at < ? AND substr(key, 1, ?) = ?',
-      now - HOUR_MS,
-      HOURLY_PREFIX.length,
-      HOURLY_PREFIX,
-    );
+    sql.exec(`DELETE FROM buckets WHERE at < ? AND NOT ${HOURLY}`, now - FULL_REFILL_MS);
+    sql.exec(`DELETE FROM buckets WHERE at < ? AND ${HOURLY}`, now - HOUR_MS);
     const left = sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM buckets').one().n;
     if (left > 0) {
       this.#armed = true;

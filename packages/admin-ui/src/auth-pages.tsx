@@ -246,16 +246,29 @@ function ConsentPage(p: ConsentPageInput): JSX.Element {
   );
   return (
     <Layout title="Connect an application">
+      {p.clientKind === 'dcr' ? (
+        <>
+          <div class="flash flash-error" role="alert">
+            <strong>{`Unverified app, registered here ${p.registeredAgo ?? ''}.`}</strong> This server cannot
+            confirm who made it. Its name below is its own claim.
+          </div>
+          <p>
+            An application that calls itself <strong>{name}</strong> wants to use the workspace{' '}
+            <strong>{p.workspace}</strong> as you.
+          </p>
+        </>
+      ) : (
+        <p>
+          <strong>{name}</strong> (published by <code>{p.clientOrigin}</code>) wants to use the workspace{' '}
+          <strong>{p.workspace}</strong> as you.
+        </p>
+      )}
       <p>
-        <strong>{name}</strong>{' '}
-        {p.clientKind === 'cimd' ? (
-          <>
-            (published by <code>{p.clientOrigin}</code>)
-          </>
-        ) : (
-          <>({p.clientOrigin})</>
-        )}{' '}
-        wants to use the workspace <strong>{p.workspace}</strong> as you.
+        After you answer, your browser goes to{' '}
+        <strong>
+          <code>{p.redirectHost}</code>
+        </strong>
+        . Allow only if you expect that.
       </p>
       <section class="card" aria-labelledby="consent-tools">
         <h2 id="consent-tools">It will be able to call these tools</h2>
@@ -275,9 +288,6 @@ function ConsentPage(p: ConsentPageInput): JSX.Element {
           <a href={localHref(p.connectionsHref)}>Connected apps</a>.
         </p>
       </section>
-      <p>
-        After you answer, your browser goes to <code>{p.redirectHost}</code>.
-      </p>
       {p.replaces ? (
         <div class="flash flash-info" role="status">
           This replaces the connection this application already has to this workspace.

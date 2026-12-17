@@ -92,8 +92,11 @@ control characters first (strings, list items and object values alike). A secret
 
 OAuth events are audit rows (action `auth`), never log lines: `oauth.consent`, `oauth.denied` (the person refused),
 `oauth.connect` (a code exchanged for a connection), `oauth.revoke`, `oauth.register`, `oauth.code.reused`,
-`oauth.refresh.reused`, `oauth.connection.revoke`, `oauth.client.delete`, `oauth.dcr.enable` / `oauth.dcr.disable`, and
-the refusals `oauth.authorize.denied`, `oauth.token.denied`, `oauth.revoke.denied`, `oauth.register.denied` with our
-own reason code in `outcome`. Refusals of an unverified client are written only while the address is under the failure
-throttle, so a flood writes at most the throttle's budget. The panel's audit viewer shows them all with the name filter
+`oauth.refresh.reused`, `oauth.connection.revoke`, `oauth.client.approve`, `oauth.client.delete`, `oauth.dcr.enable` /
+`oauth.dcr.disable`, and the refusals `oauth.authorize.denied` (for example `client_pending`), `oauth.token.denied`,
+`oauth.revoke.denied`, `oauth.register.denied` with our own reason code in `outcome`. Refusals of an unverified client
+are written only while the address is under the failure throttle, and a signed-in person's authorization refusals only
+while that person is under it, so a flood writes at most the throttle's budget. The `target` of a client metadata
+document client is its host and the first 12 hex characters of the SHA-256 of its URL (`client.example.com#0a1b2c3d4e5f`),
+never the URL; a registered client's is its `lbc_…` id. The panel's audit viewer shows them all with the name filter
 `oauth.*`.

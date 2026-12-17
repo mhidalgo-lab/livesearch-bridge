@@ -20,8 +20,10 @@ import {
   generateOAuthToken,
   hashOAuthSecret,
   isAuthorizationCodeShape,
+  isDcrClientId,
   isWorkspaceName,
   loadSession,
+  looksLikeCimdClientId,
   OAUTH_ACCESS_TTL_MS,
   OAUTH_ACCESS_TTL_SECONDS,
   OAUTH_CODE_TTL_MS,
@@ -29,12 +31,14 @@ import {
   OAUTH_MAX_BODY_BYTES,
   OAUTH_MAX_CONNECTIONS_PER_USER,
   OAUTH_MAX_DCR_CLIENTS,
+  OAUTH_MAX_UNCONNECTED_DCR_CLIENTS,
   OAUTH_REFRESH_IDLE_MS,
   OAUTH_REFRESH_REUSE_GRACE_MS,
   OAUTH_SCOPE,
   type OAuthAuthorizationRequest,
   type OAuthClientMetadata,
   parseOAuthToken,
+  precheckAuthorizationRequest,
   protectedResourceMetadata,
   readClientCredentials,
   redirectDisplayHost,
@@ -53,6 +57,7 @@ import {
   type OAuthConnectionRow,
   type OAuthTokenRow,
   StorageGuardError,
+  StorageNotFoundError,
   type UserRow,
 } from '@livesearch-bridge/storage';
 import { type Context, Hono } from 'hono';
@@ -61,8 +66,9 @@ import { checkCsrf } from '../csrf.ts';
 import type { AppDeps } from '../deps.ts';
 import type { AppEnv } from '../env.ts';
 import { authAudit, errorPage, htmlPage, type IdentityRuntime, readCookie, recordAuth } from '../identity.ts';
+import { OAUTH_REGISTER_GLOBAL_KEY } from '../ratelimit.ts';
 import { builtInConsentPage, type ConsentPageInput } from './pages.ts';
-import type { OAuthRuntime } from './runtime.ts';
+import type { ClientResolution, OAuthRuntime } from './runtime.ts';
 
 type Ctx = Context<AppEnv>;
 
@@ -76,11 +82,48 @@ export const OAUTH_CORS_PATHS: readonly string[] = Object.freeze([
   '/oauth/revoke',
   '/oauth/register',
 ]);
-const PRM_PREFIX = '/.well-known/oauth-protected-resource/';
+const PRM_PATH_RE = /^\/\.well-known\/oauth-protected-resource\/mcp\/([^/]+)$/;
 
 /** True for the five anonymous endpoints that answer browser-based clients of any origin. */
-export const isOAuthCorsPath = (path: string): boolean =>
-  OAUTH_CORS_PATHS.includes(path) || path.startsWith(PRM_PREFIX);
+export const isOAuthCorsPath = (path: string): boolean => {
+  if (OAUTH_CORS_PATHS.includes(path)) return true;
+  const name = PRM_PATH_RE.exec(path)?.[1];
+  return name !== undefined && isWorkspaceName(name);
+};
+
+/** The person's view of how long ago a client was registered here. */
+export function registeredAgo(registeredAt: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - registeredAt) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} days ago`;
+}
+
+/**
+ * The audit `target` of a client: a registered client's `lbc_` id as is; for a CIMD client (a URL the client chose) the
+ * host and the first 12 hex characters of the SHA-256 of the URL, so the audit log holds no client-chosen path.
+ */
+export async function clientAuditTarget(clientId: string): Promise<string> {
+  if (isDcrClientId(clientId)) return clientId;
+  let host = 'invalid';
+  try {
+    host = new URL(clientId).host;
+  } catch {
+    // keep `invalid`
+  }
+  return `${host}#${(await hashOAuthSecret(clientId)).slice(0, 12)}`;
+}
+
+/** A storage error that a concurrent change explains (a row deleted meanwhile, or a token prefix taken). */
+const constraint = (error: unknown, what: 'FOREIGN KEY' | 'UNIQUE'): boolean =>
+  error instanceof Error && error.message.includes(`${what} constraint failed`);
+export const prefixTaken = (error: unknown): boolean =>
+  constraint(error, 'UNIQUE') && error instanceof Error && error.message.includes('oauth_tokens.prefix');
+export const goneMeanwhile = (error: unknown): boolean =>
+  error instanceof StorageNotFoundError || constraint(error, 'FOREIGN KEY');
 
 /** Headers of every answer of the token, revocation and registration endpoints (RFC 6749 §5.1). */
 const NO_STORE: Readonly<Record<string, string>> = { 'Cache-Control': 'no-store', Pragma: 'no-cache' };
@@ -176,6 +219,10 @@ export function wellKnownRoutes(ort: OAuthRuntime): Hono<AppEnv> {
 
 interface Prepared {
   readonly client: OAuthClientMetadata;
+  /** DCR: when it was registered here. */
+  readonly registeredAt?: number;
+  /** A digest of what the page shows of the client (name, kind, redirect URIs): the post must see the same. */
+  readonly display: string;
   readonly request: OAuthAuthorizationRequest;
   readonly access: EffectiveAccess;
   readonly atCap: boolean;
@@ -222,8 +269,14 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     description: string,
     audit: { readonly name: string; readonly reason: string },
     headers: Record<string, string> = {},
+    /**
+     * False for a refusal of a caller who proved it holds a real token or code (its digest matched): an expired or
+     * revoked token, a race. Those are routine for real clients and never count against the failure throttle, which
+     * a shared egress address would otherwise trip for everyone behind it.
+     */
+    count = true,
   ): Promise<Response> {
-    const wait = await deps.throttle.fail(c.get('clientAddress'), clock.now());
+    const wait = count ? await deps.throttle.fail(c.get('clientAddress'), clock.now()) : 0;
     if (wait > 0) {
       return oauthError(c, 429, 'temporarily_unavailable', 'Too many failed requests. Try again later.', {
         'Retry-After': String(wait),
@@ -233,17 +286,27 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     return oauthError(c, status, error, description, headers);
   }
 
-  /** One unit of each named bucket, before any storage access; the 429, or undefined. */
+  /**
+   * One unit of each named bucket (per client address), then of each `extra` (shared) key, before any storage access.
+   * A shared key is taken on its own: on the Worker's Durable Object limiter the keys of one call live in one object,
+   * named after the first, so a shared bucket taken with an address's buckets would be per address.
+   */
   async function limited(
     c: Ctx,
     classes: readonly ('oauth' | 'oauth-register')[],
+    extra: readonly string[] = [],
   ): Promise<Response | undefined> {
     const address = c.get('clientAddress');
-    const decision = await deps.rateLimiter.takeAll(
+    const now = clock.now();
+    let decision = await deps.rateLimiter.takeAll(
       classes.map((k) => `${k}:${address}`),
       1,
-      clock.now(),
+      now,
     );
+    for (const key of extra) {
+      if (!decision.ok) break;
+      decision = await deps.rateLimiter.take(key, 1, now);
+    }
     if (decision.ok) return undefined;
     return oauthError(c, 429, 'temporarily_unavailable', 'Too many requests. Try again shortly.', {
       'Retry-After': String(decision.retryAfterSeconds),
@@ -310,6 +373,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     accessToken: string;
     refreshToken: string;
   }> {
+    // A random prefix can collide with a stored one (40 bits): the caller retries once with a new pair.
     const a = await generateOAuthToken('access', bytes);
     const r = await generateOAuthToken('refresh', bytes);
     const base = {
@@ -317,6 +381,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       createdAt: now,
       rotatedAt: null,
       replacedBy: null,
+      graceBy: null,
       revokedAt: null,
     };
     return {
@@ -345,7 +410,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
   const tokenAnswer = (
     c: Ctx,
     accessToken: string,
-    refreshToken: string,
+    refreshToken: string | undefined,
     accessExpiresAt: number,
     now: number,
   ) =>
@@ -357,7 +422,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
           1,
           Math.min(OAUTH_ACCESS_TTL_SECONDS, Math.floor((accessExpiresAt - now) / 1000)),
         ),
-        refresh_token: refreshToken,
+        ...(refreshToken === undefined ? {} : { refresh_token: refreshToken }),
         scope: OAUTH_SCOPE,
       },
       200,
@@ -374,23 +439,35 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     sessionId: string,
   ): Promise<Response | Prepared> {
     const now = clock.now();
-    const denied = (reason: string, target: string | null = null): Promise<void> =>
-      recordAuth(c, deps, {
+    // Refusals are audited only while this person stays under the failure throttle (keyed by user, never consulted for
+    // a login), so a loop over a bad request writes a handful of rows, not one per request.
+    const denied = async (reason: string): Promise<void> => {
+      if ((await deps.throttle.fail(`oauth-user:${user.id}`, now)) > 0) return;
+      await recordAuth(c, deps, {
         name: 'oauth.authorize.denied',
         outcome: reason,
         userId: user.id,
         sessionId,
-        target,
+        target: null,
       });
+    };
     const id = authorizationClientId(params);
     if (typeof id !== 'string') {
       await denied('client_id_missing');
       return errorPage(c, rt, 400, 'This connection request is not valid');
     }
-    const resolved = await ort.resolveClient(id);
+    const resolved: ClientResolution = await ort.resolveClient(id, user.id);
     if (!resolved.ok) {
+      if (resolved.reason === 'busy')
+        return errorPage(c, rt, 429, 'The server is checking other applications. Try again in a moment');
       await denied(resolved.reason);
       return errorPage(c, rt, 400, 'This application could not be verified');
+    }
+    // A registered client nobody approved yet cannot be consented to (ADR-0019 amendment): an owner approves it in the
+    // panel first. Never a redirect: the client learns nothing.
+    if (resolved.pending) {
+      await denied('client_pending');
+      return errorPage(c, rt, 403, 'This application is waiting for the server owner to approve it');
     }
     const v = validateAuthorizationRequest(params, { issuer: iss, client: resolved.client });
     if (v.kind === 'fatal') {
@@ -420,8 +497,15 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       storage.findLiveOAuthConnection(user.id, resolved.client.clientId, access.workspace.id, now),
     ]);
     const replaces = existing !== undefined;
+    const display = (
+      await hashOAuthSecret(
+        JSON.stringify([resolved.client.kind, resolved.client.name, [...resolved.client.redirectUris]]),
+      )
+    ).slice(0, 32);
     return {
       client: resolved.client,
+      ...(resolved.registeredAt === undefined ? {} : { registeredAt: resolved.registeredAt }),
+      display,
       request: v.request,
       access,
       replaces,
@@ -440,13 +524,17 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       ...(request.state === undefined ? [] : [['state', request.state] as const]),
       ['resource', request.resource],
       ['scope', OAUTH_SCOPE],
+      ['client_display', p.display],
     ];
+    const host = client.kind === 'cimd' ? new URL(client.clientId).host : undefined;
     const input: ConsentPageInput = {
       requestId: c.get('requestId'),
       csrfToken,
-      clientName: client.name,
-      clientOrigin: client.kind === 'cimd' ? new URL(client.clientId).host : 'a registered client',
+      // A client with no visible name is shown by what we can vouch for.
+      clientName: client.name ?? host ?? 'Unnamed app',
+      clientOrigin: host ?? 'a registered client',
       clientKind: client.kind,
+      ...(p.registeredAt === undefined ? {} : { registeredAgo: registeredAgo(p.registeredAt, clock.now()) }),
       redirectHost: redirectDisplayHost(request.redirectUri),
       workspace: request.workspace,
       tools: p.access.tools.map((t) => t.name),
@@ -461,6 +549,15 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     return htmlPage(c, render(input), 200, false);
   }
 
+  /** The signed-in authorization endpoint: 60 requests a minute per person (`oauth:user:{id}`), before any work. */
+  async function personLimited(c: Ctx, userId: string): Promise<Response | undefined> {
+    const decision = await deps.rateLimiter.take(`oauth:user:${userId}`, 1, clock.now());
+    if (decision.ok) return undefined;
+    const res = errorPage(c, rt, 429, 'Too many connection requests. Try again in a moment');
+    res.headers.set('Retry-After', String(decision.retryAfterSeconds));
+    return res;
+  }
+
   app.get('/authorize', async (c) => {
     await rt.loadUi();
     const url = new URL(c.req.url);
@@ -468,11 +565,19 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       return errorPage(c, rt, 400, 'This connection request is not valid');
     const check = await currentSession(c);
     if (!check.ok) {
+      // Checked in memory before a sign-in is asked for: a request that could never succeed gets the error page.
+      const plausible = precheckAuthorizationRequest(url.searchParams, {
+        issuer: iss,
+        looksLikeClientId: (id) => isDcrClientId(id) || (ort.cimd && looksLikeCimdClientId(id)),
+      });
+      if (!plausible) return errorPage(c, rt, 400, 'This connection request is not valid');
       // No storage write and no fetch for an anonymous request: off to sign-in, which brings the person back here.
       const next = `/oauth/authorize${url.search}`;
       if (next.length > 2048) return errorPage(c, rt, 400, 'This connection request is too long');
       return c.redirect(`/auth/login?next=${encodeURIComponent(next)}`, 303);
     }
+    const busy = await personLimited(c, check.user.id);
+    if (busy !== undefined) return busy;
     const p = await prepare(c, url.searchParams, check.user, check.session.id);
     if (p instanceof Response) return p;
     return consentPage(c, p, check.session.csrf);
@@ -501,18 +606,21 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     }
     const decision = csrf.form['decision'];
     if (decision !== 'allow' && decision !== 'deny') return errorPage(c, rt, 400, 'Choose Allow or Deny');
+    const busy = await personLimited(c, user.id);
+    if (busy !== undefined) return busy;
     // Everything is checked again: the form is the person's, but its fields came through the browser.
     const p = await prepare(c, params, user, session.id);
     if (p instanceof Response) return p;
     const { client, request, access } = p;
     const now = clock.now();
+    const target = await clientAuditTarget(client.clientId);
     if (decision === 'deny') {
       await recordAuth(c, deps, {
         name: 'oauth.denied',
         outcome: 'access_denied',
         userId: user.id,
         sessionId: session.id,
-        target: client.clientId,
+        target,
       });
       return c.redirect(
         authorizationErrorRedirect(request.redirectUri, {
@@ -525,6 +633,9 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       );
     }
     if (p.atCap) return consentPage(c, p, session.csrf);
+    // The client must still be what the person saw: a document changed since the page was shown (a new name, new
+    // redirect URIs) shows the page again instead of issuing a code.
+    if (csrf.form['client_display'] !== p.display) return consentPage(c, p, session.csrf);
     const code = await generateAuthorizationCode(bytes);
     const clientRow: OAuthClientRow | undefined =
       client.kind === 'cimd'
@@ -538,33 +649,41 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
             createdAt: now,
             updatedAt: now,
             lastUsedAt: null,
+            grantTypes: client.grantTypes,
+            approvedAt: null,
           }
         : undefined;
-    await storage.insertOAuthCode(
-      {
-        hash: code.hash,
-        clientId: client.clientId,
-        userId: user.id,
-        workspaceId: access.workspace.id,
-        redirectUri: request.redirectUri,
-        resource: request.resource,
-        challenge: request.codeChallenge,
-        createdAt: now,
-        expiresAt: now + OAUTH_CODE_TTL_MS,
-      },
-      {
-        ...(clientRow === undefined ? {} : { client: clientRow }),
-        audit: {
-          audit: oauthAudit(c, deps, {
-            name: 'oauth.consent',
-            userId: user.id,
-            sessionId: session.id,
-            workspaceId: access.workspace.id,
-            target: client.clientId,
-          }),
+    try {
+      await storage.insertOAuthCode(
+        {
+          hash: code.hash,
+          clientId: client.clientId,
+          userId: user.id,
+          workspaceId: access.workspace.id,
+          redirectUri: request.redirectUri,
+          resource: request.resource,
+          challenge: request.codeChallenge,
+          createdAt: now,
+          expiresAt: now + OAUTH_CODE_TTL_MS,
         },
-      },
-    );
+        {
+          ...(clientRow === undefined ? {} : { client: clientRow }),
+          audit: {
+            audit: oauthAudit(c, deps, {
+              name: 'oauth.consent',
+              userId: user.id,
+              sessionId: session.id,
+              workspaceId: access.workspace.id,
+              target,
+            }),
+          },
+        },
+      );
+    } catch (error) {
+      // The client or the workspace was deleted while the page was open.
+      if (goneMeanwhile(error)) return errorPage(c, rt, 400, 'This connection request is no longer valid');
+      throw error;
+    }
     return c.redirect(
       authorizationCodeRedirect(request.redirectUri, {
         code: code.value,
@@ -576,6 +695,16 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
   });
 
   // ---- the token endpoint
+
+  /** Runs a token-writing step, once more with a new pair when the first pair's random prefix was already taken. */
+  async function withFreshPrefixes<T>(step: () => Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } catch (error) {
+      if (!prefixTaken(error)) throw error;
+      return step();
+    }
+  }
 
   app.post('/token', async (c) => {
     const throttled = await limited(c, ['oauth']);
@@ -590,9 +719,11 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     const client = await authenticatedClient(c, form, 'token');
     if (client instanceof Response) return client;
     const grant = single(form, 'grant_type');
-    const invalidGrant = (reason: string, description: string): Promise<Response> =>
-      refuse(c, 400, 'invalid_grant', description, { name: 'oauth.token.denied', reason });
+    const invalidGrant = (reason: string, description: string, count = true): Promise<Response> =>
+      refuse(c, 400, 'invalid_grant', description, { name: 'oauth.token.denied', reason }, {}, count);
     const now = clock.now();
+    const target = await clientAuditTarget(client.id);
+    const refreshAllowed = client.grantTypes.includes('refresh_token');
 
     if (grant === 'authorization_code') {
       const code = single(form, 'code');
@@ -604,13 +735,19 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
           name: 'oauth.token.denied',
           reason: 'repeated',
         });
+      // OAuth 2.1: the redirect URI of the authorization request is sent again (this server always asks for it there).
+      if (redirectUri === undefined || redirectUri === '')
+        return refuse(c, 400, 'invalid_request', 'redirect_uri is required.', {
+          name: 'oauth.token.denied',
+          reason: 'redirect_uri_missing',
+        });
       if (!isAuthorizationCodeShape(code)) return invalidGrant('code_malformed', 'The code is not valid.');
       const hash = await hashOAuthSecret(code);
       const row = await storage.consumeOAuthCode(hash, now);
       if (row === undefined) {
         // A code presented again: the connection it created is revoked (OAuth 2.1 §4.1.3). Writes only when one exists.
         const revoked = await storage.revokeOAuthConnectionByCode(hash, now, {
-          audit: oauthAudit(c, deps, { name: 'oauth.code.reused', outcome: 'code-reuse', target: client.id }),
+          audit: oauthAudit(c, deps, { name: 'oauth.code.reused', outcome: 'code-reuse', target }),
         });
         return invalidGrant(
           revoked > 0 ? 'code_reused' : 'code_unknown',
@@ -619,7 +756,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       }
       if (row.clientId !== client.id)
         return invalidGrant('code_client', 'The code was issued to another client.');
-      if (redirectUri !== undefined && redirectUri !== row.redirectUri)
+      if (redirectUri !== row.redirectUri)
         return invalidGrant('redirect_uri', 'redirect_uri does not match the authorization request.');
       if (resource !== undefined && workspaceFromResource(iss, resource) === undefined)
         return refuse(c, 400, 'invalid_target', 'resource is not a workspace of this server.', {
@@ -643,33 +780,64 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
         revokedReason: null,
         codeHash: hash,
       };
-      const pair = await tokenPair(connection, now);
-      const result = await storage.exchangeOAuthCode({
-        connection,
-        access: pair.access,
-        refresh: pair.refresh,
-        cap: OAUTH_MAX_CONNECTIONS_PER_USER,
-        now,
-        audit: oauthAudit(c, deps, {
-          name: 'oauth.connect',
-          userId: row.userId,
-          workspaceId: row.workspaceId,
-          connectionId: connection.id,
-          target: client.id,
-        }),
-      });
-      if (!result.ok) {
-        return result.reason === 'cap'
+      let exchanged: { pair: Awaited<ReturnType<typeof tokenPair>>; ok: boolean; reason?: 'cap' | 'user' };
+      try {
+        exchanged = await withFreshPrefixes(async () => {
+          const pair = await tokenPair(connection, now);
+          const result = await storage.exchangeOAuthCode({
+            connection,
+            access: pair.access,
+            // A client registered without the refresh grant gets an access token only.
+            ...(refreshAllowed ? { refresh: pair.refresh } : {}),
+            cap: OAUTH_MAX_CONNECTIONS_PER_USER,
+            now,
+            audit: oauthAudit(c, deps, {
+              name: 'oauth.connect',
+              userId: row.userId,
+              workspaceId: row.workspaceId,
+              connectionId: connection.id,
+              target,
+            }),
+          });
+          return result.ok ? { pair, ok: true } : { pair, ok: false, reason: result.reason };
+        });
+      } catch (error) {
+        // The client or the workspace was deleted after the code was issued.
+        if (goneMeanwhile(error))
+          return invalidGrant('gone', 'The code is not valid, was used or has expired.');
+        throw error;
+      }
+      if (!exchanged.ok) {
+        return exchanged.reason === 'cap'
           ? invalidGrant(
               'cap',
               `This account already has ${OAUTH_MAX_CONNECTIONS_PER_USER} connected apps. Disconnect one, then connect again.`,
+              false,
             )
-          : invalidGrant('user', 'The code is not valid, was used or has expired.');
+          : invalidGrant('user', 'The code is not valid, was used or has expired.', false);
       }
-      return tokenAnswer(c, pair.accessToken, pair.refreshToken, pair.access.expiresAt, now);
+      const { pair } = exchanged;
+      return tokenAnswer(
+        c,
+        pair.accessToken,
+        refreshAllowed ? pair.refreshToken : undefined,
+        pair.access.expiresAt,
+        now,
+      );
     }
 
     if (grant === 'refresh_token') {
+      if (!refreshAllowed)
+        return refuse(
+          c,
+          400,
+          'unauthorized_client',
+          'This client was registered without the refresh_token grant.',
+          {
+            name: 'oauth.token.denied',
+            reason: 'grant_not_registered',
+          },
+        );
       const text = single(form, 'refresh_token');
       const resource = single(form, 'resource');
       if (text === null || resource === null)
@@ -681,51 +849,107 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       const found = parsed === undefined ? undefined : await storage.findOAuthToken(parsed.prefix);
       const digest = await hashOAuthSecret(text ?? '');
       const equal = constantTimeEqual(digest, found?.token.hash ?? '0'.repeat(64));
-      const bad = (reason: string): Promise<Response> =>
-        invalidGrant(reason, 'The refresh token is not valid, was revoked or has expired.');
+      const message = 'The refresh token is not valid, was revoked or has expired.';
+      // `count`: only an unknown or wrong token counts against the failure throttle; a real one that is expired,
+      // revoked or raced is routine for real clients.
+      const bad = (reason: string, count = false): Promise<Response> => invalidGrant(reason, message, count);
       if (parsed === undefined || parsed.kind !== 'refresh' || found === undefined)
-        return bad('refresh_unknown');
-      if (!equal) return bad('refresh_mismatch');
+        return bad('refresh_unknown', true);
+      if (!equal) return bad('refresh_mismatch', true);
       const { token, connection, user } = found;
-      if (token.kind !== 'refresh' || connection.clientId !== client.id) return bad('refresh_client');
+      if (token.kind !== 'refresh' || connection.clientId !== client.id) return bad('refresh_client', true);
       if (token.expiresAt <= now || connection.expiresAt <= now) return bad('refresh_expired');
       if (token.revokedAt !== null || connection.revokedAt !== null) return bad('refresh_revoked');
       if (user.disabledAt !== null) return bad('user_disabled');
-      if (token.rotatedAt !== null) {
-        // A client that raced itself presents the token it just used: refused, nothing revoked. Later, it is reuse.
-        if (now - token.rotatedAt <= OAUTH_REFRESH_REUSE_GRACE_MS) return bad('refresh_race');
-        await storage.revokeOAuthConnection(connection.id, 'refresh-reuse', now, {
-          audit: oauthAudit(c, deps, {
-            name: 'oauth.refresh.reused',
-            outcome: 'refresh-reuse',
-            userId: user.id,
-            workspaceId: connection.workspaceId,
-            connectionId: connection.id,
-            target: client.id,
-          }),
-        });
+
+      /** A replay of a rotated token that the grace does not cover: theft is assumed, the connection ends. */
+      const reused = async (): Promise<Response> => {
+        try {
+          await storage.revokeOAuthConnection(connection.id, 'refresh-reuse', now, {
+            audit: oauthAudit(c, deps, {
+              name: 'oauth.refresh.reused',
+              outcome: 'refresh-reuse',
+              userId: user.id,
+              workspaceId: connection.workspaceId,
+              connectionId: connection.id,
+              target,
+            }),
+          });
+        } catch (error) {
+          if (!goneMeanwhile(error)) throw error;
+        }
         return bad('refresh_reused');
-      }
+      };
+      /**
+       * The one replay a just-rotated token is allowed (a client that sent parallel refreshes): a fresh pair, once.
+       * A second replay inside the grace, or any replay after it, is reuse.
+       */
+      const grace = async (): Promise<Response> => {
+        const got = await withFreshPrefixes(async () => {
+          const pair = await tokenPair(connection, now);
+          const won = await storage.graceOAuthRefresh({
+            refreshId: token.id,
+            access: pair.access,
+            refresh: pair.refresh,
+            now,
+            rotatedSince: now - OAUTH_REFRESH_REUSE_GRACE_MS,
+          });
+          return won ? pair : undefined;
+        });
+        if (got === undefined) return reused();
+        return tokenAnswer(c, got.accessToken, got.refreshToken, got.access.expiresAt, now);
+      };
+
+      // A rotated token outside its one grace replay is reuse, whatever else holds.
+      const graceable =
+        token.rotatedAt !== null &&
+        now - token.rotatedAt <= OAUTH_REFRESH_REUSE_GRACE_MS &&
+        token.graceBy === null;
+      if (token.rotatedAt !== null && !graceable) return reused();
+      // The connection's workspace, and whether the person still reaches it: a refresh is no way around a lost grant.
+      const workspace = await storage.getWorkspace(connection.workspaceId);
       if (resource !== undefined) {
         const name = workspaceFromResource(iss, resource);
-        const workspace = name === undefined ? undefined : await storage.getWorkspace(connection.workspaceId);
-        if (workspace === undefined || workspace.name !== name)
+        if (workspace === undefined || name === undefined || workspace.name !== name)
           return refuse(c, 400, 'invalid_target', 'resource is not the workspace of this connection.', {
             name: 'oauth.token.denied',
             reason: 'resource',
           });
       }
-      const pair = await tokenPair(connection, now);
-      const won = await storage.rotateOAuthRefresh({
-        refreshId: token.id,
-        access: pair.access,
-        refresh: pair.refresh,
-        now,
+      if (
+        workspace === undefined ||
+        (await effectiveAccess(deps, user.id, workspace.name, now)) === undefined
+      )
+        return invalidGrant(
+          'no_access',
+          'You no longer have access to the workspace of this connection.',
+          false,
+        );
+      if (graceable) return grace();
+      const rotated = await withFreshPrefixes(async () => {
+        const pair = await tokenPair(connection, now);
+        const won = await storage.rotateOAuthRefresh({
+          refreshId: token.id,
+          access: pair.access,
+          refresh: pair.refresh,
+          now,
+        });
+        return won ? pair : undefined;
       });
-      if (!won) return bad('refresh_race');
-      return tokenAnswer(c, pair.accessToken, pair.refreshToken, pair.access.expiresAt, now);
+      if (rotated !== undefined)
+        return tokenAnswer(c, rotated.accessToken, rotated.refreshToken, rotated.access.expiresAt, now);
+      // Lost a race: another request rotated it just now (this is the grace case), or it was revoked meanwhile.
+      const again = await storage.findOAuthToken(token.prefix);
+      if (again?.token.rotatedAt !== null && again?.token.rotatedAt !== undefined) return grace();
+      return bad('refresh_revoked');
     }
 
+    // RFC 6749 §5.2: a missing grant type is a malformed request; an unknown one is unsupported.
+    if (grant === undefined || grant === null || grant === '')
+      return refuse(c, 400, 'invalid_request', 'grant_type is required.', {
+        name: 'oauth.token.denied',
+        reason: 'grant_type_missing',
+      });
     return refuse(
       c,
       400,
@@ -767,15 +991,20 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       found.connection.revokedAt === null
     ) {
       const now = clock.now();
-      await storage.revokeOAuthConnection(found.connection.id, 'client', now, {
-        audit: oauthAudit(c, deps, {
-          name: 'oauth.revoke',
-          userId: found.user.id,
-          workspaceId: found.connection.workspaceId,
-          connectionId: found.connection.id,
-          target: client.id,
-        }),
-      });
+      try {
+        await storage.revokeOAuthConnection(found.connection.id, 'client', now, {
+          audit: oauthAudit(c, deps, {
+            name: 'oauth.revoke',
+            userId: found.user.id,
+            workspaceId: found.connection.workspaceId,
+            connectionId: found.connection.id,
+            target: await clientAuditTarget(client.id),
+          }),
+        });
+      } catch (error) {
+        // Purged or deleted meanwhile: it is revoked either way.
+        if (!goneMeanwhile(error)) throw error;
+      }
     }
     return c.body(null, 200, NO_STORE);
   });
@@ -784,7 +1013,8 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
 
   app.post('/register', async (c) => {
     if (!(await ort.dcrEnabled())) return oauthError(c, 404, 'not_found', 'Not found.');
-    const throttled = await limited(c, ['oauth', 'oauth-register']);
+    // Per address, and from everyone together, so many addresses cannot fill the registration cap quickly.
+    const throttled = await limited(c, ['oauth', 'oauth-register'], [OAUTH_REGISTER_GLOBAL_KEY]);
     if (throttled !== undefined) return throttled;
     const invalid = (error: string, description: string, reason: string): Promise<Response> =>
       refuse(c, 400, error, description, { name: 'oauth.register.denied', reason });
@@ -796,7 +1026,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     } catch {
       return invalid('invalid_client_metadata', 'The registration is not valid JSON.', 'json');
     }
-    const checked = validateRegistration(body);
+    const checked = validateRegistration(body, { issuer: iss });
     if (!checked.ok) return invalid(checked.error, checked.description, checked.error);
     const now = clock.now();
     const id = generateDcrClientId(bytes);
@@ -813,9 +1043,13 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
           createdAt: now,
           updatedAt: now,
           lastUsedAt: null,
+          grantTypes: checked.request.grantTypes,
+          // Pending until an owner approves it in the panel (ADR-0019 amendment, consent phishing).
+          approvedAt: null,
         },
         OAUTH_MAX_DCR_CLIENTS,
         { audit: oauthAudit(c, deps, { name: 'oauth.register', target: id }) },
+        { unconnectedCap: OAUTH_MAX_UNCONNECTED_DCR_CLIENTS },
       );
     } catch (error) {
       if (error instanceof StorageGuardError) {

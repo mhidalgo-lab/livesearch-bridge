@@ -127,11 +127,14 @@ export interface ApiOAuthClient {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly liveConnections: number;
+  /** A registered client nobody approved yet. */
+  readonly pending: boolean;
 }
 export interface ApiOAuthSettings {
   readonly enabled: boolean;
   readonly metadataHosts: 'any' | readonly string[];
   readonly dcr: boolean;
+  readonly pendingClients: number;
 }
 
 /** Page size of every panel table (the API allows up to 200). */

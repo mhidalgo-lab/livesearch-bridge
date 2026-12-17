@@ -265,7 +265,9 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
         secret_hash TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
-        last_used_at INTEGER
+        last_used_at INTEGER,
+        grant_types TEXT NOT NULL DEFAULT '["authorization_code","refresh_token"]',
+        approved_at INTEGER
       )`,
       // The registration cap counts by kind; the purge of unused registrations walks by creation time.
       `CREATE INDEX oauth_clients_kind ON oauth_clients (kind, created_at)`,
@@ -308,7 +310,8 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX oauth_connections_code ON oauth_connections (code_hash) WHERE code_hash IS NOT NULL`,
       `CREATE INDEX oauth_connections_expires ON oauth_connections (expires_at)`,
       `CREATE INDEX oauth_connections_revoked ON oauth_connections (revoked_at) WHERE revoked_at IS NOT NULL`,
-      // `replaced_by` marks which rotation won (the claim the inserts of the same batch check).
+      // `replaced_by` marks which rotation won (the claim the inserts of the same batch check); `grace_by` the one
+      // pair a just-rotated token may still mint inside the reuse grace (a client racing itself).
       `CREATE TABLE oauth_tokens (
         id TEXT PRIMARY KEY,
         connection_id TEXT NOT NULL REFERENCES oauth_connections (id) ON DELETE CASCADE,
@@ -319,9 +322,12 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
         expires_at INTEGER NOT NULL,
         rotated_at INTEGER,
         replaced_by TEXT,
-        revoked_at INTEGER
+        revoked_at INTEGER,
+        grace_by TEXT
       )`,
       `CREATE INDEX oauth_tokens_connection ON oauth_tokens (connection_id)`,
+      // Rotated refresh tokens are kept a while for reuse detection, then purged by rotation time.
+      `CREATE INDEX oauth_tokens_rotated ON oauth_tokens (rotated_at) WHERE rotated_at IS NOT NULL`,
       `CREATE INDEX oauth_tokens_expires ON oauth_tokens (expires_at)`,
       `ALTER TABLE audit ADD COLUMN connection_id TEXT`,
     ],

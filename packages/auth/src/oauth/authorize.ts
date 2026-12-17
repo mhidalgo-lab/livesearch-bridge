@@ -5,12 +5,16 @@
 import type { OAuthClientMetadata } from './client.ts';
 import { OAUTH_MAX_URI_LENGTH, OAUTH_SCOPE } from './constants.ts';
 import { isCodeChallenge } from './pkce.ts';
-import { matchRedirectUri } from './redirect.ts';
+import { isOnOrigin, isValidRedirectUri, matchRedirectUri } from './redirect.ts';
 import { workspaceFromResource, workspaceResource } from './resource.ts';
 
 /** Reasons the request cannot even be answered with a redirect. */
 export type AuthorizationFatalReason =
-  'client_id_missing' | 'client_unknown' | 'redirect_uri_missing' | 'redirect_uri_mismatch';
+  | 'client_id_missing'
+  | 'client_unknown'
+  | 'redirect_uri_missing'
+  | 'redirect_uri_mismatch'
+  | 'redirect_uri_own_origin';
 
 /** OAuth error codes sent back to the client (RFC 6749 §4.1.2.1, RFC 8707 `invalid_target`). */
 export type AuthorizationErrorCode =
@@ -75,6 +79,27 @@ export function authorizationClientId(params: URLSearchParams): string | Authori
 }
 
 /**
+ * The checks that need no client and no storage, made before a person without a session is sent to sign in (so a
+ * malformed request never costs a sign-in): the shape of `client_id`, the syntax of `redirect_uri` when sent,
+ * `response_type`, PKCE and `resource`. `looksLikeClientId` decides which `client_id` values this server could resolve.
+ * True when the request is worth a sign-in.
+ */
+export function precheckAuthorizationRequest(
+  params: URLSearchParams,
+  ctx: { readonly issuer: string; readonly looksLikeClientId: (id: string) => boolean },
+): boolean {
+  const id = authorizationClientId(params);
+  if (typeof id !== 'string' || !ctx.looksLikeClientId(id)) return false;
+  for (const name of KNOWN) if (params.getAll(name).length > 1) return false;
+  if (!isValidRedirectUri(once(params, 'redirect_uri'))) return false;
+  if (once(params, 'response_type') !== 'code') return false;
+  if (!isCodeChallenge(once(params, 'code_challenge'))) return false;
+  if (once(params, 'code_challenge_method') !== 'S256') return false;
+  const resource = once(params, 'resource');
+  return typeof resource === 'string' && workspaceFromResource(ctx.issuer, resource) !== undefined;
+}
+
+/**
  * Validate an authorization request against the resolved client (`undefined` when it could not be resolved).
  * `issuer` is the origin of `LB_PUBLIC_URL`.
  */
@@ -90,16 +115,13 @@ export function validateAuthorizationRequest(
 
   const presented = once(params, 'redirect_uri');
   if (presented === null) return { kind: 'fatal', reason: 'redirect_uri_mismatch' };
-  let redirectUri: string;
-  if (presented === undefined || presented === '') {
-    // OAuth 2.1 §4.1.1: optional when the client registered exactly one.
-    if (client.redirectUris.length !== 1) return { kind: 'fatal', reason: 'redirect_uri_missing' };
-    redirectUri = client.redirectUris[0] as string;
-  } else {
-    if (!matchRedirectUri(client.redirectUris, presented))
-      return { kind: 'fatal', reason: 'redirect_uri_mismatch' };
-    redirectUri = presented;
-  }
+  // Always required (ADR-0019 amendment): the token request must repeat it (OAuth 2.1 §4.1.3), so it must be sent here.
+  if (presented === undefined || presented === '') return { kind: 'fatal', reason: 'redirect_uri_missing' };
+  if (!matchRedirectUri(client.redirectUris, presented))
+    return { kind: 'fatal', reason: 'redirect_uri_mismatch' };
+  const redirectUri = presented;
+  // A code is never sent back to this server itself (it would land in a page of ours, with the code in the URL).
+  if (isOnOrigin(redirectUri, ctx.issuer)) return { kind: 'fatal', reason: 'redirect_uri_own_origin' };
 
   // From here on errors go back to the client. `state` is echoed only when it is acceptable.
   const stateRaw = once(params, 'state');
@@ -132,14 +154,11 @@ export function validateAuthorizationRequest(
     return error('invalid_request', 'PKCE is required: send code_challenge with code_challenge_method=S256.');
   if (once(params, 'code_challenge_method') !== 'S256')
     return error('invalid_request', 'Only the S256 code challenge method is supported.');
+  // Scopes this server does not know are ignored (RFC 6749 §3.3 lets a server grant less than asked): the grant is
+  // always `mcp`. A malformed value is still an error.
   const scope = once(params, 'scope');
-  if (
-    scope !== undefined &&
-    scope !== null &&
-    scope !== '' &&
-    scope.split(' ').some((s) => s !== OAUTH_SCOPE)
-  )
-    return error('invalid_scope', 'The only scope is mcp.');
+  if (typeof scope === 'string' && (scope.length > 1000 || !/^[\x21\x23-\x5b\x5d-\x7e ]*$/.test(scope)))
+    return error('invalid_scope', 'scope is not a valid list of scopes.');
   const resource = once(params, 'resource');
   if (resource === undefined || resource === null || resource === '')
     return error('invalid_target', 'resource is required: the URL of the workspace, as /mcp/{workspace}.');

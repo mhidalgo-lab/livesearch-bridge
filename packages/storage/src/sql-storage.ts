@@ -173,6 +173,8 @@ const OAUTH_CLIENT = [
   'created_at',
   'updated_at',
   'last_used_at',
+  'grant_types',
+  'approved_at',
 ] as const;
 const OAUTH_CODE = [
   'hash',
@@ -209,13 +211,18 @@ const OAUTH_TOKEN = [
   'rotated_at',
   'replaced_by',
   'revoked_at',
+  'grace_by',
 ] as const;
 
 const DEAD_ROW_GRACE_MS = 86_400_000;
 /** Revoked or expired OAuth connections are kept this long for the lists, then purged (ADR-0019). */
 const OAUTH_DEAD_GRACE_MS = 30 * 86_400_000;
 /** A registered client never used for a connection is purged after this long (ADR-0019). */
-const OAUTH_UNUSED_CLIENT_MS = 86_400_000;
+const OAUTH_UNUSED_CLIENT_MS = 3_600_000;
+/** A registered client with no live connection and no use for this long is purged. */
+const OAUTH_IDLE_CLIENT_MS = 30 * 86_400_000;
+/** Rotated refresh tokens are kept this long for reuse detection. */
+const OAUTH_ROTATED_KEEP_MS = 7 * 86_400_000;
 const SESSION_PAGE_DEFAULT = 50;
 const SESSION_PAGE_MAX = 200;
 const AUDIT_INSERT = AUDIT.slice(1);
@@ -433,6 +440,8 @@ const oauthClientFrom = (r: Row, p = ''): OAuthClientRow => ({
   createdAt: num(r[`${p}created_at`]),
   updatedAt: num(r[`${p}updated_at`]),
   lastUsedAt: numOrNull(r[`${p}last_used_at`]),
+  grantTypes: strList(r[`${p}grant_types`]) as OAuthClientRow['grantTypes'],
+  approvedAt: numOrNull(r[`${p}approved_at`]),
 });
 const oauthClientParams = (c: OAuthClientRow): SqlValue[] => [
   c.id,
@@ -444,6 +453,8 @@ const oauthClientParams = (c: OAuthClientRow): SqlValue[] => [
   c.createdAt,
   c.updatedAt,
   c.lastUsedAt,
+  json(c.grantTypes),
+  c.approvedAt,
 ];
 
 const oauthCodeFrom = (r: Row): OAuthCodeRow => ({
@@ -496,6 +507,7 @@ const oauthTokenFrom = (r: Row, p = ''): OAuthTokenRow => ({
   rotatedAt: numOrNull(r[`${p}rotated_at`]),
   replacedBy: strOrNull(r[`${p}replaced_by`]),
   revokedAt: numOrNull(r[`${p}revoked_at`]),
+  graceBy: strOrNull(r[`${p}grace_by`]),
 });
 const oauthTokenParams = (t: OAuthTokenRow): SqlValue[] => [
   t.id,
@@ -508,6 +520,7 @@ const oauthTokenParams = (t: OAuthTokenRow): SqlValue[] => [
   t.rotatedAt,
   t.replacedBy,
   t.revokedAt,
+  t.graceBy,
 ];
 
 const auditParams = (a: NewAuditRow): SqlValue[] => [
@@ -1853,11 +1866,14 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
 
     // ---- OAuth (ADR-0019)
-    async registerOAuthClient(c, cap, a) {
-      // The cap is part of both statements, so parallel registrations cannot pass a count made earlier.
+    async registerOAuthClient(c, cap, a, options = {}) {
+      // The caps are part of both statements, so parallel registrations cannot pass a count made earlier. Clients that
+      // never connected hold at most `unconnectedCap` slots: the rest is kept for clients people really use.
+      const unconnected = options.unconnectedCap ?? cap;
       const under = {
-        sql: "(SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr') < ?",
-        params: [cap] as SqlValue[],
+        sql: `(SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr') < ?
+                AND (SELECT COUNT(*) FROM oauth_clients WHERE kind = 'dcr' AND last_used_at IS NULL) < ?`,
+        params: [cap, unconnected] as SqlValue[],
       };
       const results = await batch([
         guardedAudit(a, under),
@@ -1873,6 +1889,21 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       });
       return r && oauthClientFrom(r);
     },
+    async approveOAuthClient(id, now, a) {
+      await changeExisting('oauth_clients', id, a, [
+        {
+          sql: "UPDATE oauth_clients SET approved_at = COALESCE(approved_at, ?) WHERE id = ? AND kind = 'dcr'",
+          params: [now, id],
+        },
+      ]);
+    },
+    async countPendingOAuthClients() {
+      const r = await one({
+        sql: "SELECT COUNT(*) AS n FROM oauth_clients WHERE kind = 'dcr' AND approved_at IS NULL",
+        params: [],
+      });
+      return num(r?.['n']);
+    },
     async countOAuthClients(kind) {
       const r = await one({
         sql: `SELECT COUNT(*) AS n FROM oauth_clients${kind === undefined ? '' : ' WHERE kind = ?'}`,
@@ -1887,6 +1918,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         where.push('c.kind = ?');
         params.push(filter.kind);
       }
+      if (filter.pending === true) where.push("c.kind = 'dcr' AND c.approved_at IS NULL");
       return keyset<OAuthClientListRow>(
         {
           select: `${list(OAUTH_CLIENT, 'c')}, (SELECT COUNT(*) FROM oauth_connections o
@@ -1914,7 +1946,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         statements.push({
           sql: `INSERT INTO oauth_clients (${OAUTH_CLIENT.join(', ')}) VALUES (${marks(OAUTH_CLIENT.length)})
                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris,
-                  auth_method = excluded.auth_method, updated_at = excluded.updated_at
+                  auth_method = excluded.auth_method, grant_types = excluded.grant_types,
+                  updated_at = excluded.updated_at
                 WHERE oauth_clients.kind = excluded.kind`,
           params: oauthClientParams(c),
         });
@@ -1970,7 +2003,9 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         },
         conditionalInsert('oauth_connections', OAUTH_CONNECTION, oauthConnectionParams(c), cond),
         conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(access), created),
-        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(refresh), created),
+        ...(refresh === undefined
+          ? []
+          : [conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(refresh), created)]),
         {
           sql: `UPDATE oauth_clients SET last_used_at = ? WHERE id = ? AND ${created.sql}`,
           params: [now, c.clientId, ...created.params],
@@ -2019,6 +2054,26 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           sql: `UPDATE oauth_connections SET last_used_at = ? WHERE id = ? AND ${claimed.sql}`,
           params: [now, refresh.connectionId, ...claimed.params],
         },
+      ]);
+      return (results[0]?.changes ?? 0) === 1;
+    },
+    async graceOAuthRefresh(input) {
+      const { refreshId, access, refresh, now, rotatedSince } = input;
+      const claimed = {
+        sql: 'EXISTS (SELECT 1 FROM oauth_tokens WHERE id = ? AND grace_by = ?)',
+        params: [refreshId, refresh.id] as SqlValue[],
+      };
+      const results = await batch([
+        {
+          sql: `UPDATE oauth_tokens SET grace_by = ?
+                  WHERE id = ? AND kind = 'refresh' AND rotated_at IS NOT NULL AND rotated_at >= ? AND grace_by IS NULL
+                    AND revoked_at IS NULL AND expires_at > ?
+                    AND EXISTS (SELECT 1 FROM oauth_connections c WHERE c.id = oauth_tokens.connection_id
+                      AND c.revoked_at IS NULL AND c.expires_at > ?)`,
+          params: [refresh.id, refreshId, rotatedSince, now, now],
+        },
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(access), claimed),
+        conditionalInsert('oauth_tokens', OAUTH_TOKEN, oauthTokenParams(refresh), claimed),
       ]);
       return (results[0]?.changes ?? 0) === 1;
     },
@@ -2224,6 +2279,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       const dead = now - grace;
       const oauthDead = now - (options.oauthGraceMs ?? OAUTH_DEAD_GRACE_MS);
       const unusedBefore = now - (options.unusedClientMs ?? OAUTH_UNUSED_CLIENT_MS);
+      const idleBefore = now - (options.idleClientMs ?? OAUTH_IDLE_CLIENT_MS);
+      const rotatedBefore = now - (options.rotatedKeepMs ?? OAUTH_ROTATED_KEEP_MS);
       // One batch: three bounded deletes, each walking an index or a small table.
       const results = await batch([
         {
@@ -2244,9 +2301,15 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           sql: 'DELETE FROM oauth_codes WHERE hash IN (SELECT hash FROM oauth_codes WHERE expires_at <= ? LIMIT ?)',
           params: [now, limit],
         },
+        // Tokens past use: expired, rotated more than a week ago (reuse detection keeps them that long), or of a
+        // revoked connection (which can mint nothing again; the connection row itself stays for the lists).
         {
-          sql: 'DELETE FROM oauth_tokens WHERE id IN (SELECT id FROM oauth_tokens WHERE expires_at <= ? LIMIT ?)',
-          params: [now, limit],
+          sql: `DELETE FROM oauth_tokens WHERE id IN (
+                  SELECT id FROM oauth_tokens WHERE expires_at <= ? UNION
+                  SELECT id FROM oauth_tokens WHERE rotated_at < ? UNION
+                  SELECT t.id FROM oauth_tokens t JOIN oauth_connections c ON c.id = t.connection_id
+                    WHERE c.revoked_at IS NOT NULL LIMIT ?)`,
+          params: [now, rotatedBefore, limit],
         },
         {
           sql: `DELETE FROM oauth_connections WHERE id IN (
@@ -2257,8 +2320,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         {
           sql: `DELETE FROM oauth_clients WHERE id IN (
                   SELECT id FROM oauth_clients c WHERE c.kind = 'dcr' AND c.created_at < ? AND c.last_used_at IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM oauth_connections o WHERE o.client_id = c.id) LIMIT ?)`,
-          params: [unusedBefore, limit],
+                    AND NOT EXISTS (SELECT 1 FROM oauth_connections o WHERE o.client_id = c.id) UNION
+                  SELECT id FROM oauth_clients c WHERE c.kind = 'dcr' AND c.last_used_at < ?
+                    AND NOT EXISTS (SELECT 1 FROM oauth_connections o WHERE o.client_id = c.id
+                      AND o.revoked_at IS NULL AND o.expires_at > ?) LIMIT ?)`,
+          params: [unusedBefore, idleBefore, now, limit],
         },
       ]);
       return {

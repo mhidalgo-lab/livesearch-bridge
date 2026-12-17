@@ -17,11 +17,18 @@ export interface BucketState {
 
 /**
  * A bucket of the per-minute classes idle for this long has refilled completely, so it is the same as no bucket and may
- * be deleted. The `oauth-register` class refills over an hour (`RATE_CLASS_PERIOD_MS`).
+ * be deleted. The `oauth-register` and `oauth-global` classes refill over an hour (`RATE_CLASS_PERIOD_MS`).
  */
 export const FULL_REFILL_MS = 60_000;
 
-export const RATE_CLASSES: readonly RateClass[] = ['token', 'user', 'credential', 'oauth', 'oauth-register'];
+export const RATE_CLASSES: readonly RateClass[] = [
+  'token',
+  'user',
+  'credential',
+  'oauth',
+  'oauth-register',
+  'oauth-global',
+];
 
 export const classOf: (key: string) => RateClass = rateClassOf;
 

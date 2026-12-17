@@ -66,35 +66,39 @@ A client is identified in one of three ways:
     JSON. It must say:
     - `client_id`: equal to the URL;
     - `redirect_uris`: 1 to 10 entries;
-    - `client_name`: optional, at most 100 characters;
+    - `client_name`: optional, cleaned and cut to 60 characters (amended);
     - `token_endpoint_auth_method`: absent or `none`.
   - Fetched documents are cached per process or isolate for 5 minutes, at most 500 of them.
   - The fetch happens only at `/oauth/authorize`, after the person has a panel session, so an anonymous request never
     makes the server fetch anything.
 - **DCR**: `client_id` `lbc_{22 base64url}`, issued by `/oauth/register` while the switch (setting
   `oauth.dcr`, default off, changed by an owner in the panel or the admin API) is on.
-  - The body is JSON, at most 16 KiB: `redirect_uris` (1 to 10), `client_name` (at most 100), `grant_types` (a subset
+  - The body is JSON, at most 16 KiB: `redirect_uris` (1 to 10), `client_name` (cut to 60), `grant_types` (a subset
     of the two supported), `response_types` (`code`), `token_endpoint_auth_method` (`none`, the default, or
     `client_secret_basic` / `client_secret_post`). Unknown fields are ignored, as RFC 7591 asks.
   - A confidential client gets a 32-byte secret, stored as SHA-256 and shown once.
-  - At most 1 000 registered clients. A client never used for a connection is purged 24 hours after registration.
+  - At most 1 000 registered clients, 900 of them never connected. A client never used for a connection is purged 1
+    hour after registration; one idle for 30 days with no live connection, too. A new client is pending until an
+    owner approves it (amended).
 - **Redirect URIs** are compared as exact strings, except for loopback. An `http:` redirect to `127.0.0.1`, `[::1]` or
   `localhost` matches whatever its port (RFC 8252 §7.3). Otherwise a redirect must be `https:`, or a private-use scheme
-  in reverse-domain form (it contains a dot, RFC 8252 §7.1). No fragment, no credentials, at most 512 characters.
+  in reverse-domain form (two or more labels, none a web scheme, RFC 8252 §7.1). No fragment, no credentials, at most
+  512 characters, never on the issuer's own origin (amended).
 - Client names and every value from a document are untrusted text. Pages escape them. The consent page also shows the
-  `client_id` host (CIMD) or "registered client" (DCR) and the redirect host, which a document cannot pick freely.
+  `client_id` host (CIMD) or "Unverified app, registered here" (DCR) and the redirect host, which a document cannot
+  pick freely.
 
 ### Authorization request (`GET /oauth/authorize`)
 
-- `client_id` and `redirect_uri` are checked first. If either is wrong, the person sees an error page and is never
-  redirected.
+- `client_id` and `redirect_uri` (required, amended) are checked first. If either is wrong, the person sees an error
+  page and is never redirected.
 - Every later error redirects to the client with `error`, `error_description` (our own text), `state` and `iss`.
 - Required parameters:
   - `response_type=code`;
   - `code_challenge` (43 to 128 characters of the PKCE alphabet) with `code_challenge_method=S256` (plain is refused);
   - `resource`.
 - `resource` must equal `{issuer}/mcp/{name}` for a valid workspace name (a trailing slash is tolerated). This binds the
-  request to one workspace. `scope`, if sent, must be `mcp`.
+  request to one workspace. Unknown `scope` values are ignored and the grant is `mcp` (amended).
 - `state`, if sent, is passed back as is (at most 512 characters).
 - Without a session, the browser goes to sign-in with `next` set to the full authorize URL. `safeNext` accepts
   `/oauth/authorize?…` up to 2 048 characters, besides the panel paths.
@@ -129,7 +133,8 @@ Requests are form-encoded. Answers are JSON with `Cache-Control: no-store`, and 
 - A public client sends `client_id`.
 - A confidential DCR client authenticates with HTTP Basic or `client_secret` in the form. The comparison runs in
   constant time on the digests.
-- Every failure counts against the failure throttle.
+- Every failure of a guess (an unknown client or token, a wrong secret or digest) counts against the failure throttle;
+  a real token or code that is expired, revoked or raced does not (amended).
 
 **`authorization_code`**
 
@@ -150,7 +155,8 @@ Requests are form-encoded. Answers are JSON with `Cache-Control: no-store`, and 
 - A refresh token that was already rotated:
   - more than 10 seconds after its rotation, is reuse: the whole connection is revoked and audited
     (`oauth.refresh.reused`);
-  - within 10 seconds, it is refused with `invalid_grant` and revokes nothing (a client that raced itself).
+  - within 10 seconds, the first replay gets one fresh pair (a client that raced itself); a second replay is reuse
+    (amended, see the security review).
 - A refused or revoked connection gives `invalid_grant`.
 - Expiry is checked first: the refresh token expires 30 days after its issue (the idle limit), and the connection 90
   days after its creation (absolute). A refresh never extends the absolute limit.
@@ -197,7 +203,7 @@ Requests are form-encoded. Answers are JSON with `Cache-Control: no-store`, and 
   - disabling or deleting a user revokes everything the user holds;
   - a reused refresh token revokes its connection.
 - Purge: the scheduled job and `serve`'s periodic purge delete expired codes, tokens past expiry, connections revoked
-  or expired more than 30 days ago, and unused DCR clients older than 24 hours.
+  or expired more than 30 days ago, and unused DCR clients older than 1 hour (amended).
 
 ### Abuse controls (P6-06)
 
@@ -232,14 +238,14 @@ sign-in, and the change is audited.
 New tables:
 
 - `oauth_clients`: `id` (the CIMD URL or `lbc_…`), `kind` (`cimd` or `dcr`), `name`, `redirect_uris` (JSON),
-  `auth_method`, `secret_hash`, `created_at`, `updated_at`, `last_used_at`. A CIMD row is upserted when consent is
-  given, so the token endpoint never fetches.
+  `auth_method`, `secret_hash`, `created_at`, `updated_at`, `last_used_at`, `grant_types` (JSON) and `approved_at`
+  (amended). A CIMD row is upserted when consent is given, so the token endpoint never fetches.
 - `oauth_codes`: `hash` PK, `client_id`, `user_id`, `workspace_id`, `redirect_uri`, `resource`, `challenge`,
   `created_at`, `expires_at`.
 - `oauth_connections`: `id`, `user_id`, `client_id`, `workspace_id`, `client_name`, `created_at`, `last_used_at`,
   `expires_at`, `revoked_at`, `revoked_reason`, `code_hash` (to revoke on code reuse).
 - `oauth_tokens`: `id`, `connection_id`, `kind` (`access` or `refresh`), `prefix` UNIQUE, `hash`, `created_at`,
-  `expires_at`, `rotated_at` (refresh), `revoked_at`.
+  `expires_at`, `rotated_at` (refresh), `revoked_at`, and (amended) `replaced_by` and `grace_by`.
 
 Changes to existing tables: `audit.connection_id` is added, and foreign keys cascade from users, workspaces, clients
 and connections. The transfer bundle carries none of these tables: a moved server makes clients connect again, as it
@@ -270,7 +276,6 @@ These were recorded while building the phase, before release.
 
 ### Registration
 
-- A DCR `scope`, when sent, must include `mcp`.
 - A confidential client may authenticate with either secret method (HTTP Basic or `client_secret_post`).
 
 ### Discovery and rate limits
@@ -280,6 +285,8 @@ These were recorded while building the phase, before release.
 - The Worker has a second Rate Limiting binding, `RATE_LIMIT_OAUTH_REGISTER`, for registration. A binding's period can
   only be 10 or 60 seconds, so with the bindings the registration limit is 10 per minute per location. `serve` and the
   Durable Object limiter enforce 10 per hour exactly.
+- The protected resource metadata answers CORS only on its exact path, `/.well-known/oauth-protected-resource/mcp/{name}`
+  with a valid workspace name, not on every path under the prefix.
 
 ### Admin API
 
@@ -289,9 +296,83 @@ These were recorded while building the phase, before release.
   would be decoded before routing.
 - The audit API gains a `namePrefix` filter, which the panel uses as `oauth.*`.
 
+### Security review (2026-12-17)
+
+A code review and security audit of the phase changed these points. The owner decided A and B.
+
+#### A. Registered clients wait for an owner's approval
+
+- A client registered at `/oauth/register` starts *pending* (`oauth_clients.approved_at` is null). Its authorization
+  request shows a page that says it awaits approval; it never redirects, so the client learns nothing.
+- An owner approves it with `POST /admin/v1/oauth/clients/approve?id=…` or the panel's OAuth screen. Approval is
+  owner-only, needs a recent sign-in and is audited (`oauth.client.approve`). The panel and `GET /oauth/settings`
+  show how many are pending; `GET /oauth/clients?state=pending` lists them.
+- The consent page labels every registered client "Unverified app, registered here {time ago}", presents its name as
+  the client's own claim ("an application that calls itself …") and shows the redirect host prominently.
+- Client metadata documents need no approval: their host is the operator's allow-list, and the page shows it.
+
+#### B. Client metadata documents on Node with `*`
+
+- The resolver takes a `resolveHost(name)` seam. Before a fetch it resolves the host and refuses it unless every
+  address is public: private, loopback, link-local, CGNAT, unique-local, multicast, reserved and documentation ranges,
+  and IPv4-mapped, NAT64 and 6to4 forms of them, are refused (`address_refused`).
+- `serve` always wires it to the system resolver, and fetches documents through a pinned HTTPS client: the socket's
+  own lookup vets every address, so the connection goes to a vetted address and there is no window between the check
+  and the connection. No new dependency (`node:https`). HTTPS only, no redirect followed.
+- The Worker needs none of this: its requests leave from Cloudflare's network, not the operator's.
+
+#### Other changes
+
+- **Failure throttle.** Only guesses count: a malformed, unknown or mismatched token (OAuth or device). An expired,
+  revoked or disabled-user token whose digest matched, an expired, revoked or raced refresh token, and a refresh
+  refused because access was lost do not, so a hosted client's shared egress address is not throttled for routine
+  expiry.
+- **Registration cap.** A registered client never used for a connection is purged after 1 hour (was 24 hours); one
+  with no live connection and no use for 30 days is purged too. Clients that never connected may hold at most 900 of
+  the 1 000 places. A global bucket, `oauth-global:register`, allows 30 registrations an hour from everyone together
+  on `serve` and with the Durable Object limiter; with the Worker's bindings it shares `RATE_LIMIT_OAUTH_REGISTER`, so
+  it is 10 a minute per location there. The bucket is taken in its own limiter call, so the Durable Object limiter
+  keeps it in one object.
+- **Purge.** Both hosts repeat the OAuth purge while a chunk comes back full, within the existing budgets (`serve`
+  until done; the Worker within `PURGE_MAX_CHUNKS` and `PURGE_MAX_MS`, shared with the audit purge). Tokens of revoked
+  connections, and rotated refresh tokens a week after rotation, are deleted; a week covers reuse detection.
+- **Refresh rotation grace.** Within 10 seconds of a rotation, the first replay of the rotated token by the same client
+  gets a fresh pair, recorded in `oauth_tokens.grace_by` by one conditional update, so of parallel replays one wins.
+  A second replay inside the window, or any replay after it, revokes the connection (`refresh-reuse`, audited
+  `oauth.refresh.reused`). The old access token is left to expire (one hour at most), so a client mid-call is not cut.
+- **Lost access.** A valid OAuth token used on its own workspace, when its user no longer reaches that workspace,
+  gets `403 insufficient_scope` instead of 401, so a client stops refreshing in a loop. Only a token bound to that
+  very workspace can see the 403, so it reveals nothing about other workspaces. The refresh grant answers
+  `invalid_grant` when the user has no effective access.
+- **Leniency.** Unknown authorization scopes are ignored and the grant is `mcp`; only a malformed `scope` is refused.
+  DCR ignores unknown `scope` values and truncates a long `client_name`. An empty `client_secret` counts as absent. A
+  missing `grant_type` is `invalid_request`. DCR `grant_types` are stored: a client without `refresh_token` gets no
+  refresh token and its refresh requests get `unauthorized_client`.
+- **Redirect URI.** `redirect_uri` is required at the authorization endpoint and at the token endpoint, even for a
+  client with one registered URI (OAuth 2.1 makes it required at the token endpoint when sent at authorization). No
+  redirect URI and no client id may be on the issuer's own origin. Private-use schemes must be reverse-domain (two or
+  more labels) and no label may look like a web scheme (`http`, `https`, `ws`, `wss`, `ftp`); `javascript`, `data`,
+  `file`, `blob`, `vbscript`, `about`, browser extension and similar schemes are refused.
+- **Before sign-in.** `GET /oauth/authorize` without a session checks the request in memory first (client id shape,
+  redirect URI syntax, response type, PKCE, resource). A request that cannot succeed gets the error page, not a sign-in.
+- **Signed-in authorization.** Each person may make 60 authorization requests a minute (`oauth:user:{id}`), before any
+  client lookup. At most 4 client metadata fetches run at once per process or isolate, and 1 per person; beyond that the
+  page asks to try again. Refusals of one person are audited only while that person is under the failure threshold.
+- **Client names.** NFKC, then controls, format, combining, private-use, unassigned and surrogate characters, line and
+  paragraph separators and the blank fillers (U+115F, U+1160, U+3164, U+FFA0, U+2800, U+180E) are removed, whitespace
+  is collapsed, and the name is cut to 60 characters. A name with nothing visible left is no name; the page then shows
+  the host, or "Unnamed app".
+- **Consent display check.** The form carries a digest of the name, kind and redirect URIs shown. If the client says
+  something else when the form is posted, the page is shown again instead of issuing a code.
+- **Audit targets.** A metadata document client is recorded as its host and the first 12 hex characters of the SHA-256
+  of its URL, not the URL a client chose.
+- **Concurrency.** A random token prefix that collides with a stored one makes the exchange or rotation retry once with
+  new tokens. A client, workspace or connection deleted during a request gives a clean OAuth error or page, not a 500.
+
 ## Consequences
 
-- Hard rule 7 gains a fourth allow-list: the CIMD hosts the operator lists.
+- Hard rule 7 gains a fourth allow-list: the CIMD hosts the operator lists. On `serve` those requests go through a
+  pinned HTTPS client in `apps/cli` that connects only to vetted public addresses (amendment B).
 - The anonymous OAuth endpoints are the first CORS-enabled paths. They carry no cookie and no credential, so `*` is
   safe there. T16 is amended for these paths only.
 - New threats T48 to T55 cover these risks:

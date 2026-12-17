@@ -6402,6 +6402,18 @@
             }
           },
           {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "`pending`: only registered clients awaiting approval.",
+              "type": "string",
+              "enum": [
+                "pending"
+              ]
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -6481,6 +6493,17 @@
                           },
                           "liveConnections": {
                             "type": "number"
+                          },
+                          "approvedAt": {
+                            "description": "A registered client: when an owner approved it. Null for a client metadata document (none needed).",
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "pending": {
+                            "type": "boolean",
+                            "description": "A registered client nobody approved yet: no one can connect it."
                           }
                         },
                         "required": [
@@ -6492,7 +6515,9 @@
                           "createdAt",
                           "updatedAt",
                           "lastUsedAt",
-                          "liveConnections"
+                          "liveConnections",
+                          "approvedAt",
+                          "pending"
                         ],
                         "additionalProperties": false
                       }
@@ -6644,6 +6669,79 @@
         }
       }
     },
+    "/oauth/clients/approve": {
+      "post": {
+        "operationId": "approveOAuthClient",
+        "summary": "Approve a dynamically registered client, so people can connect it",
+        "description": "A client registered at `/oauth/register` starts pending: its consent page says it awaits approval and never redirects. Approving it lets anyone signed in here consent to it; its name and redirect URIs remain its own claims. A client metadata document needs no approval. Approving twice keeps the first time.\n\nAccess: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7e]{1,512}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth/settings": {
       "get": {
         "operationId": "getOAuthSettings",
@@ -6679,12 +6777,17 @@
                     "dcr": {
                       "type": "boolean",
                       "description": "Dynamic client registration (`/oauth/register`) is open."
+                    },
+                    "pendingClients": {
+                      "type": "number",
+                      "description": "Registered clients awaiting an owner's approval."
                     }
                   },
                   "required": [
                     "enabled",
                     "metadataHosts",
-                    "dcr"
+                    "dcr",
+                    "pendingClients"
                   ],
                   "additionalProperties": false
                 }
@@ -6797,12 +6900,17 @@
                     "dcr": {
                       "type": "boolean",
                       "description": "Dynamic client registration (`/oauth/register`) is open."
+                    },
+                    "pendingClients": {
+                      "type": "number",
+                      "description": "Registered clients awaiting an owner's approval."
                     }
                   },
                   "required": [
                     "enabled",
                     "metadataHosts",
-                    "dcr"
+                    "dcr",
+                    "pendingClients"
                   ],
                   "additionalProperties": false
                 }

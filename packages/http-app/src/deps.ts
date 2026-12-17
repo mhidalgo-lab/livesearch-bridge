@@ -69,6 +69,11 @@ export interface AppDeps {
    */
   readonly identityFetch?: FetchLike;
   /**
+   * The fetch client metadata documents (CIMD, ADR-0019) are read with (default: `fetch`, the outbound fetch). The app
+   * only ever calls it for URLs on the hosts of `LB_OAUTH_CLIENT_METADATA_HOSTS`; tests pass a fake client host here.
+   */
+  readonly oauthFetch?: FetchLike;
+  /**
    * The panel (`packages/admin-ui`), mounted at `/admin` behind the session middleware, after `/admin/v1`. Its routes
    * are relative to `/admin`. Mounted only together with `identity`.
    */

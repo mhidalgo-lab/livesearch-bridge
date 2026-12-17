@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Hono environment shared by every route of the team server (ADR-0015, ADR-0017). The request-id and auth
 // middleware set these variables; routes only read them.
-import type { DeviceTokenRow, Role, SessionRow, UserRow } from '@livesearch-bridge/storage';
+import type {
+  DeviceTokenRow,
+  OAuthConnectionRow,
+  Role,
+  SessionRow,
+  UserRow,
+} from '@livesearch-bridge/storage';
 import type { Hono } from 'hono';
 
 /**
  * The authenticated caller of one request: set by the bearer-token middleware (`via: 'token'`, `/mcp/*` and
  * `/admin/v1/*`) or by the session middleware of the panel (`via: 'session'`, `/admin/*`), never by a route. A session
- * never reaches `/mcp/*`.
+ * never reaches `/mcp/*`. An OAuth access token (`via: 'oauth'`, ADR-0019) is accepted on `/mcp/*` only, for the one
+ * workspace of its connection.
  */
 export type Principal =
   | { readonly user: UserRow; readonly via: 'token'; readonly token: DeviceTokenRow }
-  | { readonly user: UserRow; readonly via: 'session'; readonly session: SessionRow };
+  | { readonly user: UserRow; readonly via: 'session'; readonly session: SessionRow }
+  | { readonly user: UserRow; readonly via: 'oauth'; readonly connection: OAuthConnectionRow };
 
 /** What the panel needs to know about the signed-in person and their session (set by the session middleware). */
 export interface PanelContext {

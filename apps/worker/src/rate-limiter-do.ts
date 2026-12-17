@@ -4,9 +4,21 @@
 // atomic and concurrent calls cannot interleave. Rows are pruned by an alarm once they would be full again.
 import { DurableObject } from 'cloudflare:workers';
 import type { RateClass, RateDecision } from '@livesearch-bridge/http-app';
-import { type BucketState, classOf, FULL_REFILL_MS, RATE_CLASSES, takeAll } from './rate-buckets.ts';
+import {
+  type BucketState,
+  classOf,
+  FULL_REFILL_MS,
+  periodOf,
+  RATE_CLASSES,
+  takeAll,
+} from './rate-buckets.ts';
 
+/** The capacity of each class per its period (`RATE_CLASS_PERIOD_MS`), sent with each call. */
 export type PerMinute = Readonly<Record<RateClass, number>>;
+
+/** Buckets of the hourly class are kept until they have refilled (one hour); every other class for a minute. */
+const HOURLY_PREFIX = 'oauth-register:';
+const HOUR_MS = 3_600_000;
 
 const MAX_KEYS_PER_CALL = 4;
 const MAX_KEY_LENGTH = 200;
@@ -49,7 +61,7 @@ export class RateLimiterDO extends DurableObject {
           .toArray()[0];
         const state: BucketState | undefined =
           row === undefined ? undefined : { tokens: row.tokens, at: row.at };
-        return { state, capacity: perMinute[classOf(key)] };
+        return { state, capacity: perMinute[classOf(key)], periodMs: periodOf(key) };
       });
       const taken = takeAll(held, cost, now);
       keys.forEach((key, i) => {
@@ -89,7 +101,19 @@ export class RateLimiterDO extends DurableObject {
     this.#armed = false;
     const sql = this.ctx.storage.sql;
     const now = Date.now();
-    sql.exec('DELETE FROM buckets WHERE at < ?', now - FULL_REFILL_MS);
+    // `substr` rather than LIKE: `_` and `%` in a key would be wildcards.
+    sql.exec(
+      'DELETE FROM buckets WHERE at < ? AND substr(key, 1, ?) <> ?',
+      now - FULL_REFILL_MS,
+      HOURLY_PREFIX.length,
+      HOURLY_PREFIX,
+    );
+    sql.exec(
+      'DELETE FROM buckets WHERE at < ? AND substr(key, 1, ?) = ?',
+      now - HOUR_MS,
+      HOURLY_PREFIX.length,
+      HOURLY_PREFIX,
+    );
     const left = sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM buckets').one().n;
     if (left > 0) {
       this.#armed = true;

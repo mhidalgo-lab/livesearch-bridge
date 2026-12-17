@@ -71,6 +71,8 @@ export interface HarnessOptions {
   readonly identityEnv?: Readonly<Record<string, string>>;
   /** The fetch identity requests use (a fake provider). */
   readonly identityFetch?: FetchLike;
+  /** The fetch client metadata documents (CIMD) are read with (a fake client host). */
+  readonly oauthFetch?: FetchLike;
   readonly panel?: Hono<AppEnv>;
   readonly authPages?: AuthPageRenderer;
 }
@@ -171,6 +173,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     ...(admin === undefined ? {} : { adminRoutes: admin }),
     ...(identity === undefined ? {} : { identity }),
     ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
+    ...(options.oauthFetch === undefined ? {} : { oauthFetch: options.oauthFetch }),
     ...(options.panel === undefined ? {} : { panel: options.panel }),
     ...(options.authPages === undefined ? {} : { authPages: options.authPages }),
   });

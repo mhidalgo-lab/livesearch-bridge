@@ -96,7 +96,12 @@ export const isAuthPath = (path: string): boolean => path === '/auth' || path.st
 
 /** Paths where the origin of `LB_PUBLIC_URL` is an accepted `Origin` (the panel and sign-in, not the APIs). */
 export const acceptsPublicOrigin = (path: string): boolean =>
-  isAuthPath(path) || isPanelPath(path) || path === '/admin/assets' || path.startsWith('/admin/assets/');
+  isAuthPath(path) ||
+  isPanelPath(path) ||
+  path === '/admin/assets' ||
+  path.startsWith('/admin/assets/') ||
+  // The consent form of the OAuth authorization endpoint (ADR-0019) posts from the panel's origin.
+  path === '/oauth/authorize';
 
 /** ADR-0017 CSP. Pages that post to a route which redirects to a provider leave out `form-action` (Chromium applies it to the redirect). */
 export const pageCsp = (formAction: boolean): string =>

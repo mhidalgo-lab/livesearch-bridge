@@ -3,7 +3,7 @@
 // the client address. Middleware order: request id, client address, access log, Host, Origin, body cap, then bearer
 // authentication on `/mcp/*` and `/admin/*`.
 
-import { authenticate } from '@livesearch-bridge/auth';
+import { authenticate, bearerChallenge, isWorkspaceName } from '@livesearch-bridge/auth';
 import { LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
 import { LATEST_VERSION, type TokenScope } from '@livesearch-bridge/storage';
 import { type Context, Hono } from 'hono';
@@ -20,6 +20,9 @@ import { callAdminApi } from './internal-calls.ts';
 import { clientKey } from './ip.ts';
 import { storedKeysOpen } from './keycheck.ts';
 import { mcpRoutes } from './mcp.ts';
+import { looksLikeAccessToken, verifyAccessToken } from './oauth/bearer.ts';
+import { isOAuthCorsPath, oauthRoutes, wellKnownRoutes } from './oauth/routes.ts';
+import { type OAuthRuntime, oauthRuntime } from './oauth/runtime.ts';
 import { panelSession } from './panel-session.ts';
 
 /** How long a key check result is reused by `/readyz`. */
@@ -34,6 +37,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const allowedOrigins = new Set(deps.allowedOrigins);
   // The panel and sign-in (ADR-0017) exist only with identity settings; their origin is the public URL.
   const panel = deps.identity === undefined ? undefined : identityRuntime(deps, deps.identity);
+  // The OAuth authorization server (ADR-0019) exists only with `LB_OAUTH=on`, which needs the panel's settings.
+  const oauth = deps.identity?.oauth.enabled === true ? oauthRuntime(deps, deps.identity.oauth) : undefined;
   const shared = {
     pool: new LimiterPool(deps.concurrency),
     responseCache: deps.cache
@@ -58,7 +63,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     const noStore =
       path.startsWith('/mcp/') ||
       (path.startsWith('/admin/') && !path.startsWith('/admin/assets/')) ||
-      path.startsWith('/auth/');
+      path.startsWith('/auth/') ||
+      path.startsWith('/oauth/');
     const apply = (headers: Headers): void => {
       headers.set('X-Request-Id', id);
       headers.set('X-Content-Type-Options', 'nosniff');
@@ -113,6 +119,26 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       }
     }
     const origin = c.req.header('origin');
+    // The anonymous OAuth endpoints answer browser-based clients of any origin (ADR-0019): CORS `*`, no credentials,
+    // and none of them reads a cookie. Every other path keeps the rule below.
+    if (oauth !== undefined && isOAuthCorsPath(c.req.path)) {
+      if (c.req.method === 'OPTIONS') {
+        return c.body(null, 204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
+          'Access-Control-Max-Age': '600',
+        });
+      }
+      await next();
+      try {
+        c.res.headers.set('Access-Control-Allow-Origin', '*');
+      } catch {
+        c.res = new Response(c.res.body, c.res);
+        c.res.headers.set('Access-Control-Allow-Origin', '*');
+      }
+      return;
+    }
     // The origin of `LB_PUBLIC_URL` is accepted for the panel and sign-in paths only, never for `/mcp` or `/admin/v1`.
     const publicOrigin = panel !== undefined && origin === panel.origin && acceptsPublicOrigin(c.req.path);
     if (origin !== undefined && !publicOrigin && !allowedOrigins.has(origin)) {
@@ -139,8 +165,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // credential is the host's bootstrap secret.
   if (deps.bootstrapSecret !== undefined)
     app.route('/admin/v1/bootstrap', bootstrapRoute(deps, deps.bootstrapSecret));
-  app.use('/mcp/*', bearerAuth(deps, 'mcp'));
-  app.use('/admin/v1/*', bearerAuth(deps, 'admin'));
+  app.use('/mcp/*', bearerAuth(deps, 'mcp', oauth));
+  app.use('/admin/v1/*', bearerAuth(deps, 'admin', undefined));
 
   // Sign-in and the panel (ADR-0017). `/admin/v1` stays cookie-free: the session middleware skips it and the panel
   // reaches the API in process (`callAdminApi`).
@@ -156,6 +182,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     });
     app.route('/auth', authRoutes(deps, panel));
     app.use('/admin/*', panelSession(deps, panel));
+    if (oauth !== undefined) {
+      app.route('/.well-known', wellKnownRoutes(oauth));
+      app.route('/oauth', oauthRoutes(deps, panel, oauth));
+    }
   }
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
@@ -186,7 +216,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     return reason === undefined ? c.json({ status: 'ok' }) : c.json({ status: 'unavailable', reason }, 503);
   });
 
-  app.route('/mcp', mcpRoutes(deps, shared));
+  app.route(
+    '/mcp',
+    mcpRoutes(deps, shared, oauth === undefined ? undefined : (path) => challengeFor(oauth, path, true)),
+  );
 
   // Mount point for the admin REST API (P3-09), behind the same bearer authentication as `/mcp/*`.
   if (deps.adminRoutes !== undefined) app.route('/admin/v1', deps.adminRoutes);
@@ -248,13 +281,39 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   return app;
 }
 
-function bearerAuth(deps: AppDeps, requiredScope: TokenScope): import('hono').MiddlewareHandler<AppEnv> {
+/**
+ * The `WWW-Authenticate` value of a 401 on `path`. While OAuth is on, `/mcp/{workspace}` points at its protected
+ * resource metadata (RFC 9728) and says `invalid_token` when a token was presented; otherwise plain `Bearer`.
+ */
+export function challengeFor(oauth: OAuthRuntime | undefined, path: string, presented: boolean): string {
+  if (oauth === undefined) return 'Bearer';
+  const m = /^\/mcp\/([^/]+)$/.exec(path);
+  const name = m?.[1];
+  if (name === undefined || !isWorkspaceName(name)) return 'Bearer';
+  return bearerChallenge(oauth.issuer, name, presented);
+}
+
+function bearerAuth(
+  deps: AppDeps,
+  requiredScope: TokenScope,
+  oauth: OAuthRuntime | undefined,
+): import('hono').MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const now = deps.clock.now();
-    const result = await authenticate(deps.storage, c.req.header('authorization'), now, { requiredScope });
-    if (result.ok) {
-      c.set('principal', { user: result.user, via: 'token', token: result.token });
-      return next();
+    const header = c.req.header('authorization');
+    // An OAuth access token reaches `/mcp/*` only (ADR-0019); its workspace binding is checked by the MCP route.
+    if (oauth !== undefined && looksLikeAccessToken(header)) {
+      const verified = await verifyAccessToken(deps.storage, header, now);
+      if (verified.ok) {
+        c.set('principal', { user: verified.user, via: 'oauth', connection: verified.connection });
+        return next();
+      }
+    } else {
+      const result = await authenticate(deps.storage, header, now, { requiredScope });
+      if (result.ok) {
+        c.set('principal', { user: result.user, via: 'token', token: result.token });
+        return next();
+      }
     }
     // One generic answer for every reason (missing, malformed, unknown, expired, revoked, disabled).
     const client = c.get('clientAddress');
@@ -264,6 +323,9 @@ function bearerAuth(deps: AppDeps, requiredScope: TokenScope): import('hono').Mi
         'Retry-After': String(wait),
       });
     }
-    return httpError(c, 401, 'unauthorized', 'Authentication required.', { 'WWW-Authenticate': 'Bearer' });
+    const presented = header !== undefined && header !== '';
+    return httpError(c, 401, 'unauthorized', 'Authentication required.', {
+      'WWW-Authenticate': challengeFor(oauth, new URL(c.req.url).pathname, presented),
+    });
   };
 }

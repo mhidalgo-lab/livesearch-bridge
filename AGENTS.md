@@ -39,7 +39,7 @@ pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
 6. **Every upstream string goes inside the envelope** (ADR-0008). Use `shapeResult`; never put catalog text in a
    summary, note or error message outside an `<untrusted-data>` block. The hostile tests check every tool.
 7. **Outbound requests only through `outbound.ts`** and only to the fixed hosts in `livesearch/endpoints.ts` (plus the one ADR-0013 pattern for
-   Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), or a loopback test endpoint. No redirects followed; responses capped before parsing.
+   Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), to the client metadata hosts the operator lists for OAuth (ADR-0019, `LB_OAUTH_CLIENT_METADATA_HOSTS`), or a loopback test endpoint. No redirects followed; responses capped before parsing.
 8. **Declared cost is a ceiling** (ADR-0009). A tool's `cost` is the most upstream requests one call can make;
    tests assert it. Descriptions of tools costing 5 or more say so.
 9. **Read-only in v1** (ADR-0010). The `admin` and `writes` groups are reserved; the registry refuses them.

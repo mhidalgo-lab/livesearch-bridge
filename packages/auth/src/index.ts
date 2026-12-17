@@ -2,6 +2,7 @@
 export * from './access.ts';
 export * from './identity/index.ts';
 export * from './keyring.ts';
+export * from './oauth/index.ts';
 export * from './seal.ts';
 export * from './tokens.ts';
 export * from './transfer.ts';

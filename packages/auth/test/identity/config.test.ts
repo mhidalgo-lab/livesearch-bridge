@@ -23,6 +23,68 @@ function failure(env: Record<string, string>, options?: { allowLoopbackIdp?: boo
 }
 
 describe('identitySettingsFromEnv', () => {
+  it('has OAuth off by default, with the public origin as issuer', () => {
+    const s = identitySettingsFromEnv({ ...BASE, ...GOOGLE });
+    expect(s?.oauth).toEqual({
+      enabled: false,
+      issuer: 'https://bridge.example.test',
+      metadataHosts: [],
+      allowLoopbackMetadata: false,
+    });
+  });
+
+  it('reads LB_OAUTH and the client metadata hosts (ADR-0019)', () => {
+    const s = identitySettingsFromEnv({
+      ...BASE,
+      ...GOOGLE,
+      LB_OAUTH: 'ON',
+      LB_OAUTH_CLIENT_METADATA_HOSTS: 'client.example.com, apps.example.org:8443,client.example.com',
+    });
+    expect(s?.oauth).toMatchObject({
+      enabled: true,
+      metadataHosts: ['client.example.com', 'apps.example.org:8443'],
+    });
+    const any = identitySettingsFromEnv({
+      ...BASE,
+      ...GOOGLE,
+      LB_OAUTH: 'on',
+      LB_OAUTH_CLIENT_METADATA_HOSTS: '*',
+    });
+    expect(any?.oauth.metadataHosts).toBe('any');
+    expect(any?.warnings.join(' ')).toMatch(/LB_OAUTH_CLIENT_METADATA_HOSTS=\*/);
+    const none = identitySettingsFromEnv({ ...BASE, ...GOOGLE, LB_OAUTH: 'on' });
+    expect(none?.warnings.join(' ')).toMatch(/dynamic registration/);
+    const test = identitySettingsFromEnv({ ...BASE, ...GOOGLE, LB_OAUTH: 'on' }, { allowLoopbackIdp: true });
+    expect(test?.oauth.allowLoopbackMetadata).toBe(true);
+  });
+
+  it('refuses OAuth without the panel, and bad OAuth values, naming the setting', () => {
+    expect(failure({ LB_OAUTH: 'on' }).variable).toBe('LB_OAUTH');
+    expect(failure({ ...BASE, LB_OAUTH: 'on' }).variable).toBe('LB_OAUTH');
+    expect(failure({ ...GOOGLE, LB_OAUTH: 'on' }).variable).toBe('LB_PUBLIC_URL');
+    expect(failure({ ...BASE, ...GOOGLE, LB_OAUTH: 'yes' }).variable).toBe('LB_OAUTH');
+    for (const hosts of [
+      '*,client.example.com',
+      'Client.example.com',
+      'https://c.example',
+      'c.example/x',
+      'c.example:0',
+      'c.example:70000',
+      'a b',
+    ]) {
+      const e = failure({ ...BASE, ...GOOGLE, LB_OAUTH: 'on', LB_OAUTH_CLIENT_METADATA_HOSTS: hosts });
+      expect(e.variable, hosts).toBe('LB_OAUTH_CLIENT_METADATA_HOSTS');
+      expect(e.message).not.toContain(hosts);
+    }
+    expect(
+      failure({ ...BASE, ...GOOGLE, LB_OAUTH_CLIENT_METADATA_HOSTS: 'client.example.com' }).variable,
+    ).toBe('LB_OAUTH_CLIENT_METADATA_HOSTS');
+    const many = Array.from({ length: 51 }, (_, i) => `h${i}.example.com`).join(',');
+    expect(
+      failure({ ...BASE, ...GOOGLE, LB_OAUTH: 'on', LB_OAUTH_CLIENT_METADATA_HOSTS: many }).variable,
+    ).toBe('LB_OAUTH_CLIENT_METADATA_HOSTS');
+  });
+
   it('is off without a provider or token sign-in, even with LB_PUBLIC_URL', () => {
     expect(identitySettingsFromEnv({})).toBeNull();
     expect(identitySettingsFromEnv(BASE)).toBeNull();

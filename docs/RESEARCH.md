@@ -16,7 +16,7 @@ Public documentation: the Live Search and Catalog Service GraphQL references on 
 | Catalog Service GraphQL: `https://catalog-service.adobe.io/graphql`, sandbox `https://catalog-service-sandbox.adobe.io/graphql`. Serves `productSearch`, `attributeMetadata`, `products`, `refineProduct`, `variants`, `categories`. | to-verify |
 | Live Search GraphQL: `https://commerce.adobe.io/search/graphql`, sandbox `https://commerce-beta.adobe.io/search/graphql`. Serves `productSearch` and `attributeMetadata`. | to-verify |
 | The services are read through a storefront API key (`X-Api-Key`), which storefronts send from the browser: it identifies the caller rather than granting secret access. We still treat it as a secret. Both endpoints answer HTTP 403 without it. | verified on sandbox (spike, 2026-12-10) |
-| An admin GraphQL behind the Commerce Services gateway manages synonyms, rules and facets, authenticated with a private key / JWT, not the storefront key. | to-verify (spike 8) |
+| An admin GraphQL behind the Commerce Services gateway manages synonyms, rules and facets, authenticated with a private key / JWT, not the storefront key. Adobe's public documentation describes the Services Connector key pair (a public API key and a private key from the Commerce account) but not the admin API itself ([Commerce Services Connector](https://experienceleague.adobe.com/en/docs/commerce/user-guides/integration-services/saas)). | to-verify (spike P0-04, `spikes/livesearch-admin/`) |
 | Introspection is allowed on both sandbox endpoints. Production not yet known. | verified on sandbox (spike, 2026-12-10) |
 
 ## Scope headers

@@ -29,3 +29,8 @@ wrangler.local.jsonc
 test-results/
 playwright-report/
 zap-reports/
+
+# Local outputs of the admin spike (P0-04): discovery, recipe, results, queries
+spikes/**/*.local.json
+spikes/**/*.local.md
+spikes/**/*.local.graphql

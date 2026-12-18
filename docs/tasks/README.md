@@ -77,7 +77,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P6-06: Abuse controls for unauthenticated endpoints](phase-6/P6-06-abuse-controls-for-unauthenticated-endpoints.md) | done |
 | [P6-07: Admin: connected apps and devices](phase-6/P6-07-admin-connected-apps-and-devices.md) | done |
 | [P6-08: Client compatibility matrix](phase-6/P6-08-client-compatibility-matrix.md) | doing |
-| [P6-09: OAuth docs, review and release 0.6.0](phase-6/P6-09-oauth-docs-review-and-release-0-6-0.md) | doing |
+| [P6-09: OAuth docs, review and release 0.6.0](phase-6/P6-09-oauth-docs-review-and-release-0-6-0.md) | done |
 | [P7-01: ADR: admin read tier](phase-7/P7-01-adr-admin-read-tier.md) | todo |
 | [P7-02: Admin client and fake](phase-7/P7-02-admin-client-and-fake.md) | todo |
 | [P7-03: Tool: list_synonyms](phase-7/P7-03-tool-list-synonyms.md) | todo |

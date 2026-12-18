@@ -1,5 +1,14 @@
 # livesearch-bridge
 
+## 0.6.1
+
+### Patch Changes
+
+- Dependency updates:
+  
+  - `@hono/node-server` 2.1.11 → 2.1.13
+  - `jose` 6.2.19 → 6.3.1 (bundled)
+
 ## 0.6.0
 
 ### Minor Changes

@@ -38,7 +38,7 @@ LB_SPIKE_ADMIN_ENDPOINT=https://<host from the discovery>/<graphql path> \
 LB_SPIKE_ADMIN_ENVIRONMENT_ID=<sandbox data space id> \
 LB_SPIKE_ADMIN_API_KEY=<the Services Connector public API key> \
 LB_SPIKE_ADMIN_PRIVATE_KEY_FILE=/path/to/private-key.pem \
-node spikes/livesearch-admin/probe.ts
+node spikes/livesearch-admin/probe.ts > spikes/livesearch-admin/results.local.md
 ```
 
 Use a **sandbox** data space. Credentials come only from the environment and the key file, never from arguments.
@@ -63,5 +63,5 @@ answer's shape (field names, array lengths), never values.
 
 ## Step 3: record
 
-The probe writes `results.local.md` (gitignored). Copy the answers into `RESULTS.md`: behaviour only, never ids, keys,
+The probe prints its report on stdout; the command above saves it as `results.local.md` (gitignored). Copy the answers into `RESULTS.md`: behaviour only, never ids, keys,
 codes or data. Then the admin read tier ADR (P7-01) can be written from it.

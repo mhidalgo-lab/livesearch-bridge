@@ -6,8 +6,9 @@
 // Credentials come from the environment and a key file only, never from arguments. Every request goes through
 // adminReadonlyFetch: POST, the one endpoint, read-only GraphQL. Mutations found by introspection are listed by name
 // and never sent. The output is behaviour: status codes, scrubbed error messages, field and type names, counts.
-// It is written to results.local.md (gitignored); copy what answers a question into RESULTS.md.
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+// The report goes to stdout only (redirect it: `… probe.ts > spikes/livesearch-admin/results.local.md`, gitignored);
+// copy what answers a question into RESULTS.md.
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import {
   adminReadonlyFetch,
   checkEndpoint,
@@ -32,9 +33,15 @@ const endpoint = checkEndpoint(endpointText);
 
 let privateKey: string | undefined;
 if (keyFile !== undefined) {
-  if ((statSync(keyFile).mode & 0o077) !== 0)
-    console.warn('Warning: the private key file is readable by group or others; chmod 600 it.');
-  privateKey = readFileSync(keyFile, 'utf8');
+  // One open: the mode check and the read are of the same file.
+  const fd = openSync(keyFile, 'r');
+  try {
+    if ((fstatSync(fd).mode & 0o077) !== 0)
+      console.error('Warning: the private key file is readable by group or others; chmod 600 it.');
+    privateKey = readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
 }
 
 interface Recipe {
@@ -62,7 +69,6 @@ const report: string[] = [
 ];
 const say = (title: string, text: string) => {
   report.push(`## ${title}`, '', text, '');
-  console.log(`\n${title}\n  ${text.replace(/\n/g, '\n  ')}`);
 };
 
 type Auth = 'none' | 'key' | 'signed';
@@ -170,5 +176,6 @@ if (best !== undefined && qi > 0 && process.argv[qi + 1]) {
 
 if (best === undefined)
   say('Result', 'No credential got an answer with data. Check the recipe against discovery.local.json.');
-writeFileSync(new URL('results.local.md', import.meta.url), `${report.join('\n')}\n`);
-console.log('\nWrote results.local.md (gitignored). Copy the answers into RESULTS.md, behaviour only.');
+// The whole report on stdout, once; notes for the person on stderr.
+console.log(report.join('\n'));
+console.error('Copy the answers into RESULTS.md: behaviour only.');

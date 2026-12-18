@@ -132,6 +132,8 @@ export interface SchemaSummary {
   readonly typeCount: number;
 }
 
+/** A GraphQL name (spec grammar); anything else from upstream is dropped rather than recorded. */
+const NAME_RE = /^[_A-Za-z][_0-9A-Za-z]{0,99}$/;
 const INTERESTING = /synonym|rule|merch|facet|boost|bury|pin|analytic|perform|metric|sync|feed|index|config/i;
 
 /** Summarises an introspection answer (`__schema`) to names only. */
@@ -146,13 +148,18 @@ export function summarizeSchema(schema: unknown): SchemaSummary | undefined {
   if (s === undefined || s === null || !Array.isArray(s.types)) return undefined;
   const byName = new Map<string, IntrospectedType>(s.types.map((t) => [t.name ?? '', t]));
   const fieldsOf = (name: string | undefined): string[] =>
-    name === undefined ? [] : (byName.get(name)?.fields ?? []).map((f) => f.name ?? '?').sort();
+    name === undefined
+      ? []
+      : (byName.get(name)?.fields ?? [])
+          .map((f) => f.name ?? '')
+          .filter((n) => NAME_RE.test(n))
+          .sort();
   return {
     queryFields: fieldsOf(s.queryType?.name ?? undefined),
     mutationFields: fieldsOf(s.mutationType?.name ?? undefined),
     interestingTypes: s.types
       .map((t) => t.name ?? '')
-      .filter((n) => !n.startsWith('__') && INTERESTING.test(n))
+      .filter((n) => NAME_RE.test(n) && !n.startsWith('__') && INTERESTING.test(n))
       .sort(),
     typeCount: s.types.length,
   };

@@ -6,6 +6,7 @@
 // JWT claim names, and the GraphQL operations and root fields the admin screens use. It copies no code, no
 // configuration value and no key. If no recipe exists yet, it also writes recipe.local.json for probe.ts.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+// (existsSync is used for the vendor check only; the recipe is created exclusively, never checked then written.)
 import { join, relative } from 'node:path';
 
 const vendor = process.argv[2];
@@ -117,7 +118,7 @@ console.log(
 );
 
 const recipePath = new URL('recipe.local.json', here);
-if (!existsSync(recipePath)) {
+{
   const recipe = {
     $comment:
       'Fill from discovery.local.json and the signing code it points to. Values here are names and claim templates, never keys: the key comes from LB_SPIKE_ADMIN_PRIVATE_KEY_FILE.',
@@ -129,7 +130,13 @@ if (!existsSync(recipePath)) {
     claims: { iat: '{{now}}', exp: '{{now+300}}' },
     extraHeaders: {},
   };
-  writeFileSync(recipePath, `${JSON.stringify(recipe, null, 2)}\n`);
-  console.log('Wrote recipe.local.json: complete it before running probe.ts.');
+  try {
+    // 'wx': create only, so an existing (completed) recipe is never overwritten and nothing is checked first.
+    writeFileSync(recipePath, `${JSON.stringify(recipe, null, 2)}\n`, { flag: 'wx' });
+    console.log('Wrote recipe.local.json: complete it before running probe.ts.');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    console.log('Kept the existing recipe.local.json.');
+  }
 }
 console.log('Wrote discovery.local.json (gitignored). Record behaviour only in RESULTS.md.');

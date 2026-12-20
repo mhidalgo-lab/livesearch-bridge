@@ -14,14 +14,14 @@
 
 | Phase | Theme | What you can do afterwards | Release | Status |
 |---|---|---|---|---|
-| 0 | Foundation | Docs, ADRs, storefront spike, schema snapshot; admin spike (P0-04) still open | — | storefront done |
+| 0 | Foundation | Docs, ADRs, storefront spike, schema snapshot, admin spike (P0-04) | — | done |
 | 1 | Core + stdio MVP | `npx livesearch-bridge` with 8 read-only storefront tools, prompts, resource, CLI, plugin, evals, CI | 0.1 | released (0.1.0) |
 | 2 | Storefront breadth and agent quality | Categories by name, suggestions, configurable selections, search quality checks, listing scans, facet diagnosis, customer-group comparison, storefront links, cache, completion; Commerce Optimizer and recommendations spikes | 0.2 | released (0.2.0) |
 | 3 | Team server (`serve`) | Node/Docker server with SQLite, sealed keys, workspaces and grants, device tokens, rate limits, audit log, admin API and CLI, pass-through mode | 0.3 | released (0.3.0) |
 | 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | released (0.4.0) |
 | 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | released (0.5.0) |
 | 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | released (0.6.0); real-client check open (P6-08) |
-| 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance, sync status | 0.7 | planned, after P0-04 |
+| 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance, sync status | 0.7 | next (P7-01: ADR from the admin spike) |
 | 8 | Opt-in writes | Synonym and rule changes with preview, diff, human approval, audit and undo | 0.8 | planned |
 | 9 | Power features | MCP Tasks, MCP Apps charts, scheduled search quality monitors, telemetry, keychain, import/export, quotas, schema drift watch | 0.9 | planned |
 | 10 | Hardening and launch | Final threat-model review, independent review, benchmarks, docs site, support policy, MCP Registry | **1.0** | planned |
@@ -83,3 +83,4 @@ Named here so the core is designed for them; not created until their phase: `pac
 | 2026-12-17 | Phase 6 built: an OAuth 2.1 authorization server for MCP clients (PKCE, per-workspace resource metadata, client metadata documents from an operator host list, DCR behind an owner switch with per-client approval, opaque tokens with rotation and reuse detection, consent and connected apps, abuse limits on both hosts). Owner decisions: CIMD host allow-list (amends hard rule 7), OAuth opt-in, 1 h / 30 d / 90 d lifetimes, 10 connections per user, DCR approval, private-address refusal on Node | ADR-0019, tasks/phase-6 |
 | 2026-12-17 | 0.6.0 released: npm, GitHub Release, MCP Registry and the GHCR image. Real clients (claude.ai web, Claude mobile, Desktop, Code, IDEs) still to be checked against a deployment | P6-08, P6-09, apps/cli/CHANGELOG.md |
 | 2026-12-17 | Shipped dependency updates (runtime, bundled, base image) open the version PR without a hand-written changeset | P10-09, docs/dev/releasing.md |
+| 2026-12-20 | Admin spike done: the admin GraphQL is reached with the Services Connector key pair (a JWT signed per request). The pair can write and reaches every data space of its project, so the admin read tier must enforce read-only and pin the environment itself; sync status is not on this surface | P0-04, spikes/livesearch-admin/RESULTS.md |

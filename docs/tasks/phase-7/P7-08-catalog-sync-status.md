@@ -8,7 +8,8 @@ adr: ADR-0008
 
 # P7-08: Catalog sync status
 
-Whether catalog changes have reached the services, where the platform exposes sync status (to-verify).
+Whether catalog changes have reached the services, where the platform exposes sync status (to-verify). The admin
+spike found no sync, feed or index field on the admin GraphQL (P0-04), so this needs another source.
 
 ## Acceptance
 

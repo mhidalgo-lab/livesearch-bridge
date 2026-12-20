@@ -58,10 +58,11 @@ The probe:
    facets, analytics or sync.
 
 Optionally, write read queries from the introspection into `queries.local.graphql`, one operation per `query`, with
-small page sizes. Then add `--queries spikes/livesearch-admin/queries.local.graphql`. The probe records only each
-answer's shape (field names, array lengths), never values.
+small page sizes. Then add `--queries spikes/livesearch-admin/queries.local.graphql` before the `>` redirect. The
+probe records only each answer's shape (field names, array lengths), never values.
 
 ## Step 3: record
 
-The probe prints its report on stdout; the command above saves it as `results.local.md` (gitignored). Copy the answers into `RESULTS.md`: behaviour only, never ids, keys,
-codes or data. Then the admin read tier ADR (P7-01) can be written from it.
+The probe prints its report on stdout; the command above saves it as `results.local.md` (gitignored). Copy the
+answers into `RESULTS.md`: behaviour only, never ids, keys, codes or data. Then the admin read tier ADR (P7-01) can
+be written from it.

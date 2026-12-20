@@ -16,8 +16,26 @@ Public documentation: the Live Search and Catalog Service GraphQL references on 
 | Catalog Service GraphQL: `https://catalog-service.adobe.io/graphql`, sandbox `https://catalog-service-sandbox.adobe.io/graphql`. Serves `productSearch`, `attributeMetadata`, `products`, `refineProduct`, `variants`, `categories`. | to-verify |
 | Live Search GraphQL: `https://commerce.adobe.io/search/graphql`, sandbox `https://commerce-beta.adobe.io/search/graphql`. Serves `productSearch` and `attributeMetadata`. | to-verify |
 | The services are read through a storefront API key (`X-Api-Key`), which storefronts send from the browser: it identifies the caller rather than granting secret access. We still treat it as a secret. Both endpoints answer HTTP 403 without it. | verified on sandbox (spike, 2026-12-10) |
-| An admin GraphQL behind the Commerce Services gateway manages synonyms, rules and facets, authenticated with a private key / JWT, not the storefront key. Adobe's public documentation describes the Services Connector key pair (a public API key and a private key from the Commerce account) but not the admin API itself ([Commerce Services Connector](https://experienceleague.adobe.com/en/docs/commerce/user-guides/integration-services/saas)). | to-verify (spike P0-04, `spikes/livesearch-admin/`) |
+| An admin GraphQL behind the Commerce Services gateway manages synonyms, rules, facets and search analytics. It takes the Services Connector key pair, not the storefront key. Adobe's public documentation describes that key pair (a public API key and a private key from the Commerce account) but not the admin API itself ([Commerce Services Connector](https://experienceleague.adobe.com/en/docs/commerce/user-guides/integration-services/saas)). Details in [Admin API](#admin-api). | verified (spike, 2026-12-20) |
 | Introspection is allowed on both sandbox endpoints. Production not yet known. | verified on sandbox (spike, 2026-12-10) |
+
+## Admin API
+
+Observed by the admin spike (P0-04, `spikes/livesearch-admin/RESULTS.md`); not publicly documented, so each fact may
+change without notice.
+
+| Fact | Tag |
+|---|---|
+| Endpoint: `POST https://commerce.adobe.io/search-admin/graphql`. The `commerce-beta.adobe.io` gateway serves the same schema at the same path. Which gateway answers with data depends on the key pair the data space was registered with, not on whether the space is for testing. | verified (spike, 2026-12-20) |
+| Credential: the Services Connector key pair. Each request carries the API key (`x-api-key`), the data space (`magento-environment-id`) and an RS256 JWT signed with the private key, sent as is in `x-gw-signature`. The JWT is not exchanged for an access token. Without the signature the gateway answers HTTP 403 with an empty body. | verified (spike, 2026-12-20) |
+| The gateway checks the signature against the public key registered for the API key, and `exp` when present; it sets no maximum lifetime and does not check the other claims. Clients should still sign short-lived tokens (Commerce uses five minutes) with the claims Commerce sends, since unchecked claims may become checked. | verified (spike, 2026-12-20) |
+| Every admin query also needs the store scope headers (`Magento-Website-Code`, `Magento-Store-Code`, `Magento-Store-View-Code`); a missing one is a validation error on HTTP 200. | verified (spike, 2026-12-20) |
+| The key pair can write (11 mutations: synonyms, search rules, category rules, facets, query and store configuration) and no read-only credential exists. | verified by introspection (spike, 2026-12-20); no mutation was called |
+| The key pair reaches every data space of its Commerce project: the environment id selects a space and does not limit access. A wrong environment id passes the gateway and fails per field (`Unknown environment`) on HTTP 200. | verified (spike, 2026-12-20) |
+| Reads: synonym groups (whole list, no paging); search rules (whole list) and category rules by path; facet configuration in two forms, an older whole list and a paged one by store view; attribute metadata; query and store configuration. | verified (spike, 2026-12-20) |
+| Search analytics: one query returns a summary (unique searches, click-through, conversion, zero-results rate, average click position), popular results, zero-result queries and unique searches, as aggregates over a required time window. Data is kept for about twelve months; a window of one day is `start: D, end: D+1`. | verified (spike, 2026-12-20) |
+| Catalog sync status is not on the admin GraphQL. | verified (spike, 2026-12-20) |
+| No rate-limit headers and no HTTP 429 in about 30 requests. Bad signature, wrong key pair, expired token and a missing signature all get the same HTTP 403 (`External validator not allowed`), which does not say which check failed. | verified (spike, 2026-12-20) |
 
 ## Scope headers
 

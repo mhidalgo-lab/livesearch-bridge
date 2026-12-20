@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { CacheClass } from '../cache.ts';
 
+/** `storefront`: Catalog Service, Live Search and Commerce Optimizer. `admin`: the Live Search admin API (ADR-0020). */
+export type DocumentApi = 'storefront' | 'admin';
+
 declare const resultType: unique symbol;
 
 /**
@@ -10,7 +13,13 @@ declare const resultType: unique symbol;
  * never depends on input. `defineDocument` enforces what it can at definition time: one named query, no string
  * literals, no comments, no subscriptions, and no mutations (v1 is read-only, ADR-0010).
  */
-export interface GraphQLDocument<TData, TVars extends Record<string, unknown>> {
+export interface GraphQLDocument<
+  TData,
+  TVars extends Record<string, unknown>,
+  TApi extends DocumentApi = 'storefront',
+> {
+  /** Which API the document is sent to; each client accepts only its own (ADR-0020). */
+  readonly api: TApi;
   /** Operation name, used in logs (never the variables). */
   readonly name: string;
   readonly query: string;
@@ -22,8 +31,15 @@ export interface GraphQLDocument<TData, TVars extends Record<string, unknown>> {
   readonly [resultType]?: { data: TData; variables: TVars };
 }
 
-export type DocumentData<D> = D extends GraphQLDocument<infer T, Record<string, unknown>> ? T : never;
-export type DocumentVariables<D> = D extends GraphQLDocument<unknown, infer V> ? V : never;
+export type AdminDocument<TData, TVars extends Record<string, unknown>> = GraphQLDocument<
+  TData,
+  TVars,
+  'admin'
+>;
+
+export type DocumentData<D> =
+  D extends GraphQLDocument<infer T, Record<string, unknown>, DocumentApi> ? T : never;
+export type DocumentVariables<D> = D extends GraphQLDocument<unknown, infer V, DocumentApi> ? V : never;
 
 const OPERATION_RE = /^\s*(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)/;
 
@@ -54,9 +70,13 @@ export class DocumentError extends Error {
 }
 
 /** Every document defined in this process, for the schema contract test. Definitions only, never request data. */
-const DEFINED: GraphQLDocument<unknown, Record<string, unknown>>[] = [];
+const DEFINED: GraphQLDocument<unknown, Record<string, unknown>, DocumentApi>[] = [];
 
-export function definedDocuments(): readonly GraphQLDocument<unknown, Record<string, unknown>>[] {
+export function definedDocuments(): readonly GraphQLDocument<
+  unknown,
+  Record<string, unknown>,
+  DocumentApi
+>[] {
   return DEFINED;
 }
 
@@ -64,12 +84,22 @@ export interface DocumentOptions {
   /** Default `none`: responses are not reused. */
   readonly cache?: CacheClass;
   readonly maxResponseBytes?: number;
+  /** Default `storefront`. `admin` documents go to the admin API through `queryAdmin` only (ADR-0020). */
+  readonly api?: DocumentApi;
 }
 
 export function defineDocument<TData, TVars extends Record<string, unknown> = Record<string, never>>(
   query: string,
+  options: DocumentOptions & { readonly api: 'admin' },
+): AdminDocument<TData, TVars>;
+export function defineDocument<TData, TVars extends Record<string, unknown> = Record<string, never>>(
+  query: string,
+  options?: DocumentOptions & { readonly api?: 'storefront' },
+): GraphQLDocument<TData, TVars>;
+export function defineDocument<TData, TVars extends Record<string, unknown> = Record<string, never>>(
+  query: string,
   options: DocumentOptions = {},
-): GraphQLDocument<TData, TVars> {
+): GraphQLDocument<TData, TVars, DocumentApi> {
   const op = OPERATION_RE.exec(query);
   if (!op?.[2]) throw new DocumentError('GraphQL documents must start with a named query.');
   if (op[1] !== 'query') {
@@ -83,7 +113,11 @@ export function defineDocument<TData, TVars extends Record<string, unknown> = Re
     throw new DocumentError(`Document ${op[2]} must hold exactly one operation and nothing after it.`);
   }
   if (DEFINED.some((d) => d.name === op[2])) throw new DocumentError(`Duplicate document name ${op[2]}.`);
+  const api = options.api ?? 'storefront';
+  if (api !== 'storefront' && api !== 'admin')
+    throw new DocumentError(`Document ${op[2]} has an unknown API.`);
   const doc = Object.freeze({
+    api,
     name: op[2],
     query: query.trim(),
     cache: options.cache ?? 'none',

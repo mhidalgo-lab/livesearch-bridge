@@ -2,6 +2,7 @@
 // A scope is "which storefront view of the catalog": the data space (environment id), the website, store and store
 // view codes, the customer group, and the endpoint. Results in Live Search depend on every one of them, so they are
 // configured explicitly and shown back by `whoami` (ADR-0011).
+import { type AdminCredential, adminProblems } from '../admin/credential.ts';
 import { ErrorCode, LbError } from '../errors.ts';
 import type { Secret } from '../secret.ts';
 import {
@@ -58,7 +59,16 @@ export interface CommerceScope extends ScopeBase {
   readonly customerGroupNames?: Readonly<Record<string, string>>;
   /** The public storefront API key (`X-Api-Key`). Treated as a secret all the same: never logged, never echoed. */
   readonly apiKey?: Secret;
+  /**
+   * The admin credential (ADR-0020): the project's Services Connector key pair, for the admin read tools. Separate from
+   * `apiKey`: the storefront client never reads it and the admin client never reads `apiKey`. Never on an optimizer
+   * scope.
+   */
+  readonly admin?: AdminCredential;
 }
+
+/** A commerce scope that has an admin credential. */
+export type AdminScope = CommerceScope & { readonly admin: AdminCredential };
 
 export type StoreScope = CommerceScope | OptimizerScope;
 /** A scope before its `credentialId` is assigned (configuration validation). */
@@ -78,6 +88,33 @@ export function requireCommerceScope(scope: StoreScope, what: string): CommerceS
   throw new LbError(ErrorCode.InputInvalid, `${what} is not available for this API kind (optimizer).`, {
     hint: `Scope "${scope.name}" targets a Commerce Optimizer catalog view. Use a catalog-service or search scope for this, or run search_products, get_facets, get_product, get_product_variants or list_search_attributes on this one.`,
   });
+}
+
+/**
+ * The scope with its admin credential, or LB_INPUT_INVALID saying how to configure one. Admin tools call it first, so
+ * a scope without a credential fails by name instead of sending an unsigned request.
+ */
+export function requireAdminScope(scope: StoreScope, what: string): AdminScope {
+  if (scope.api === 'optimizer') {
+    throw new LbError(ErrorCode.InputInvalid, `${what} is not available for this API kind (optimizer).`, {
+      hint: `Scope "${scope.name}" targets a Commerce Optimizer catalog view, which has no admin API. Use a catalog-service or search scope that has an admin credential.`,
+    });
+  }
+  if (scope.admin === undefined) {
+    throw new LbError(
+      ErrorCode.InputInvalid,
+      `${what} needs an admin credential, and scope "${scope.name}" has none.`,
+      {
+        hint: `Configure one for this scope: LB_ADMIN_API_KEY, LB_ADMIN_PRIVATE_KEY_FILE and LB_ADMIN_GATEWAY (or admin: { apiKey, privateKeyFile, gateway } in the configuration file; on the team server, an owner attaches an admin key pair to the scope). Run whoami to see which scopes have one.`,
+      },
+    );
+  }
+  return scope as AdminScope;
+}
+
+/** The id the admin credential's limiter and token cache use: distinct from the storefront credential's. */
+export function adminCredentialId(scope: AdminScope): string {
+  return scope.admin.id ?? `${scope.credentialId}:admin`;
 }
 
 export const NOT_LOGGED_IN_GROUP = '0';
@@ -187,6 +224,8 @@ export function scopeProblems(scope: RawScope): string[] {
       problems.push('price book id must be 1-128 letters, digits, - _ or .');
     problems.push(...policyProblems(scope.policies));
     if (scope.storefront !== undefined) problems.push(...storefrontProblems(scope.storefront));
+    if ((scope as { admin?: unknown }).admin !== undefined)
+      problems.push('a Commerce Optimizer scope cannot have an admin credential');
     return problems;
   }
   if (!ENV_ID_RE.test(scope.environmentId))
@@ -203,6 +242,7 @@ export function scopeProblems(scope: RawScope): string[] {
   }
   problems.push(...groupNameProblems(scope.customerGroupNames));
   if (scope.storefront !== undefined) problems.push(...storefrontProblems(scope.storefront));
+  if (scope.admin !== undefined) problems.push(...adminProblems(scope.admin));
   return problems;
 }
 
@@ -370,6 +410,10 @@ export function describeScope(scope: StoreScope): Record<string, string> {
     storeViewCode: scope.storeViewCode,
     customerGroup: scope.customerGroup,
     apiKey: scope.apiKey === undefined ? 'not set' : scope.apiKey.hint(),
+    admin:
+      scope.admin === undefined
+        ? 'not set'
+        : `${scope.admin.gateway} gateway, key ${scope.admin.apiKey.hint()}`,
   };
 }
 
@@ -385,6 +429,11 @@ export class ScopeSet {
     this.defaultName = defaultName ?? first.name;
     if (!this.#scopes.has(this.defaultName))
       throw new Error(`Default scope "${this.defaultName}" is not defined.`);
+  }
+
+  /** True when at least one scope has an admin credential: only then are admin tools offered (ADR-0020). */
+  hasAdmin(): boolean {
+    return [...this.#scopes.values()].some((s) => s.api !== 'optimizer' && s.admin !== undefined);
   }
 
   names(): string[] {

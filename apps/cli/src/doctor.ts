@@ -18,6 +18,11 @@ export async function doctor(
     `Configuration source: ${config.source}. Scopes: ${config.scopes.map((s) => s.name).join(', ')} (default ${config.defaultScope}).`,
   );
   for (const scope of config.scopes) {
+    // Presence and gateway only: never a key, not even a hint.
+    const gateway = scope.api === 'optimizer' ? undefined : scope.admin?.gateway;
+    out(
+      `[${scope.name}] admin credential: ${gateway === undefined ? 'not set' : `set (${gateway} gateway)`}`,
+    );
     const ctx = { ...contextFor(), grantedTools: [] };
     try {
       const result = await whoami.handler({ scope: scope.name, probe: true } as never, ctx);

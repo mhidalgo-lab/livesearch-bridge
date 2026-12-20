@@ -44,6 +44,9 @@ export const whoami: ToolDefinition = defineTool({
         ? {}
         : { apiKey: 'set (not shown)' }),
       ...(scope.api === 'optimizer' ? {} : await groupSettings(scope)),
+      ...(ctx.tenant !== undefined && scope.api !== 'optimizer' && scope.admin !== undefined
+        ? { admin: `${scope.admin.gateway} gateway, key set (not shown)` }
+        : {}),
       ...storefrontSettings(scope),
       endpoint:
         ctx.endpointOverride ??
@@ -82,6 +85,12 @@ export const whoami: ToolDefinition = defineTool({
                 customerGroup: s.customerGroup,
                 customerGroupLabel: await groupLabel(s, s.customerGroup),
               }),
+          admin:
+            s.api === 'optimizer'
+              ? 'n/a (catalog view)'
+              : s.admin === undefined
+                ? 'not set'
+                : `${s.admin.gateway} gateway`,
           ...(s.storefront === undefined ? {} : { storefront: s.storefront.url }),
           default: name === ctx.scopes.defaultName,
         };
@@ -92,6 +101,12 @@ export const whoami: ToolDefinition = defineTool({
     if (hidden.length > 0) {
       notes.push(
         `Not offered because one call may spend at most ${ctx.budget.limit} upstream requests (their declared cost is higher): ${hidden.join(', ')}. The operator can raise the call budget (LB_CALL_BUDGET, or the workspace setting) up to what the server or plan allows.`,
+      );
+    }
+    const noAdmin = ctx.hiddenWithoutAdmin ?? [];
+    if (noAdmin.length > 0) {
+      notes.push(
+        `Not offered because no scope has an admin credential: ${noAdmin.join(', ')}. The admin tools read search configuration (synonyms, rules, facets, analytics) with the project's Services Connector key pair: set LB_ADMIN_API_KEY, LB_ADMIN_PRIVATE_KEY_FILE and LB_ADMIN_GATEWAY (or admin: in the configuration file), or on the team server ask an owner to attach an admin key pair to a scope.`,
       );
     }
     const rows = [
@@ -105,6 +120,7 @@ export const whoami: ToolDefinition = defineTool({
             ['usedToday', String(tenant.usedToday)],
           ]),
       ...(hidden.length === 0 ? [] : [['hiddenByBudget', hidden.join(', ')]]),
+      ...(noAdmin.length === 0 ? [] : [['hiddenWithoutAdmin', noAdmin.join(', ')]]),
     ].map(([setting, value]) => ({ setting, value }));
     return shapeResult(ctx, {
       summary: `livesearch-bridge ${VERSION}: scope "${scope.name}" (${scope.environment}, ${scope.api}); connection check ${String(check['status'])}.`,
@@ -122,6 +138,7 @@ export const whoami: ToolDefinition = defineTool({
             'storeViewCode',
             'viewId',
             'customerGroupLabel',
+            'admin',
             'storefront',
             'default',
           ],
@@ -135,6 +152,7 @@ export const whoami: ToolDefinition = defineTool({
         tools: ctx.grantedTools,
         callBudget: ctx.budget.limit,
         hiddenByBudget: hidden,
+        hiddenWithoutAdmin: noAdmin,
         ...(tenant === undefined ? {} : { workspace: tenant }),
       },
     });

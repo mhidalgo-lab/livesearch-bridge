@@ -4,16 +4,20 @@
 //   B. LB_CONFIG: a YAML file with named scopes; secrets only as ${ENV} references, never inline.
 // Every LB_* name is known: an unknown one fails startup with the list of valid names, so a typo never silently
 // changes what the server searches as. Secrets never come from command-line flags.
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import {
+  type AdminCredential,
   API_KINDS,
   DEFAULT_GROUPS,
   ENVIRONMENT_TYPES,
   groupNameProblems,
+  importAdminPrivateKey,
   isApiKey,
   type Limits,
   OPTIMIZER_REGIONS,
+  PEM_PROBLEM_TEXT,
   parseGroupNames,
+  parsePkcs8Pem,
   parsePolicies,
   parseStorefrontUrl,
   patternProblem,
@@ -44,6 +48,9 @@ export const ENV_KEYS = [
   'LB_SCOPE',
   'LB_ENVIRONMENT_ID',
   'LB_API_KEY',
+  'LB_ADMIN_API_KEY',
+  'LB_ADMIN_PRIVATE_KEY_FILE',
+  'LB_ADMIN_GATEWAY',
   'LB_ENVIRONMENT',
   'LB_API',
   'LB_WEBSITE_CODE',
@@ -143,6 +150,9 @@ const OPTIMIZER_ENV = [
 const COMMERCE_ENV = [
   'LB_ENVIRONMENT_ID',
   'LB_API_KEY',
+  'LB_ADMIN_API_KEY',
+  'LB_ADMIN_PRIVATE_KEY_FILE',
+  'LB_ADMIN_GATEWAY',
   'LB_WEBSITE_CODE',
   'LB_STORE_CODE',
   'LB_STORE_VIEW_CODE',
@@ -158,6 +168,7 @@ const COMMERCE_KEYS = [
   'storeViewCode',
   'customerGroup',
   'customerGroupNames',
+  'admin',
 ] as const;
 const PRIVATE_VIEW_MESSAGE =
   'Private catalog views (a signed token) are not supported: use a public catalog view, which needs no key';
@@ -253,9 +264,125 @@ function groupsFrom(env: Env): ToolGroup[] {
   const unknown = names.filter((g) => !(TOOL_GROUPS as readonly string[]).includes(g));
   if (unknown.length > 0)
     throw new ConfigError(
-      `Unknown group(s) in LB_GROUPS: ${unknown.join(', ')}. Valid: ${DEFAULT_GROUPS.join(', ')}.`,
+      `Unknown group(s) in LB_GROUPS: ${unknown.join(', ')}. Valid: ${[...DEFAULT_GROUPS, 'admin'].join(', ')}.`,
     );
   return names as ToolGroup[];
+}
+
+// ---- Admin credential (ADR-0020) -----------------------------------------------------------------------------------
+
+/** The most a private key file may hold: a 4096-bit RSA PKCS#8 PEM is about 3.3 KiB. */
+const MAX_KEY_FILE_BYTES = 64 * 1024;
+
+/** What reading a key file gives back: its text and its permission bits. */
+export interface KeyFile {
+  readonly text: string;
+  readonly mode: number;
+}
+
+export type KeyFileReader = (path: string) => KeyFile;
+
+/**
+ * Reads a private key file with one open: the descriptor is checked (a regular file, not too large) and read, so the
+ * file whose mode is judged is the file whose bytes are used (no check-then-read gap).
+ */
+export const readKeyFile: KeyFileReader = (path) => {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_KEY_FILE_BYTES) throw new Error('not a regular file of a sane size');
+    return { text: readFileSync(fd, 'utf8'), mode: st.mode };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+};
+
+export interface LoadOptions {
+  readonly readKey?: KeyFileReader;
+  /** Receives warnings (default: stderr). Never a key. */
+  readonly warn?: (message: string) => void;
+  /** Platform whose permission bits mean something (tests); default: the running one. */
+  readonly platform?: NodeJS.Platform;
+}
+
+const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
+  readKey: o.readKey ?? readKeyFile,
+  warn: o.warn ?? ((m) => process.stderr.write(`livesearch-bridge: warning: ${m}\n`)),
+  platform: o.platform ?? process.platform,
+});
+
+const ADMIN_KEYS = ['apiKey', 'privateKeyFile', 'gateway'] as const;
+
+interface AdminSettings {
+  readonly apiKey: Secret | undefined;
+  readonly privateKeyFile: string | undefined;
+  readonly gateway: string | undefined;
+}
+
+/** Builds the credential from its settings: both secrets or neither, the PEM read once and checked. */
+function adminFrom(
+  raw: AdminSettings,
+  names: { readonly apiKey: string; readonly file: string; readonly gateway: string },
+  where: string,
+  opts: Required<LoadOptions>,
+): AdminCredential | undefined {
+  const { apiKey, privateKeyFile, gateway } = raw;
+  if (apiKey === undefined && privateKeyFile === undefined) {
+    if (gateway !== undefined)
+      throw new ConfigError(
+        `${where}: ${names.gateway} is set but there is no admin credential (${names.apiKey} and ${names.file}).`,
+      );
+    return undefined;
+  }
+  if (apiKey === undefined)
+    throw new ConfigError(
+      `${where}: ${names.file} is set but ${names.apiKey} is not: the admin credential needs both.`,
+    );
+  if (privateKeyFile === undefined)
+    throw new ConfigError(
+      `${where}: ${names.apiKey} is set but ${names.file} is not: the admin credential needs both.`,
+    );
+  let file: KeyFile;
+  try {
+    file = opts.readKey(privateKeyFile);
+  } catch {
+    throw new ConfigError(
+      `${where}: ${names.file} points at a file that cannot be read (it must be a regular file).`,
+    );
+  }
+  if (opts.platform !== 'win32' && (file.mode & 0o077) !== 0) {
+    opts.warn(
+      `${names.file}: the private key file is readable by group or others (mode ${(file.mode & 0o777).toString(8)}). It can change every data space of its Commerce project: run chmod 600 on it.`,
+    );
+  }
+  const pem = parsePkcs8Pem(file.text);
+  if (!pem.ok) throw new ConfigError(`${where}: ${names.file}: ${PEM_PROBLEM_TEXT[pem.problem]}.`);
+  return {
+    apiKey,
+    privateKey: new Secret(file.text),
+    gateway: oneOf(names.gateway, gateway, ENVIRONMENT_TYPES, 'production'),
+  };
+}
+
+/**
+ * Checks, at start, that WebCrypto can import every admin private key as RSASSA-PKCS1-v1_5 with SHA-256, so a wrong
+ * key fails here, naming the scope, and not at the first admin call.
+ */
+export async function verifyAdminKeys(config: LoadedConfig): Promise<void> {
+  if (config.kind !== 'ready') return;
+  for (const scope of config.scopes) {
+    if (scope.api === 'optimizer' || scope.admin === undefined) continue;
+    const pem = parsePkcs8Pem(scope.admin.privateKey.reveal());
+    try {
+      if (!pem.ok) throw new Error('not PKCS#8');
+      await importAdminPrivateKey(pem.der);
+    } catch {
+      throw new ConfigError(
+        `Scope "${scope.name}": the admin private key is not an RSA key that can sign with RS256 (RSASSA-PKCS1-v1_5, SHA-256). Use the private key of the Services Connector key pair as a PKCS#8 PEM.`,
+      );
+    }
+  }
 }
 
 // ---- YAML file -----------------------------------------------------------------------------------------------------
@@ -276,6 +403,7 @@ const SCOPE_KEYS = [
   'storeViewCode',
   'customerGroup',
   'customerGroupNames',
+  'admin',
   'storefrontUrl',
   'storefrontProductPath',
   'storefrontSearchPath',
@@ -323,10 +451,60 @@ function secretRef(value: string | undefined, env: Env, where: string): Secret |
   return apiKeySecret(resolved.trim(), `${where}.apiKey (${m[1]})`);
 }
 
+/** The `admin:` mapping of a scope (or of `defaults`): the key from the environment, the private key as a file path. */
+function adminFromFile(
+  raw: unknown,
+  env: Env,
+  where: string,
+  opts: Required<LoadOptions>,
+): AdminCredential | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw))
+    throw new ConfigError(`${where} must be a mapping with apiKey, privateKeyFile and gateway.`);
+  const a = raw as Record<string, unknown>;
+  const unknown = Object.keys(a).filter((k) => !(ADMIN_KEYS as readonly string[]).includes(k));
+  if (unknown.some((k) => /private|secret|key$/i.test(k) && k !== 'apiKey'))
+    throw new ConfigError(
+      `${where}: the private key is never a configuration value: give privateKeyFile, the path of its PEM file.`,
+    );
+  if (unknown.length > 0)
+    throw new ConfigError(`${where}: unknown key(s) ${unknown.join(', ')}. Valid: ${ADMIN_KEYS.join(', ')}.`);
+  const text = (k: string): string | undefined => {
+    const v = a[k];
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== 'string') throw new ConfigError(`${where}.${k} must be a string.`);
+    return v;
+  };
+  return adminFrom(
+    {
+      apiKey: secretRef(text('apiKey'), env, where),
+      privateKeyFile: text('privateKeyFile'),
+      gateway: text('gateway'),
+    },
+    { apiKey: `${where}.apiKey`, file: `${where}.privateKeyFile`, gateway: `${where}.gateway` },
+    where,
+    opts,
+  );
+}
+
 export function parseConfigFile(
   text: string,
   env: Env,
+  loadOptions: LoadOptions = {},
 ): { scopes: StoreScope[]; defaultScope: string; tools?: string[]; groups?: string[]; callBudget?: number } {
+  const opts = resolveOptions(loadOptions);
+  const keyReads = new Map<string, KeyFile>();
+  const cachedOpts: Required<LoadOptions> = {
+    ...opts,
+    readKey: (path) => {
+      let f = keyReads.get(path);
+      if (f === undefined) {
+        f = opts.readKey(path);
+        keyReads.set(path, f);
+      }
+      return f;
+    },
+  };
   let doc: unknown;
   try {
     doc = parseYaml(text, { maxAliasCount: 0 });
@@ -424,6 +602,7 @@ export function parseConfigFile(
     if (environmentId === undefined)
       throw new ConfigError(`${where}: environmentId is required (in the scope or in defaults).`);
     const apiKey = secretRef(pick('apiKey'), env, where);
+    const admin = adminFromFile(s['admin'] ?? defaults['admin'], env, `${where}.admin`, cachedOpts);
     const names = {
       ...groupNames(defaults['customerGroupNames'], 'defaults.customerGroupNames'),
       ...groupNames(s['customerGroupNames'], `${where}.customerGroupNames`),
@@ -443,6 +622,7 @@ export function parseConfigFile(
           ...(Object.keys(names).length === 0 ? {} : { customerGroupNames: names }),
           ...(storefront === undefined ? {} : { storefront }),
           ...(apiKey === undefined ? {} : { apiKey }),
+          ...(admin === undefined ? {} : { admin }),
         },
         where,
       ),
@@ -534,6 +714,8 @@ function optimizerFromEnv(
 
 /** Settings for the single env-mode scope that a configuration file has its own fields for. */
 const ENV_SCOPE_ONLY = [
+  'LB_ADMIN_PRIVATE_KEY_FILE',
+  'LB_ADMIN_GATEWAY',
   'LB_CUSTOMER_GROUP_NAMES',
   'LB_STOREFRONT_URL',
   'LB_STOREFRONT_PRODUCT_PATH',
@@ -549,7 +731,9 @@ const ENV_SCOPE_ONLY = [
 export function loadConfig(
   env: Env,
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
+  loadOptions: LoadOptions = {},
 ): LoadedConfig {
+  const opts = resolveOptions(loadOptions);
   checkUnknownEnv(env);
   const logLevel = oneOf(
     'LB_LOG_LEVEL',
@@ -576,7 +760,7 @@ export function loadConfig(
       throw new ConfigError(
         `${envOnly.join(', ')} ${envOnly.length === 1 ? 'does' : 'do'} not apply with LB_CONFIG: set the matching field in the file's scopes (or defaults) instead.`,
       );
-    const file = parseConfigFile(text, env);
+    const file = parseConfigFile(text, env, opts);
     const defaultScope = env['LB_SCOPE'] && env['LB_SCOPE'] !== '' ? env['LB_SCOPE'] : file.defaultScope;
     if (!file.scopes.some((s) => s.name === defaultScope))
       throw new ConfigError(`LB_SCOPE "${defaultScope}" is not one of the scopes in LB_CONFIG.`);
@@ -617,6 +801,18 @@ export function loadConfig(
     return { kind: 'setup', missing, logLevel };
   }
   const names = groupNames(env['LB_CUSTOMER_GROUP_NAMES'], 'LB_CUSTOMER_GROUP_NAMES');
+  const adminKey = env['LB_ADMIN_API_KEY']?.trim();
+  const adminFile = env['LB_ADMIN_PRIVATE_KEY_FILE']?.trim();
+  const admin = adminFrom(
+    {
+      apiKey: adminKey ? apiKeySecret(adminKey, 'LB_ADMIN_API_KEY') : undefined,
+      privateKeyFile: adminFile ? adminFile : undefined,
+      gateway: env['LB_ADMIN_GATEWAY']?.trim() || undefined,
+    },
+    { apiKey: 'LB_ADMIN_API_KEY', file: 'LB_ADMIN_PRIVATE_KEY_FILE', gateway: 'LB_ADMIN_GATEWAY' },
+    'Configuration',
+    opts,
+  );
   const storefront = storefrontFrom(
     {
       url: env['LB_STOREFRONT_URL'],
@@ -646,6 +842,7 @@ export function loadConfig(
       ...(names === undefined ? {} : { customerGroupNames: names }),
       ...(storefront === undefined ? {} : { storefront }),
       apiKey: apiKeySecret((apiKey ?? '').trim(), 'LB_API_KEY'),
+      ...(admin === undefined ? {} : { admin }),
     },
     'Configuration',
   );

@@ -68,7 +68,38 @@ export function endpointFor(api: ApiKind, environment: EnvironmentType): string 
   return url;
 }
 
-/** Every allowed upstream URL (the live suite's read-only fetch checks against it). */
+/**
+ * The Live Search admin API (ADR-0020), one endpoint per gateway. The gateway is the one the Services Connector key
+ * pair was registered with (`production` or `sandbox`), not the type of the data space. Fixed here, never chosen by a
+ * request.
+ */
+export type AdminGateway = EnvironmentType;
+export const ADMIN_PATH = '/search-admin/graphql';
+const ADMIN_ENDPOINTS: Readonly<Record<AdminGateway, string>> = Object.freeze({
+  production: 'https://commerce.adobe.io/search-admin/graphql',
+  sandbox: 'https://commerce-beta.adobe.io/search-admin/graphql',
+});
+
+export function adminEndpointFor(gateway: AdminGateway): string {
+  const url = (ADMIN_ENDPOINTS as Partial<Record<string, string>>)[gateway];
+  if (url === undefined) throw new Error(`No Live Search admin endpoint for gateway "${String(gateway)}".`);
+  return url;
+}
+
+/**
+ * The admin URL under a loopback test override: the override's origin with the admin path, so one `LB_TEST_ENDPOINT`
+ * serves both APIs and a fake upstream tells them apart by path. The host checked the override is loopback.
+ */
+export function adminOverrideEndpoint(override: string): string {
+  return new URL(ADMIN_PATH, override).href;
+}
+
+/** The two admin URLs. Not part of `allEndpoints()`: the live suite adds them only when an admin credential is set. */
+export function allAdminEndpoints(): string[] {
+  return ENVIRONMENT_TYPES.map((g) => adminEndpointFor(g));
+}
+
+/** Every allowed storefront upstream URL (the live suite's read-only fetch checks against it). */
 export function allEndpoints(): string[] {
   return FIXED_API_KINDS.flatMap((api) => ENVIRONMENT_TYPES.map((env) => endpointFor(api, env)));
 }

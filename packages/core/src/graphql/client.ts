@@ -11,7 +11,7 @@ import type { Logger } from '../logger.ts';
 import { noRedirects } from '../outbound.ts';
 import { redact } from '../redact.ts';
 import { USER_AGENT } from '../version.ts';
-import type { GraphQLDocument } from './document.ts';
+import type { DocumentApi, GraphQLDocument } from './document.ts';
 
 /** A GraphQL error or warning, sanitised: redacted, truncated, only known fields kept. Never the raw body. */
 export interface UpstreamMessage {
@@ -61,7 +61,7 @@ export interface ClientOptions {
  */
 const HEAP_PER_WIRE_BYTE = 4;
 
-function sanitizeMessages(raw: unknown): UpstreamMessage[] {
+export function sanitizeMessages(raw: unknown): UpstreamMessage[] {
   if (!Array.isArray(raw)) return [];
   return raw.slice(0, MAX_MESSAGES).map((e: unknown) => {
     const obj = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
@@ -82,7 +82,9 @@ function sanitizeMessages(raw: unknown): UpstreamMessage[] {
         ? ext['classification']
         : typeof ext['code'] === 'string'
           ? ext['code']
-          : undefined;
+          : typeof ext['errorCode'] === 'string'
+            ? ext['errorCode']
+            : undefined;
     return {
       message,
       ...(path ? { path } : {}),
@@ -241,6 +243,33 @@ export function graphQLErrorToLbError(errors: readonly UpstreamMessage[]): LbErr
   });
 }
 
+/**
+ * What differs between the storefront and the admin API (ADR-0020): where a request goes, which headers it carries,
+ * how its credential failures read and how a response body is judged. The retry loop, budget, limiter, cache, caps
+ * and redirect policy are shared (`runQuery`).
+ */
+export interface Transport {
+  /** Names the API in messages: "Live Search", "Live Search admin". */
+  readonly service: string;
+  readonly scopeName: string;
+  /** The key of the credential's limiter. */
+  readonly limiterId: string;
+  readonly hints: { readonly timeout: string; readonly redirect: string; readonly status: string };
+  cacheKey(
+    ctx: ToolContext,
+    document: GraphQLDocument<unknown, Record<string, unknown>, DocumentApi>,
+    variables: Record<string, unknown>,
+  ): Promise<string>;
+  url(ctx: ToolContext): string;
+  headers(ctx: ToolContext, requestId: string): Promise<Record<string, string>>;
+  /** HTTP 401 or 403. */
+  authError(status: number): LbError;
+  /** A 4xx answer whose body carried GraphQL errors. */
+  rejectedError(status: number, errors: readonly UpstreamMessage[]): LbError;
+  /** A 2xx body to a result, or an error when it carries no usable data. */
+  interpret<T>(body: unknown, attempts: number): QueryResult<T>;
+}
+
 /** JSON with object keys sorted, so equal variables give equal cache keys. */
 function stableJson(value: unknown): string {
   return JSON.stringify(value, (_k, v) =>
@@ -257,7 +286,7 @@ function stableJson(value: unknown): string {
 async function cacheKey(
   ctx: ToolContext,
   scope: StoreScope,
-  document: GraphQLDocument<unknown, Record<string, unknown>>,
+  document: GraphQLDocument<unknown, Record<string, unknown>, DocumentApi>,
   variables: Record<string, unknown>,
 ): Promise<string> {
   const key =
@@ -272,6 +301,49 @@ async function cacheKey(
   ].join('\u0000');
 }
 
+/** Variables with their keys in a stable order, for cache keys (shared with the admin client). */
+export { stableJson };
+
+function storefrontTransport(scope: StoreScope): Transport {
+  return {
+    service: 'Live Search',
+    scopeName: scope.name,
+    limiterId: scope.credentialId,
+    hints: {
+      timeout: 'Try again, ask for fewer rows, or leave out facets.',
+      redirect: 'Check LB_ENVIRONMENT and LB_API: the endpoint is chosen from them.',
+      status: 'Run whoami to check the scope (environment id, store codes) this server uses.',
+    },
+    cacheKey: (ctx, document, variables) => cacheKey(ctx, scope, document, variables),
+    url: (ctx) =>
+      ctx.endpointOverride ??
+      (scope.api === 'optimizer'
+        ? optimizerEndpoint(scope.region, scope.environment, scope.tenantId)
+        : endpointFor(scope.api, scope.environment)),
+    headers: (_ctx, requestId) => scopeHeaders(scope, requestId),
+    authError: (status) => authError(status, scope),
+    rejectedError(status, errors) {
+      const err = graphQLErrorToLbError(errors);
+      return err.code === ErrorCode.UpstreamError
+        ? new LbError(ErrorCode.UpstreamRejected, `Live Search rejected the request (HTTP ${status}).`, {
+            hint: 'Check the arguments; run list_search_attributes for valid filter and sort attributes.',
+            details: { status, errors: errors.slice(0, 5) },
+          })
+        : err;
+    },
+    interpret: interpret,
+  };
+}
+
+/** The kind of a storefront-only guard: an admin document must never reach a storefront endpoint. */
+function requireStorefrontDocument(document: { readonly api: DocumentApi; readonly name: string }): void {
+  if (document.api !== 'storefront') {
+    throw new LbError(ErrorCode.Internal, `Document ${document.name} is not a storefront document.`, {
+      hint: 'Admin documents are sent with queryAdmin only (ADR-0020).',
+    });
+  }
+}
+
 /**
  * Reads the response cache without fetching: the stored result of an earlier identical call, or `undefined` when it is
  * cold, expired, the document is not cached or the host has no cache. Never makes a request and never spends budget
@@ -283,6 +355,7 @@ export async function peekCached<TData, TVars extends Record<string, unknown>>(
   document: GraphQLDocument<TData, TVars>,
   variables: TVars,
 ): Promise<QueryResult<TData> | undefined> {
+  requireStorefrontDocument(document);
   const cache = document.cache === 'none' ? undefined : ctx.services.responseCache;
   if (cache === undefined) return undefined;
   const hit = cache.get<QueryResult<TData>>(await cacheKey(ctx, scope, document, variables));
@@ -300,12 +373,27 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
   variables: TVars,
   options: ClientOptions = {},
 ): Promise<QueryResult<TData>> {
+  requireStorefrontDocument(document);
+  return runQuery(ctx, storefrontTransport(scope), document, variables, options);
+}
+
+/**
+ * The shared request engine: response cache, budget spend per attempt, the credential's limiter, retries with
+ * backoff, the response cap and the redirect policy. The transport supplies what differs between the APIs.
+ */
+export async function runQuery<TData, TVars extends Record<string, unknown>>(
+  ctx: ToolContext,
+  transport: Transport,
+  document: GraphQLDocument<TData, TVars, DocumentApi>,
+  variables: TVars,
+  options: ClientOptions = {},
+): Promise<QueryResult<TData>> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const jitter = options.jitter ?? Math.random;
-  const log = ctx.logger.child({ op: document.name, scope: scope.name });
+  const log = ctx.logger.child({ op: document.name, scope: transport.scopeName });
   const cache = document.cache === 'none' || options.cache === false ? undefined : ctx.services.responseCache;
-  const key = cache === undefined ? undefined : await cacheKey(ctx, scope, document, variables);
+  const key = cache === undefined ? undefined : await transport.cacheKey(ctx, document, variables);
   if (cache !== undefined && key !== undefined) {
     const hit = cache.get<QueryResult<TData>>(key);
     if (hit !== undefined) {
@@ -314,15 +402,15 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
       return { ...hit.value, attempts: 0, cachedAgeMs: hit.ageMs };
     }
   }
-  const limiter = ctx.services.limiters.for(scope.credentialId);
+  const limiter = ctx.services.limiters.for(transport.limiterId);
   let lastError: LbError | undefined;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     // Retries only happen within budget: when it runs out, report the upstream failure, not the budget.
     if (lastError && !ctx.budget.canSpend()) throw lastError;
-    ctx.budget.spend(1, `Live Search ${document.name}`);
-    const outcome = await limiter.run(() => attemptOnce(ctx, scope, document, variables, attempt, log));
+    ctx.budget.spend(1, `${transport.service} ${document.name}`);
+    const outcome = await limiter.run(() => attemptOnce(ctx, transport, document, variables, attempt, log));
     if (outcome.kind === 'ok') {
-      const result = interpret<TData>(outcome.body, attempt);
+      const result = transport.interpret<TData>(outcome.body, attempt);
       // A response with field errors or warnings may be partial: it is returned, never reused.
       if (
         cache !== undefined &&
@@ -341,44 +429,42 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
     log.info('upstream retry', { attempt, code: outcome.error.code, delayMs: Math.round(delay) });
     await sleep(delay);
   }
-  throw lastError ?? new LbError(ErrorCode.UpstreamUnavailable, 'Live Search is unavailable.');
+  throw lastError ?? new LbError(ErrorCode.UpstreamUnavailable, `${transport.service} is unavailable.`);
 }
 
 async function attemptOnce(
   ctx: ToolContext,
-  scope: StoreScope,
-  document: GraphQLDocument<unknown, Record<string, unknown>>,
+  transport: Transport,
+  document: GraphQLDocument<unknown, Record<string, unknown>, DocumentApi>,
   variables: Record<string, unknown>,
   attempt: number,
   log: Logger,
 ): Promise<Attempt> {
+  const { service } = transport;
   const timeoutMs = ctx.limits.requestTimeoutMs;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = ctx.clock.now();
-  const url =
-    ctx.endpointOverride ??
-    (scope.api === 'optimizer'
-      ? optimizerEndpoint(scope.region, scope.environment, scope.tenantId)
-      : endpointFor(scope.api, scope.environment));
+  const url = transport.url(ctx);
   const fetch = noRedirects(ctx.services.fetch);
   let res: Response;
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: await scopeHeaders(scope, uuidV4(ctx.random)),
+      headers: await transport.headers(ctx, uuidV4(ctx.random)),
       body: JSON.stringify({ query: document.query, variables, operationName: document.name }),
       signal: controller.signal,
     });
   } catch (cause) {
     clearTimeout(timer);
     if (controller.signal.aborted) {
-      throw new LbError(ErrorCode.UpstreamTimeout, `Live Search did not answer within ${timeoutMs} ms.`, {
-        hint: 'Try again, ask for fewer rows, or leave out facets.',
+      throw new LbError(ErrorCode.UpstreamTimeout, `${service} did not answer within ${timeoutMs} ms.`, {
+        hint: transport.hints.timeout,
         details: { timeoutMs },
         localDetails: true,
       });
     }
+    if (cause instanceof LbError) throw cause;
     // The error name only: a runtime's message can quote a header value, and so the key (THREAT_MODEL T2).
     log.info('upstream network error', {
       attempt,
@@ -386,7 +472,7 @@ async function attemptOnce(
     });
     return {
       kind: 'retry',
-      error: new LbError(ErrorCode.UpstreamUnavailable, 'Could not reach Live Search.', {
+      error: new LbError(ErrorCode.UpstreamUnavailable, `Could not reach ${service}.`, {
         hint: 'Network problem between this server and Adobe. Try again shortly.',
       }),
       retryAfterMs: undefined,
@@ -408,22 +494,20 @@ async function attemptOnce(
           bytes: bytes.byteLength,
         };
       } catch {
-        throw new LbError(ErrorCode.UpstreamError, 'Live Search returned an unreadable response.');
+        throw new LbError(ErrorCode.UpstreamError, `${service} returned an unreadable response.`);
       }
     }
     if (status >= 300 && status < 400) {
       discard(res);
       throw new LbError(
         ErrorCode.UpstreamError,
-        `Live Search answered with a redirect (HTTP ${status}); it was not followed.`,
-        {
-          hint: 'Check LB_ENVIRONMENT and LB_API: the endpoint is chosen from them.',
-        },
+        `${service} answered with a redirect (HTTP ${status}); it was not followed.`,
+        { hint: transport.hints.redirect },
       );
     }
     if (status === 401 || status === 403) {
       discard(res);
-      throw authError(status, scope);
+      throw transport.authError(status);
     }
     if (status === 429 || status === 502 || status === 503 || status === 504) {
       const after = retryAfterMs(res.headers.get('retry-after'), ctx.clock.now());
@@ -432,14 +516,10 @@ async function attemptOnce(
         kind: 'retry',
         error:
           status === 429
-            ? new LbError(
-                ErrorCode.UpstreamRateLimited,
-                'Live Search is rate limiting requests (HTTP 429).',
-                {
-                  hint: 'Wait a little and try again, or make fewer calls in parallel.',
-                },
-              )
-            : new LbError(ErrorCode.UpstreamUnavailable, `Live Search is unavailable (HTTP ${status}).`, {
+            ? new LbError(ErrorCode.UpstreamRateLimited, `${service} is rate limiting requests (HTTP 429).`, {
+                hint: 'Wait a little and try again, or make fewer calls in parallel.',
+              })
+            : new LbError(ErrorCode.UpstreamUnavailable, `${service} is unavailable (HTTP ${status}).`, {
                 hint: 'Try again shortly.',
               }),
         retryAfterMs: after,
@@ -448,17 +528,9 @@ async function attemptOnce(
     // 400 and friends: GraphQL servers often answer a rejected query with 4xx and an `errors` body.
     const body = await readJsonPrefix(res);
     const errors = sanitizeMessages((body as Record<string, unknown> | undefined)?.['errors']);
-    if (errors.length > 0) {
-      const err = graphQLErrorToLbError(errors);
-      throw err.code === ErrorCode.UpstreamError
-        ? new LbError(ErrorCode.UpstreamRejected, `Live Search rejected the request (HTTP ${status}).`, {
-            hint: 'Check the arguments; run list_search_attributes for valid filter and sort attributes.',
-            details: { status, errors: errors.slice(0, 5) },
-          })
-        : err;
-    }
-    throw new LbError(ErrorCode.UpstreamError, `Live Search answered HTTP ${status}.`, {
-      hint: 'Run whoami to check the scope (environment id, store codes) this server uses.',
+    if (errors.length > 0) throw transport.rejectedError(status, errors);
+    throw new LbError(ErrorCode.UpstreamError, `${service} answered HTTP ${status}.`, {
+      hint: transport.hints.status,
       details: { status },
       localDetails: true,
     });

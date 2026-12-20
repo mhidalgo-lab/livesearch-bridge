@@ -9,6 +9,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 |---|---|---|
 | `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts in setup mode with only `whoami`. |
 | `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts in setup mode with one tool that says what is missing. |
+| `LB_ADMIN_API_KEY` / `LB_ADMIN_PRIVATE_KEY_FILE` / `LB_ADMIN_GATEWAY` | | The optional [admin credential](#admin-credential): the Services Connector API key, the path of its private key file, and `production` (default) or `sandbox`. Key and file go together; one without the other fails startup. |
 | `LB_ENVIRONMENT` | `production` | `production` or `sandbox`. Must match the key. |
 | `LB_API` | `catalog-service` | `catalog-service` (all tools), `search` (Live Search GraphQL; no variants) or `optimizer` (Commerce Optimizer catalog view; see [below](#commerce-optimizer-catalog-views)). |
 | `LB_WEBSITE_CODE` | `base` | Website code. |
@@ -20,7 +21,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_STOREFRONT_URL` | | Base URL of the storefront (`https://shop.example.com`). Turns on [storefront links](#storefront-links). |
 | `LB_STOREFRONT_PRODUCT_PATH` / `LB_STOREFRONT_SEARCH_PATH` / `LB_STOREFRONT_CATEGORY_PATH` | `{url_key}.html` / `catalogsearch/result/?q={phrase}` / `{category_path}.html` | Link path patterns, relative to the storefront URL. Need `LB_STOREFRONT_URL`. |
 | `LB_TOOLS` | all | Comma-separated tool names to offer. |
-| `LB_GROUPS` | `core,search,catalog,diagnostics` | Comma-separated tool groups to offer. |
+| `LB_GROUPS` | `core,search,catalog,diagnostics` | Comma-separated tool groups to offer. `admin` is opt-in and only offers tools when a scope has an [admin credential](#admin-credential). |
 | `LB_CALL_BUDGET` | `20` | Most Live Search requests one tool call may make (max 100). Tools that need more are hidden. |
 | `LB_CONCURRENCY` | `5` | Parallel requests per credential (max 25). |
 | `LB_LIMITS_DEFAULT_ROWS` / `LB_LIMITS_MAX_ROWS` | `20` / `100` | Rows per call when `limit` is not given / at most. |
@@ -61,6 +62,36 @@ Tools take `scope: "wholesale"` to use a named scope and `customer_group: "2"` t
 (`customer_groups: ["0", "2"]`, optionally with `scope`; give either `compare` or `customer_groups`, not both).
 `get_product` also takes `customer_groups` (two or three) and returns price and availability per group, one request
 per group.
+
+## Admin credential
+
+The `admin` tool group reads search configuration (synonyms, search and category rules, facet configuration, search
+analytics) from the Live Search admin API (ADR-0020). It needs the Services Connector key pair of the Commerce
+project, not the storefront key. **That key pair can also write, and it reaches every data space of its project.**
+livesearch-bridge only reads and only ever sends the environment id you configured, but anyone who holds the key pair
+holds more than this server uses. Rotate it in the Commerce admin (Services Connector) if it leaks.
+
+| Setting (env / YAML `admin:` per scope) | Meaning |
+|---|---|
+| `LB_ADMIN_API_KEY` / `apiKey` | The Services Connector API key. In YAML it must be an environment reference such as `${LB_ADMIN_API_KEY}`, like the storefront key. |
+| `LB_ADMIN_PRIVATE_KEY_FILE` / `privateKeyFile` | Path of the private key, a PKCS#8 PEM (`BEGIN PRIVATE KEY`). The key itself is never a setting. The file is read once at start; a warning goes to stderr when group or others can read it (`chmod 600`). A PKCS#1 key (`BEGIN RSA PRIVATE KEY`) is refused: convert it with `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. |
+| `LB_ADMIN_GATEWAY` / `gateway` | `production` (default) or `sandbox`: the gateway of the key pair the data space was registered with, not the type of the data space. A wrong choice answers `Authorization failed`; try the other one. |
+
+```yaml
+scopes:
+  shop:
+    environmentId: 0a1b2c3d-0000-0000-0000-000000000000
+    apiKey: ${LB_API_KEY}
+    admin:
+      apiKey: ${LB_ADMIN_API_KEY}
+      privateKeyFile: /home/me/.config/lb/admin-key.pem
+      gateway: production
+```
+
+Enable the tools with `LB_GROUPS=core,search,catalog,diagnostics,admin`. They are offered only when at least one scope
+has an admin credential; `whoami` shows which scopes have one and why admin tools are missing. A Commerce Optimizer
+scope cannot have one, and the credential applies only with the settings of its own scope (not with `LB_CONFIG`
+environment overrides). `livesearch-bridge doctor` reports whether each scope has one, never its value.
 
 ## Commerce Optimizer (catalog views)
 

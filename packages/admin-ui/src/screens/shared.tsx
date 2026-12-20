@@ -36,6 +36,8 @@ export interface ApiCheck {
 export interface ApiCredential {
   readonly id: string;
   readonly name: string;
+  readonly kind: 'storefront-key' | 'admin-key-pair';
+  readonly gateway: 'production' | 'sandbox' | null;
   readonly hint: string;
   readonly status: 'unknown' | 'ok' | 'failed';
   readonly statusCode: string | null;
@@ -48,6 +50,7 @@ export interface ApiScope {
   readonly name: string;
   readonly config: Readonly<Record<string, unknown>>;
   readonly credentialId: string | null;
+  readonly adminCredentialId: string | null;
   readonly updatedAt: number;
 }
 export interface ApiWorkspace {

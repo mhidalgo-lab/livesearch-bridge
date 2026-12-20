@@ -9,6 +9,7 @@ import {
   DEFAULT_LIMITS,
   type FetchLike,
   type Logger,
+  type ToolDefinition,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import {
@@ -61,6 +62,8 @@ export interface HarnessOptions {
   readonly allowedOrigins?: readonly string[];
   readonly trustProxy?: boolean;
   readonly hardCallBudget?: number;
+  /** The tool catalogue (default `CORE_TOOLS`); a test adds a synthetic tool to it. */
+  readonly tools?: readonly ToolDefinition[];
   /** Upstream requests one HTTP request may make (the Worker's plan ceiling). */
   readonly requestBudget?: number;
   readonly adminRoutes?: Hono<AppEnv>;
@@ -145,7 +148,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           clock,
           random: webCryptoRandom,
           logger,
-          tools: CORE_TOOLS,
+          tools: options.tools ?? CORE_TOOLS,
           rateLimiter,
           ...(identityForAdmin === undefined
             ? {}
@@ -165,7 +168,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     clock,
     random: webCryptoRandom,
     logger,
-    tools: CORE_TOOLS,
+    tools: options.tools ?? CORE_TOOLS,
     limits: { ...DEFAULT_LIMITS, callBudget: options.hardCallBudget ?? 20 },
     ...(options.requestBudget === undefined ? {} : { requestBudget: options.requestBudget }),
     concurrency: 5,

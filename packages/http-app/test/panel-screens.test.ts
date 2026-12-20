@@ -7,6 +7,7 @@ import type { DeviceTokenRow, Role } from '@livesearch-bridge/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pageProblems } from '../../admin-ui/test/scan.ts';
 import { FakeGitHub } from '../../auth/test/helpers/fake-idp.ts';
+import { adminTestKeys, FAKE_ADMIN_API_KEY } from '../../core/test/harness/index.ts';
 import {
   FAKE_API_KEY,
   FAKE_ENVIRONMENT_ID,
@@ -131,6 +132,7 @@ const SCREENS = (s: Awaited<ReturnType<typeof seedStore>>): string[] => [
   '/admin',
   '/admin/credentials',
   `/admin/credentials/${s.credentialId}`,
+  '/admin/admin-credentials/new',
   '/admin/scopes',
   '/admin/scopes/new',
   '/admin/scopes/new?api=search',
@@ -234,6 +236,12 @@ describe('members have no admin screen', () => {
       [`/admin/credentials/${s.credentialId}/key`, { key: 'k'.repeat(20) }],
       [`/admin/credentials/${s.credentialId}/test`, {}],
       [`/admin/credentials/${s.credentialId}/delete`, { confirm: 'yes' }],
+      ['/admin/admin-credentials', { name: 'x', apiKey: 'k'.repeat(20), privateKey: 'p'.repeat(80) }],
+      ['/admin/admin-credentials/ghost/key', { apiKey: 'k'.repeat(20), privateKey: 'p'.repeat(80) }],
+      ['/admin/admin-credentials/ghost/test', {}],
+      ['/admin/admin-credentials/ghost/delete', { confirm: 'yes' }],
+      [`/admin/scopes/${s.scopeId}/admin-credential`, { adminCredentialId: 'ghost' }],
+      [`/admin/scopes/${s.scopeId}/admin-credential/delete`, { confirm: 'yes' }],
       ['/admin/scopes', { api: 'search', name: 'x' }],
       [`/admin/scopes/${s.scopeId}`, { environmentId: 'x' }],
       [`/admin/scopes/${s.scopeId}/test`, {}],
@@ -380,6 +388,116 @@ describe('credentials', () => {
     expect(page).not.toContain('<script>alert');
     expect(page).not.toContain('k'.repeat(20));
     expect(await w.h.storage.getCredentialByName(`Bad ${HOSTILE}`)).toBeUndefined();
+  });
+});
+
+describe('admin key pairs (ADR-0020)', () => {
+  const dashes = '-'.repeat(5);
+
+  it('lets only an owner add one, never shows a secret, and attaches it to a scope', async () => {
+    const w = await world();
+    w.h.setUpstreamKey(undefined);
+    const s = await seedStore(w);
+    const keys = await adminTestKeys();
+    const pem = keys.privatePem;
+    const bodyOnly = pem
+      .split('\n')
+      .filter((l) => !l.startsWith(dashes) && l !== '')
+      .join('');
+
+    // The form: a password field and a textarea with autocomplete off, and nothing put back in them.
+    const form = await html(await w.get('/admin/admin-credentials/new', w.owner));
+    expect(form).toMatch(
+      /<input[^>]*name="apiKey"[^>]*type="password"|<input[^>]*type="password"[^>]*name="apiKey"/,
+    );
+    expect(form).toMatch(
+      /<textarea[^>]*name="privateKey"[^>]*autocomplete="off"|<textarea[^>]*autocomplete="off"[^>]*name="privateKey"/,
+    );
+    expect(form).toContain('openssl pkcs8 -topk8 -nocrypt');
+    // An admin sees the explanation, not the form.
+    const adminView = await html(await w.get('/admin/admin-credentials/new', w.admin));
+    expect(adminView).toContain('Only an owner');
+    expect(adminView).not.toContain('name="privateKey"');
+    expect(
+      (
+        await w.post(
+          '/admin/admin-credentials',
+          { name: 'nope', apiKey: FAKE_ADMIN_API_KEY, privateKey: pem },
+          w.admin,
+        )
+      ).status,
+    ).toBe(303);
+    expect(await w.h.storage.getCredentialByName('nope')).toBeUndefined();
+
+    // A refused key is shown again without the secrets.
+    const pkcs1 = `${dashes}BEGIN RSA PRIVATE KEY${dashes}\n${bodyOnly}\n${dashes}END RSA PRIVATE KEY${dashes}\n`;
+    const refused = await w.post(
+      '/admin/admin-credentials',
+      { name: 'ops-admin', apiKey: FAKE_ADMIN_API_KEY, privateKey: pkcs1, gateway: 'sandbox' },
+      w.owner,
+    );
+    const refusedPage = await html(refused);
+    expect(refusedPage).toContain('openssl pkcs8');
+    expect(refusedPage).not.toContain(FAKE_ADMIN_API_KEY);
+    expect(refusedPage).not.toContain(bodyOnly.slice(0, 30));
+    expect(refusedPage).toContain('value="ops-admin"');
+
+    const add = await w.post(
+      '/admin/admin-credentials',
+      {
+        name: 'ops-admin',
+        apiKey: FAKE_ADMIN_API_KEY,
+        privateKey: pem,
+        gateway: 'production',
+        probe: 'scope-outdoor',
+      },
+      w.owner,
+    );
+    expect(add.status).toBe(303);
+    const row = await w.h.storage.getCredentialByName('ops-admin');
+    expect(row).toMatchObject({ kind: 'admin-key-pair', gateway: 'production', status: 'ok' });
+    expect(await add.text()).not.toContain(bodyOnly.slice(0, 30));
+
+    const attach = await w.post(
+      `/admin/scopes/${s.scopeId}/admin-credential`,
+      { adminCredentialId: row?.id ?? '' },
+      w.owner,
+    );
+    expect(flashOf(attach)).toBe('saved');
+    expect((await w.h.storage.getScope(s.scopeId))?.adminCredentialId).toBe(row?.id);
+    const checked = await w.post(`/admin/admin-credentials/${row?.id}/test`, {}, w.owner);
+    expect(flashOf(checked)).toBe('check_ok');
+
+    // Every page that mentions it shows gateway, hint and status only.
+    const pages = [
+      await html(await w.get('/admin/credentials', w.owner)),
+      await html(await w.get(`/admin/admin-credentials/${row?.id}`, w.owner)),
+      await html(await w.get(`/admin/scopes/${s.scopeId}`, w.owner)),
+      await html(await w.get(`/admin/scopes/${s.scopeId}`, w.admin)),
+    ];
+    for (const page of pages) {
+      expect(pageProblems(page)).toEqual([]);
+      expect(page).not.toContain(FAKE_ADMIN_API_KEY);
+      expect(page).not.toContain(bodyOnly.slice(0, 30));
+      expect(page).not.toContain('PRIVATE KEY');
+    }
+    expect(pages[1]).toContain('production');
+    expect(pages[2]).toContain('ops-admin (production gateway');
+    // The storefront picker on the scope page offers storefront keys only.
+    expect(pages[2]?.match(/<option[^>]*>ops-admin/g)).toHaveLength(1); // the admin picker only
+    // An admin sees the attachment but no form to change it.
+    expect(pages[3]).toContain('Only an owner can attach');
+
+    // Detach and delete.
+    const detach = await w.post(
+      `/admin/scopes/${s.scopeId}/admin-credential/delete`,
+      { confirm: 'yes' },
+      w.owner,
+    );
+    expect(flashOf(detach)).toBe('saved');
+    const gone = await w.post(`/admin/admin-credentials/${row?.id}/delete`, { confirm: 'yes' }, w.owner);
+    expect(flashOf(gone)).toBe('deleted');
+    expect(await w.h.storage.getCredentialByName('ops-admin')).toBeUndefined();
   });
 });
 

@@ -9,9 +9,11 @@ import {
   MAX_LIVE_TOKENS_PER_USER,
   MAX_TRANSFER_CIPHERTEXT,
   open,
+  openAdminKeyPair,
   openTransfer,
   SealError,
   seal,
+  sealAdminKeyPair,
   sealTransfer,
   TOKEN_MAX_EXPIRY_DAYS,
   type TransferBundle,
@@ -60,7 +62,7 @@ const userRow = z.strictObject({
   disabledAt: msOrNull,
   createdAt: ms,
 });
-const credentialRow = z.strictObject({
+const storefrontCredentialRow = z.strictObject({
   id: ID,
   name: S.slugName,
   kind: z.literal('storefront-key'),
@@ -69,11 +71,25 @@ const credentialRow = z.strictObject({
   createdAt: ms,
   updatedAt: ms,
 });
+/** An admin key pair (ADR-0020) with both plain secrets: present only inside the sealed bundle. */
+const adminCredentialRow = z.strictObject({
+  id: ID,
+  name: S.slugName,
+  kind: z.literal('admin-key-pair'),
+  gateway: z.enum(['production', 'sandbox']),
+  apiKey: S.keyText,
+  privateKey: S.privateKeyText,
+  createdAt: ms,
+  updatedAt: ms,
+});
+const credentialRow = z.discriminatedUnion('kind', [storefrontCredentialRow, adminCredentialRow]);
 const scopeRow = z.strictObject({
   id: ID,
   name: S.slugName,
   config: S.scopeConfig,
   credentialId: ID.nullable(),
+  /** Bundles written before the admin tier existed have no such field: none. */
+  adminCredentialId: ID.nullable().default(null),
   createdAt: ms,
   updatedAt: ms,
 });
@@ -201,6 +217,21 @@ function consistencyProblem(p: TransferPayload): string | undefined {
   const workspaces = new Set(p.workspaces.map((w) => w.id));
   if (p.scopes.some((s) => s.credentialId !== null && !credentials.has(s.credentialId))) {
     return 'A scope names a credential that is not in the bundle.';
+  }
+  // A storefront key is never an admin credential and the reverse (the database enforces it too).
+  const kinds = new Map(p.credentials.map((c) => [c.id, c.kind]));
+  for (const [i, s] of p.scopes.entries()) {
+    if (s.credentialId !== null && kinds.get(s.credentialId) !== 'storefront-key') {
+      return `scopes[${i}]: credentialId must name a storefront key.`;
+    }
+    if (s.adminCredentialId !== null) {
+      if (kinds.get(s.adminCredentialId) !== 'admin-key-pair') {
+        return `scopes[${i}]: adminCredentialId must name an admin key pair in the bundle.`;
+      }
+      if (s.config.api === 'optimizer') {
+        return `scopes[${i}]: a Commerce Optimizer scope takes no adminCredentialId.`;
+      }
+    }
   }
   if (p.workspaces.some((w) => w.scopeIds.some((id) => !scopes.has(id)))) {
     return 'A workspace names a scope that is not in the bundle.';
@@ -342,11 +373,25 @@ export async function exportBundle(
   const plainCredentials: TransferPayload['credentials'] = [];
   for (const c of credentials) {
     try {
+      if (c.kind === 'admin-key-pair') {
+        const pair = await openAdminKeyPair(ring, c.id, c.sealed);
+        plainCredentials.push({
+          id: c.id,
+          name: c.name,
+          kind: 'admin-key-pair',
+          gateway: c.gateway ?? 'production',
+          apiKey: pair.apiKey.reveal(),
+          privateKey: pair.privateKey.reveal(),
+          createdAt: c.createdAt,
+          updatedAt: c.updatedAt,
+        });
+        continue;
+      }
       const key = await open(ring, 'storefront-key', c.id, c.sealed);
       plainCredentials.push({
         id: c.id,
         name: c.name,
-        kind: c.kind,
+        kind: 'storefront-key',
         key: key.reveal(),
         createdAt: c.createdAt,
         updatedAt: c.updatedAt,
@@ -399,6 +444,7 @@ export async function exportBundle(
       name: s.name,
       config: JSON.parse(s.config) as unknown,
       credentialId: s.credentialId,
+      adminCredentialId: s.adminCredentialId ?? null,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     })),
@@ -525,13 +571,18 @@ export async function importBundle(
   const claim = uuidV4(deps.random);
   const credentials: CredentialRow[] = [];
   for (const c of p.credentials) {
+    const admin = c.kind === 'admin-key-pair';
     credentials.push({
       id: c.id,
       name: c.name,
       kind: c.kind,
+      gateway: c.kind === 'admin-key-pair' ? c.gateway : null,
       // Bound to the record id exactly like a credential created through the admin API.
-      sealed: await seal(deps.ring, 'storefront-key', c.id, c.key),
-      hint: new Secret(c.key).hint(),
+      sealed:
+        c.kind === 'admin-key-pair'
+          ? await sealAdminKeyPair(deps.ring, c.id, c)
+          : await seal(deps.ring, 'storefront-key', c.id, c.key),
+      hint: new Secret(admin ? c.apiKey : c.key).hint(),
       // The new host has not checked the key yet.
       status: 'unknown',
       statusCode: null,
@@ -563,6 +614,7 @@ export async function importBundle(
     name: s.name,
     config: JSON.stringify(s.config),
     credentialId: s.credentialId,
+    adminCredentialId: s.adminCredentialId,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   }));
@@ -598,7 +650,9 @@ export async function importBundle(
     identities,
     audits: [
       audited('database.import', null),
-      ...credentials.map((c) => audited('credential.create', c.id)),
+      ...credentials.map((c) =>
+        audited(c.kind === 'admin-key-pair' ? 'admin-credential.create' : 'credential.create', c.id),
+      ),
       ...personal.map((m) => audited('member-scope.create', m.id)),
     ],
   };

@@ -332,6 +332,54 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `ALTER TABLE audit ADD COLUMN connection_id TEXT`,
     ],
   },
+  {
+    version: 9,
+    name: 'admin-credentials',
+    statements: [
+      // ADR-0020: a credential may be an admin key pair (kind `admin-key-pair`, gateway set) and a scope may point at
+      // one. SQLite cannot change a CHECK constraint, so `credentials` is rebuilt. Dropping the parent while scopes
+      // reference it would trip ON DELETE RESTRICT, so the references are set aside in a plain table, cleared, and put
+      // back (no PRAGMA, which D1 does not allow inside a batch). All of it is one batch: one transaction.
+      `CREATE TABLE credentials_v9 (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL CHECK (kind IN ('storefront-key', 'admin-key-pair')),
+        sealed TEXT NOT NULL,
+        hint TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('unknown', 'ok', 'failed')),
+        status_code TEXT,
+        checked_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        gateway TEXT CHECK (gateway IN ('production', 'sandbox')),
+        CHECK ((kind = 'admin-key-pair') = (gateway IS NOT NULL))
+      )`,
+      `INSERT INTO credentials_v9 (id, name, kind, sealed, hint, status, status_code, checked_at, created_at, updated_at)
+        SELECT id, name, kind, sealed, hint, status, status_code, checked_at, created_at, updated_at FROM credentials`,
+      `CREATE TABLE scope_credentials_v9 AS SELECT id, credential_id FROM scopes WHERE credential_id IS NOT NULL`,
+      `UPDATE scopes SET credential_id = NULL WHERE credential_id IS NOT NULL`,
+      `DROP TABLE credentials`,
+      `ALTER TABLE credentials_v9 RENAME TO credentials`,
+      `UPDATE scopes SET credential_id = (SELECT credential_id FROM scope_credentials_v9 WHERE id = scopes.id)
+        WHERE id IN (SELECT id FROM scope_credentials_v9)`,
+      `DROP TABLE scope_credentials_v9`,
+      `ALTER TABLE scopes ADD COLUMN admin_credential_id TEXT REFERENCES credentials (id) ON DELETE RESTRICT`,
+      `CREATE INDEX scopes_admin_credential ON scopes (admin_credential_id) WHERE admin_credential_id IS NOT NULL`,
+      // A storefront key is never an admin credential and the reverse, whatever path writes the row.
+      `CREATE TRIGGER scopes_credential_kind_insert BEFORE INSERT ON scopes
+        WHEN (NEW.credential_id IS NOT NULL
+              AND (SELECT kind FROM credentials WHERE id = NEW.credential_id) <> 'storefront-key')
+          OR (NEW.admin_credential_id IS NOT NULL
+              AND (SELECT kind FROM credentials WHERE id = NEW.admin_credential_id) <> 'admin-key-pair')
+        BEGIN SELECT RAISE(ABORT, 'credential kind mismatch'); END`,
+      `CREATE TRIGGER scopes_credential_kind_update BEFORE UPDATE OF credential_id, admin_credential_id ON scopes
+        WHEN (NEW.credential_id IS NOT NULL
+              AND (SELECT kind FROM credentials WHERE id = NEW.credential_id) <> 'storefront-key')
+          OR (NEW.admin_credential_id IS NOT NULL
+              AND (SELECT kind FROM credentials WHERE id = NEW.admin_credential_id) <> 'admin-key-pair')
+        BEGIN SELECT RAISE(ABORT, 'credential kind mismatch'); END`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

@@ -73,6 +73,7 @@ const credential = (id: string, over: Partial<CredentialRow> = {}): CredentialRo
   id,
   name: `cred-${id}`,
   kind: 'storefront-key',
+  gateway: null,
   sealed: `v1.k1.n-${id}.c-${id}`,
   hint: 'abcd',
   status: 'unknown',
@@ -88,10 +89,14 @@ const scope = (id: string, over: Partial<ScopeRow> = {}): ScopeRow => ({
   name: `scope-${id}`,
   config: JSON.stringify({ environmentId: `env-${id}`, region: 'na' }),
   credentialId: null,
+  adminCredentialId: null,
   createdAt: T0,
   updatedAt: T0,
   ...over,
 });
+
+const adminCredential = (id: string, over: Partial<CredentialRow> = {}): CredentialRow =>
+  credential(id, { kind: 'admin-key-pair', gateway: 'production', ...over });
 
 const workspace = (id: string, over: Partial<WorkspaceRow> = {}): WorkspaceRow => ({
   id,
@@ -263,6 +268,15 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   sql: 'INSERT INTO users (id, email, name, role, disabled_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
                   params: ['u-old', 'old@example.test', 'Old', 'owner', null, T0],
                 });
+                // A credential with a scope that uses it must come through the rebuild of `credentials` (version 9).
+                await d.run({
+                  sql: 'INSERT INTO credentials (id, name, kind, sealed, hint, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                  params: ['c-old', 'cred-old', 'storefront-key', 'v1.k1.n.c', 'abcd', 'ok', T0, T0],
+                });
+                await d.run({
+                  sql: 'INSERT INTO scopes (id, name, config, credential_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+                  params: ['s-old', 'scope-old', '{}', 'c-old', T0, T0],
+                });
               }
               // One version at a time, each step leaving a database at a whole version.
               for (let v = from + 1; v <= LATEST_VERSION; v++) {
@@ -270,7 +284,15 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                 expect(await s.schemaVersion()).toBe(v);
               }
               expect(await s.migrate()).toBe(LATEST_VERSION);
-              if (from >= 1) expect((await s.getUser('u-old'))?.role).toBe('owner');
+              if (from >= 1) {
+                expect((await s.getUser('u-old'))?.role).toBe('owner');
+                expect((await s.getCredential('c-old'))?.status).toBe('ok');
+                expect((await s.getCredential('c-old'))?.gateway).toBeNull();
+                expect(await s.getScope('s-old')).toMatchObject({
+                  credentialId: 'c-old',
+                  adminCredentialId: null,
+                });
+              }
               // The upgraded schema works end to end.
               await s.createUser(user('u-new'), audit('user.create'));
               await s.createWorkspace(workspace('w1'), [], audit('workspace.create'));
@@ -653,6 +675,100 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await expect(s.updateGrant('nope', {}, audit('u'))).rejects.toBeInstanceOf(StorageNotFoundError);
         await expect(s.deleteGrant('nope', audit('d'))).rejects.toBeInstanceOf(StorageNotFoundError);
         expect(await auditCount(s)).toBe(3);
+      });
+    });
+
+    describe('admin credentials (ADR-0020)', () => {
+      test('an admin key pair keeps its gateway, lists in sealed pages with its own kind, and reseals', async (s) => {
+        await s.createCredential(credential('c1'), audit('a'));
+        await s.createCredential(adminCredential('a1', { gateway: 'sandbox', hint: 'wxyz' }), audit('a'));
+        expect(await s.getCredential('a1')).toEqual(
+          adminCredential('a1', { gateway: 'sandbox', hint: 'wxyz' }),
+        );
+        expect((await s.getCredential('c1'))?.gateway).toBeNull();
+        const sealed = await s.listSealedPage(null, 10);
+        expect(sealed.map((r) => [r.id, r.kind])).toEqual([
+          ['a1', 'admin-key-pair'],
+          ['c1', 'storefront-key'],
+        ]);
+        await s.updateCredentialSecret('a1', 'v1.k1.n2.c2', 'abcd', T0 + 5, audit('b'), 'production');
+        expect(await s.getCredential('a1')).toMatchObject({
+          sealed: 'v1.k1.n2.c2',
+          hint: 'abcd',
+          gateway: 'production',
+          status: 'unknown',
+        });
+        // Without a gateway argument the gateway stays.
+        await s.updateCredentialSecret('a1', 'v1.k1.n3.c3', 'efgh', T0 + 6, audit('b'));
+        expect((await s.getCredential('a1'))?.gateway).toBe('production');
+      });
+
+      test('an admin key pair has a gateway and a storefront key has none', async (s) => {
+        await expect(
+          s.createCredential(adminCredential('a1', { gateway: null }), audit('a')),
+        ).rejects.toBeDefined();
+        await expect(
+          s.createCredential(credential('c1', { gateway: 'production' }), audit('a')),
+        ).rejects.toBeDefined();
+        expect(await s.getCredential('a1')).toBeUndefined();
+      });
+
+      test('a scope takes an admin credential as adminCredentialId only, and a storefront key as credentialId only', async (s) => {
+        await s.createCredential(credential('c1'), audit('a'));
+        await s.createCredential(adminCredential('a1'), audit('a'));
+        await expect(
+          s.createScope(scope('s1', { name: 'one', credentialId: 'a1' }), audit('x')),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        await expect(
+          s.createScope(
+            scope('s2', { name: 'two', credentialId: 'c1', adminCredentialId: 'c1' }),
+            audit('x'),
+          ),
+        ).rejects.toBeInstanceOf(StorageGuardError);
+        await s.createScope(scope('s3', { name: 'three', credentialId: 'c1' }), audit('a'));
+        await expect(s.updateScope('s3', { credentialId: 'a1' }, T0, audit('x'))).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        await expect(s.updateScope('s3', { adminCredentialId: 'c1' }, T0, audit('x'))).rejects.toBeInstanceOf(
+          StorageGuardError,
+        );
+        await s.updateScope('s3', { adminCredentialId: 'a1' }, T0 + 1, audit('attach'));
+        expect(await s.getScope('s3')).toMatchObject({ credentialId: 'c1', adminCredentialId: 'a1' });
+        // Refused changes left no audit row; the accepted ones did.
+        expect((await s.queryAudit({ limit: 1000 })).filter((r) => r.name === 'x')).toHaveLength(0);
+        await s.updateScope('s3', { adminCredentialId: null }, T0 + 2, audit('detach'));
+        expect((await s.getScope('s3'))?.adminCredentialId).toBeNull();
+        await expect(
+          s.updateScope('s3', { adminCredentialId: 'ghost' }, T0, audit('x')),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+      });
+
+      test('an attached admin credential cannot be deleted; a detached one can', async (s) => {
+        await s.createCredential(credential('c1'), audit('a'));
+        await s.createCredential(adminCredential('a1'), audit('a'));
+        await s.createScope(scope('s1', { credentialId: 'c1', adminCredentialId: 'a1' }), audit('a'));
+        await expect(s.deleteCredential('a1', audit('d'))).rejects.toBeInstanceOf(StorageConflictError);
+        await s.updateScope('s1', { adminCredentialId: null }, T0, audit('a'));
+        await s.deleteCredential('a1', audit('d'));
+        expect(await s.getCredential('a1')).toBeUndefined();
+      });
+
+      test('loadAccess returns the admin credential of a scope next to its storefront key', async (s) => {
+        await s.createCredential(credential('c1'), audit('a'));
+        await s.createCredential(adminCredential('a1'), audit('a'));
+        await s.createScope(
+          scope('s1', { name: 'shop', credentialId: 'c1', adminCredentialId: 'a1' }),
+          audit('a'),
+        );
+        await s.createUser(user('u1'), audit('a'));
+        await s.createWorkspace(workspace('w1'), ['s1'], audit('a'));
+        await s.createGrant(grant('g1', 'w1', 'u1'), audit('a'));
+        const access = await s.loadAccess('u1', 'ws-w1');
+        expect(access?.scopes[0]?.adminCredentialId).toBe('a1');
+        expect(access?.credentials.map((c) => [c.id, c.kind])).toEqual([
+          ['a1', 'admin-key-pair'],
+          ['c1', 'storefront-key'],
+        ]);
       });
     });
 

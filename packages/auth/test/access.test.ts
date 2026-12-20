@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CORE_TOOLS } from '@livesearch-bridge/core';
+import { CORE_TOOLS, type ToolDefinition } from '@livesearch-bridge/core';
 import type {
   AccessRows,
   CredentialRow,
@@ -10,7 +10,15 @@ import type {
   WorkspaceRow,
 } from '@livesearch-bridge/storage';
 import { describe, expect, it } from 'vitest';
-import { buildScopes, KeyRing, resolveAccess, ScopeBuildError, seal } from '../src/index.ts';
+import { adminTestKeys } from '../../core/test/harness/index.ts';
+import {
+  buildScopes,
+  KeyRing,
+  resolveAccess,
+  ScopeBuildError,
+  seal,
+  sealAdminKeyPair,
+} from '../src/index.ts';
 
 const NOW = 1_800_000_000_000;
 const HARD = 8;
@@ -553,5 +561,146 @@ describe('personal scopes (ADR-0018)', () => {
     );
     if (!bad.ok) throw new Error('expected access');
     await expect(buildScopes(bad.access, ring)).rejects.toBeInstanceOf(ScopeBuildError);
+  });
+});
+
+describe('admin tools (ADR-0020)', () => {
+  const adminTool = {
+    name: 'test_admin_tool',
+    title: 'Admin tool',
+    description: 'Test-only admin tool for the access resolver.',
+    kind: 'read',
+    group: 'admin',
+    cost: 1,
+    inputSchema: (CORE_TOOLS.find((t) => t.name === 'whoami') as ToolDefinition).inputSchema,
+    handler: async () => ({ content: [] }) as never,
+  } as unknown as ToolDefinition;
+  const tools = [...CORE_TOOLS, adminTool];
+  const adminCred = (id: string, kind: CredentialRow['kind'] = 'admin-key-pair'): CredentialRow => ({
+    ...credRow(id),
+    kind,
+    gateway: kind === 'admin-key-pair' ? 'production' : null,
+  });
+  const withAdmin = (names: string[]): AccessRows => ({
+    ...rows(workspace({ groups: ['core', 'admin'] }), grant()),
+    scopes: scopes.map((s) => (names.includes(s.name) ? { ...s, adminCredentialId: `ad_${s.name}` } : s)),
+    credentials: [...credentials, ...names.map((n) => adminCred(`ad_${n}`))],
+  });
+  const resolve = (r: AccessRows) => {
+    const out = resolveAccess(r, { ...deps, tools });
+    if (!out.ok) throw new Error('denied');
+    return out.access;
+  };
+
+  it('offers them only when a granted scope has an admin credential', () => {
+    const without = resolve(rows(workspace({ groups: ['core', 'admin'] }), grant()));
+    expect(without.toolNames).not.toContain('test_admin_tool');
+    expect(without.hiddenWithoutAdmin).toEqual(['test_admin_tool']);
+    const withOne = resolve(withAdmin(['s_a']));
+    expect(withOne.toolNames).toContain('test_admin_tool');
+    expect(withOne.hiddenWithoutAdmin).toEqual([]);
+  });
+
+  it('does not count a scope the grant leaves out, or a workspace without the group', () => {
+    const narrowed = withAdmin(['s_a']);
+    expect(resolve({ ...narrowed, grant: grant({ scopes: ['s_b'] }) }).toolNames).not.toContain(
+      'test_admin_tool',
+    );
+    const noGroup = withAdmin(['s_a']);
+    const r = resolve({ ...noGroup, workspace: workspace({ groups: ['core'] }) });
+    expect(r.toolNames).not.toContain('test_admin_tool');
+    expect(r.hiddenWithoutAdmin).toEqual([]);
+  });
+
+  it('never counts a credential of the wrong kind, a pass-through workspace or an optimizer scope', () => {
+    const wrongKind = withAdmin(['s_a']);
+    expect(
+      resolve({ ...wrongKind, credentials: [...credentials, adminCred('ad_s_a', 'storefront-key')] })
+        .toolNames,
+    ).not.toContain('test_admin_tool');
+    expect(
+      resolve({
+        ...withAdmin(['s_a']),
+        workspace: workspace({ mode: 'pass-through', groups: ['core', 'admin'] }),
+      }).toolNames,
+    ).not.toContain('test_admin_tool');
+    const optimizer = withAdmin(['s_a']);
+    const optimizerRows = {
+      ...optimizer,
+      scopes: optimizer.scopes.map((s) =>
+        s.name === 's_a' ? { ...s, config: JSON.stringify({ api: 'optimizer' }) } : s,
+      ),
+    };
+    expect(resolve(optimizerRows).toolNames).not.toContain('test_admin_tool');
+  });
+
+  it('builds a scope with its opened, validated admin credential and leaves a broken one off the scope', async () => {
+    const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
+    const keys = await adminTestKeys();
+    const good = await sealAdminKeyPair(ring, 'ad_s_a', {
+      apiKey: 'lb-test-admin-key-0001',
+      privateKey: keys.privatePem,
+    });
+    const r = withAdmin(['s_a']);
+    const build = async (admin: string, skipped: Array<[string, string]> = []) => {
+      const sealedRows = await Promise.all(
+        r.credentials.map(async (c) => ({
+          ...c,
+          sealed:
+            c.id === 'ad_s_a'
+              ? admin
+              : await seal(ring, 'storefront-key', c.id, 'lb-test-key-storefront-0001'),
+        })),
+      );
+      return buildScopes(resolve({ ...r, credentials: sealedRows }), ring, {
+        onSkippedAdmin: (n, why) => skipped.push([n, why]),
+      });
+    };
+    const set = await build(good);
+    expect(set.hasAdmin()).toBe(true);
+    const scope = set.get('s_a');
+    expect(scope.api !== 'optimizer' && scope.admin?.id).toBe('ad_s_a');
+    expect(scope.api !== 'optimizer' && scope.admin?.gateway).toBe('production');
+
+    const skipped: Array<[string, string]> = [];
+    // Sealed for another row: cannot be opened here.
+    const moved = await sealAdminKeyPair(ring, 'elsewhere', {
+      apiKey: 'lb-test-admin-key-0001',
+      privateKey: keys.privatePem,
+    });
+    expect((await build(moved, skipped)).hasAdmin()).toBe(false);
+    // Opens, but the private key is not PKCS#8.
+    const bad = await sealAdminKeyPair(ring, 'ad_s_a', {
+      apiKey: 'lb-test-admin-key-0001',
+      privateKey: 'x'.repeat(100),
+    });
+    expect((await build(bad, skipped)).hasAdmin()).toBe(false);
+    expect(skipped).toEqual([
+      ['s_a', 'key'],
+      ['s_a', 'invalid'],
+    ]);
+  });
+
+  it('gives a personal scope no admin credential', async () => {
+    const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
+    const mine: MemberScopeRow = {
+      id: 'ms1',
+      userId: 'u1',
+      name: 'mine',
+      config: JSON.stringify({ ...commerceConfig, admin: { gateway: 'production' } }),
+      sealed: await seal(ring, 'member-scope', 'ms1', 'lb-test-key-mine-0001'),
+      hint: '…0001',
+      status: 'unknown',
+      statusCode: null,
+      checkedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const access = resolve({
+      ...withAdmin([]),
+      workspace: workspace({ groups: ['core', 'admin'], memberScopes: true }),
+      memberScopes: [mine],
+    });
+    expect(access.toolNames).not.toContain('test_admin_tool');
   });
 });

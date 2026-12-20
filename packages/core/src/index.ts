@@ -1,4 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
+export {
+  type AdminCredential,
+  adminProblems,
+  importAdminPrivateKey,
+  PEM_PROBLEM_TEXT,
+  type PemProblem,
+  type PemResult,
+  parsePkcs8Pem,
+} from './admin/credential.ts';
+export { ADMIN_PROBE, probeAdmin } from './admin/probe.ts';
+export {
+  ADMIN_TOKEN_RENEW_MARGIN_S,
+  ADMIN_TOKEN_TTL_S,
+  AdminTokenCache,
+  signAdminJwt,
+} from './admin/signer.ts';
 export { CACHE_TTL_MS, type CacheClass, ResponseCache, TtlCache } from './cache.ts';
 export {
   cleanCompletion,
@@ -9,6 +25,7 @@ export {
 } from './completion.ts';
 export * from './context.ts';
 export * from './errors.ts';
+export { adminHeaders, queryAdmin } from './graphql/admin-client.ts';
 export {
   type QueryResult,
   queryLiveSearch,
@@ -16,7 +33,14 @@ export {
   scopeHeaders,
   type UpstreamMessage,
 } from './graphql/client.ts';
-export { DocumentError, defineDocument, definedDocuments, type GraphQLDocument } from './graphql/document.ts';
+export {
+  type AdminDocument,
+  type DocumentApi,
+  DocumentError,
+  defineDocument,
+  definedDocuments,
+  type GraphQLDocument,
+} from './graphql/document.ts';
 export {
   createSemaphoreLimiter,
   DEFAULT_CONCURRENCY,

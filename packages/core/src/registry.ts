@@ -22,6 +22,11 @@ export interface SelectOptions {
   readonly groups?: Iterable<string>;
   /** The per-call upstream request budget: tools whose declared cost exceeds it are hidden. */
   readonly maxCost?: number;
+  /**
+   * Whether the caller has at least one scope with an admin credential (`ScopeSet.hasAdmin()`). Admin tools are
+   * offered only when it is true: left out, it counts as false, so a host that forgets it fails closed (ADR-0020).
+   */
+  readonly adminAvailable?: boolean;
 }
 
 /** Every property name anywhere in a JSON Schema. */
@@ -81,9 +86,9 @@ export class ToolRegistry {
     if (!(TOOL_GROUPS as readonly string[]).includes(def.group)) {
       throw new RegistryError(`Tool "${def.name}" has an unknown group "${String(def.group)}".`);
     }
-    if (def.group === 'writes' || def.group === 'admin') {
+    if (def.group === 'writes') {
       throw new RegistryError(
-        `Tool "${def.name}": the ${def.group} group is reserved until its phase (docs/ROADMAP.md).`,
+        `Tool "${def.name}": the writes group is reserved until its phase (ADR-0010, docs/ROADMAP.md).`,
       );
     }
     if (!Number.isInteger(def.cost) || def.cost < 0) {
@@ -119,8 +124,17 @@ export class ToolRegistry {
         kinds.has(t.kind) &&
         (allowed === undefined || allowed.has(t.name)) &&
         (groups === undefined || groups.has(t.group as ToolGroup)) &&
+        (t.group !== 'admin' || options.adminAvailable === true) &&
         (options.maxCost === undefined || t.cost <= options.maxCost),
     );
+  }
+
+  /** Admin tools the caller is granted that are hidden only because no scope has an admin credential. */
+  hiddenWithoutAdmin(options: SelectOptions = {}): ToolDefinition[] {
+    if (options.adminAvailable === true) return [];
+    return this.select({ ...options, adminAvailable: true })
+      .filter((t) => t.group === 'admin')
+      .sort((x, y) => x.name.localeCompare(y.name));
   }
 
   /** Granted tools the budget hides (declared cost above it), sorted by name, for `whoami`. */

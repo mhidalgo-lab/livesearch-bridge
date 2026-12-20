@@ -430,6 +430,10 @@ The key file may hold one key per line, or `LB_MASTER_KEY` may hold them comma s
 stored storefront keys cannot be recovered: enter them again with `admin credentials set-key`. Users, workspaces, grants
 and the audit log are unaffected.
 
+The admin read tools (ADR-0020) use a separate credential, an **admin key pair** (API key and PKCS#8 RSA private key),
+that only an owner can store and attach to a scope: see [Admin key pairs](admin.md#admin-key-pairs-owners-only). It is
+sealed like a storefront key, so `rotate-keys` and a backup cover it too.
+
 To replace one storefront key (not the master key): `printf '%s' "$NEW" | livesearch-bridge admin credentials set-key
 shop-key --key-stdin`.
 

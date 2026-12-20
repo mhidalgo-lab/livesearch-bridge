@@ -2,6 +2,7 @@
 // stdio mode: one MCP connection per process, one fresh context per tool call. stdout carries only MCP frames:
 // logs go to stderr through the redacting logger.
 import {
+  AdminTokenCache,
   buildMcpServer,
   CORE_TOOLS,
   createBudget,
@@ -67,6 +68,7 @@ function checkedRegistry(config: ServerConfig): ToolRegistry {
 
 const selectionOf = (config: ServerConfig) => ({
   groups: config.groups,
+  adminAvailable: new ScopeSet(config.scopes, config.defaultScope).hasAdmin(),
   ...(config.tools === undefined ? {} : { allowed: config.tools }),
 });
 
@@ -82,6 +84,13 @@ export function hiddenTools(config: ServerConfig): string[] {
     .map((t) => t.name);
 }
 
+/** Admin tools the configuration enables by group but cannot offer, because no scope has an admin credential. */
+export function hiddenWithoutAdmin(config: ServerConfig): string[] {
+  return checkedRegistry(config)
+    .hiddenWithoutAdmin({ ...selectionOf(config), maxCost: config.limits.callBudget })
+    .map((t) => t.name);
+}
+
 export interface Services {
   readonly fetch: FetchLike;
   readonly logger: Logger;
@@ -91,6 +100,7 @@ export interface Services {
 export function contextFactory(config: ServerConfig, services: Services): () => ToolContext {
   const scopes = new ScopeSet(config.scopes, config.defaultScope);
   const hiddenByBudget = Object.freeze(hiddenTools(config));
+  const noAdmin = Object.freeze(hiddenWithoutAdmin(config));
   const shared = {
     fetch: services.fetch,
     limiters: new LimiterPool(config.concurrency),
@@ -104,6 +114,8 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
           }),
         }
       : {}),
+    // One per process: imported admin keys and signed tokens (ADR-0020). Holds no request data.
+    adminTokens: new AdminTokenCache(),
   };
   return () => ({
     requestId: newRequestId(webCryptoRandom),
@@ -116,6 +128,7 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
     services: shared,
     grantedTools: [],
     hiddenByBudget,
+    hiddenWithoutAdmin: noAdmin,
     ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
   });
 }

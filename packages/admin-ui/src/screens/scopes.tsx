@@ -240,7 +240,9 @@ function ScopeFields(props: {
             error={e('credentialId')}
             options={[
               { value: '', label: 'Choose a credential' },
-              ...props.credentials.map((c) => ({ value: c.id, label: `${c.name} (${c.hint})` })),
+              ...props.credentials
+                .filter((c) => c.kind === 'storefront-key')
+                .map((c) => ({ value: c.id, label: `${c.name} (${c.hint})` })),
             ]}
             hint={
               props.credentials.length >= 200
@@ -327,6 +329,73 @@ function ScopeFields(props: {
       />
     </>
   ) as never;
+}
+
+/** The admin key pair of a scope (ADR-0020): everyone sees its gateway, hint and status; only an owner changes it. */
+function AdminCredentialCard(props: {
+  readonly panel: PanelContext;
+  readonly row: ApiScope;
+  readonly credentials: readonly ApiCredential[];
+}) {
+  const { panel, row, credentials } = props;
+  const here = `${BASE}/${encodeURIComponent(row.id)}/admin-credential`;
+  const current = credentials.find((c) => c.id === row.adminCredentialId);
+  return (
+    <Card id="admin-credential" title="Admin credential">
+      <p>
+        Lets the admin read tools (synonyms, merchandising rules, facet configuration, search analytics) work
+        on this scope when its workspace enables the admin group. It is separate from the storefront key.
+      </p>
+      <Facts
+        items={[
+          [
+            'Attached',
+            row.adminCredentialId === null
+              ? 'none'
+              : current === undefined
+                ? 'an admin key pair'
+                : `${current.name} (${current.gateway ?? 'unknown'} gateway, key ${current.hint}, ${current.status})`,
+          ],
+        ]}
+      />
+      {panel.viewer.role !== 'owner' ? (
+        <p>Only an owner can attach or detach an admin key pair.</p>
+      ) : (
+        <>
+          {credentials.length === 0 ? (
+            <p>
+              No admin key pair is stored yet. <a href="/admin/admin-credentials/new">Add one</a> first.
+            </p>
+          ) : (
+            <Form action={here} csrf={panel.csrfToken} label="Attach an admin key pair">
+              <SelectField
+                name="adminCredentialId"
+                label="Admin key pair"
+                required
+                value={row.adminCredentialId ?? ''}
+                options={[
+                  { value: '', label: 'Choose an admin key pair' },
+                  ...credentials.map((c) => ({
+                    value: c.id,
+                    label: `${c.name} (${c.gateway ?? 'unknown'}, ${c.hint})`,
+                  })),
+                ]}
+              />
+              <Button>Attach</Button>
+            </Form>
+          )}
+          {row.adminCredentialId === null ? null : (
+            <ConfirmAction
+              action={`${here}/delete`}
+              csrf={panel.csrfToken}
+              summary="Detach the admin key pair"
+              confirm="Detach admin key pair"
+            />
+          )}
+        </>
+      )}
+    </Card>
+  );
 }
 
 export function registerScopes(ui: Hono, kit: UiKit): void {
@@ -508,6 +577,13 @@ export function registerScopes(ui: Hono, kit: UiKit): void {
             ]}
           />
         </Card>
+        {api === 'optimizer' ? null : (
+          <AdminCredentialCard
+            panel={panel}
+            row={row}
+            credentials={credentials.filter((c) => c.kind === 'admin-key-pair')}
+          />
+        )}
         <Card id="test" title="Test scope">
           <p>
             Runs the whoami probe: one minimal search with this scope and its key (one upstream request). It
@@ -595,6 +671,41 @@ export function registerScopes(ui: Hono, kit: UiKit): void {
       if (result.status === 409) return kit.redirect(back, 'check_too_soon');
       if (result.status !== 200) return kit.fail(c, result, back);
       return kit.redirect(back, checkFlash(bodyOf<ApiCheck>(result), 'check_failed'));
+    }),
+  );
+
+  ui.post(
+    '/scopes/:id/admin-credential',
+    kit.form('admin', async (c, form) => {
+      const id = c.req.param('id') ?? '';
+      const back = `${BASE}/${encodeURIComponent(id)}`;
+      const result = await kit.api(
+        c,
+        'PUT',
+        adminPath`/admin/v1/scopes/${id}/admin-credential`,
+        { credentialId: field(form, 'adminCredentialId') },
+        form,
+      );
+      if (result.status !== 200) return kit.fail(c, result, back);
+      return kit.redirect(back, 'saved');
+    }),
+  );
+
+  ui.post(
+    '/scopes/:id/admin-credential/delete',
+    kit.form('admin', async (c, form) => {
+      const id = c.req.param('id') ?? '';
+      const back = `${BASE}/${encodeURIComponent(id)}`;
+      if (!confirmed(form)) return kit.redirect(back);
+      const result = await kit.api(
+        c,
+        'DELETE',
+        adminPath`/admin/v1/scopes/${id}/admin-credential`,
+        undefined,
+        form,
+      );
+      if (result.status !== 200) return kit.fail(c, result, back);
+      return kit.redirect(back, 'saved');
     }),
   );
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
 import { adminCommand, rotateKeysCommand } from './admin/index.ts';
-import { ConfigError, loadConfig } from './config.ts';
+import { ConfigError, loadConfig, verifyAdminKeys } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
 import { healthcheck } from './healthcheck.ts';
@@ -69,6 +69,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
           );
           return 1;
         }
+        await verifyAdminKeys(config);
         return await doctor(
           config,
           { fetch: outboundFetch, logger: createLogger({ level: 'error' }) },
@@ -88,6 +89,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
         return await rotateKeysCommand(rest, io);
       case 'stdio': {
         const config = loadConfig(io.env);
+        await verifyAdminKeys(config);
         startStdio(config);
         return 'serving';
       }

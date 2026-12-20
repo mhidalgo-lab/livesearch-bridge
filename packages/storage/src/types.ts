@@ -49,7 +49,9 @@ export interface IdentityRow {
   readonly createdAt: number;
 }
 
-export type CredentialKind = 'storefront-key';
+/** `admin-key-pair` (ADR-0020) holds an admin API key and private key as one sealed value; it has a `gateway`. */
+export type CredentialKind = 'storefront-key' | 'admin-key-pair';
+export type AdminGateway = 'production' | 'sandbox';
 export type CredentialStatus = 'unknown' | 'ok' | 'failed';
 
 export interface CredentialRow {
@@ -57,6 +59,8 @@ export interface CredentialRow {
   /** Unique label, our own text (same pattern as scope names). */
   readonly name: string;
   readonly kind: CredentialKind;
+  /** Which gateway an `admin-key-pair` belongs to; null (or absent) for a storefront key. */
+  readonly gateway?: AdminGateway | null;
   /** Sealed secret (`v1.{kid}.{nonce}.{ciphertext}`), see packages/auth seal.ts. Never logged or returned by the API. */
   readonly sealed: string;
   /** The last four characters (`Secret.hint()`), for lists. */
@@ -80,6 +84,8 @@ export interface ScopeRow {
   readonly config: string;
   /** The credential holding its key; null for scopes that need none (public Commerce Optimizer views). */
   readonly credentialId: string | null;
+  /** The `admin-key-pair` credential of this scope (ADR-0020), or null/absent. Never a Commerce Optimizer scope. */
+  readonly adminCredentialId?: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -521,7 +527,7 @@ export interface ConsumeSetupCodeInput {
   readonly audit: NewAuditRow;
 }
 
-export type SealedKind = 'storefront-key' | 'member-scope';
+export type SealedKind = 'storefront-key' | 'admin-key-pair' | 'member-scope';
 
 /** A stored sealed value with the id of its record (credentials and personal scopes share one id space). */
 export interface SealedRow {
@@ -612,7 +618,15 @@ export interface Storage {
   // credentials
   createCredential(row: CredentialRow, a: Audited): Promise<void>;
   /** Replaces the sealed value and hint (a new key), resets the status. */
-  updateCredentialSecret(id: string, sealed: string, hint: string, now: number, a: Audited): Promise<void>;
+  updateCredentialSecret(
+    id: string,
+    sealed: string,
+    hint: string,
+    now: number,
+    a: Audited,
+    /** Only for an `admin-key-pair`: the gateway of the new key pair. */
+    gateway?: AdminGateway,
+  ): Promise<void>;
   /** Records a check result and its audit row in one batch. */
   setCredentialStatus(
     id: string,
@@ -646,7 +660,7 @@ export interface Storage {
   createScope(row: ScopeRow, a: Audited): Promise<void>;
   updateScope(
     id: string,
-    patch: Partial<Pick<ScopeRow, 'config' | 'credentialId'>>,
+    patch: Partial<Pick<ScopeRow, 'config' | 'credentialId' | 'adminCredentialId'>>,
     now: number,
     a: Audited,
   ): Promise<void>;

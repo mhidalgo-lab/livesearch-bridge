@@ -23,7 +23,7 @@ const cliPackage = JSON.parse(read('apps/cli/package.json')) as {
 };
 
 /**
- * Values from package.json that go into URLs (registry search, GitHub contents API): each must match a strict pattern,
+ * Values from package.json that go into URLs (registry search, GitHub releases): each must match a strict pattern,
  * so a tampered manifest cannot point a request elsewhere or smuggle a query (CodeQL js/file-access-to-http).
  */
 function checked(value: unknown, pattern: RegExp, what: string): string {
@@ -125,38 +125,35 @@ function repository(): string {
   );
 }
 
-/** A file as it was at a tag, through the contents API; undefined when it does not exist there. Throws when unreadable. */
-async function readAtTag(repo: string, tag: string, path: string): Promise<string | undefined> {
-  // Only the fixed list of shipped files, at a release tag of a checked version, of a checked repository.
-  if (
-    !(SHIPPED_FILES as readonly string[]).includes(path) ||
-    !/^v[0-9A-Za-z.-]+$/.test(tag) ||
-    !REPO_RE.test(repo)
-  )
-    throw new Error('readAtTag: refused a path, tag or repository outside the release check.');
-  const token = process.env['GH_TOKEN'];
-  const res = await fetch(
-    `https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(tag)}`,
-    {
-      headers: {
-        accept: 'application/vnd.github.raw+json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      signal: AbortSignal.timeout(15_000),
-    },
-  );
-  if (res.status === 404) return undefined;
-  if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${path} at ${tag}`);
-  return res.text();
+/**
+ * A file as it was at a release tag, read from the local git history (`git show`), never over the network: the
+ * release jobs check out the full history with its tags. Undefined when the file does not exist at the tag; throws
+ * when the tag is not there (the caller then skips the comparison).
+ */
+function readAtTag(tag: string, path: string): string | undefined {
+  // Only the fixed list of shipped files, at a release tag of a checked version.
+  if (!(SHIPPED_FILES as readonly string[]).includes(path) || !/^v[0-9A-Za-z.-]+$/.test(tag))
+    throw new Error('readAtTag: refused a path or tag outside the release check.');
+  const git = (args: string[]): string =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
+  } catch {
+    throw new Error(`tag ${tag} is not in the local history (fetch it, or check out with full history)`);
+  }
+  try {
+    return git(['show', `refs/tags/${tag}:${path}`]);
+  } catch {
+    return undefined;
+  }
 }
 
 /** What ships differently from tag `v<version>`: changelog lines, or undefined when the tag could not be read. */
 async function changesSinceRelease(): Promise<string[] | undefined> {
   const tag = `v${version}`;
-  const repo = repository();
   try {
     const old = new Map<string, string | undefined>();
-    for (const path of SHIPPED_FILES) old.set(path, await readAtTag(repo, tag, path));
+    for (const path of SHIPPED_FILES) old.set(path, readAtTag(tag, path));
     // Without the CLI manifest the tag is not a release of this package (or does not exist): nothing to compare.
     if (old.get('apps/cli/package.json') === undefined) return undefined;
     const current = (path: string): string | undefined => {
@@ -189,8 +186,8 @@ async function dependencyChangesetCommand(): Promise<number> {
     return 0;
   }
   const path = '.changeset/dependency-updates.md';
-  // The lines describe content read from GitHub: keep only plain changelog characters before writing them
-  // (CodeQL js/http-to-file-access), so nothing read from the network can add front matter or markup.
+  // The lines describe files read from a release tag: keep only plain changelog characters before writing them, so
+  // nothing in an old manifest can add front matter or markup to the changeset.
   const safe = lines.filter((l) => SAFE_LINE_RE.test(l));
   if (safe.length !== lines.length)
     console.error(`Dropped ${lines.length - safe.length} unexpected line(s).`);

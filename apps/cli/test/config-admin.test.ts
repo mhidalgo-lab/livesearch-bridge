@@ -273,8 +273,17 @@ describe('the key file and the start check', () => {
     chmodSync(path, 0o644);
     const f = readKeyFile(path);
     expect(f.text).toBe(pem);
-    expect(f.mode & 0o077).not.toBe(0);
     expect(() => readKeyFile(dir)).toThrow();
+    expect(() =>
+      loadConfig({
+        ...BASE,
+        LB_ADMIN_API_KEY: ADMIN_KEY,
+        LB_ADMIN_PRIVATE_KEY_FILE: join(dir, 'missing.pem'),
+      }),
+    ).toThrow(/cannot be read/);
+    // POSIX file modes only: on Windows chmod does not change what fstat reports, and the bridge skips the check there.
+    if (process.platform === 'win32') return;
+    expect(f.mode & 0o077).not.toBe(0);
     const warnings: string[] = [];
     loadConfig({ ...BASE, LB_ADMIN_API_KEY: ADMIN_KEY, LB_ADMIN_PRIVATE_KEY_FILE: path }, undefined, {
       warn: (m) => warnings.push(m),
@@ -287,13 +296,6 @@ describe('the key file and the start check', () => {
       platform: 'linux',
     });
     expect(warnings).toHaveLength(1);
-    expect(() =>
-      loadConfig({
-        ...BASE,
-        LB_ADMIN_API_KEY: ADMIN_KEY,
-        LB_ADMIN_PRIVATE_KEY_FILE: join(dir, 'missing.pem'),
-      }),
-    ).toThrow(/cannot be read/);
   });
 
   it('verifyAdminKeys accepts an RSA key and refuses a PKCS#8 block WebCrypto cannot import', async () => {

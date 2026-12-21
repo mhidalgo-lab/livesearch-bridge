@@ -140,6 +140,29 @@ describe('admin settings from the environment', () => {
     expect(quiet).toEqual([]);
   });
 
+  it('refuses an admin API key equal to the storefront key, without echoing it', () => {
+    const storefrontKey = BASE.LB_API_KEY;
+    let message = '';
+    try {
+      run(
+        { LB_ADMIN_API_KEY: storefrontKey, LB_ADMIN_PRIVATE_KEY_FILE: '/k.pem' },
+        reader(() => pem),
+      );
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/admin API key is the same as the storefront API key/);
+    expect(message).not.toContain(storefrontKey);
+    // Padding around the value does not make it a different key.
+    expect(() =>
+      run(
+        { LB_ADMIN_API_KEY: ` ${storefrontKey} `, LB_ADMIN_PRIVATE_KEY_FILE: '/k.pem' },
+        reader(() => pem),
+      ),
+    ).toThrow(/same as the storefront/);
+  });
+
   it('does not apply to an optimizer scope', () => {
     expect(() =>
       loadConfig(
@@ -187,6 +210,7 @@ describe('admin settings from the configuration file', () => {
   it('reads apiKey as an environment reference and the key as a file path', () => {
     const c = load(
       file(
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
         '    admin:\n      apiKey: ${LB_ADMIN_API_KEY}\n      privateKeyFile: /k.pem\n      gateway: sandbox\n',
       ),
       { LB_ADMIN_API_KEY: ADMIN_KEY },
@@ -195,18 +219,28 @@ describe('admin settings from the configuration file', () => {
     expect(scopeAdmin(c)?.apiKey.reveal()).toBe(ADMIN_KEY);
   });
 
+  it('refuses an admin API key equal to the storefront key in a file scope too', () => {
+    expect(() =>
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
+      load(file('    admin:\n      apiKey: ${LB_API_KEY}\n      privateKeyFile: /k.pem\n')),
+    ).toThrow(/same as the storefront/);
+  });
+
   it('refuses a literal key, a private key value and partial settings', () => {
     expect(() =>
       load(file('    admin:\n      apiKey: literal-key-12345\n      privateKeyFile: /k.pem\n')),
     ).toThrow(/environment reference/);
     expect(() =>
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
       load(file('    admin:\n      apiKey: ${LB_ADMIN_API_KEY}\n      privateKey: abc\n'), {
         LB_ADMIN_API_KEY: ADMIN_KEY,
       }),
     ).toThrow(/privateKeyFile/);
     expect(() =>
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
       load(file('    admin:\n      apiKey: ${LB_ADMIN_API_KEY}\n'), { LB_ADMIN_API_KEY: ADMIN_KEY }),
     ).toThrow(/privateKeyFile is not/);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
     expect(() => load(file('    admin:\n      apiKey: ${NOPE}\n      privateKeyFile: /k.pem\n'))).toThrow(
       /NOPE/,
     );
@@ -215,6 +249,7 @@ describe('admin settings from the configuration file', () => {
   it('refuses admin on an optimizer scope and env admin settings alongside LB_CONFIG', () => {
     expect(() =>
       load(
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
         'scopes:\n  v:\n    api: optimizer\n    tenantId: lb-tenant-01\n    viewId: lb-view-all\n    admin:\n      apiKey: ${LB_ADMIN_API_KEY}\n      privateKeyFile: /k.pem\n',
         { LB_ADMIN_API_KEY: ADMIN_KEY },
       ),

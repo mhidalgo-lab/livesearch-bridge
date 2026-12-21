@@ -121,6 +121,7 @@ export async function readFacetConfig(
   const facets: FacetConfig[] = [];
   let totalCount: number | undefined;
   let pagesRead = 0;
+  let lastPageSize = 0;
   for (let page = 1; page <= maxPages; page++) {
     const { data } = await queryAdmin(
       ctx,
@@ -134,6 +135,7 @@ export async function readFacetConfig(
     pagesRead++;
     const result = data.facetConfigurationsCS;
     const items = (result?.items ?? []).filter((i) => i !== null);
+    lastPageSize = items.length;
     totalCount = typeof result?.totalCount === 'number' ? result.totalCount : totalCount;
     for (const i of items) {
       facets.push({
@@ -150,7 +152,8 @@ export async function readFacetConfig(
     if (items.length < size || (totalCount !== undefined && facets.length >= totalCount)) break;
   }
   if (facets.length > 0) {
-    const complete = totalCount === undefined || facets.length >= totalCount;
+    // With a total, complete when every facet was read; without one, only when the last page was not full.
+    const complete = totalCount !== undefined ? facets.length >= totalCount : lastPageSize < size;
     return { surface: 'paged', facets, complete, totalCount, pagesRead };
   }
   const { data } = await queryAdmin(ctx, scope, LEGACY_DOCUMENT, {}, { cache: false });

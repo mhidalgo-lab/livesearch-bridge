@@ -13,7 +13,7 @@ import {
   readAttributeFlags,
   readFacetConfig,
 } from './facet-config.ts';
-import { adminPageLinks, linksField, withAdminLink } from './links.ts';
+import { adminPageLinks, linksField } from './links.ts';
 
 const input = z.object({
   attribute: z

@@ -3774,7 +3774,7 @@
       "post": {
         "operationId": "createGrant",
         "summary": "Give a user access to a workspace, optionally narrowed",
-        "description": "A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "description": "A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace. `groups: null` means every group of the workspace except `admin`: the admin group (ADR-0020) is given only by naming it in `groups`, and only the owner may (an administrator gets 403 otherwise).\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -4158,7 +4158,7 @@
       "patch": {
         "operationId": "updateGrant",
         "summary": "Change the narrowing of a grant (null clears a field)",
-        "description": "Access: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "description": "Changing a grant that gives the admin group, or giving it, is the owner's (ADR-0020); an administrator gets 403. `groups: null` never carries the admin group.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -9082,7 +9082,7 @@
       "delete": {
         "operationId": "deleteScope",
         "summary": "Delete a scope (it leaves its workspaces)",
-        "description": "Access: owner or admin.",
+        "description": "A scope that has an admin key pair attached can be deleted by the owner only (ADR-0020).\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "id",
@@ -12780,7 +12780,7 @@
       "put": {
         "operationId": "setWorkspaceScopes",
         "summary": "Replace the scopes of a workspace",
-        "description": "Access: owner or admin.",
+        "description": "Owner only (403 for an administrator) when the workspace has the `admin` group or when a scope added or removed has an admin key pair attached (ADR-0020).\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "id",

@@ -13,14 +13,10 @@ import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { formatArg, limitArg, resolveScope, scopeArg, skuArg } from '../common.ts';
 import { runProductSearch } from '../search/run.ts';
 import { adminPageLinks, linksField, withAdminLink } from './links.ts';
-import {
-  actionText,
-  conditionsText,
-  type MerchRule,
-  type RuleCondition,
-  rankingText,
-  readSearchRules,
-} from './merchandising-rules.ts';
+import { actionText, conditionsText, rankingText, readSearchRules } from './merchandising-rules.ts';
+import { judgeRule, matchRule, normalisePhrase, sameSku } from './rule-judge.ts';
+
+export { judgeRule, matchRule, normalisePhrase };
 
 interface SynonymsData {
   synonyms: {
@@ -39,70 +35,9 @@ const EXPLAIN_SYNONYMS_DOCUMENT = defineDocument<SynonymsData, Record<string, ne
   { api: 'admin' },
 );
 
-/** Case-insensitive, trimmed, inner whitespace collapsed. The service's exact normalisation is to-verify. */
-export const normalisePhrase = (s: string): string =>
-  s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
-
-type Tri = 'yes' | 'no' | 'unknown';
-
-function matchCondition(c: RuleCondition, phrase: string): Tri {
-  const v = normalisePhrase(c.value);
-  switch (c.type) {
-    case 'EQUALS':
-      return phrase === v ? 'yes' : 'no';
-    case 'CONTAINS':
-      return phrase.includes(v) ? 'yes' : 'no';
-    case 'STARTS_WITH':
-      return phrase.startsWith(v) ? 'yes' : 'no';
-    case 'ENDS_WITH':
-      return phrase.endsWith(v) ? 'yes' : 'no';
-    default:
-      return 'unknown';
-  }
-}
-
-/** AND needs every condition, OR any; an unrecognised join or condition type, or no condition, is unknown. */
-export function matchRule(rule: MerchRule, phrase: string): Tri {
-  if (rule.conditions.length === 0) return 'unknown';
-  const results = rule.conditions.map((c) => matchCondition(c, phrase));
-  if (
-    rule.join === 'AND' ||
-    (rule.join === undefined && results.length === 1) ||
-    rule.conditions.length === 1
-  ) {
-    if (results.includes('no')) return 'no';
-    return results.includes('unknown') ? 'unknown' : 'yes';
-  }
-  if (rule.join === 'OR') {
-    if (results.includes('yes')) return 'yes';
-    return results.includes('unknown') ? 'unknown' : 'no';
-  }
-  return results.every((r) => r === 'no') ? 'no' : 'unknown';
-}
-
-type Verdict =
-  { kind: 'applies' } | { kind: 'unknown'; reason: string } | { kind: 'excluded'; reason: string };
-
-/** Decides what a rule does for a phrase now. Only active, in-window, matching, non-preview search rules apply. */
-export function judgeRule(rule: MerchRule, phrase: string): Verdict {
-  if (rule.ruleType === 'DEFAULT_RULE')
-    return { kind: 'unknown', reason: 'default rule: how it combines with other rules is not documented' };
-  if (rule.status === 'inactive') return { kind: 'excluded', reason: 'inactive' };
-  if (rule.status === 'unknown') return { kind: 'unknown', reason: 'status not recognised' };
-  if (rule.schedule === 'before_start') return { kind: 'excluded', reason: 'not started yet' };
-  if (rule.schedule === 'ended') return { kind: 'excluded', reason: 'schedule ended' };
-  const match = matchRule(rule, phrase);
-  if (match === 'no') return { kind: 'excluded', reason: 'conditions do not match the phrase' };
-  if (rule.schedule === 'unknown') return { kind: 'unknown', reason: 'timeframe could not be parsed' };
-  if (match === 'unknown') return { kind: 'unknown', reason: 'conditions cannot be evaluated' };
-  if (rule.preview === true)
-    return { kind: 'unknown', reason: 'preview rule: not known to affect live search' };
-  return { kind: 'applies' };
-}
-
 const NOTES = [
-  "Rule matching is our approximation, not the service's own: conditions (equals, contains, starts with, ends with) are compared with the phrase ignoring case, after trimming and collapsing spaces; AND needs every condition, OR any. The service's exact normalisation (stemming, synonyms, accents) is to-verify.",
-  "Only active rules whose timeframe covers now (this server's clock) are treated as applying. Default rules, preview rules, rules with an unrecognised status, timeframe, condition or join, and rules without conditions are reported as unknown, never as applying.",
+  "Rule matching is our approximation, not the service's own: conditions (equals, contains, starts with, ends with) are compared with the phrase ignoring case, after Unicode (NFKC) normalising, trimming and collapsing spaces; AND needs every condition, OR any. The service's exact normalisation (stemming, synonyms, accents) is to-verify.",
+  "Only active rules whose timeframe covers now (this server's clock) are treated as applying. Default rules, preview rules, rules with an unrecognised status, timeframe, condition or join, rules without conditions and conditions with an empty value are reported as unknown, never as applying. A timeframe without a zone is read as UTC, and a date-only end covers that whole day.",
   'Synonym groups are context only: they show what else the phrase is treated as; the matching of rule conditions above does not expand them.',
 ];
 
@@ -120,8 +55,6 @@ const input = z.object({
   limit: limitArg(100, 50).describe('How many live results to read for ranks (1-100, default 50).'),
   format: formatArg,
 });
-
-const sameSku = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export const explainQueryRules: ToolDefinition = defineTool({
   name: 'explain_query_rules',

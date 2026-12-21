@@ -15,9 +15,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { adminTestKeys, FAKE_ADMIN_API_KEY } from '../../core/test/harness/index.ts';
 import { commerceScopeConfig } from '../src/admin/schemas.ts';
-import { exportBundle, importBundle } from '../src/index.ts';
+import { exportBundle } from '../src/index.ts';
 import { storedKeysOpen } from '../src/keycheck.ts';
-import { FAKE_ENVIRONMENT_ID, FAKE_STORE, type Harness, makeHarness, noAudit, text } from './harness.ts';
+import {
+  FAKE_API_KEY,
+  FAKE_ENVIRONMENT_ID,
+  FAKE_STORE,
+  type Harness,
+  makeHarness,
+  noAudit,
+  text,
+} from './harness.ts';
 
 const open_: Harness[] = [];
 afterEach(async () => {
@@ -97,6 +105,12 @@ async function world(options: Parameters<typeof make>[0] = {}): Promise<World> {
   const admin = await h.addUser('admin', 'admin', 'admin');
   const member = await h.addUser('member', 'member');
   await h.addWorkspace('main', 'member', { groups: ['core', 'search', 'catalog', 'diagnostics', 'admin'] });
+  // `groups: null` never carries the admin group: the member's grant names it (only the owner may do that).
+  await h.storage.updateGrant(
+    'gr_main_member',
+    { groups: ['core', 'search', 'catalog', 'diagnostics', 'admin'] },
+    noAudit(),
+  );
   return { h, owner, admin, member, scopeId: 'sc_main' };
 }
 
@@ -599,5 +613,257 @@ describe('moving and rotating admin key pairs', () => {
     expect((await dst.storage.queryAudit({ limit: 100 })).map((r) => r.name)).toContain(
       'admin-credential.create',
     );
+  });
+});
+
+// ---- who sees admin data is the owner's alone (ADR-0020)
+describe('owner-only changes to who reads admin data', () => {
+  const grantBody = (userId: string, over: Record<string, unknown> = {}) => ({
+    workspaceId: 'ws_main',
+    userId,
+    scopes: null,
+    groups: null,
+    tools: null,
+    callBudget: null,
+    ...over,
+  });
+  const errorText = (res: { body: Record<string, unknown> }): string =>
+    String((res.body['error'] as { message?: unknown } | undefined)?.message);
+  const auditNames = async (w: World): Promise<string[]> =>
+    (await w.h.storage.queryAudit({ limit: 1000 })).map((r) => r.name);
+
+  /** A world with a second workspace without the group and a second member, and the key pair attached to scope-main. */
+  async function ownerWorld() {
+    const w = await world();
+    await w.h.addWorkspace('plain', 'member', { groups: ['core', 'search'] });
+    const m2 = await w.h.addUser('m2', 'member');
+    const { id } = await createCredential(w);
+    await api(w.h, w.owner, 'PUT', `/scopes/${w.scopeId}/admin-credential`, { credentialId: id });
+    return { ...w, m2, credentialId: id };
+  }
+
+  it("POST /grants: naming admin is the owner's, with our message; an administrator may still grant the rest", async () => {
+    const w = await ownerWorld();
+    const before = (await auditNames(w)).length;
+    const refused = await api(
+      w.h,
+      w.admin,
+      'POST',
+      '/grants',
+      grantBody('m2', { groups: ['core', 'admin'] }),
+    );
+    expect(refused.status, refused.raw).toBe(403);
+    expect(errorText(refused)).toMatch(/needs the owner role: give a grant the admin group/);
+    expect(errorText(refused)).toMatch(/ADR-0020/);
+    expect((await api(w.h, w.member, 'POST', '/grants', grantBody('m2', { groups: ['admin'] }))).status).toBe(
+      401,
+    );
+    expect(await w.h.storage.listGrants({ workspaceId: 'ws_main', userId: 'm2' })).toEqual([]);
+    expect(await auditNames(w)).toHaveLength(before);
+
+    // groups null on a workspace that has admin means "every group except admin": allowed to an administrator.
+    const all = await api(w.h, w.admin, 'POST', '/grants', grantBody('m2'));
+    expect(all.status, all.raw).toBe(201);
+    expect(all.body['groups']).toBeNull();
+    expect(await toolNames(w.h, w.m2)).not.toContain('lb_test_admin_probe');
+    // Explicit groups without admin are allowed too (on a second grant: one grant per user).
+    await api(w.h, w.admin, 'DELETE', `/grants/${all.body['id']}`);
+    expect((await api(w.h, w.admin, 'POST', '/grants', grantBody('m2', { groups: ['core'] }))).status).toBe(
+      201,
+    );
+    // The owner may name it, and it is audited.
+    await api(w.h, w.owner, 'DELETE', `/grants/${(await w.h.storage.listGrants({ userId: 'm2' }))[0]?.id}`);
+    const given = await api(w.h, w.owner, 'POST', '/grants', grantBody('m2', { groups: ['core', 'admin'] }));
+    expect(given.status, given.raw).toBe(201);
+    expect(await toolNames(w.h, w.m2)).toContain('lb_test_admin_probe');
+    expect(await auditNames(w)).toContain('grant.create');
+  });
+
+  it('POST /grants on a workspace without the group: nothing to widen, naming admin is a plain 400', async () => {
+    const w = await ownerWorld();
+    const plain = (userId: string, over: Record<string, unknown> = {}) =>
+      grantBody(userId, { workspaceId: 'ws_plain', ...over });
+    expect((await api(w.h, w.admin, 'POST', '/grants', plain('m2'))).status).toBe(201);
+    await api(w.h, w.owner, 'DELETE', `/grants/${(await w.h.storage.listGrants({ userId: 'm2' }))[0]?.id}`);
+    expect((await api(w.h, w.admin, 'POST', '/grants', plain('m2', { groups: ['admin'] }))).status).toBe(400);
+  });
+
+  it("PATCH /grants: a grant that gives admin, before or after the change, is the owner's", async () => {
+    const w = await ownerWorld();
+    const adminGrant = 'gr_main_member';
+    const patches: Array<[string, Record<string, unknown>]> = [
+      ['narrowing an admin grant', { callBudget: 3 }],
+      ['clearing its groups', { groups: null }],
+      ['dropping admin from it', { groups: ['core'] }],
+    ];
+    for (const [label, body] of patches) {
+      const res = await api(w.h, w.admin, 'PATCH', `/grants/${adminGrant}`, body);
+      expect(res.status, `${label}: ${res.raw}`).toBe(403);
+      expect(errorText(res)).toMatch(/change a grant that gives the admin group/);
+    }
+    expect((await api(w.h, w.member, 'PATCH', `/grants/${adminGrant}`, { callBudget: 3 })).status).toBe(401);
+    expect((await w.h.storage.getGrant(adminGrant))?.groups).toContain('admin');
+
+    // A grant without admin cannot be given admin by an administrator either.
+    const plain = await api(w.h, w.owner, 'POST', '/grants', grantBody('m2', { groups: ['core'] }));
+    const id = plain.body['id'] as string;
+    expect((await api(w.h, w.admin, 'PATCH', `/grants/${id}`, { groups: ['core', 'admin'] })).status).toBe(
+      403,
+    );
+    expect((await api(w.h, w.admin, 'PATCH', `/grants/${id}`, { callBudget: 4 })).status).toBe(200);
+    expect((await api(w.h, w.owner, 'PATCH', `/grants/${id}`, { groups: ['core', 'admin'] })).status).toBe(
+      200,
+    );
+    expect(await toolNames(w.h, w.m2)).toContain('lb_test_admin_probe');
+    // Removing a grant only reduces exposure: an administrator may.
+    expect((await api(w.h, w.admin, 'DELETE', `/grants/${id}`)).status).toBe(204);
+    expect(await auditNames(w)).toContain('grant.update');
+  });
+
+  it('PUT /workspaces/:id/scopes: owner only on a workspace with the group, or when a scope with a key pair moves', async () => {
+    const w = await ownerWorld();
+    // ws_main has the group.
+    const same = { scopes: ['scope-main'] };
+    const refused = await api(w.h, w.admin, 'PUT', '/workspaces/ws_main/scopes', {
+      scopes: ['scope-main', 'scope-plain'],
+    });
+    expect(refused.status, refused.raw).toBe(403);
+    expect(errorText(refused)).toMatch(/workspace that has the admin group/);
+    expect((await api(w.h, w.member, 'PUT', '/workspaces/ws_main/scopes', same)).status).toBe(401);
+    // A change that changes nothing is not a change.
+    expect((await api(w.h, w.admin, 'PUT', '/workspaces/ws_main/scopes', same)).status).toBe(200);
+    expect(
+      (
+        await api(w.h, w.owner, 'PUT', '/workspaces/ws_main/scopes', {
+          scopes: ['scope-main', 'scope-plain'],
+        })
+      ).status,
+    ).toBe(200);
+
+    // ws_plain has no admin group: adding or removing the scope that carries the key pair is still the owner's.
+    const addKeyed = await api(w.h, w.admin, 'PUT', '/workspaces/ws_plain/scopes', {
+      scopes: ['scope-plain', 'scope-main'],
+    });
+    expect(addKeyed.status, addKeyed.raw).toBe(403);
+    expect(errorText(addKeyed)).toMatch(/scope that has an admin key pair attached/);
+    expect(
+      (
+        await api(w.h, w.owner, 'PUT', '/workspaces/ws_plain/scopes', {
+          scopes: ['scope-plain', 'scope-main'],
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await api(w.h, w.admin, 'PUT', '/workspaces/ws_plain/scopes', { scopes: ['scope-plain'] })).status,
+    ).toBe(403);
+    // Scopes without a key pair are the administrator's, as before.
+    await api(w.h, w.owner, 'PUT', '/workspaces/ws_plain/scopes', { scopes: ['scope-plain'] });
+    const free = await api(w.h, w.owner, 'POST', '/scopes', {
+      name: 'free',
+      credentialId: 'cr_plain',
+      config: {
+        api: 'search',
+        environment: 'production',
+        environmentId: FAKE_ENVIRONMENT_ID,
+        ...FAKE_STORE,
+        customerGroup: '0',
+      },
+    });
+    expect(free.status, free.raw).toBe(201);
+    expect(
+      (await api(w.h, w.admin, 'PUT', '/workspaces/ws_plain/scopes', { scopes: ['scope-plain', 'free'] }))
+        .status,
+    ).toBe(200);
+    expect(await auditNames(w)).toContain('workspace.set-scopes');
+  });
+
+  it("DELETE /scopes/:id: a scope with a key pair is the owner's; any other is the administrator's", async () => {
+    const w = await ownerWorld();
+    const refused = await api(w.h, w.admin, 'DELETE', `/scopes/${w.scopeId}`);
+    expect(refused.status, refused.raw).toBe(403);
+    expect(errorText(refused)).toMatch(/delete a scope that has an admin key pair attached/);
+    expect((await api(w.h, w.member, 'DELETE', `/scopes/${w.scopeId}`)).status).toBe(401);
+    expect(await w.h.storage.getScope(w.scopeId)).toBeDefined();
+    expect((await api(w.h, w.admin, 'DELETE', '/scopes/sc_plain')).status).toBe(204);
+    expect((await api(w.h, w.owner, 'DELETE', `/scopes/${w.scopeId}`)).status).toBe(204);
+    expect(await auditNames(w)).toEqual(expect.arrayContaining(['scope.delete']));
+  });
+
+  it('enabling admin on a workspace later does not reach its existing all-groups grants', async () => {
+    const w = await ownerWorld();
+    await api(w.h, w.owner, 'PUT', '/scopes/sc_plain/admin-credential', { credentialId: w.credentialId });
+    // ws_plain: a grant with groups null from before; the key pair is on its scope.
+    expect((await w.h.storage.getGrant('gr_plain_member'))?.groups).toBeNull();
+    expect(await toolNames(w.h, w.member, 'plain')).not.toContain('lb_test_admin_probe');
+    // The owner turns the group on: the all-groups grant does not gain it.
+    const on = await api(w.h, w.owner, 'PATCH', '/workspaces/ws_plain', {
+      groups: ['core', 'search', 'admin'],
+    });
+    expect(on.status, on.raw).toBe(200);
+    expect(await toolNames(w.h, w.member, 'plain')).not.toContain('lb_test_admin_probe');
+    // Only naming it in the grant (the owner's act) gives it.
+    expect(
+      (await api(w.h, w.admin, 'PATCH', '/grants/gr_plain_member', { groups: ['core', 'admin'] })).status,
+    ).toBe(403);
+    expect(
+      (await api(w.h, w.owner, 'PATCH', '/grants/gr_plain_member', { groups: ['core', 'admin'] })).status,
+    ).toBe(200);
+    expect(await toolNames(w.h, w.member, 'plain')).toContain('lb_test_admin_probe');
+  });
+
+  it('throttles the admin credential check like a scope check', async () => {
+    const w = await ownerWorld();
+    w.h.clock.advance(5_000);
+    expect((await api(w.h, w.owner, 'POST', `/admin-credentials/${w.credentialId}/test`)).status).toBe(200);
+    const again = await api(w.h, w.owner, 'POST', `/admin-credentials/${w.credentialId}/test`);
+    expect(again.status, again.raw).toBe(409);
+    expect(again.raw).toMatch(/checked a moment ago/);
+    expect(w.h.fake.admin.requests).toHaveLength(1);
+    w.h.clock.advance(5_000);
+    expect((await api(w.h, w.owner, 'POST', `/admin-credentials/${w.credentialId}/test`)).status).toBe(200);
+  });
+});
+
+describe('an admin API key equal to the storefront key', () => {
+  const sameKeyText = /same as the storefront API key/;
+
+  it('is refused when the key pair is attached to a scope whose storefront key it equals', async () => {
+    const w = await world();
+    const same = await api(w.h, w.owner, 'POST', '/admin-credentials', {
+      name: 'same-key',
+      gateway: 'production',
+      apiKey: FAKE_API_KEY,
+      privateKey: (await pair()).privateKey,
+    });
+    expect(same.status, same.raw).toBe(201);
+    const attach = await api(w.h, w.owner, 'PUT', `/scopes/${w.scopeId}/admin-credential`, {
+      credentialId: same.body['id'],
+    });
+    expect(attach.status, attach.raw).toBe(400);
+    expect(attach.raw).toMatch(sameKeyText);
+    expect(attach.raw).not.toContain(FAKE_API_KEY);
+    expect((await w.h.storage.getScope(w.scopeId))?.adminCredentialId).toBeNull();
+  });
+
+  it('is refused when either key is replaced to equal the other on an attached scope', async () => {
+    const w = await world();
+    const { id } = await createCredential(w);
+    await api(w.h, w.owner, 'PUT', `/scopes/${w.scopeId}/admin-credential`, { credentialId: id });
+    const rotateAdmin = await api(w.h, w.owner, 'PUT', `/admin-credentials/${id}/key`, {
+      apiKey: FAKE_API_KEY,
+      privateKey: (await pair()).privateKey,
+    });
+    expect(rotateAdmin.status, rotateAdmin.raw).toBe(400);
+    expect(rotateAdmin.raw).toMatch(sameKeyText);
+    const rotateStorefront = await api(w.h, w.admin, 'PUT', '/credentials/cr_main/key', { key: API_KEY });
+    expect(rotateStorefront.status, rotateStorefront.raw).toBe(400);
+    expect(rotateStorefront.raw).toMatch(sameKeyText);
+    expect(rotateStorefront.raw).not.toContain(API_KEY);
+    // A storefront credential holding the admin key cannot be put on a scope that has the admin pair either.
+    const other = await api(w.h, w.owner, 'POST', '/credentials', { name: 'dup', key: API_KEY });
+    expect(other.status, other.raw).toBe(201);
+    const swap = await api(w.h, w.admin, 'PATCH', `/scopes/${w.scopeId}`, { credentialId: other.body['id'] });
+    expect(swap.status, swap.raw).toBe(400);
+    expect(swap.raw).toMatch(sameKeyText);
   });
 });

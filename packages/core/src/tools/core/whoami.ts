@@ -44,9 +44,6 @@ export const whoami: ToolDefinition = defineTool({
         ? {}
         : { apiKey: 'set (not shown)' }),
       ...(scope.api === 'optimizer' ? {} : await groupSettings(scope)),
-      ...(ctx.tenant !== undefined && scope.api !== 'optimizer' && scope.admin !== undefined
-        ? { admin: `${scope.admin.gateway} gateway, key set (not shown)` }
-        : {}),
       ...(scope.api === 'optimizer' || scope.adminUrl === undefined ? {} : { adminUrl: scope.adminUrl }),
       ...storefrontSettings(scope),
       endpoint:
@@ -91,7 +88,7 @@ export const whoami: ToolDefinition = defineTool({
               ? 'n/a (catalog view)'
               : s.admin === undefined
                 ? 'not set'
-                : `${s.admin.gateway} gateway`,
+                : `set (${s.admin.gateway} gateway)`,
           ...(s.storefront === undefined ? {} : { storefront: s.storefront.url }),
           default: name === ctx.scopes.defaultName,
         };

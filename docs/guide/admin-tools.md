@@ -98,6 +98,13 @@ PUT  /admin/v1/scopes/{id}/admin-credential {credentialId}
 Details, the audit rows and the rest of the endpoints are in [admin](admin.md#admin-key-pairs-owners-only). A grant can
 narrow the workspace's groups for one person, so someone with a grant that leaves out `admin` does not get these tools.
 
+Who may read admin data is the owner's decision: a grant with no groups (`groups: null`) gets every group of the
+workspace **except** `admin`, and the owner names `admin` in a person's grant to give it. Administrators can do the
+rest of the grant and workspace work but cannot give or change an admin grant, change the scopes of a workspace that has
+the group (or move a scope that has a key pair), or delete such a scope. Turning the group on for a workspace does not
+extend its existing grants: name it in each grant that should have it. An admin API key equal to the storefront key is
+refused.
+
 ## The gateway
 
 There is one admin endpoint per gateway: production (`commerce.adobe.io`) and sandbox (`commerce-beta.adobe.io`).
@@ -137,7 +144,7 @@ credential and is not affected. Also look for changes you did not make: the brid
 | Tool | Example question |
 |---|---|
 | `list_synonyms` | "Is *sleeping bag* a synonym of *quilt*? Show every synonym group with *jacket*." One-way and equivalent groups are told apart. Paged. |
-| `list_merchandising_rules` | "Which search rules are active? Which rules act on SKU TENT-2P?" Conditions, pin, bury, boost and hide actions, schedule and status; search rules or category rules. Up to 10 requests when category rules are filtered by SKU. |
+| `list_merchandising_rules` | "Which search rules are active? Which rules act on SKU TENT-2P?" Conditions, pin, bury, boost and hide actions, schedule and status; search rules or category rules. 1 request for search rules (the default), 2 for all, up to 10 when category rules are filtered by SKU. |
 | `get_merchandising_rule` | "Show the rule with id *rule-1* in full", or the rule of a category path: SKU actions with slots, timeframe, boost. |
 | `explain_query_rules` | "Why is SKU TENT-2P first for *lamp*? Why is GLOW-OK missing?" The active rules and synonym groups that apply to the phrase, beside the live rank of each SKU they act on. 3 requests. |
 | `get_facet_config` | "Which facets are configured, in what order? Are any on attributes that are not filterable?" Also lists filterable attributes with no facet. |
@@ -157,17 +164,22 @@ admin tools they use.
 The admin API is not publicly documented, so some behaviour is inferred and the tools say so:
 
 - **Rule matching.** `explain_query_rules` compares a rule's conditions (equals, contains, starts with, ends with) with
-  the phrase after trimming and ignoring case; AND needs every condition, OR any. The service's own normalisation
+  the phrase after Unicode (NFKC) normalising, trimming and ignoring case; AND needs every condition, OR any. A
+  condition with an empty value is unknown. `list_merchandising_rules`, `explain_query_rules` and
+  `diagnose_product_visibility` use the same judgement; a SKU is compared the same way (ignoring case, space and width). The service's own normalisation
   (stemming, synonyms, accents) is not known, so a rule can apply that the tool does not show, or the reverse. Default
   and preview rules, unrecognised statuses, conditions or joins, and rules without conditions are reported as
-  **unknown**, never as applying. Synonyms are shown as context only: conditions are not expanded with them.
+  **unknown**, never as applying. `diagnose_product_visibility` reports such a rule that acts on the SKU as an unknown
+  check (not a pass and not a fail). Synonyms are shown as context only: conditions are not expanded with them.
 - **Timeframes.** The text format of a rule's start and end is not documented. A timeframe the tool cannot parse makes
-  the rule's schedule unknown, and it is not treated as applying. "Now" is this server's clock.
+  the rule's schedule unknown, and it is not treated as applying. Read as: `YYYY-MM-DD` or a date and time with an
+  optional `Z` or offset; a time without a zone is UTC on every runtime; a date-only end covers that whole day (UTC),
+  and the end is inclusive. "Now" is this server's clock.
 - **Pin slots.** Whether slot numbers start at 0 or 1 is not documented: compare a pin's slot with the live rank
   carefully.
 - **Analytics.** Figures (searches, click-through, conversion, zero-result rate, revenue) are reported as the service
   gives them, for the window shown. `to` is exclusive and the days are UTC. Data is kept for about twelve months. The
-  tool describes its zero-result list as covering last month: read the window the answer states for each list.
+  window is the dates you give (default: the last 30 days): read the window the answer states for each list.
 - **No sync status.** The admin API does not expose catalog sync or indexing status, so there is no tool for it; check
   it in the Commerce admin.
 

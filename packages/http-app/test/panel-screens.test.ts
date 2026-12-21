@@ -314,6 +314,40 @@ describe('forms are protected', () => {
   });
 });
 
+describe('the admin group in the panel forms (ADR-0020)', () => {
+  it('offers the admin box to an owner only, keeps an existing one for an administrator, and explains a refusal', async () => {
+    const w = await world();
+    const s = await seedStore(w);
+    const page = (who: Who) => w.get(`/admin/workspaces/${s.workspaceId}`, who).then((r) => r.text());
+    const adminBox = /name="groups"[^>]*value="admin"/;
+    const hidden = /type="hidden"[^>]*name="groups"[^>]*value="admin"/;
+    // Without the group on the workspace: an owner can tick it, an administrator sees nothing.
+    expect(await page(w.owner)).toMatch(adminBox);
+    const adminView = await page(w.admin);
+    expect(adminView).not.toMatch(adminBox);
+    expect(adminView).not.toMatch(hidden);
+    // With it on: the administrator's form carries it unchanged, so saving never drops it.
+    await w.h.storage.updateWorkspace(
+      s.workspaceId,
+      { groups: ['core', 'search', 'admin'] },
+      w.h.clock.now(),
+      noAudit(),
+    );
+    const withAdmin = await page(w.admin);
+    expect(withAdmin).toMatch(hidden);
+    expect(withAdmin).toContain('only an owner can change it');
+    // A grant of such a workspace says admin is never implied.
+    expect(withAdmin).toContain('except admin, which is never implied');
+    // A refusal from the API is explained.
+    const refused = await w.post(
+      `/admin/workspaces/${s.workspaceId}/grants`,
+      { userId: 'adm', groups: ['core', 'admin'] },
+      w.admin,
+    );
+    expect(flashOf(refused)).toBe('not_allowed');
+  });
+});
+
 describe('re-authentication', () => {
   it('sends a stale session to /auth/reauth and back to the page', async () => {
     const w = await world();
@@ -465,6 +499,10 @@ describe('admin key pairs (ADR-0020)', () => {
     );
     expect(flashOf(attach)).toBe('saved');
     expect((await w.h.storage.getScope(s.scopeId))?.adminCredentialId).toBe(row?.id);
+    // The check at creation just used the credential's slot: a second one within seconds is throttled.
+    const tooSoon = await w.post(`/admin/admin-credentials/${row?.id}/test`, {}, w.owner);
+    expect(flashOf(tooSoon)).toBe('conflict');
+    w.h.clock.advance(5_000);
     const checked = await w.post(`/admin/admin-credentials/${row?.id}/test`, {}, w.owner);
     expect(flashOf(checked)).toBe('check_ok');
 

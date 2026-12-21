@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorCode, LbError, type ToolContext } from '../src/index.ts';
 import { getFacetConfig } from '../src/tools/admin/get-facet-config.ts';
-import { conditionMatches } from '../src/tools/admin/rules-for-sku.ts';
+import { matchCondition, normalisePhrase } from '../src/tools/admin/rule-judge.ts';
 import { diagnoseFacet } from '../src/tools/diagnostics/diagnose-facet.ts';
 import { diagnoseProductVisibility } from '../src/tools/diagnostics/diagnose-product-visibility.ts';
 import {
@@ -189,6 +189,25 @@ describe('get_facet_config', () => {
     expect(ctx.budget.used).toBeLessThanOrEqual(getFacetConfig.cost);
   });
 
+  it('is not complete when every page read was full and the service gave no totalCount', async () => {
+    const fake = fresh();
+    fake.admin.setAnswer('facetConfigurationsCS', (call: AdminCall) => {
+      const input = call.variables['input'] as { currentPage: number; pageSize: number };
+      const start = (input.currentPage - 1) * input.pageSize;
+      return {
+        items: Array.from({ length: input.pageSize }, (_, i) => facet(`attr${start + i}`, start + i)),
+      };
+    });
+    const full = await run(getFacetConfig, await adminCtx(fake), {});
+    expect(full.structured['complete']).toBe(false);
+    expect(full.text).toMatch(/Only the first 300 of more/);
+    // A last page that is not full, with no totalCount, is complete.
+    const short = fresh();
+    short.admin.setAnswer('facetConfigurationsCS', { items: [facet('brand', 1)] });
+    const done = await run(getFacetConfig, await adminCtx(short), {});
+    expect(done.structured['complete']).toBe(true);
+  });
+
   it('narrows to one attribute and can leave out unfaceted attributes', async () => {
     const fake = fresh();
     const one = await run(getFacetConfig, await adminCtx(fake), { attribute: 'material' });
@@ -225,13 +244,22 @@ describe('get_facet_config', () => {
 describe('rule conditions', () => {
   it('compare ignoring case and surrounding space', () => {
     const c = (type: string, value: string) => ({ type, value });
-    expect(conditionMatches(c('EQUALS', 'Tent'), ' tent ')).toBe(true);
-    expect(conditionMatches(c('EQUALS', 'tent'), 'tents')).toBe(false);
-    expect(conditionMatches(c('CONTAINS', 'TEN'), 'two person tent')).toBe(true);
-    expect(conditionMatches(c('STARTS_WITH', 'two'), 'Two person tent')).toBe(true);
-    expect(conditionMatches(c('ENDS_WITH', 'tent'), 'two person tent')).toBe(true);
-    expect(conditionMatches(c('ENDS_WITH', 'two'), 'two person tent')).toBe(false);
-    expect(conditionMatches(c('REGEX', '.*'), 'tent')).toBe(false);
+    const yes = (type: string, value: string, phrase: string) =>
+      matchCondition(c(type, value), normalisePhrase(phrase)) === 'yes';
+    expect(yes('EQUALS', 'Tent', ' tent ')).toBe(true);
+    expect(yes('EQUALS', 'tent', 'tents')).toBe(false);
+    expect(yes('CONTAINS', 'TEN', 'two person tent')).toBe(true);
+    expect(yes('STARTS_WITH', 'two', 'Two person tent')).toBe(true);
+    expect(yes('ENDS_WITH', 'tent', 'two person tent')).toBe(true);
+    expect(yes('ENDS_WITH', 'two', 'two person tent')).toBe(false);
+    expect(matchCondition(c('REGEX', '.*'), 'tent')).toBe('unknown');
+  });
+
+  it('treat an empty value as unknown, never as matching everything', () => {
+    for (const type of ['EQUALS', 'CONTAINS', 'STARTS_WITH', 'ENDS_WITH']) {
+      expect(matchCondition({ type, value: '' }, 'tent')).toBe('unknown');
+      expect(matchCondition({ type, value: '  \t ' }, 'tent')).toBe('unknown');
+    }
   });
 });
 
@@ -327,6 +355,69 @@ describe('diagnose_product_visibility with admin data', () => {
     const { r } = await visibility([rule()], { sku: 'TENT-2P' });
     expect(checkOf(r, 'merchandising rule hides or buries it')?.status).toBe('pass');
     expect(r.text).toMatch(/No phrase was given/);
+  });
+
+  it('reports what explain_query_rules calls unknown as unknown, never as a fail or a pass', async () => {
+    const status = async (over: Record<string, unknown>, args?: Record<string, unknown>) => {
+      const { r } = await visibility([rule(over)], args);
+      return checkOf(r, 'merchandising rule hides or buries it');
+    };
+    // A preview rule is not known to affect live search.
+    const preview = await status({ preview: true });
+    expect(preview?.status).toBe('unknown');
+    expect(preview?.detail).toContain('preview');
+    // A default rule without conditions is not "applying".
+    const noConditions = { joinOperator: 'AND', queryConditions: [] };
+    const def = await status(
+      { ruleType: 'DEFAULT_RULE', queryConditionGroup: noConditions },
+      { sku: 'TENT-2P' },
+    );
+    expect(def?.status).toBe('unknown');
+    expect(def?.detail).toContain('default rule');
+    // An unreadable timeframe is not "in force".
+    const frame = await status({ timeframe: { start: 'next tuesday', end: null } });
+    expect(frame?.status).toBe('unknown');
+    expect(frame?.detail).toContain('timeframe');
+    // An empty condition value matches nothing it can decide.
+    const empty = await status({
+      queryConditionGroup: { joinOperator: 'AND', queryConditions: [{ type: 'CONTAINS', value: ' ' }] },
+    });
+    expect(empty?.status).toBe('unknown');
+    // An unknown condition type likewise.
+    const regex = await status({
+      queryConditionGroup: { joinOperator: 'AND', queryConditions: [{ type: 'REGEX', value: '.*' }] },
+    });
+    expect(regex?.status).toBe('unknown');
+  });
+
+  it('matches the SKU ignoring case, surrounding space and Unicode width, and the phrase after NFKC', async () => {
+    const hide = (sku: string) => [
+      { action: { type: 'HIDE', slot: null }, targetType: 'SKU', targetValue: sku },
+    ];
+    for (const sku of ['tent-2p', ' TENT-2P ', '\uFF34ENT-2P']) {
+      const { r } = await visibility([rule({ events: hide(sku) })]);
+      expect(checkOf(r, 'merchandising rule hides or buries it')?.status).toBe('fail');
+    }
+    const wide = await visibility([
+      rule({
+        queryConditionGroup: {
+          joinOperator: 'AND',
+          queryConditions: [{ type: 'CONTAINS', value: '\uFF34ENT' }],
+        },
+      }),
+    ]);
+    expect(checkOf(wide.r, 'merchandising rule hides or buries it')?.status).toBe('fail');
+  });
+
+  it('reads a date-only end as the end of that day', async () => {
+    const day = (end: string) => visibility([rule({ timeframe: { start: null, end } })]);
+    // The fake clock is 2026-12-20.
+    expect(checkOf((await day('2026-12-20')).r, 'merchandising rule hides or buries it')?.status).toBe(
+      'fail',
+    );
+    expect(checkOf((await day('2026-12-19')).r, 'merchandising rule hides or buries it')?.status).toBe(
+      'pass',
+    );
   });
 
   it('turns an admin failure into an unknown check, not an error', async () => {

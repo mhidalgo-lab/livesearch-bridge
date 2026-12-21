@@ -30,7 +30,6 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbAdminFacetConfigurations: ['search-admin'],
   LbAdminFacetsLegacy: ['search-admin'],
   LbAdminAttributeMetadata: ['search-admin'],
-  LbAdminHidingRules: ['search-admin'],
   LbAdminSynonyms: ['search-admin'],
   LbAdminSearchAnalytics: ['search-admin'],
   LbAdminQueryRules: ['search-admin'],

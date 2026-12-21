@@ -90,6 +90,24 @@ function registryFor(tools: readonly ToolDefinition[]): ToolRegistry {
   return registry;
 }
 
+/** The group that decides who may read admin data (ADR-0020). */
+export const ADMIN_GROUP = 'admin';
+
+/**
+ * The groups a grant leaves of a workspace's groups. A grant with `groups: null` means "every group of the workspace
+ * except `admin`": the admin group (the store's search configuration and analytics, read through a credential that can
+ * write) is never implied. It is given only by naming it in the grant, which only the owner may do (ADR-0020). So
+ * enabling `admin` on a workspace later never reaches the existing all-groups grants.
+ */
+export function grantGroups(workspaceGroups: readonly string[], grant: readonly string[] | null): string[] {
+  const servable = workspaceGroups.filter((g) => (TOOL_GROUPS as readonly string[]).includes(g));
+  return grant === null ? servable.filter((g) => g !== ADMIN_GROUP) : intersect(servable, grant);
+}
+
+/** True when this grant gives the admin group on this workspace: named in the grant, and the workspace has it. */
+export const grantHasAdmin = (workspaceGroups: readonly string[], grant: readonly string[] | null): boolean =>
+  grantGroups(workspaceGroups, grant).includes(ADMIN_GROUP);
+
 function intersect(a: readonly string[], b: readonly string[] | null): string[] {
   if (b === null) return [...a];
   const set = new Set(b);
@@ -119,10 +137,7 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
   if (user.disabledAt !== null || workspace.disabledAt !== null) return DENIED;
   if (grant.userId !== user.id || grant.workspaceId !== workspace.id) return DENIED;
 
-  const groups = intersect(
-    workspace.groups.filter((g) => (TOOL_GROUPS as readonly string[]).includes(g)),
-    grant.groups,
-  );
+  const groups = grantGroups(workspace.groups, grant.groups);
   if (groups.length === 0) return DENIED;
 
   const budget = Math.min(

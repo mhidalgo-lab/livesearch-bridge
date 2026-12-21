@@ -49,7 +49,7 @@ import {
 
 const BASE = '/admin/workspaces';
 const wsHref = (id: string): string => `${BASE}/${encodeURIComponent(id)}`;
-/** Groups a workspace may serve (`admin` and `writes` are reserved); the admin API checks again. */
+/** Groups every role may give (`writes` is reserved; `admin` is the owner's, see GroupBoxes); the admin API checks again. */
 const WORKSPACE_GROUPS: readonly { value: string; label: string }[] = [
   { value: 'core', label: 'core: server and scope information' },
   { value: 'search', label: 'search: product search and facets' },
@@ -57,7 +57,21 @@ const WORKSPACE_GROUPS: readonly { value: string; label: string }[] = [
   { value: 'diagnostics', label: 'diagnostics: checks on the data space' },
 ];
 
-function GroupBoxes(props: { readonly selected: readonly string[]; readonly legend: string }): JSX.Element {
+const ADMIN_GROUP_LABEL =
+  "admin: read the store's search configuration and analytics (owner only; needs an admin key pair on a scope)";
+
+/**
+ * The tool group boxes. `admin` is the owner's to give (ADR-0020): an owner gets a box for it; an administrator gets no
+ * box, but a workspace or grant that already has it keeps it (a hidden field), so saving the form never drops it.
+ */
+function GroupBoxes(props: {
+  readonly selected: readonly string[];
+  readonly legend: string;
+  readonly role: string;
+  /** False when the admin group is not on offer here (a grant of a workspace without it). */
+  readonly adminOffered?: boolean;
+}): JSX.Element {
+  const hasAdmin = props.selected.includes('admin');
   return (
     <fieldset class="field">
       <legend>{props.legend}</legend>
@@ -70,6 +84,20 @@ function GroupBoxes(props: { readonly selected: readonly string[]; readonly lege
           checked={props.selected.includes(g.value)}
         />
       ))}
+      {props.adminOffered === false && !hasAdmin ? null : props.role === 'owner' ? (
+        <Checkbox
+          name="groups"
+          id="groups-admin"
+          value="admin"
+          label={ADMIN_GROUP_LABEL}
+          checked={hasAdmin}
+        />
+      ) : hasAdmin ? (
+        <>
+          <input type="hidden" name="groups" value="admin" />
+          <p class="hint">The admin group is on; only an owner can change it.</p>
+        </>
+      ) : null}
     </fieldset>
   );
 }
@@ -163,6 +191,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         />
         <GroupBoxes
           legend="Tool groups served"
+          role={panel.viewer.role}
           selected={
             values['mode'] === undefined
               ? WORKSPACE_GROUPS.map((g) => g.value)
@@ -323,6 +352,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
           <Form action={here} csrf={panel.csrfToken} label="Workspace settings">
             <GroupBoxes
               legend="Tool groups served"
+              role={panel.viewer.role}
               selected={
                 typed('settings', 'groups') === undefined
                   ? ws.groups
@@ -447,6 +477,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
             />
             <NarrowingFields
               workspace={ws}
+              role={panel.viewer.role}
               values={extra.submitted?.form === 'grants' ? extra.submitted.values : {}}
               errors={extra.errors}
             />
@@ -648,6 +679,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
           <Form action={here} csrf={panel.csrfToken} label="Narrow the access">
             <NarrowingFields
               workspace={ws}
+              role={panel.viewer.role}
               errors={errors}
               values={{
                 scopes: (grant.scopes ?? []).join('\n'),
@@ -744,6 +776,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
 /** The narrowing fields of a grant (scopes, groups, tools, call budget), with what the workspace allows as help. */
 function NarrowingFields(props: {
   readonly workspace: ApiWorkspace;
+  readonly role: string;
   readonly values: Readonly<Record<string, string>>;
   readonly errors: FormErrorSummary | null | undefined;
 }): JSX.Element {
@@ -763,7 +796,9 @@ function NarrowingFields(props: {
         />
       ) : null}
       <GroupBoxes
-        legend={`Tool groups (none ticked uses the workspace's: ${ws.groups.join(', ')})`}
+        legend={`Tool groups (none ticked: every group of the workspace except admin, which is never implied: ${ws.groups.join(', ')})`}
+        role={props.role}
+        adminOffered={ws.groups.includes('admin')}
         selected={(props.values['groups'] ?? '').split(' ').filter(Boolean)}
       />
       <TextAreaField

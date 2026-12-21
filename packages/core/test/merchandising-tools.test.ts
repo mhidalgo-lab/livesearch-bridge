@@ -8,6 +8,7 @@ import {
   listMerchandisingRules,
   MAX_CATEGORY_DETAILS,
   scheduleState,
+  searchRule,
 } from '../src/tools/admin/merchandising-rules.ts';
 import { type AdminCall, FakeLiveSearch, testAdminScope, testContext, testScope } from './harness/index.ts';
 
@@ -80,7 +81,7 @@ async function failure(p: Promise<unknown>): Promise<LbError> {
   throw new Error('expected an LbError');
 }
 
-const items = (r: Out) => r.structured['items'] as Array<Record<string, any>>;
+const items = (r: Out) => r.structured['items'] as Array<Record<string, unknown>>;
 const ids = (r: Out) => items(r).map((i) => i['id']);
 
 describe('scheduleState', () => {
@@ -92,6 +93,62 @@ describe('scheduleState', () => {
     expect(scheduleState({ start: '2026-12-21T00:00:00Z' }, NOW)).toBe('before_start');
     expect(scheduleState({ end: '2026-12-19T00:00:00Z' }, NOW)).toBe('ended');
     expect(scheduleState({ start: 'next tuesday' }, NOW)).toBe('unknown');
+  });
+
+  it('counts a date-only end as the end of that day, inclusive', () => {
+    // NOW is 2026-12-20 12:00 UTC.
+    expect(scheduleState({ end: '2026-12-20' }, NOW)).toBe('in_window');
+    expect(scheduleState({ end: '2026-12-19' }, NOW)).toBe('ended');
+    expect(scheduleState({ end: '2026-12-20' }, Date.UTC(2026, 11, 20, 23, 59, 59))).toBe('in_window');
+    expect(scheduleState({ end: '2026-12-20' }, Date.UTC(2026, 11, 21, 0, 0, 0))).toBe('ended');
+    // A date-only start is the start of that day.
+    expect(scheduleState({ start: '2026-12-21' }, NOW)).toBe('before_start');
+    expect(scheduleState({ start: '2026-12-20' }, NOW)).toBe('in_window');
+  });
+
+  it('reads a timestamp without a zone as UTC on every runtime, and the end inclusive', () => {
+    // Never `Date.parse`: it reads these as local time on Node and as UTC elsewhere.
+    expect(scheduleState({ end: '2026-12-20T12:00:00' }, NOW)).toBe('in_window');
+    expect(scheduleState({ end: '2026-12-20T11:59:59' }, NOW)).toBe('ended');
+    expect(scheduleState({ start: '2026-12-20 12:00:01' }, NOW)).toBe('before_start');
+    expect(scheduleState({ start: '2026-12-20T12:00:00.000' }, NOW)).toBe('in_window');
+    // An explicit offset is honoured.
+    expect(scheduleState({ end: '2026-12-20T13:00:00+02:00' }, NOW)).toBe('ended');
+    expect(scheduleState({ end: '2026-12-20T12:00:00Z' }, NOW)).toBe('in_window');
+  });
+
+  it('is unknown for a date that does not exist or has an odd shape', () => {
+    for (const bad of [
+      '2026-02-31',
+      '2026-13-01',
+      '12/20/2026',
+      '2026-12-20T25:00:00',
+      '2026-12-20T12:00:00+99:00',
+    ]) {
+      expect(scheduleState({ end: bad }, NOW)).toBe('unknown');
+    }
+  });
+});
+
+describe('judgeRule', () => {
+  const mk = (over: Record<string, unknown> = {}) => searchRule(rule('r1', over) as never, NOW);
+
+  it('is the same judgement for every tool: preview, default, timeframe and empty values are unknown', () => {
+    expect(judgeRule(mk(), 'lamp')).toEqual({ kind: 'applies' });
+    expect(judgeRule(mk({ preview: true }), 'lamp').kind).toBe('unknown');
+    expect(judgeRule(mk({ ruleType: 'DEFAULT_RULE' }), 'lamp').kind).toBe('unknown');
+    expect(judgeRule(mk({ timeframe: { start: 'soon', end: null } }), 'lamp').kind).toBe('unknown');
+    expect(
+      judgeRule(
+        mk({
+          queryConditionGroup: { joinOperator: 'AND', queryConditions: [{ type: 'CONTAINS', value: '' }] },
+        }),
+        'lamp',
+      ).kind,
+    ).toBe('unknown');
+    expect(judgeRule(mk({ status: 'INACTIVE' }), 'lamp').kind).toBe('excluded');
+    expect(judgeRule(mk({ timeframe: { start: null, end: '2026-12-19' } }), 'lamp').kind).toBe('excluded');
+    expect(judgeRule(mk({ timeframe: { start: null, end: '2026-12-20' } }), 'lamp').kind).toBe('applies');
   });
 });
 

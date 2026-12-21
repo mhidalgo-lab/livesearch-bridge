@@ -7,7 +7,7 @@ import { shapeResult } from '../../output/result.ts';
 import { bindingHash, decodeCursor, encodeCursor } from '../../paging.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { cursorArg, formatArg, limitArg, resolveScope, scopeArg } from '../common.ts';
-import { adminPageLinks, linksField, withAdminLink } from './links.ts';
+import { adminPageLinks, linksField } from './links.ts';
 
 interface SynonymsData {
   synonyms: {

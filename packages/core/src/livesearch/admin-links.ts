@@ -22,8 +22,17 @@ const PAGES: Readonly<Record<AdminPage, { readonly path: string; readonly byId: 
 
 /** Validates and normalises the admin URL: the base without a trailing slash, or the problem in our words. */
 export function parseAdminUrl(raw: string): { url: string } | { problem: string } {
-  return parseBaseUrl(raw, 'the admin URL', 'https://shop.example.com/admin');
+  const parsed = parseBaseUrl(raw, 'the admin URL', 'https://shop.example.com/admin');
+  if ('problem' in parsed) return parsed;
+  // The path of an admin URL is plain: no Markdown or HTML punctuation, no spaces and no percent-encoded text, so a
+  // link built from it cannot carry markup or hidden instructions wherever it is shown (ADR-0008).
+  const { pathname } = new URL(parsed.url);
+  if (!ADMIN_PATH_CHARS.test(pathname))
+    return { problem: 'the admin URL path may only use letters, digits and . _ ~ - /' };
+  return parsed;
 }
+
+const ADMIN_PATH_CHARS = /^[A-Za-z0-9._~/-]*$/;
 
 /** Problems with a configured admin URL (it must already be normalised). */
 export function adminUrlProblems(url: string): string[] {
@@ -32,8 +41,13 @@ export function adminUrlProblems(url: string): string[] {
   return parsed.url === url ? [] : ['the admin URL is not normalised'];
 }
 
+/** The configured URL when it passes `parseAdminUrl` unchanged; a scope that skipped validation gets no links. */
+const usable = (adminUrl: string | undefined): string | undefined =>
+  adminUrl !== undefined && adminUrlProblems(adminUrl).length === 0 ? adminUrl : undefined;
+
 /** The link to a page of the Live Search section; from configuration only. */
-export function adminPageLink(adminUrl: string | undefined, page: AdminPage): string | undefined {
+export function adminPageLink(rawAdminUrl: string | undefined, page: AdminPage): string | undefined {
+  const adminUrl = usable(rawAdminUrl);
   if (adminUrl === undefined) return undefined;
   return `${adminUrl}/${LIVE_SEARCH_SECTION}/${PAGES[page].path}`;
 }
@@ -44,10 +58,11 @@ export function adminPageLink(adminUrl: string | undefined, page: AdminPage): st
  * by-id address. The result may carry upstream text, so it belongs in structured content only.
  */
 export function adminItemLink(
-  adminUrl: string | undefined,
+  rawAdminUrl: string | undefined,
   page: AdminPage,
   id: string | null | undefined,
 ): string | undefined {
+  const adminUrl = usable(rawAdminUrl);
   if (adminUrl === undefined || typeof id !== 'string' || !PAGES[page].byId) return undefined;
   if (id === '' || id.length > 128 || id === '.' || id === '..' || hasControl(id)) return undefined;
   return `${adminUrl}/${LIVE_SEARCH_SECTION}/${PAGES[page].path}/edit/id/${encodeSegment(id)}`;

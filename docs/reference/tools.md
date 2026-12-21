@@ -211,7 +211,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## get_search_performance
 
-**Get search performance.** Report Live Search analytics for a date window: totals (searches, click-through, conversion, zero-result rate), most shown products with revenue, shopper terms that found no results last month, and the most frequent terms. Use it to find what shoppers search for and where search fails; check_search_queries tests phrases you choose. Needs the admin group and an admin credential. `to` is exclusive. Not paged.
+**Get search performance.** Report Live Search analytics for a date window: totals (searches, click-through, conversion, zero-result rate), most shown products with revenue, shopper terms that found no results in the window, and the most frequent terms. The window is the dates you give (default: the last 30 days). Use it to find what shoppers search for and where search fails; check_search_queries tests phrases you choose. Needs the admin group and an admin credential. `to` is exclusive. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -224,7 +224,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## list_merchandising_rules
 
-**List merchandising rules.** List Live Search merchandising rules (admin API): search rules, or category rules with kind, showing conditions, pin/bury/boost/hide actions, schedule and status; filter by status, condition text or SKU. Use explain_query_rules for why a SKU ranks as it does for a phrase. Cold call: up to 10 Live Search requests (admin; 2 unless category rules are filtered by sku). Paged: pass nextCursor back as cursor.
+**List merchandising rules.** List Live Search merchandising rules (admin API): search rules, or category rules with kind, showing conditions, pin/bury/boost/hide actions, schedule and status; filter by status, condition text or SKU. Use explain_query_rules for why a SKU ranks as it does for a phrase. Cold call: up to 10 Live Search requests, only when category rules are filtered by sku (one more per category rule checked, at most 8); otherwise 1 admin request for the default kind (search) or for category, 2 for all. Paged: pass nextCursor back as cursor.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

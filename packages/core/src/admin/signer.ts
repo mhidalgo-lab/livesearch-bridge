@@ -61,7 +61,11 @@ export class AdminTokenCache {
   async token(credentialId: string, admin: AdminCredential, clock: Clock): Promise<string> {
     const id = `${credentialId}\u0000${await admin.apiKey.fingerprint()}\u0000${await admin.privateKey.fingerprint()}`;
     let entry = this.#entries.get(id);
-    if (entry === undefined) {
+    if (entry !== undefined) {
+      // Least recently used: a hit moves the entry to the end, so a busy credential is never the one evicted.
+      this.#entries.delete(id);
+      this.#entries.set(id, entry);
+    } else {
       const key = this.#import(admin);
       entry = { key };
       this.#entries.set(id, entry);

@@ -5,6 +5,7 @@
 
 import {
   generateToken,
+  grantHasAdmin,
   isRecentAuth,
   issueSetupCode,
   type KeyRing,
@@ -263,6 +264,20 @@ function requireOwner(p: Principal): void {
   if (p.user.role !== 'owner') throw forbidden('This needs the owner role.');
 }
 /**
+ * Who sees admin data is decided by the owner alone (ADR-0020): the admin group reads the store's search
+ * configuration and analytics through a key pair that can also change the store. An administrator may do everything
+ * else, but not widen or change that exposure; the message says which action and why.
+ */
+function requireOwnerForAdminData(p: Principal, action: string): void {
+  if (p.user.role !== 'owner') {
+    throw forbidden(
+      `This needs the owner role: ${action}. It decides who reads the store's admin data (search configuration and analytics) through a key pair that can change the store (ADR-0020).`,
+    );
+  }
+}
+const sameAdminKeyText =
+  'The admin API key is the same as the storefront API key of this scope. They are separate credentials: use the Services Connector key pair for admin (ADR-0020).';
+/**
  * Owners manage anyone's tokens; admins those of members and their own. Members manage none through the API
  * (ADR-0014): an admin does it for them until the panel (phase 5).
  */
@@ -456,6 +471,30 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     const c = await loadCredential(id);
     if (c.kind !== 'admin-key-pair') throw notFound('credential');
     return c;
+  }
+  /** The opened storefront key of a stored credential; undefined when this server's key ring cannot open it. */
+  async function storefrontKeyOf(row: CredentialRow | undefined): Promise<Secret | undefined> {
+    if (row === undefined || row.kind !== 'storefront-key') return undefined;
+    try {
+      return await open(deps.ring, 'storefront-key', row.id, row.sealed);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      return undefined;
+    }
+  }
+  /** The opened API key of a stored admin key pair; undefined when it cannot be opened. */
+  async function adminApiKeyOf(row: CredentialRow | undefined): Promise<Secret | undefined> {
+    if (row === undefined || row.kind !== 'admin-key-pair') return undefined;
+    try {
+      return (await openAdminKeyPair(deps.ring, row.id, row.sealed)).apiKey;
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      return undefined;
+    }
+  }
+  /** Equal by fingerprint, so neither value is compared or kept in the clear. */
+  async function sameKey(a: Secret | undefined, b: Secret | undefined): Promise<boolean> {
+    return a !== undefined && b !== undefined && (await a.fingerprint()) === (await b.fingerprint());
   }
   async function loadWorkspace(id: string): Promise<WorkspaceRow> {
     const w = await storage.getWorkspace(id);
@@ -957,6 +996,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireAdmin(principal);
         const row = await loadStorefrontCredential(params.id);
         const key = new Secret(body.key);
+        // A scope that also holds an admin key pair must not end up with the same key in both roles.
+        for (const scope of (await st.listScopes()).filter(
+          (x) => x.credentialId === row.id && x.adminCredentialId != null,
+        )) {
+          if (
+            await sameKey(key, await adminApiKeyOf(await st.getCredential(scope.adminCredentialId as string)))
+          ) {
+            throw invalid(sameAdminKeyText);
+          }
+        }
         const target = await probeScope(row.id, body.probe);
         await st.updateCredentialSecret(
           row.id,
@@ -1163,6 +1212,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireOwner(principal);
         const row = await loadAdminCredential(params.id);
         await requireUsableKeyPair(body.privateKey);
+        const newKey = new Secret(body.apiKey);
+        for (const scope of (await st.listScopes()).filter((x) => x.adminCredentialId === row.id)) {
+          if (scope.credentialId === null) continue;
+          if (await sameKey(newKey, await storefrontKeyOf(await st.getCredential(scope.credentialId)))) {
+            throw invalid(sameAdminKeyText);
+          }
+        }
         const gateway = body.gateway ?? row.gateway ?? 'production';
         const target = await adminProbeScope(row.id, body.probe);
         await st.updateCredentialSecret(
@@ -1205,7 +1261,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       body: S.adminCredentialTestBody,
       bodyOptional: true,
       response: S.checkResult,
-      async handle({ principal, params, body, audited }) {
+      async handle({ principal, params, body, audited, storage: st }) {
         requireOwner(principal);
         const row = await loadAdminCredential(params.id);
         const target = await adminProbeScope(row.id, body);
@@ -1213,6 +1269,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           throw invalid(
             'No scope uses this admin credential yet. Give the check a scope: `scope` (an existing scope name) in the body.',
           );
+        }
+        // One signed request upstream per check: the slot is claimed atomically before it, like a scope test.
+        if (!(await st.claimCheck('credential', row.id, clock.now(), SCOPE_TEST_MIN_INTERVAL_MS))) {
+          throw conflict('This admin credential was checked a moment ago. Wait a few seconds.');
         }
         return checkAdminStored(row, target, audited, 'admin-credential.test');
       },
@@ -1357,6 +1417,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         }
         const credentialId = body.credentialId === undefined ? current.credentialId : body.credentialId;
         await checkCredentialRef(raw, credentialId);
+        if (
+          body.credentialId != null &&
+          current.adminCredentialId != null &&
+          (await sameKey(
+            await storefrontKeyOf(await st.getCredential(body.credentialId)),
+            await adminApiKeyOf(await st.getCredential(current.adminCredentialId)),
+          ))
+        ) {
+          throw invalid(sameAdminKeyText);
+        }
         const patch: Parameters<Storage['updateScope']>[1] = {
           ...(body.config === undefined ? {} : { config: configJson(raw) }),
           ...(body.credentialId === undefined ? {} : { credentialId: body.credentialId }),
@@ -1408,11 +1478,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/scopes/:id',
       id: 'deleteScope',
       summary: 'Delete a scope (it leaves its workspaces)',
+      description: 'A scope that has an admin key pair attached can be deleted by the owner only (ADR-0020).',
       access: 'owner or admin',
       status: 204,
       params: S.idParams,
       async handle({ principal, params, audited, storage: st }) {
         requireAdmin(principal);
+        const row = await st.getScope(params.id);
+        if (row?.adminCredentialId != null) {
+          requireOwnerForAdminData(principal, 'delete a scope that has an admin key pair attached');
+        }
         await st.deleteScope(params.id, audited('scope.delete', params.id));
         return undefined;
       },
@@ -1445,6 +1520,15 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (credential === undefined) throw invalid('credentialId is not a known credential.');
         if (credential.kind !== 'admin-key-pair') {
           throw invalid('credentialId is a storefront key. Only an admin key pair can be attached here.');
+        }
+        if (
+          row.credentialId !== null &&
+          (await sameKey(
+            await storefrontKeyOf(await st.getCredential(row.credentialId)),
+            await adminApiKeyOf(credential),
+          ))
+        ) {
+          throw invalid(sameAdminKeyText);
         }
         await st.updateScope(
           row.id,
@@ -1638,6 +1722,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/workspaces/:id/scopes',
       id: 'setWorkspaceScopes',
       summary: 'Replace the scopes of a workspace',
+      description:
+        'Owner only (403 for an administrator) when the workspace has the `admin` group or when a scope added or removed has an admin key pair attached (ADR-0020).',
       access: 'owner or admin',
       status: 200,
       params: S.idParams,
@@ -1653,6 +1739,24 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           );
         }
         const ids = await scopeIds(body.scopes);
+        // Which scopes a workspace holds decides which stores its admin group reads: the owner's call when the
+        // workspace has the group, or when a scope added or removed carries an admin key pair.
+        const before = new Set(await st.workspaceScopeIds(w.id));
+        const after = new Set(ids);
+        const changed = new Set([...before, ...after].filter((id) => before.has(id) !== after.has(id)));
+        if (changed.size > 0) {
+          const touchesAdminKey = (await st.listScopes()).some(
+            (sc) => changed.has(sc.id) && sc.adminCredentialId != null,
+          );
+          if (w.groups.includes('admin') || touchesAdminKey) {
+            requireOwnerForAdminData(
+              principal,
+              w.groups.includes('admin')
+                ? 'change the scopes of a workspace that has the admin group'
+                : 'add or remove a scope that has an admin key pair attached',
+            );
+          }
+        }
         await st.setWorkspaceScopes(
           w.id,
           ids,
@@ -1751,7 +1855,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       recentAuth: true,
       summary: 'Give a user access to a workspace, optionally narrowed',
       description:
-        'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.',
+        'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace. `groups: null` means every group of the workspace except `admin`: the admin group (ADR-0020) is given only by naming it in `groups`, and only the owner may (an administrator gets 403 otherwise).',
       access: 'owner or admin',
       status: 201,
       body: S.grantCreate,
@@ -1759,6 +1863,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, body, now, audited, storage: st }) {
         requireAdmin(principal);
         const w = await loadWorkspace(body.workspaceId);
+        // `groups: null` never carries the admin group (it means every group but admin): only a grant that names it.
+        if (grantHasAdmin(w.groups, body.groups)) {
+          requireOwnerForAdminData(principal, 'give a grant the admin group');
+        }
         await loadUser(body.userId);
         if (w.mode === 'pass-through' && body.scopes !== null) {
           throw invalid('A pass-through workspace has no stored scopes to narrow.');
@@ -1804,6 +1912,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       reauth: true,
       recentAuth: true,
       summary: 'Change the narrowing of a grant (null clears a field)',
+      description:
+        "Changing a grant that gives the admin group, or giving it, is the owner's (ADR-0020); an administrator gets 403. `groups: null` never carries the admin group.",
       access: 'owner or admin',
       status: 200,
       params: S.idParams,
@@ -1814,6 +1924,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const g = await st.getGrant(params.id);
         if (g === undefined) throw notFound('grant');
         const w = await loadWorkspace(g.workspaceId);
+        // A grant that gives the admin group, before or after the change, is changed by the owner only.
+        const nextGroups = body.groups === undefined ? g.groups : body.groups;
+        if (grantHasAdmin(w.groups, g.groups) || grantHasAdmin(w.groups, nextGroups)) {
+          requireOwnerForAdminData(principal, 'change a grant that gives the admin group');
+        }
         await checkNarrowing(w, body);
         const patch: Parameters<Storage['updateGrant']>[1] = {
           ...(body.scopes === undefined ? {} : { scopes: body.scopes }),

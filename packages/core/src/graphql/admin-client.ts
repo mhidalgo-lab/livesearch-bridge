@@ -23,7 +23,7 @@ import {
   type Transport,
   type UpstreamMessage,
 } from './client.ts';
-import type { AdminDocument, DocumentApi, GraphQLDocument } from './document.ts';
+import { type AdminDocument, type DocumentApi, type GraphQLDocument, isDefinedDocument } from './document.ts';
 
 /** A token cache for hosts that do not share one: its entry lives for this call only. */
 function callCache(ctx: ToolContext): AdminTokenCache {
@@ -193,8 +193,9 @@ export async function queryAdmin<TData, TVars extends Record<string, unknown>>(
       hint: 'Storefront documents are sent with queryLiveSearch only (ADR-0020).',
     });
   }
-  // Read-only, checked again where the request is made (ADR-0010, ADR-0020).
-  if (!/^\s*query\s/.test(doc.query)) {
+  // Read-only, checked again where the request is made (ADR-0010, ADR-0020): only a document `defineDocument`
+  // made is sent (it refuses mutations and a second operation), and it must still be a query.
+  if (!isDefinedDocument(doc) || !/^\s*query\s/.test(doc.query)) {
     throw new LbError(
       ErrorCode.Internal,
       `Document ${doc.name} is not a query; the admin client only reads.`,

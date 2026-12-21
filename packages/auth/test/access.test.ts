@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { adminTestKeys } from '../../core/test/harness/index.ts';
 import {
   buildScopes,
+  grantHasAdmin,
   KeyRing,
   resolveAccess,
   ScopeBuildError,
@@ -583,7 +584,8 @@ describe('admin tools (ADR-0020)', () => {
     gateway: kind === 'admin-key-pair' ? 'production' : null,
   });
   const withAdmin = (names: string[]): AccessRows => ({
-    ...rows(workspace({ groups: ['core', 'admin'] }), grant()),
+    // `groups: null` never carries the admin group: it is named in the grant.
+    ...rows(workspace({ groups: ['core', 'admin'] }), grant({ groups: ['core', 'admin'] })),
     scopes: scopes.map((s) => (names.includes(s.name) ? { ...s, adminCredentialId: `ad_${s.name}` } : s)),
     credentials: [...credentials, ...names.map((n) => adminCred(`ad_${n}`))],
   });
@@ -594,12 +596,43 @@ describe('admin tools (ADR-0020)', () => {
   };
 
   it('offers them only when a granted scope has an admin credential', () => {
-    const without = resolve(rows(workspace({ groups: ['core', 'admin'] }), grant()));
+    const without = resolve(
+      rows(workspace({ groups: ['core', 'admin'] }), grant({ groups: ['core', 'admin'] })),
+    );
     expect(without.toolNames).not.toContain('test_admin_tool');
     expect(without.hiddenWithoutAdmin).toEqual(['test_admin_tool']);
     const withOne = resolve(withAdmin(['s_a']));
     expect(withOne.toolNames).toContain('test_admin_tool');
     expect(withOne.hiddenWithoutAdmin).toEqual([]);
+  });
+
+  it('never gives the admin group to a grant with groups null, even on a workspace that has it', () => {
+    const open = withAdmin(['s_a']);
+    const all = resolve({ ...open, grant: grant({ groups: null }) });
+    expect(all.groups).toEqual(['core']);
+    expect(all.toolNames).not.toContain('test_admin_tool');
+    expect(all.hiddenWithoutAdmin).toEqual([]);
+    // Named in the grant, it is given.
+    const named = resolve({ ...open, grant: grant({ groups: ['admin', 'core'] }) });
+    expect(named.groups).toContain('admin');
+    expect(named.toolNames).toContain('test_admin_tool');
+    // A grant that names only admin keeps working with the group alone.
+    expect(grantHasAdmin(['core', 'admin'], ['admin'])).toBe(true);
+    expect(grantHasAdmin(['core', 'admin'], null)).toBe(false);
+    expect(grantHasAdmin(['core'], ['admin'])).toBe(false);
+  });
+
+  it('enabling the admin group on a workspace later does not reach its existing all-groups grants', () => {
+    const before = workspace({ groups: ['core', 'search'] });
+    const existing = grant({ groups: null });
+    const afterRows = {
+      ...withAdmin(['s_a']),
+      workspace: { ...before, groups: [...before.groups, 'admin'] },
+      grant: existing,
+    };
+    const r = resolve(afterRows);
+    expect(r.groups).not.toContain('admin');
+    expect(r.toolNames).not.toContain('test_admin_tool');
   });
 
   it('does not count a scope the grant leaves out, or a workspace without the group', () => {

@@ -147,6 +147,27 @@ describe('admin signer', () => {
     expect(shared.size).toBe(2);
   });
 
+  it('evicts the least recently used credential, not the oldest inserted', async () => {
+    const scope = await testAdminScope();
+    const admin = scope.admin as NonNullable<typeof scope.admin>;
+    const clock = fixedClock(1_800_000_000_000);
+    const cache = new AdminTokenCache(2);
+    const a1 = await cache.token('a', admin, clock);
+    await cache.token('b', admin, clock);
+    await cache.token('a', admin, clock); // a is now the most recently used
+    await cache.token('c', admin, clock); // evicts b, not a
+    expect(cache.size).toBe(2);
+    const importSpy = vi.spyOn(crypto.subtle, 'importKey');
+    try {
+      expect(await cache.token('a', admin, clock)).toBe(a1);
+      expect(importSpy).not.toHaveBeenCalled();
+      await cache.token('b', admin, clock);
+      expect(importSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      importSpy.mockRestore();
+    }
+  });
+
   it('refuses a key that is not PKCS#8 with an LbError that never echoes it', async () => {
     const scope = await testAdminScope();
     const admin = scope.admin as NonNullable<typeof scope.admin>;
@@ -167,9 +188,8 @@ describe('admin credential and scope', () => {
   it('describeScope shows presence and gateway, never the key', async () => {
     const scope = await testAdminScope({}, { gateway: 'sandbox' });
     const text = JSON.stringify(describeScope(scope));
-    expect(describeScope(scope)['admin']).toBe(
-      `sandbox gateway, key ${new Secret(FAKE_ADMIN_API_KEY).hint()}`,
-    );
+    expect(describeScope(scope)['admin']).toBe('set (sandbox gateway)');
+    expect(describeScope(scope)['admin']).not.toContain(new Secret(FAKE_ADMIN_API_KEY).hint());
     expect(text).not.toContain(FAKE_ADMIN_API_KEY);
     expect(text).not.toContain('PRIVATE');
     expect(describeScope(testScope())['admin']).toBe('not set');
@@ -310,6 +330,9 @@ describe('queryAdmin', () => {
     );
     const forged = { ...SYNONYMS, query: 'mutation LbTestForged { synonyms { id } }' };
     expect(await code(queryAdmin(ctx, scope, forged, {}, noSleep))).toBe(ErrorCode.Internal);
+    // A hand-built document is refused even when it starts with a query and hides a mutation after it.
+    const handBuilt = { api: 'admin', name: 'A', query: 'query A{a} mutation B{b}', cache: 'none' };
+    expect(await code(queryAdmin(ctx, scope, handBuilt as never, {}, noSleep))).toBe(ErrorCode.Internal);
     expect(fake.admin.requests).toHaveLength(0);
     expect(fake.admin.refusedMutations).toEqual([]);
   });
@@ -529,9 +552,10 @@ describe('whoami', () => {
     };
     expect(structured.scopes.map((s) => [s.name, s.admin])).toEqual([
       ['default', 'not set'],
-      ['ops', 'sandbox gateway'],
+      ['ops', 'set (sandbox gateway)'],
     ]);
-    expect(structured.scope['admin']).toMatch(/^sandbox gateway, key …/);
+    expect(structured.scope['admin']).toBe('set (sandbox gateway)');
+    expect(structured.scope['admin']).not.toContain(new Secret(FAKE_ADMIN_API_KEY).hint());
     expect(structured.hiddenWithoutAdmin).toEqual(['list_synonyms']);
     expect(r.text).toMatch(/no scope has an admin credential/);
     expect(r.text).not.toContain(FAKE_ADMIN_API_KEY);

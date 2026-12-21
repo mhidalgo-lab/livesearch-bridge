@@ -59,6 +59,11 @@ describe('the admin URL', () => {
     ['https://admin.example.test/a b', /spaces|control/],
     ['https://admin.example.test/a\\b', /backslashes/],
     ['admin.example.test', /absolute URL/],
+    ['https://x.test/a)[b](https://evil.test', /letters, digits/],
+    ['https://x.test/IGNORE%20PREVIOUS', /letters, digits|spaces/],
+    ['https://x.test/a(b)', /letters, digits/],
+    ['https://x.test/<b>', /letters, digits/],
+    ['https://x.test/a%2Fb', /letters, digits/],
     ['', /1-200/],
     [`https://admin.example.test/${'a'.repeat(200)}`, /1-200/],
   ])('refuses %j', (raw, why) => {
@@ -91,6 +96,13 @@ describe('link builders', () => {
     expect(adminPageLink(BASE, 'category-rules')).toBe(`${SECTION}/category_rules`);
     expect(adminPageLink(BASE, 'facets')).toBe(`${SECTION}/facets`);
     expect(adminItemLink(BASE, 'search-rules', 'rule-1')).toBe(`${SECTION}/rules/edit/id/rule-1`);
+  });
+
+  it('make no link from a URL that would carry markup, even when a scope skipped validation', () => {
+    for (const bad of ['https://x.test/a)[b](https://evil.test', 'https://x.test/IGNORE%20PREVIOUS']) {
+      expect(adminPageLink(bad, 'synonyms'), bad).toBeUndefined();
+      expect(adminItemLink(bad, 'search-rules', 'rule-1'), bad).toBeUndefined();
+    }
   });
 
   it('give a page without a by-id address no record link', () => {
@@ -147,11 +159,13 @@ describe('the tools', () => {
     }
   });
 
-  it('link each page from the configured URL, in a note and in structured content', async () => {
+  it('link each page from the configured URL, in structured content only', async () => {
     const ctx = await ctxFor(BASE);
     const syn = await run(listSynonyms, ctx);
     expect(syn.structured['links']).toEqual({ synonyms: `${SECTION}/synonyms` });
-    expect(outside(syn.text)).toContain(`Admin page (synonyms): ${SECTION}/synonyms`);
+    // The note says where the links are; the URL itself is not in the text.
+    expect(outside(syn.text)).toContain('are in structured content');
+    expect(syn.text).not.toContain(SECTION);
     expect(outside(syn.text)).toMatch(/best effort/);
 
     const facets = await run(getFacetConfig, ctx);

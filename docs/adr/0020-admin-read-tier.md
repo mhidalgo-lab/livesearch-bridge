@@ -96,3 +96,21 @@ the envelope (ADR-0008). Search analytics, revenue included, is reported as the 
   admin (Services Connector) and where.
 - Adobe may start checking more JWT claims; the error hint names that cause, and a fix release would add them.
 - Writes remain out of scope (ADR-0010): no mutation document can be defined, and the admin client refuses one.
+
+## Amendment (2026-12-21): who sees admin data, and a key of its own
+
+The owner decided that **deciding who sees admin data is the owner's alone** on the team server, and that a private key
+file readable by group or others on stdio stays a warning (no refusal).
+
+- A grant with `groups: null` means every group of the workspace **except `admin`**. The admin group reaches a person
+  only when the grant names it, so enabling `admin` on a workspace later does not extend its existing grants (the
+  resolver, `grantGroups` in `packages/auth/src/access.ts`, is the one place that decides).
+- Owner only (403 for an administrator, our message): giving a grant the `admin` group or changing a grant that has it
+  (before or after the change); replacing the scopes of a workspace that has the group, or adding or removing a scope
+  that has an admin key pair on any workspace; deleting a scope that has an admin key pair. An administrator still
+  manages every other grant, workspace and scope.
+- The admin API key must differ from the storefront API key of its scope: refused at configuration load on stdio, and on
+  the team server when attaching a key pair, replacing either key or changing the scope's storefront credential
+  (compared by fingerprint).
+- The admin client sends only documents `defineDocument` made (an identity check), in addition to the query check.
+- An admin URL's path may use only `A-Za-z0-9._~/-`; links go in structured content only.

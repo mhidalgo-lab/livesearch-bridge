@@ -231,20 +231,37 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
       if ('error' in rules) {
         unknown('merchandising rule hides or buries it', rules);
       } else {
+        const forPhrase = args.phrase === undefined ? 'every phrase' : 'this phrase';
         const hiding = rules.hits.filter((h) => h.action === 'HIDE' || h.action === 'BURY');
         const lifting = rules.hits.filter((h) => h.action === 'PIN' || h.action === 'BOOST');
-        const describe = (hits: typeof rules.hits) =>
+        const maybeHiding = rules.uncertain.filter((h) => h.action === 'HIDE' || h.action === 'BURY');
+        const maybeLifting = rules.uncertain.filter((h) => h.action === 'PIN' || h.action === 'BOOST');
+        const describe = (hits: ReadonlyArray<{ rule: string; action: string; slot: number | null }>) =>
           hits
             .map((h) => `rule "${h.rule}" ${h.action}${h.slot === null ? '' : ` slot ${h.slot}`}`)
             .join('; ');
-        checks.push({
-          check: 'merchandising rule hides or buries it',
-          status: hiding.length > 0 ? 'fail' : 'pass',
-          detail:
-            hiding.length > 0
-              ? `${describe(hiding)}: an active rule acts on this SKU for ${args.phrase === undefined ? 'every phrase' : 'this phrase'}`
-              : `none of ${rules.activeRules} active rule(s) in force hides or buries this SKU for ${args.phrase === undefined ? 'every phrase' : 'this phrase'}`,
-        });
+        const describeMaybe = (hits: typeof rules.uncertain) =>
+          hits.map((h) => `${describe([h])} (${h.reason})`).join('; ');
+        if (hiding.length > 0) {
+          checks.push({
+            check: 'merchandising rule hides or buries it',
+            status: 'fail',
+            detail: `${describe(hiding)}: an active rule acts on this SKU for ${forPhrase}`,
+          });
+        } else if (maybeHiding.length > 0) {
+          // What explain_query_rules calls unknown is unknown here too: never a fail, never a pass.
+          checks.push({
+            check: 'merchandising rule hides or buries it',
+            status: 'unknown',
+            detail: `${describeMaybe(maybeHiding)}: this tool cannot tell whether it acts on this SKU for ${forPhrase}`,
+          });
+        } else {
+          checks.push({
+            check: 'merchandising rule hides or buries it',
+            status: 'pass',
+            detail: `none of ${rules.activeRules} active rule(s) in force hides or buries this SKU for ${forPhrase}`,
+          });
+        }
         if (lifting.length > 0) {
           checks.push({
             check: 'merchandising rule pins or boosts it',
@@ -252,17 +269,17 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
             detail: `${describe(lifting)}: it may rank higher than relevance alone gives`,
           });
         }
+        if (maybeLifting.length > 0) {
+          adminNotes.push(
+            `Rules that may pin or boost this SKU but could not be judged: ${describeMaybe(maybeLifting)}.`,
+          );
+        }
         adminNotes.push(
-          "Rule matching is an approximation: it reads ACTIVE rules in force now and compares the phrase to EQUALS, CONTAINS, STARTS_WITH and ENDS_WITH conditions ignoring case, joined with AND or OR. It does not know the search service's own text handling or synonyms, so a rule can act when this says it does not, and the other way round.",
+          "Rule matching is an approximation, shared with explain_query_rules: it reads ACTIVE search rules whose timeframe covers now (zone-less times are UTC, a date-only end covers that day) and compares the phrase to EQUALS, CONTAINS, STARTS_WITH and ENDS_WITH conditions ignoring case, after Unicode normalising and trimming, joined with AND or OR. Default rules, preview rules, empty or unknown conditions and unreadable timeframes are reported as unknown. It does not know the search service's own text handling or synonyms, so a rule can act when this says it does not, and the other way round.",
         );
         if (args.phrase === undefined) {
           adminNotes.push(
-            'No phrase was given, so only rules without a phrase condition (default rules) were considered; give a phrase to evaluate phrase rules.',
-          );
-        }
-        if (rules.unreadableTimeframes > 0) {
-          adminNotes.push(
-            `${rules.unreadableTimeframes} rule(s) have a timeframe this tool could not read and were treated as in force.`,
+            'No phrase was given, so rules with phrase conditions were left out; give a phrase to evaluate them.',
           );
         }
       }

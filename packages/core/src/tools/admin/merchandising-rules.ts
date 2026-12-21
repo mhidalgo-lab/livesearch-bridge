@@ -18,6 +18,9 @@ import { bindingHash, decodeCursor, encodeCursor } from '../../paging.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { cursorArg, formatArg, limitArg, resolveScope, scopeArg, skuArg } from '../common.ts';
 import { adminPageLinks, linksField, withAdminLink } from './links.ts';
+import { sameSku, scheduleState } from './rule-judge.ts';
+
+export { scheduleState };
 
 // ---------------------------------------------------------------- documents
 
@@ -150,28 +153,6 @@ export interface MerchRule {
 }
 
 const opt = <T>(v: T | null | undefined): T | undefined => (v === null || v === undefined ? undefined : v);
-
-/** Parses an ISO-like date defensively; `undefined` when it is not one. */
-function parseTime(text: string): number | undefined {
-  const ms = Date.parse(text.trim());
-  return Number.isNaN(ms) ? undefined : ms;
-}
-
-/** Where `now` falls in the rule's timeframe. The format of the service's strings is to-verify: unparseable is unknown. */
-export function scheduleState(
-  timeframe: { readonly start?: string; readonly end?: string } | undefined,
-  now: number,
-): ScheduleState {
-  const startText = timeframe?.start?.trim();
-  const endText = timeframe?.end?.trim();
-  if (!startText && !endText) return 'always';
-  const start = startText ? parseTime(startText) : undefined;
-  const end = endText ? parseTime(endText) : undefined;
-  if ((startText && start === undefined) || (endText && end === undefined)) return 'unknown';
-  if (start !== undefined && now < start) return 'before_start';
-  if (end !== undefined && now > end) return 'ended';
-  return 'in_window';
-}
 
 const actionsOf = (events: Array<RawEvent | null> | null | undefined): RuleAction[] =>
   (events ?? [])
@@ -313,8 +294,6 @@ function ruleRow(r: MerchRule): Record<string, string> {
   };
 }
 
-const sameSku = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
-
 const SCHEDULE_NOTE =
   'Schedule state compares the rule timeframe with this server\'s clock (now). The service\'s timeframe date format is not documented: a value that cannot be parsed as an ISO date is reported as unknown. A status of active with a schedule other than "always" or "in window" means the rule is not in force now.';
 const CATEGORY_NOTE =
@@ -348,7 +327,7 @@ export const listMerchandisingRules: ToolDefinition = defineTool({
   name: 'list_merchandising_rules',
   title: 'List merchandising rules',
   description:
-    'List Live Search merchandising rules (admin API): search rules, or category rules with kind, showing conditions, pin/bury/boost/hide actions, schedule and status; filter by status, condition text or SKU. Use explain_query_rules for why a SKU ranks as it does for a phrase. Cold call: up to 10 Live Search requests (admin; 2 unless category rules are filtered by sku). Paged: pass nextCursor back as cursor.',
+    'List Live Search merchandising rules (admin API): search rules, or category rules with kind, showing conditions, pin/bury/boost/hide actions, schedule and status; filter by status, condition text or SKU. Use explain_query_rules for why a SKU ranks as it does for a phrase. Cold call: up to 10 Live Search requests, only when category rules are filtered by sku (one more per category rule checked, at most 8); otherwise 1 admin request for the default kind (search) or for category, 2 for all. Paged: pass nextCursor back as cursor.',
   kind: 'read',
   group: 'admin',
   // queryRules (1) + categoryRules (1) + categoryRuleDetail for at most MAX_CATEGORY_DETAILS categories.

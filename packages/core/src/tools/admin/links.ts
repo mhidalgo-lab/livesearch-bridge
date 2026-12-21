@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Admin deep links in tool output (P7-09). Page links come from configuration only, so a note may carry them; a link
-// to one record carries an upstream id (encoded), so it goes in structured content only, like storefront links.
+// Admin deep links in tool output (P7-09). Links go in structured content only; the notes just say so, because a
+// configured URL is still text that could carry Markdown to a reader of the notes (ADR-0008). A link to one record
+// also carries an upstream id (encoded), like storefront links.
 import {
   ADMIN_LINK_NOTE,
   type AdminPage,
@@ -16,7 +17,7 @@ const KEYS: Readonly<Record<AdminPage, string>> = {
   facets: 'facets',
 };
 
-/** Links to the admin pages for a result: notes (ours) and the structured `links` object; empty without `adminUrl`. */
+/** Links to the admin pages for a result: our note (no URL in it) and the structured `links` object; empty without `adminUrl`. */
 export function adminPageLinks(
   scope: StoreScope,
   pages: readonly AdminPage[],
@@ -28,9 +29,11 @@ export function adminPageLinks(
     const link = adminPageLink(adminUrl, page);
     if (link === undefined) continue;
     structured[KEYS[page]] = link;
-    notes.push(`Admin page (${page.replace('-', ' ')}): ${link}`);
   }
-  if (notes.length > 0) notes.push(ADMIN_LINK_NOTE);
+  if (Object.keys(structured).length > 0) {
+    notes.push('Links to the matching Commerce admin pages are in structured content (links).');
+    notes.push(ADMIN_LINK_NOTE);
+  }
   return { notes, structured };
 }
 

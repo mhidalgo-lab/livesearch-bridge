@@ -72,6 +72,13 @@ export class DocumentError extends Error {
 /** Every document defined in this process, for the schema contract test. Definitions only, never request data. */
 const DEFINED: GraphQLDocument<unknown, Record<string, unknown>, DocumentApi>[] = [];
 
+/** Identity of every document `defineDocument` made: a hand-built object is never one of these (ADR-0020). */
+const MADE = new WeakSet<object>();
+
+/** True only for an object `defineDocument` returned. The admin client sends nothing else. */
+export const isDefinedDocument = (doc: unknown): boolean =>
+  typeof doc === 'object' && doc !== null && MADE.has(doc);
+
 export function definedDocuments(): readonly GraphQLDocument<
   unknown,
   Record<string, unknown>,
@@ -124,5 +131,6 @@ export function defineDocument<TData, TVars extends Record<string, unknown> = Re
     ...(options.maxResponseBytes === undefined ? {} : { maxResponseBytes: options.maxResponseBytes }),
   });
   DEFINED.push(doc);
+  MADE.add(doc);
   return doc;
 }

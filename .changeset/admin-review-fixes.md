@@ -1,0 +1,5 @@
+---
+'livesearch-bridge': patch
+---
+
+Admin tools: `diagnose_product_visibility` now judges merchandising rules exactly like `explain_query_rules` (preview and default rules, unreadable timeframes and empty or unknown conditions are unknown, SKUs compare ignoring case and width) and reports an unknown check instead of a pass or a fail. Rule timeframes are read the same everywhere: a time without a zone is UTC on every runtime, a date-only end covers that whole day, and the end is inclusive. An empty condition value no longer matches everything. `get_facet_config` reports an incomplete read when the last page was full and the service gave no total. The scope in every tool's structured content shows only whether an admin credential is set and its gateway (no key hint). Admin links are restricted to a plain URL path and appear in structured content only. The admin client sends only documents made by `defineDocument`, and its token cache evicts the least recently used credential. `get_search_performance` and `list_merchandising_rules` describe their window and cost accurately.

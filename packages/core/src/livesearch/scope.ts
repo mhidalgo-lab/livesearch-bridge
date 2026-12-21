@@ -251,6 +251,15 @@ export function scopeProblems(scope: RawScope): string[] {
   problems.push(...groupNameProblems(scope.customerGroupNames));
   if (scope.storefront !== undefined) problems.push(...storefrontProblems(scope.storefront));
   if (scope.admin !== undefined) problems.push(...adminProblems(scope.admin));
+  // Two credentials, two keys (ADR-0020): the admin API key must not be the storefront key. Compared, never shown.
+  if (
+    scope.admin !== undefined &&
+    scope.apiKey !== undefined &&
+    scope.admin.apiKey.reveal() === scope.apiKey.reveal()
+  )
+    problems.push(
+      'the admin API key is the same as the storefront API key; they are separate credentials (use the Services Connector key pair for admin)',
+    );
   if (scope.adminUrl !== undefined) problems.push(...adminUrlProblems(scope.adminUrl));
   return problems;
 }
@@ -422,7 +431,8 @@ export function describeScope(scope: StoreScope): Record<string, string> {
     admin:
       scope.admin === undefined
         ? 'not set'
-        : `${scope.admin.gateway} gateway, key ${scope.admin.apiKey.hint()}`,
+        : // Presence and gateway only, never a key or a hint: this object is in every tool's structured content.
+          `set (${scope.admin.gateway} gateway)`,
   };
 }
 

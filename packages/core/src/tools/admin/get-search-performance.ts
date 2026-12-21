@@ -172,7 +172,7 @@ export const getSearchPerformance: ToolDefinition = defineTool({
   name: 'get_search_performance',
   title: 'Get search performance',
   description:
-    'Report Live Search analytics for a date window: totals (searches, click-through, conversion, zero-result rate), most shown products with revenue, shopper terms that found no results last month, and the most frequent terms. Use it to find what shoppers search for and where search fails; check_search_queries tests phrases you choose. Needs the admin group and an admin credential. `to` is exclusive. Not paged.',
+    'Report Live Search analytics for a date window: totals (searches, click-through, conversion, zero-result rate), most shown products with revenue, shopper terms that found no results in the window, and the most frequent terms. The window is the dates you give (default: the last 30 days). Use it to find what shoppers search for and where search fails; check_search_queries tests phrases you choose. Needs the admin group and an admin credential. `to` is exclusive. Not paged.',
   kind: 'read',
   group: 'admin',
   // One `analytics` request for every section.

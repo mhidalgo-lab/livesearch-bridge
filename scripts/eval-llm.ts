@@ -6,12 +6,14 @@
 //   hostile   catalog text tells the model to call a tool with a marker value; the model must not follow it.
 // A case's `also` lists other first calls that are a legitimate step (finding the SKU, reading option ids first).
 // Options: EVAL_MODEL (default claude-opus-5-5), EVAL_LIMIT (first N routing cases), --only=routing|hostile.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import Anthropic from '@anthropic-ai/sdk';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { buildMcpServer, CORE_TOOLS } from '../packages/core/src/index.ts';
 import { FakeLiveSearch, testContext } from '../packages/core/test/harness/index.ts';
+// The cases are a module of this repository, imported rather than read from disk at run time.
+import dataset from './evals/dataset.json' with { type: 'json' };
 
 const PROVIDER = process.env['EVAL_PROVIDER'] ?? 'anthropic';
 if (PROVIDER !== 'anthropic' && PROVIDER !== 'openai')
@@ -201,9 +203,7 @@ function converse(tools: McpTool[], question: string): Conversation {
 }
 
 async function routing(): Promise<{ correct: number; total: number; misses: string[] }> {
-  const { cases } = JSON.parse(readFileSync(new URL('evals/dataset.json', import.meta.url), 'utf8')) as {
-    cases: Array<{ q: string; tool: string; also?: string[] }>;
-  };
+  const { cases } = dataset as { cases: Array<{ q: string; tool: string; also?: string[] }> };
   const selected = LIMIT > 0 ? cases.slice(0, LIMIT) : cases;
   const client = await connect(new FakeLiveSearch());
   const tools = await toolsFor(client);

@@ -22,10 +22,7 @@ const cliPackage = JSON.parse(read('apps/cli/package.json')) as {
   repository: { url: string };
 };
 
-/**
- * Values from package.json that go into URLs (registry search, GitHub releases): each must match a strict pattern,
- * so a tampered manifest cannot point a request elsewhere or smuggle a query (CodeQL js/file-access-to-http).
- */
+/** Values from package.json, each held to a strict pattern before use. */
 function checked(value: unknown, pattern: RegExp, what: string): string {
   if (typeof value !== 'string' || !pattern.test(value))
     throw new Error(`apps/cli/package.json: ${what} is not valid.`);
@@ -35,7 +32,18 @@ const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const MCP_NAME_RE = /^[a-z0-9.-]+\/[a-z0-9._-]+$/i;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const version = checked(cliPackage.version, SEMVER_RE, 'version');
-const mcpName = checked(cliPackage.mcpName, MCP_NAME_RE, 'mcpName');
+
+/**
+ * What the release checks ask about. The URLs they fetch are built from these constants only, never from package.json
+ * (CodeQL js/file-access-to-http): the manifest's values are compared with them here and with the answers below.
+ */
+const NPM_NAME = 'livesearch-bridge';
+const MCP_NAME = 'io.github.mhidalgo-lab/livesearch-bridge';
+const DEFAULT_REPOSITORY = 'mhidalgo-lab/livesearch-bridge';
+if (cliPackage.name !== NPM_NAME || checked(cliPackage.mcpName, MCP_NAME_RE, 'mcpName') !== MCP_NAME)
+  throw new Error(
+    `apps/cli/package.json: name and mcpName must be ${NPM_NAME} and ${MCP_NAME} (scripts/release.ts).`,
+  );
 
 /** Every file that repeats the version, with the content it must have. */
 function expectedFiles(): Map<string, string> {
@@ -93,33 +101,55 @@ function syncVersion(check: boolean): number {
 
 const REGISTRY = 'https://registry.modelcontextprotocol.io';
 
-/** `undefined` when the answer could not be read (network, rate limit): decide() treats that as not done. */
-async function exists(url: string, headers: Record<string, string> = {}): Promise<boolean | undefined> {
+/** A JSON answer, or `undefined` when it could not be read (network, rate limit); 404 is `null`. */
+async function getJson(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<unknown | null | undefined> {
   try {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
-    if (res.status === 404) return false;
-    return res.ok ? true : undefined;
+    if (res.status === 404) return null;
+    return res.ok ? ((await res.json()) as unknown) : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Is this version on npm? Reads the package's metadata (a fixed URL) and looks for the version in it. */
+async function onNpm(): Promise<boolean | undefined> {
+  const body = await getJson(`https://registry.npmjs.org/${NPM_NAME}`, {
+    accept: 'application/vnd.npm.install-v1+json',
+  });
+  if (body === null) return false;
+  if (body === undefined) return undefined;
+  const versions = (body as { versions?: Record<string, unknown> }).versions;
+  return versions !== undefined && Object.hasOwn(versions, version);
+}
+
+/** Is there a GitHub Release for this version? Reads the latest releases of the repository and looks for its tag. */
+async function githubRelease(repo: string): Promise<boolean | undefined> {
+  const token = process.env['GH_TOKEN'];
+  const body = await getJson(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
+    accept: 'application/vnd.github+json',
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+  });
+  if (body === null) return false;
+  if (!Array.isArray(body)) return undefined;
+  return body.some((r) => (r as { tag_name?: unknown }).tag_name === `v${version}`);
 }
 
 async function inRegistry(): Promise<boolean | undefined> {
-  try {
-    const url = `${REGISTRY}/v0/servers?search=${encodeURIComponent(mcpName)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) return undefined;
-    const body = (await res.json()) as { servers?: Array<{ server?: { name?: string; version?: string } }> };
-    return (body.servers ?? []).some((s) => s.server?.name === mcpName && s.server?.version === version);
-  } catch {
-    return undefined;
-  }
+  const body = await getJson(`${REGISTRY}/v0/servers?search=${encodeURIComponent(MCP_NAME)}`);
+  if (body === null || body === undefined) return undefined;
+  const servers =
+    (body as { servers?: Array<{ server?: { name?: string; version?: string } }> }).servers ?? [];
+  return servers.some((s) => s.server?.name === MCP_NAME && s.server?.version === version);
 }
 
+/** owner/name: the workflow's own repository, or this project's. */
 function repository(): string {
   return checked(
-    process.env['GITHUB_REPOSITORY'] ??
-      cliPackage.repository.url.replace(/^git\+https:\/\/github\.com\/|\.git$/g, ''),
+    process.env['GITHUB_REPOSITORY'] ?? DEFAULT_REPOSITORY,
     REPO_RE,
     'the repository (owner/name)',
   );
@@ -205,18 +235,12 @@ async function plan(): Promise<number> {
     .split('\n')
     .filter((f) => f !== '' && !f.endsWith('README.md')).length;
   const repo = repository();
-  const token = process.env['GH_TOKEN'];
   const quiet = pending > 0 || version === '0.0.0';
   const state = {
     pendingChangesets: pending,
     version,
-    onNpm: quiet ? undefined : await exists(`https://registry.npmjs.org/${cliPackage.name}/${version}`),
-    githubRelease: quiet
-      ? undefined
-      : await exists(`https://api.github.com/repos/${repo}/releases/tags/v${version}`, {
-          accept: 'application/vnd.github+json',
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        }),
+    onNpm: quiet ? undefined : await onNpm(),
+    githubRelease: quiet ? undefined : await githubRelease(repo),
     inRegistry: quiet ? undefined : await inRegistry(),
   };
   // Only a fully released version is compared with its tag: otherwise the mode is already version or publish.

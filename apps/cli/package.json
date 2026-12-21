@@ -52,7 +52,7 @@
     "@livesearch-bridge/http-app": "workspace:*",
     "@livesearch-bridge/storage": "workspace:*",
     "@livesearch-bridge/storage-sqlite": "workspace:*",
-    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "24.19.5",
     "tsdown": "0.23.10"
   },

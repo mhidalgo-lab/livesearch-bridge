@@ -476,7 +476,7 @@ function adminFromFile(
     throw new ConfigError(`${where} must be a mapping with apiKey, privateKeyFile and gateway.`);
   const a = raw as Record<string, unknown>;
   const unknown = Object.keys(a).filter((k) => !(ADMIN_KEYS as readonly string[]).includes(k));
-  if (unknown.some((k) => /private|secret|key$/i.test(k) && k !== 'apiKey'))
+  if (unknown.some((k) => /^(?:.*(?:private|secret).*|.*key)$/i.test(k) && k !== 'apiKey'))
     throw new ConfigError(
       `${where}: the private key is never a configuration value: give privateKeyFile, the path of its PEM file.`,
     );

@@ -16,6 +16,8 @@ import {
 import { productLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
+import { adminReadAllowed } from '../admin/gate.ts';
+import { readRulesForSku } from '../admin/rules-for-sku.ts';
 import {
   categoryPathArg,
   customerGroupArg,
@@ -25,7 +27,7 @@ import {
   skuArg,
   withCategoryFilter,
 } from '../common.ts';
-import { type ProbeResult, probe } from '../probe.ts';
+import { probe } from '../probe.ts';
 
 type Status = 'pass' | 'fail' | 'unknown' | 'skipped';
 
@@ -50,11 +52,12 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
   name: 'diagnose_product_visibility',
   title: 'Diagnose product visibility',
   description:
-    'Explain why a SKU is missing, hidden or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.',
+    "Explain why a SKU is missing, hidden, doesn't show up or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 10 Live Search requests. The 10th reads list_merchandising_rules data, only for the admin group.",
   kind: 'read',
   group: 'diagnostics',
-  // Up to seven probes, attribute-free; plus the category tree when cold and category_path is given.
-  cost: 9,
+  // Up to seven probes, attribute-free; plus the category tree when cold and category_path is given (9 without the
+  // admin tier); plus one admin request for the merchandising rules when the caller holds the admin group (ADR-0020).
+  cost: 10,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveCommerceScope(ctx, args, 'diagnose_product_visibility');
@@ -63,7 +66,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     const category = await withCategoryFilter(ctx, scope, args.category_path, []);
     const sku: SearchClauseInput = { attribute: 'sku', eq: args.sku };
 
-    const ask = async (fn: () => Promise<ProbeResult>): Promise<ProbeResult | { error: string }> => {
+    const ask = async <T>(fn: () => Promise<T>): Promise<T | { error: string }> => {
       try {
         return await fn();
       } catch (error) {
@@ -221,13 +224,64 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
         }
       }
     }
+    // 7. Merchandising rules, only for a caller who holds the admin group on a scope with an admin credential.
+    const adminNotes: string[] = [];
+    if (adminReadAllowed(ctx, scope, 'list_merchandising_rules')) {
+      const rules = await ask(() => readRulesForSku(ctx, scope, args.sku, args.phrase));
+      if ('error' in rules) {
+        unknown('merchandising rule hides or buries it', rules);
+      } else {
+        const hiding = rules.hits.filter((h) => h.action === 'HIDE' || h.action === 'BURY');
+        const lifting = rules.hits.filter((h) => h.action === 'PIN' || h.action === 'BOOST');
+        const describe = (hits: typeof rules.hits) =>
+          hits
+            .map((h) => `rule "${h.rule}" ${h.action}${h.slot === null ? '' : ` slot ${h.slot}`}`)
+            .join('; ');
+        checks.push({
+          check: 'merchandising rule hides or buries it',
+          status: hiding.length > 0 ? 'fail' : 'pass',
+          detail:
+            hiding.length > 0
+              ? `${describe(hiding)}: an active rule acts on this SKU for ${args.phrase === undefined ? 'every phrase' : 'this phrase'}`
+              : `none of ${rules.activeRules} active rule(s) in force hides or buries this SKU for ${args.phrase === undefined ? 'every phrase' : 'this phrase'}`,
+        });
+        if (lifting.length > 0) {
+          checks.push({
+            check: 'merchandising rule pins or boosts it',
+            status: 'pass',
+            detail: `${describe(lifting)}: it may rank higher than relevance alone gives`,
+          });
+        }
+        adminNotes.push(
+          "Rule matching is an approximation: it reads ACTIVE rules in force now and compares the phrase to EQUALS, CONTAINS, STARTS_WITH and ENDS_WITH conditions ignoring case, joined with AND or OR. It does not know the search service's own text handling or synonyms, so a rule can act when this says it does not, and the other way round.",
+        );
+        if (args.phrase === undefined) {
+          adminNotes.push(
+            'No phrase was given, so only rules without a phrase condition (default rules) were considered; give a phrase to evaluate phrase rules.',
+          );
+        }
+        if (rules.unreadableTimeframes > 0) {
+          adminNotes.push(
+            `${rules.unreadableTimeframes} rule(s) have a timeframe this tool could not read and were treated as in force.`,
+          );
+        }
+      }
+    }
     const page = pageLinks(scope, args.phrase ?? '', args.category_path, category.path);
     // The product link may carry upstream text (the URL): structured content only.
     const product = productLink(scope.storefront, { url: exists.firstUrl, sku: args.sku });
-    return finish(ctx, scope, args.sku, checks, [...category.notes, ...page.notes], category.blocks, {
-      ...page.structured,
-      ...(product === undefined ? {} : { product }),
-    });
+    return finish(
+      ctx,
+      scope,
+      args.sku,
+      checks,
+      [...category.notes, ...page.notes, ...adminNotes],
+      category.blocks,
+      {
+        ...page.structured,
+        ...(product === undefined ? {} : { product }),
+      },
+    );
   },
 });
 

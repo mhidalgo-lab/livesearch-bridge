@@ -41,11 +41,12 @@ ABC-123 show up in the tents category?"*
 
 Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=… LB_API_KEY=… npx -y livesearch-bridge doctor`.
 
-The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, two commands
-(`/ls-search`, `/ls-diagnose`, `/ls-status`, `/ls-audit`, `/ls-facet`) and skills; it asks for the settings once and keeps the key in the system keychain.
+The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, commands
+(`/ls-search`, `/ls-diagnose`, `/ls-status`, `/ls-audit`, `/ls-facet`, `/ls-merch`) and skills; it asks for the settings once and keeps the key in the system keychain.
 
 More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
-stores, views and customer groups, group names, storefront links), [troubleshooting](docs/guide/troubleshooting.md).
+stores, views and customer groups, group names, storefront links), [admin tools](docs/guide/admin-tools.md) (opt-in:
+merchandising rules, synonyms, facets, search analytics; read the risk first), [troubleshooting](docs/guide/troubleshooting.md).
 For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
 [managing it](docs/guide/admin.md).
 
@@ -80,10 +81,17 @@ users; Paid for a team), costs, custom domain, scheduled jobs, key rotation, tro
 | `check_search_queries` | Do these 20 search phrases return what they should: result counts, zero results, rank of expected SKUs, suggestions? |
 | `compare_search_scopes` | How do results differ between customer groups (`customer_groups`) or store views (`compare`)? |
 
+Opt-in **admin** group (`LB_GROUPS=…,admin`, needs the Commerce Services Connector key pair; see the
+[admin tools guide](docs/guide/admin-tools.md) for the risk): `list_synonyms`, `list_merchandising_rules`,
+`get_merchandising_rule`, `explain_query_rules` (why is this SKU pinned, buried or hidden for this phrase?),
+`get_facet_config` and `get_search_performance`. It also lets the two diagnostic tools read rules and facet
+configuration. All read-only.
+
 Full arguments: [docs/reference/tools.md](docs/reference/tools.md).
 
 Prompts (shown only when the tools they use are available): `investigate-missing-product`, `explain-search-results`,
-`audit-search-quality`, `investigate-facet`, `compare-search-scopes`, `check-listing-quality`. Prompt arguments for
+`audit-search-quality`, `investigate-facet`, `compare-search-scopes`, `check-listing-quality`, and with the admin group
+`explain-product-ranking`, `review-merchandising-rules`, `review-search-performance`, `audit-facet-config`. Prompt arguments for
 scope, customer group, attribute and category path complete as you type, from configuration and from what earlier
 calls cached (never an upstream request: a cold cache suggests nothing).
 
@@ -93,8 +101,9 @@ Resources: `livesearch://scopes` (configured scopes, no keys), `livesearch://sco
 
 ## Status and roadmap
 
-Phase 1: the local stdio server. A self-hosted team server (Node/Docker), a Cloudflare Worker with OAuth, an opt-in
-admin group (Commerce Services credentials) and opt-in, human-approved writes for synonyms and rules are planned:
+The local stdio server, a self-hosted team server (Node/Docker), a Cloudflare Worker, sign-in and OAuth are built, and
+the opt-in admin read group is built and awaiting its release (0.7.0). Opt-in, human-approved writes for synonyms and
+rules are planned:
 see [docs/ROADMAP.md](docs/ROADMAP.md). Feed ingestion is out of scope.
 
 ## Contributing and security

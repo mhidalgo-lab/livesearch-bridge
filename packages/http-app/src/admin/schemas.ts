@@ -164,6 +164,8 @@ const commerceFields = {
   customerGroup: z.string().min(1).max(40).default(SCOPE_DEFAULTS.customerGroup),
   customerGroupNames: z.record(z.string().max(40), z.string().max(40)).optional(),
   storefront: storefront.optional(),
+  /** The Commerce admin base URL the admin tools build deep links from (P7-09); validated by `scopeProblems`. */
+  adminUrl: z.string().min(1).max(200).optional(),
 };
 const commerceScopeOptions = [
   z.strictObject({ api: z.literal('catalog-service'), ...commerceFields }),

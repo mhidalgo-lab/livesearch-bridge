@@ -78,17 +78,17 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P6-07: Admin: connected apps and devices](phase-6/P6-07-admin-connected-apps-and-devices.md) | done |
 | [P6-08: Client compatibility matrix](phase-6/P6-08-client-compatibility-matrix.md) | doing |
 | [P6-09: OAuth docs, review and release 0.6.0](phase-6/P6-09-oauth-docs-review-and-release-0-6-0.md) | done |
-| [P7-01: ADR: admin read tier](phase-7/P7-01-adr-admin-read-tier.md) | todo |
-| [P7-02: Admin client and fake](phase-7/P7-02-admin-client-and-fake.md) | todo |
-| [P7-03: Tool: list_synonyms](phase-7/P7-03-tool-list-synonyms.md) | todo |
-| [P7-04: Tools: list_merchandising_rules and get_merchandising_rule](phase-7/P7-04-tools-list-merchandising-rules-and-get-merchandi.md) | todo |
-| [P7-05: Tool: explain_query_rules](phase-7/P7-05-tool-explain-query-rules.md) | todo |
-| [P7-06: Tool: get_facet_config](phase-7/P7-06-tool-get-facet-config.md) | todo |
-| [P7-07: Tool: get_search_performance](phase-7/P7-07-tool-get-search-performance.md) | todo |
-| [P7-08: Catalog sync status](phase-7/P7-08-catalog-sync-status.md) | todo |
-| [P7-09: Admin deep links](phase-7/P7-09-admin-deep-links.md) | todo |
-| [P7-10: Admin data in the diagnostic tools](phase-7/P7-10-admin-data-in-the-diagnostic-tools.md) | todo |
-| [P7-11: Admin group: prompts, eval cases, guide and release 0.7.0](phase-7/P7-11-admin-group-prompts-eval-cases-guide-and-release.md) | todo |
+| [P7-01: ADR: admin read tier](phase-7/P7-01-adr-admin-read-tier.md) | done |
+| [P7-02: Admin client and fake](phase-7/P7-02-admin-client-and-fake.md) | done |
+| [P7-03: Tool: list_synonyms](phase-7/P7-03-tool-list-synonyms.md) | done |
+| [P7-04: Tools: list_merchandising_rules and get_merchandising_rule](phase-7/P7-04-tools-list-merchandising-rules-and-get-merchandi.md) | done |
+| [P7-05: Tool: explain_query_rules](phase-7/P7-05-tool-explain-query-rules.md) | done |
+| [P7-06: Tool: get_facet_config](phase-7/P7-06-tool-get-facet-config.md) | done |
+| [P7-07: Tool: get_search_performance](phase-7/P7-07-tool-get-search-performance.md) | done |
+| [P7-08: Catalog sync status](phase-7/P7-08-catalog-sync-status.md) | done |
+| [P7-09: Admin deep links](phase-7/P7-09-admin-deep-links.md) | done |
+| [P7-10: Admin data in the diagnostic tools](phase-7/P7-10-admin-data-in-the-diagnostic-tools.md) | done |
+| [P7-11: Admin group: prompts, eval cases, guide and release 0.7.0](phase-7/P7-11-admin-group-prompts-eval-cases-guide-and-release.md) | doing |
 | [P8-01: ADR: write pipeline](phase-8/P8-01-adr-write-pipeline.md) | todo |
 | [P8-02: Write framework](phase-8/P8-02-write-framework.md) | todo |
 | [P8-03: Approval through elicitation and an approval page](phase-8/P8-03-approval-through-elicitation-and-an-approval-pag.md) | todo |

@@ -323,6 +323,49 @@ describe('the admin API for admin key pairs', () => {
     expect(audit).not.toContain('PRIVATE KEY');
   });
 
+  it('stores a normalised admin URL on a scope (P7-09) and refuses a bad one, on Optimizer too', async () => {
+    const w = await world();
+    const commerce = {
+      api: 'search',
+      environment: 'production',
+      environmentId: FAKE_ENVIRONMENT_ID,
+      ...FAKE_STORE,
+      customerGroup: '0',
+    };
+    const ok = await api(w.h, w.owner, 'POST', '/scopes', {
+      name: 'linked',
+      credentialId: 'cr_main',
+      config: { ...commerce, adminUrl: 'https://admin.example.test/admin/' },
+    });
+    expect(ok.status, ok.raw).toBe(201);
+    expect((ok.body['config'] as Record<string, unknown>)['adminUrl']).toBe(
+      'https://admin.example.test/admin',
+    );
+    for (const bad of [
+      'http://admin.example.test',
+      'https://u:p@admin.example.test',
+      'https://a.test/?q=1',
+    ]) {
+      const r = await api(w.h, w.owner, 'POST', '/scopes', {
+        name: 'bad',
+        config: { ...commerce, adminUrl: bad },
+      });
+      expect(r.status, bad).toBe(400);
+    }
+    const optimizer = await api(w.h, w.owner, 'POST', '/scopes', {
+      name: 'view2',
+      config: {
+        api: 'optimizer',
+        environment: 'production',
+        region: 'na1',
+        tenantId: 'tenant-1',
+        viewId: 'view-1',
+        adminUrl: 'https://admin.example.test',
+      },
+    });
+    expect(optimizer.status).toBe(400);
+  });
+
   it('keeps a Commerce Optimizer scope and a storefront-only scope config from carrying an admin credential', async () => {
     const w = await world();
     const { id } = await createCredential(w);

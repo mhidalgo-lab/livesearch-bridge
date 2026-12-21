@@ -59,6 +59,42 @@
       "description": "Default: default",
       "required": false,
       "default": "default"
+    },
+    "groups": {
+      "type": "string",
+      "title": "Tool groups (optional)",
+      "description": "Comma-separated. Leave empty for core,search,catalog,diagnostics. Add admin to read synonyms, merchandising rules, facet configuration and search analytics (needs the admin key pair below)",
+      "required": false,
+      "default": ""
+    },
+    "admin_api_key": {
+      "type": "string",
+      "title": "Admin API key (optional)",
+      "description": "The Services Connector API key of the Commerce project. Together with the private key file it lets the admin tools read search configuration. The key pair can also write and reaches every data space of its project: see the admin tools guide",
+      "required": false,
+      "default": "",
+      "sensitive": true
+    },
+    "admin_private_key_file": {
+      "type": "string",
+      "title": "Admin private key file (optional)",
+      "description": "Path of the Services Connector private key, a PKCS#8 PEM file. The key itself is never entered here",
+      "required": false,
+      "default": ""
+    },
+    "admin_gateway": {
+      "type": "string",
+      "title": "Admin gateway (optional)",
+      "description": "production or sandbox: the gateway of the key pair the data space was registered with. Leave empty for production",
+      "required": false,
+      "default": ""
+    },
+    "admin_url": {
+      "type": "string",
+      "title": "Commerce admin URL (optional)",
+      "description": "The base URL of the Commerce admin, for links to rules, synonyms and facets in answers. Leave empty for no links",
+      "required": false,
+      "default": ""
     }
   }
 }

@@ -2006,6 +2006,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -2097,6 +2102,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -2738,6 +2748,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -2829,6 +2844,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -3236,6 +3256,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -3327,6 +3352,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -5434,6 +5464,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -5525,6 +5560,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -5837,6 +5877,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -5928,6 +5973,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -8054,6 +8104,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -8145,6 +8200,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -8649,6 +8709,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -8740,6 +8805,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [

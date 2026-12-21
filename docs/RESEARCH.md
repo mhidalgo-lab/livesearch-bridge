@@ -34,8 +34,20 @@ change without notice.
 | The key pair reaches every data space of its Commerce project: the environment id selects a space and does not limit access. A wrong environment id passes the gateway and fails per field (`Unknown environment`) on HTTP 200. | verified (spike, 2026-12-20) |
 | Reads: synonym groups (whole list, no paging); search rules (whole list) and category rules by path; facet configuration in two forms, an older whole list and a paged one by store view; attribute metadata; query and store configuration. | verified (spike, 2026-12-20) |
 | Search analytics: one query returns a summary (unique searches, click-through, conversion, zero-results rate, average click position), popular results, zero-result queries and unique searches, as aggregates over a required time window. Data is kept for about twelve months; a window of one day is `start: D, end: D+1`. | verified (spike, 2026-12-20) |
-| Catalog sync status is not on the admin GraphQL. | verified (spike, 2026-12-20) |
+| Catalog sync status is not exposed by the admin GraphQL; the tool is dropped (P7-08). | verified (spike, 2026-12-20) |
 | No rate-limit headers and no HTTP 429 in about 30 requests. Bad signature, wrong key pair, expired token and a missing signature all get the same HTTP 403 (`External validator not allowed`), which does not say which check failed. | verified (spike, 2026-12-20) |
+
+### Admin deep links (P7-09)
+
+| Fact | Tag |
+|---|---|
+| The paths of the Live Search pages in the Commerce admin (synonyms, search rules, category rules, facets) are not documented publicly. The bridge links to `{adminUrl}/live_search/{synonyms, rules, category_rules, facets}` and, for a search rule, to `.../rules/edit/id/{id}`, a guess that follows the usual admin edit-by-id convention. | to-verify |
+| A Commerce admin that uses secret keys in URLs may send a link without its key to the dashboard or an "invalid key" page. The bridge cannot build a key, so a link may land on the admin's start page. | to-verify |
+| Whether category rules and facets can be opened by id is unknown, so only search rules get a record link; synonym groups, category rules and facets get the page link only. | to-verify |
+
+The bridge builds every link from the configured `adminUrl` plus these fixed paths; an upstream id is added only as one
+`encodeURIComponent` segment and only in structured content. When the real paths are known, `PAGES` in
+`packages/core/src/livesearch/admin-links.ts` is the one place to change.
 
 ## Scope headers
 

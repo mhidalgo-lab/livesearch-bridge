@@ -21,6 +21,7 @@ import {
 } from '../../src/index.ts';
 import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE, FAKE_TENANT_ID, FAKE_VIEW_ID } from './catalog.ts';
 import { adminTestKeys, FAKE_ADMIN_API_KEY } from './fake-admin.ts';
+import { FakeLiveSearch } from './fake-livesearch.ts';
 
 export * from './catalog.ts';
 export * from './fake-admin.ts';
@@ -83,6 +84,8 @@ export interface TestContextOptions {
 
 /** A context like the stdio host builds, with a fresh cache per test. */
 export function testContext(options: TestContextOptions): ToolContext {
+  // The fake gateway judges JWT expiry by the clock the tools sign with, unless the test gave it its own.
+  if (options.clock !== undefined) FakeLiveSearch.owning(options.fetch)?.admin.followClock(options.clock);
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   return {
     requestId: '0123456789abcdef',

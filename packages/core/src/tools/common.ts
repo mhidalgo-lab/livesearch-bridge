@@ -125,6 +125,16 @@ export const ARGUMENT_VOCABULARY: readonly string[] = Object.freeze([
   'pages',
   'queries',
   'customer_groups',
+  'status',
+  'condition_text',
+  'skus',
+  'id',
+  'term',
+  'type',
+  'sections',
+  'from',
+  'to',
+  'include_unfaceted',
 ]);
 
 /** The scope a call runs in: the named (or default) scope with an optional customer group override. */

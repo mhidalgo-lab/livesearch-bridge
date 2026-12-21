@@ -1,7 +1,7 @@
 ---
 id: P7-06
 title: Tool: get_facet_config
-status: todo
+status: done
 depends: [P7-02]
 adr: ADR-0008
 ---
@@ -12,5 +12,5 @@ Configured facets, their order and type, compared with attribute metadata.
 
 ## Acceptance
 
-- [ ] Flags facets on attributes that are not filterable in search, and filterable attributes without a facet
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Flags facets on attributes that are not filterable in search, and filterable attributes without a facet
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

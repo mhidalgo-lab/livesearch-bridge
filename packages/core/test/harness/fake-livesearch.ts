@@ -58,7 +58,14 @@ async function sha1(text: string): Promise<string> {
 
 const GROUP_IDS = ['0', '1', '2', '3'];
 
+const FAKES = new WeakMap<object, FakeLiveSearch>();
+
 export class FakeLiveSearch {
+  /** The fake that owns a `fetch` it handed out, if any. */
+  static owning(fetch: unknown): FakeLiveSearch | undefined {
+    return typeof fetch === 'function' ? FAKES.get(fetch) : undefined;
+  }
+
   readonly requests: RecordedRequest[] = [];
   /** The admin API: requests to its path go here, not to `requests`. */
   readonly admin: FakeAdmin;
@@ -68,6 +75,7 @@ export class FakeLiveSearch {
   constructor(options: FakeOptions = {}) {
     this.#opts = options;
     this.admin = new FakeAdmin(options.admin);
+    FAKES.set(this.fetch, this);
   }
 
   get catalog(): readonly FakeProduct[] {

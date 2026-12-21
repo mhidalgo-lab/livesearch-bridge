@@ -16,6 +16,7 @@ import {
   type Limits,
   OPTIMIZER_REGIONS,
   PEM_PROBLEM_TEXT,
+  parseAdminUrl,
   parseGroupNames,
   parsePkcs8Pem,
   parsePolicies,
@@ -51,6 +52,7 @@ export const ENV_KEYS = [
   'LB_ADMIN_API_KEY',
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
+  'LB_ADMIN_URL',
   'LB_ENVIRONMENT',
   'LB_API',
   'LB_WEBSITE_CODE',
@@ -153,6 +155,7 @@ const COMMERCE_ENV = [
   'LB_ADMIN_API_KEY',
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
+  'LB_ADMIN_URL',
   'LB_WEBSITE_CODE',
   'LB_STORE_CODE',
   'LB_STORE_VIEW_CODE',
@@ -169,6 +172,7 @@ const COMMERCE_KEYS = [
   'customerGroup',
   'customerGroupNames',
   'admin',
+  'adminUrl',
 ] as const;
 const PRIVATE_VIEW_MESSAGE =
   'Private catalog views (a signed token) are not supported: use a public catalog view, which needs no key';
@@ -256,6 +260,14 @@ function storefrontFrom(
     sf[key] = value.trim();
   }
   return sf;
+}
+
+/** The Commerce admin URL of a scope (deep links, P7-09), normalised; absent when not given. */
+function adminUrlFrom(raw: string | undefined, where: string): string | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const parsed = parseAdminUrl(raw);
+  if ('problem' in parsed) throw new ConfigError(`${where}: ${parsed.problem}.`);
+  return parsed.url;
 }
 
 function groupsFrom(env: Env): ToolGroup[] {
@@ -404,6 +416,7 @@ const SCOPE_KEYS = [
   'customerGroup',
   'customerGroupNames',
   'admin',
+  'adminUrl',
   'storefrontUrl',
   'storefrontProductPath',
   'storefrontSearchPath',
@@ -608,6 +621,7 @@ export function parseConfigFile(
       ...groupNames(s['customerGroupNames'], `${where}.customerGroupNames`),
     };
     const storefront = storefrontOf();
+    const adminUrl = adminUrlFrom(pick('adminUrl'), `${where}.adminUrl`);
     scopes.push(
       finishScope(
         {
@@ -623,6 +637,7 @@ export function parseConfigFile(
           ...(storefront === undefined ? {} : { storefront }),
           ...(apiKey === undefined ? {} : { apiKey }),
           ...(admin === undefined ? {} : { admin }),
+          ...(adminUrl === undefined ? {} : { adminUrl }),
         },
         where,
       ),
@@ -716,6 +731,7 @@ function optimizerFromEnv(
 const ENV_SCOPE_ONLY = [
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
+  'LB_ADMIN_URL',
   'LB_CUSTOMER_GROUP_NAMES',
   'LB_STOREFRONT_URL',
   'LB_STOREFRONT_PRODUCT_PATH',
@@ -813,6 +829,7 @@ export function loadConfig(
     'Configuration',
     opts,
   );
+  const adminUrl = adminUrlFrom(env['LB_ADMIN_URL'], 'LB_ADMIN_URL');
   const storefront = storefrontFrom(
     {
       url: env['LB_STOREFRONT_URL'],
@@ -843,6 +860,7 @@ export function loadConfig(
       ...(storefront === undefined ? {} : { storefront }),
       apiKey: apiKeySecret((apiKey ?? '').trim(), 'LB_API_KEY'),
       ...(admin === undefined ? {} : { admin }),
+      ...(adminUrl === undefined ? {} : { adminUrl }),
     },
     'Configuration',
   );

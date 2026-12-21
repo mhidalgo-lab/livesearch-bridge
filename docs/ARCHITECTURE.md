@@ -174,7 +174,8 @@ pools and the key ring stay per isolate.
 | `context.ts` | `ToolContext`, limits, budget, shared services |
 | `errors.ts` | `LbError`, `LB_*` codes, fault classes, tool and protocol error mapping |
 | `outbound.ts` | The only `fetch`: no redirects |
-| `graphql/` | `defineDocument`, client with retries and caps, per-credential limiter |
+| `graphql/` | `defineDocument`, client with retries and caps, per-credential limiter; `admin-client.ts`, the admin client (see below) |
+| `admin/` | The admin credential: key import, RS256 signer, probe (see below) |
 | `livesearch/` | endpoints, scope and headers (customer-group hashing), documents, filters (attribute metadata, suggestions), normalisation |
 | `output/` | text cleanup, envelope, table/csv/json formats with caps, `shapeResult` |
 | `paging.ts` | opaque cursors bound to tool, scope and query |
@@ -194,8 +195,31 @@ closed region list and a validated tenant id. Tools that need a customer group, 
 Service-only query refuse such a scope with `LB_INPUT_INVALID` ("not available for this API kind"); `search_products`,
 `get_facets`, `get_product`, `get_product_variants`, `list_search_attributes` and `whoami` run on it.
 
+## The admin read tier (phase 7, ADR-0020)
+
+The `admin` group reads the Live Search admin GraphQL with a second credential, the Services Connector key pair, kept
+apart from the storefront key at every layer:
+
+```
+admin tool ─▶ queryAdmin ─▶ admin client (graphql/admin-client.ts)
+                              │  accepts only documents defined with api 'admin', and only queries (checked again before sending)
+                              │  scope.admin: API key + private key (both Secret); never the storefront apiKey
+                              ├─ signer: RS256 JWT { iat, exp = iat + 300 } with WebCrypto; non-extractable CryptoKey and
+                              │          signed token cached per credential in SharedServices until 60 s before exp
+                              ├─ headers: x-api-key, x-gw-signature, Magento-Environment-Id (from the scope's configuration,
+                              │          never an argument), the three store codes
+                              └─ outbound.ts ─▶ the fixed endpoint of the credential's gateway (commerce.adobe.io or
+                                                commerce-beta.adobe.io), same budget, retries, limiter (own id) and caps
+```
+
+Tools are offered only when the group is on and a scope has an admin credential; composite diagnostics read admin data
+only under the same rule. HTTP 403 is opaque upstream, so it maps to `LB_UPSTREAM_FORBIDDEN` with a hint listing the
+usual causes; field errors on HTTP 200 (`Unknown environment`, `Authorization failed`) get our own explanation. On the
+team server the key pair is a sealed credential of kind `admin-key-pair`, managed by owners only and attached to a stored
+scope; pass-through workspaces and personal scopes never carry one. Admin prompts are listed only to callers who hold the
+admin tools they use. Guide: [admin tools](guide/admin-tools.md).
+
 ## What later phases add without touching core
 
 `serve` and the Worker provide another `contextFor` (per-user scopes from storage, per-tenant budgets), an HTTP
-transport, auth and storage packages. Admin tools arrive as a new group with their own credential tier (ADR-0006);
-writes as a new tool kind behind an approval pipeline (ADR-0010).
+transport, auth and storage packages. Writes arrive as a new tool kind behind an approval pipeline (ADR-0010).

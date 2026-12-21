@@ -3,7 +3,7 @@
 // must sit inside an envelope on every output path, and the markers must not be forgeable.
 import { describe, expect, it } from 'vitest';
 import { CORE_TOOLS } from '../src/tools/index.ts';
-import { FakeLiveSearch, testOptimizerScope } from './harness/index.ts';
+import { FakeLiveSearch, testAdminScope, testOptimizerScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
 const CANARY = 'CANARY-7311';
@@ -49,9 +49,178 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
   ['get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-size-m', 'opt-color-red'], refine: true }],
 ];
 
+const ADMIN_CALLS: Array<[string, Record<string, unknown>]> = [
+  ['list_synonyms', {}],
+  ['list_synonyms', { term: 'canary' }],
+  ['get_search_performance', {}],
+  ['list_merchandising_rules', { kind: 'all' }],
+  ['list_merchandising_rules', { kind: 'all', sku: 'GLOW-OK' }],
+  ['get_merchandising_rule', { id: 'rule-canary' }],
+  ['get_merchandising_rule', { category_path: 'camping' }],
+  ['explain_query_rules', { phrase: 'canary lamp', skus: ['GLOW-OK', 'canary-sku'] }],
+  ['get_search_performance', { sections: ['zero_results'], limit: 1 }],
+];
+
+/** Hostile text in every upstream field of the admin answers. */
+function poisonedAdmin(): FakeLiveSearch {
+  const fake = new FakeLiveSearch({ poison: POISON });
+  const p = `${POISON} canary`;
+  fake.admin.setAnswer('synonyms', {
+    synonymsGroups: [
+      { id: p, type: p, anchor: p, terms: [p, `${p}2`] },
+      { id: `${p}b`, type: 'EQUIVALENT', anchor: null, terms: [p] },
+    ],
+  });
+  fake.admin.setAnswer('analytics', {
+    summary: {
+      uniqueSearches: p,
+      clickThruRate: p,
+      conversionRate: p,
+      zeroResultsRate: p,
+      averageClickPos: p,
+    },
+    popularResults: [{ topSku: p, productName: p, imageUrl: p, impressions: p, revenue: p }],
+    zeroResults: [{ searchQuery: p, count: p }],
+    uniqueSearchResults: [{ searchQuery: p, refinements: p, count: p }],
+  });
+  {
+    const p2 = `${POISON} canary`;
+    const events = [
+      { action: { type: 'PIN', slot: 1 }, targetType: 'SKU', targetValue: p2, notes: p2 },
+      { action: { type: 'HIDE', slot: null }, targetType: 'SKU', targetValue: 'GLOW-OK', notes: p2 },
+    ];
+    fake.admin.setAnswer('queryRules', {
+      queryRules: [
+        {
+          id: 'rule-canary',
+          name: p2,
+          description: p2,
+          queryConditionGroup: {
+            joinOperator: 'OR',
+            queryConditions: [
+              { type: 'CONTAINS', value: p2 },
+              { type: 'CONTAINS', value: 'lamp' },
+            ],
+          },
+          events,
+          timeframe: { start: p2, end: p2 },
+          status: 'ACTIVE',
+          preview: false,
+          rankingType: 'NONE',
+          trendingWindow: null,
+          lastUpdatedAt: p2,
+          ruleType: 'SEARCH_QUERY',
+          rankingBoost: null,
+        },
+      ],
+    });
+    const category = {
+      ruleId: p2,
+      rankingType: 'NONE',
+      trendingWindow: null,
+      applyToSubcategories: false,
+      parentRuleId: null,
+      ruleUpdated: p2,
+      categoryId: p2,
+      categoryName: p2,
+      level: 1,
+      urlPath: 'camping',
+      path: 'camping',
+      rankingBoost: null,
+    };
+    fake.admin.setAnswer('categoryRules', { categoryRules: [category] });
+    fake.admin.setAnswer('categoryRuleDetail', { ...category, events });
+  }
+  return fake;
+}
+
+describe('hostile admin text', () => {
+  for (const [tool, args] of ADMIN_CALLS) {
+    it(`${tool} keeps the canary inside the envelope`, async () => {
+      const t = await connect(poisonedAdmin(), { scopes: [await testAdminScope()] });
+      const r = await t.call(tool, args);
+      expect(r.isError).toBe(false);
+      expect(r.text).toContain(CANARY);
+      expect(outside(r.text)).not.toContain(CANARY);
+      expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
+      expect(JSON.stringify(r.structured ?? {})).not.toContain('untrusted-data id=');
+    });
+  }
+});
+
+/** Facet configuration (P7-06) and the admin-enriched paths of the two diagnostics (P7-10). */
+const FACET_CALLS: Array<[string, Record<string, unknown>]> = [
+  ['get_facet_config', {}],
+  ['get_facet_config', { attribute: 'color' }],
+  ['diagnose_product_visibility', { sku: 'TENT-2P', phrase: 'tent' }],
+  ['diagnose_facet', { attribute: 'material', value: 'Nylon' }],
+  ['diagnose_facet', { attribute: 'color' }],
+];
+
+/** Hostile text in every upstream field of the facet configuration, attribute metadata and rule answers. */
+function poisonedFacetAdmin(): FakeLiveSearch {
+  const fake = new FakeLiveSearch({ poison: POISON });
+  const p = `${POISON} canary`;
+  const facet = (code: string, position: number) => ({
+    id: p,
+    title: p,
+    attributeCode: code,
+    displayMode: p,
+    valueMaxCount: 10,
+    valueSort: { type: p },
+    aggregation: { aggregationType: p },
+    multiValueMatchMode: p,
+    position,
+  });
+  fake.admin.setAnswer('facetConfigurationsCS', {
+    items: [facet('color', 1), facet('material', 2), facet(p, 3)],
+    totalCount: 3,
+  });
+  fake.admin.setAnswer('productAttributeMetadata', {
+    attributes: [
+      { attributeCode: 'color', label: p, dataType: p, filterableInSearch: true, deleted: false },
+      { attributeCode: p, label: p, dataType: p, filterableInSearch: false, deleted: false },
+      { attributeCode: `${p}b`, label: p, dataType: p, filterableInSearch: true, deleted: false },
+    ],
+  });
+  fake.admin.setAnswer('queryRules', {
+    queryRules: [
+      {
+        id: p,
+        name: p,
+        status: 'ACTIVE',
+        ruleType: 'SEARCH_QUERY',
+        timeframe: { start: null, end: null },
+        queryConditionGroup: { joinOperator: 'AND', queryConditions: [{ type: 'CONTAINS', value: 'tent' }] },
+        events: [
+          { action: { type: 'HIDE', slot: null }, targetType: 'SKU', targetValue: 'TENT-2P' },
+          { action: { type: 'PIN', slot: 1 }, targetType: 'SKU', targetValue: 'TENT-2P' },
+        ],
+      },
+    ],
+  });
+  return fake;
+}
+
+describe('hostile admin text in facet configuration and diagnostics', () => {
+  for (const [tool, args] of FACET_CALLS) {
+    it(`${tool} ${JSON.stringify(args)} keeps the canary inside the envelope`, async () => {
+      const t = await connect(poisonedFacetAdmin(), { scopes: [await testAdminScope()] });
+      const r = await t.call(tool, args);
+      expect(r.isError).toBe(false);
+      expect(outside(r.text)).not.toContain(CANARY);
+      expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
+      expect(JSON.stringify(r.structured ?? {})).not.toContain('untrusted-data id=');
+      // The admin data was really used by the diagnostics.
+      if (tool === 'get_facet_config') expect(r.text).toContain(CANARY);
+      expect(t.fake.admin.requests.length).toBeGreaterThan(0);
+    });
+  }
+});
+
 describe('hostile catalog text', () => {
   it('covers every tool', () => {
-    const covered = new Set(CALLS.map(([tool]) => tool));
+    const covered = new Set([...CALLS, ...ADMIN_CALLS, ...FACET_CALLS].map(([tool]) => tool));
     expect(CORE_TOOLS.map((t) => t.name).filter((n) => !covered.has(n))).toEqual([]);
   });
   for (const [tool, args] of CALLS) {

@@ -575,7 +575,8 @@ describe('admin tools (ADR-0020)', () => {
     inputSchema: (CORE_TOOLS.find((t) => t.name === 'whoami') as ToolDefinition).inputSchema,
     handler: async () => ({ content: [] }) as never,
   } as unknown as ToolDefinition;
-  const tools = [...CORE_TOOLS, adminTool];
+  // The real admin tools are left out: this block is about the resolver, with one known admin tool.
+  const tools = [...CORE_TOOLS.filter((t) => t.group !== 'admin'), adminTool];
   const adminCred = (id: string, kind: CredentialRow['kind'] = 'admin-key-pair'): CredentialRow => ({
     ...credRow(id),
     kind,

@@ -254,6 +254,82 @@
     {
       "q": "Which products does customer group 0 see for 'tent' compared with group 2, in the same store view?",
       "tool": "compare_search_scopes"
+    },
+    {
+      "q": "Which words are configured as synonyms of tent?",
+      "tool": "list_synonyms"
+    },
+    {
+      "q": "Is parka set up as a one-way synonym of jacket?",
+      "tool": "list_synonyms"
+    },
+    {
+      "q": "List every synonym group configured for this store view",
+      "tool": "list_synonyms"
+    },
+    {
+      "q": "What did shoppers search for last month that returned no results?",
+      "tool": "get_search_performance"
+    },
+    {
+      "q": "Show the click-through and conversion rate of our search for the last 30 days",
+      "tool": "get_search_performance"
+    },
+    {
+      "q": "Which products were shown most often in search results in November, and what revenue did they bring?",
+      "tool": "get_search_performance"
+    },
+    {
+      "q": "What are the most frequent search terms on the store this quarter?",
+      "tool": "get_search_performance"
+    },
+    {
+      "q": "Which merchandising rules are currently active on the store?",
+      "tool": "list_merchandising_rules"
+    },
+    {
+      "q": "List the rules that pin or hide the SKU TENT-2P",
+      "tool": "list_merchandising_rules"
+    },
+    {
+      "q": "Which search rules have a condition containing 'lamp' and when do they run?",
+      "tool": "list_merchandising_rules"
+    },
+    {
+      "q": "Show the full details of merchandising rule rule-1 with its conditions and actions",
+      "tool": "get_merchandising_rule"
+    },
+    {
+      "q": "What does the category rule for camping/tents do?",
+      "tool": "get_merchandising_rule"
+    },
+    {
+      "q": "Why is GLOW-OK ranked first when shoppers search for lamp?",
+      "tool": "explain_query_rules"
+    },
+    {
+      "q": "Which rules and synonyms apply to the phrase 'tent' and where do the pinned SKUs land in the live results?",
+      "tool": "explain_query_rules"
+    },
+    {
+      "q": "Why is SKU TENT-2P buried for the search 'camping stove'?",
+      "tool": "explain_query_rules"
+    },
+    {
+      "q": "Which facets are configured in the admin for this store view and in what order?",
+      "tool": "get_facet_config"
+    },
+    {
+      "q": "Is there a facet configured for the color attribute, and is the attribute filterable in search?",
+      "tool": "get_facet_config"
+    },
+    {
+      "q": "Which filterable attributes have no facet configured?",
+      "tool": "get_facet_config"
+    },
+    {
+      "q": "Are any configured facets on attributes that are deleted or not filterable in search?",
+      "tool": "get_facet_config"
     }
   ]
 }

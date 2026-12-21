@@ -27,6 +27,16 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbProductProbeOptimizer: ['catalog-service'],
   // Admin documents (`api: 'admin'`, ADR-0020) are validated against the `search-admin` snapshot, when one exists.
   LbAdminProbe: ['search-admin'],
+  LbAdminFacetConfigurations: ['search-admin'],
+  LbAdminFacetsLegacy: ['search-admin'],
+  LbAdminAttributeMetadata: ['search-admin'],
+  LbAdminHidingRules: ['search-admin'],
+  LbAdminSynonyms: ['search-admin'],
+  LbAdminSearchAnalytics: ['search-admin'],
+  LbAdminQueryRules: ['search-admin'],
+  LbAdminCategoryRules: ['search-admin'],
+  LbAdminCategoryRuleDetail: ['search-admin'],
+  LbAdminExplainSynonyms: ['search-admin'],
 };
 
 describe('GraphQL documents', () => {

@@ -14,6 +14,8 @@ use and run one minimal search.
 | Startup says a key does not apply to `LB_API=optimizer` | `LB_API_KEY`, `LB_ENVIRONMENT_ID` or a store setting is set next to an optimizer scope | Remove it: public catalog views need only tenant id and view id |
 | `LB_UPSTREAM_AUTH` | Key and environment id from different projects, or a revoked key | Check both values in the Commerce Services Connector |
 | `LB_UPSTREAM_FORBIDDEN` | Production key used with `LB_ENVIRONMENT=sandbox` or the reverse | Match `LB_ENVIRONMENT` to the key |
+| Admin tools: `LB_UPSTREAM_FORBIDDEN` with no explanation, or `Authorization failed` | The admin gateway answers one opaque 403 for a wrong gateway, mismatched key pair, clock skew or a data space of another project | Follow [admin tools: when it does not work](admin-tools.md#when-it-does-not-work) |
+| No admin tools in the list | Group `admin` is off, or no scope has an admin credential | `whoami` says which; see [admin tools](admin-tools.md) |
 | Searches return 0 products but the store has some | Wrong store codes: `LB_STORE_CODE` must be the **store group** code; `LB_STORE_VIEW_CODE` the view code | Check the codes in *Stores › All Stores* |
 | Items listed "without productView data" | View data not indexed for this store view, or wrong store view code | Check the store view code; check the catalog sync |
 | A product shows for guests but not for a B2B buyer (or the reverse) | Customer-group permissions, shared catalogs or prices not exported for the group | `compare_search_scopes` or `get_product` with `customer_groups: ["0", "2"]` (one row per group; set `LB_CUSTOMER_GROUP_NAMES` to see names) |

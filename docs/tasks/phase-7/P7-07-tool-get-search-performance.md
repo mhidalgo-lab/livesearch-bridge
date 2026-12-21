@@ -1,7 +1,7 @@
 ---
 id: P7-07
 title: Tool: get_search_performance
-status: todo
+status: done
 depends: [P7-02]
 adr: ADR-0008
 ---
@@ -12,6 +12,6 @@ Popular queries, zero-result queries and click-through, for a window, where the 
 
 ## Acceptance
 
-- [ ] Window and limits validated; numbers reported as the service gives them, with their window
-- [ ] Query text from shoppers is untrusted: envelope only
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Window and limits validated; numbers reported as the service gives them, with their window
+- [x] Query text from shoppers is untrusted: envelope only
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

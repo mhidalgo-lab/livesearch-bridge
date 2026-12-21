@@ -223,6 +223,8 @@ A credential that a scope still uses cannot be deleted.
 
 ## Admin key pairs (owners only)
 
+The tools, their risks and troubleshooting are in [admin tools](admin-tools.md); this section is the server side.
+
 The admin read tools (ADR-0020: synonyms, merchandising rules, facet configuration, search analytics) need the store's
 Services Connector key pair: an **API key** and an **RSA private key**. That pair can change every data space of its
 Commerce project, so the team server treats it more strictly than a storefront key:

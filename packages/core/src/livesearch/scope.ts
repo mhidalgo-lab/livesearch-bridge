@@ -5,6 +5,7 @@
 import { type AdminCredential, adminProblems } from '../admin/credential.ts';
 import { ErrorCode, LbError } from '../errors.ts';
 import type { Secret } from '../secret.ts';
+import { adminUrlProblems } from './admin-links.ts';
 import {
   ENVIRONMENT_TYPES,
   type EnvironmentType,
@@ -65,6 +66,11 @@ export interface CommerceScope extends ScopeBase {
    * scope.
    */
   readonly admin?: AdminCredential;
+  /**
+   * The Commerce admin base URL (https, no credentials, query or fragment) the admin tools build deep links from
+   * (P7-09). Our configuration, never upstream text; never fetched. Absent: no admin links.
+   */
+  readonly adminUrl?: string;
 }
 
 /** A commerce scope that has an admin credential. */
@@ -226,6 +232,8 @@ export function scopeProblems(scope: RawScope): string[] {
     if (scope.storefront !== undefined) problems.push(...storefrontProblems(scope.storefront));
     if ((scope as { admin?: unknown }).admin !== undefined)
       problems.push('a Commerce Optimizer scope cannot have an admin credential');
+    if ((scope as { adminUrl?: unknown }).adminUrl !== undefined)
+      problems.push('a Commerce Optimizer scope cannot have an admin URL');
     return problems;
   }
   if (!ENV_ID_RE.test(scope.environmentId))
@@ -243,6 +251,7 @@ export function scopeProblems(scope: RawScope): string[] {
   problems.push(...groupNameProblems(scope.customerGroupNames));
   if (scope.storefront !== undefined) problems.push(...storefrontProblems(scope.storefront));
   if (scope.admin !== undefined) problems.push(...adminProblems(scope.admin));
+  if (scope.adminUrl !== undefined) problems.push(...adminUrlProblems(scope.adminUrl));
   return problems;
 }
 

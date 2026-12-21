@@ -25,6 +25,7 @@ import {
   importAdminPrivateKey,
   type Logger,
   PEM_PROBLEM_TEXT,
+  parseAdminUrl,
   parsePkcs8Pem,
   parseStorefrontUrl,
   type Random,
@@ -349,6 +350,10 @@ function rawScope(name: string, config: S.ScopeConfig): RawScope {
   if (c.storefront !== undefined) {
     const parsed = parseStorefrontUrl(c.storefront.url);
     if ('url' in parsed) c = { ...c, storefront: { ...c.storefront, url: parsed.url } };
+  }
+  if (c.api !== 'optimizer' && c.adminUrl !== undefined) {
+    const parsed = parseAdminUrl(c.adminUrl);
+    if ('url' in parsed) c = { ...c, adminUrl: parsed.url };
   }
   return { name, ...c } as unknown as RawScope;
 }

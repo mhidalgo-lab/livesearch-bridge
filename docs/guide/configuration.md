@@ -10,6 +10,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts in setup mode with only `whoami`. |
 | `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts in setup mode with one tool that says what is missing. |
 | `LB_ADMIN_API_KEY` / `LB_ADMIN_PRIVATE_KEY_FILE` / `LB_ADMIN_GATEWAY` | | The optional [admin credential](#admin-credential): the Services Connector API key, the path of its private key file, and `production` (default) or `sandbox`. Key and file go together; one without the other fails startup. |
+| `LB_ADMIN_URL` | | The Commerce admin base URL (https, no query or fragment). When set, admin tools add links to the Live Search admin pages; the links are built from this value only, never from upstream text. The page paths are to-verify (`docs/RESEARCH.md`). |
 | `LB_ENVIRONMENT` | `production` | `production` or `sandbox`. Must match the key. |
 | `LB_API` | `catalog-service` | `catalog-service` (all tools), `search` (Live Search GraphQL; no variants) or `optimizer` (Commerce Optimizer catalog view; see [below](#commerce-optimizer-catalog-views)). |
 | `LB_WEBSITE_CODE` | `base` | Website code. |
@@ -69,7 +70,8 @@ The `admin` tool group reads search configuration (synonyms, search and category
 analytics) from the Live Search admin API (ADR-0020). It needs the Services Connector key pair of the Commerce
 project, not the storefront key. **That key pair can also write, and it reaches every data space of its project.**
 livesearch-bridge only reads and only ever sends the environment id you configured, but anyone who holds the key pair
-holds more than this server uses. Rotate it in the Commerce admin (Services Connector) if it leaks.
+holds more than this server uses. Rotate it in the Commerce admin (Services Connector) if it leaks. The full guide, with
+setup on the team server, the tools and troubleshooting, is [admin tools](admin-tools.md).
 
 | Setting (env / YAML `admin:` per scope) | Meaning |
 |---|---|

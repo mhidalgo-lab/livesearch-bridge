@@ -13,12 +13,18 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`list_categories`](#list_categories) | catalog | 1 |
 | [`get_product`](#get_product) | catalog | 3 |
 | [`get_product_variants`](#get_product_variants) | catalog | 1 |
-| [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 9 |
+| [`diagnose_product_visibility`](#diagnose_product_visibility) | diagnostics | 10 |
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
 | [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
-| [`diagnose_facet`](#diagnose_facet) | diagnostics | 6 |
+| [`diagnose_facet`](#diagnose_facet) | diagnostics | 8 |
 | [`scan_listing_quality`](#scan_listing_quality) | diagnostics | 6 |
 | [`check_search_queries`](#check_search_queries) | search | 20 |
+| [`list_synonyms`](#list_synonyms) | admin | 1 |
+| [`get_search_performance`](#get_search_performance) | admin | 1 |
+| [`list_merchandising_rules`](#list_merchandising_rules) | admin | 10 |
+| [`get_merchandising_rule`](#get_merchandising_rule) | admin | 1 |
+| [`explain_query_rules`](#explain_query_rules) | admin | 3 |
+| [`get_facet_config`](#get_facet_config) | admin | 4 |
 
 ## whoami
 
@@ -113,7 +119,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## diagnose_product_visibility
 
-**Diagnose product visibility.** Explain why a SKU is missing, hidden or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 9 Live Search requests.
+**Diagnose product visibility.** Explain why a SKU is missing, hidden, doesn't show up or cannot be found in Live Search for a guest or customer group in a scope: checks that it is indexed, its visibility for search and catalog, stock, category membership, whether the phrase matches it and at what rank, and its price for the group. Returns a check-by-check verdict. Use search_products to see a full result list. Not paged. Cold call: up to 10 Live Search requests. The 10th reads list_merchandising_rules data, only for the admin group.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -153,7 +159,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 
 ## diagnose_facet
 
-**Diagnose a facet.** Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 6 Live Search requests.
+**Diagnose a facet.** Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 8 Live Search requests. The last 2 read get_facet_config data, only for the admin group.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -188,4 +194,79 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `queries` | array | yes | Queries to check, 1-20, each with a phrase and optional expectations. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## list_synonyms
+
+**List synonyms.** List the synonym groups configured in the Live Search admin for a scope: group id, one_way or equivalent, anchor and terms, optionally only groups containing a term. Use it to answer "is X a synonym of Y?" or why a phrase finds unexpected products; search_products shows the effect. Needs the admin group and an admin credential on the scope. Paged: pass nextCursor back as cursor.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `term` | string |  | Keep groups whose anchor or terms contain this text, ignoring case (e.g. "jacket"). |
+| `type` | `one_way` \| `equivalent` |  | one_way: searching the anchor also finds the terms. equivalent: every term finds every other. Default: both. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `limit` | integer |  | Rows per page (1-100). |
+| `cursor` | string |  | nextCursor from the previous page. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## get_search_performance
+
+**Get search performance.** Report Live Search analytics for a date window: totals (searches, click-through, conversion, zero-result rate), most shown products with revenue, shopper terms that found no results last month, and the most frequent terms. Use it to find what shoppers search for and where search fails; check_search_queries tests phrases you choose. Needs the admin group and an admin credential. `to` is exclusive. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `sections` | array |  | Which parts to return: summary, popular_results, zero_results, unique_searches. Default: all four. |
+| `from` | string |  | First day of the window, YYYY-MM-DD (UTC, included), e.g. 2026-11-01. Default: 30 days before today. |
+| `to` | string |  | End of the window, YYYY-MM-DD (UTC, EXCLUDED): a one-day window is from=2026-11-01, to=2026-11-02. Default: today, so the window ends yesterday. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `limit` | integer |  | Rows per list (1-100), after sorting by count or impressions. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## list_merchandising_rules
+
+**List merchandising rules.** List Live Search merchandising rules (admin API): search rules, or category rules with kind, showing conditions, pin/bury/boost/hide actions, schedule and status; filter by status, condition text or SKU. Use explain_query_rules for why a SKU ranks as it does for a phrase. Cold call: up to 10 Live Search requests (admin; 2 unless category rules are filtered by sku). Paged: pass nextCursor back as cursor.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `search` \| `category` \| `all` |  | search: search query rules (default). category: category rules. all: both. |
+| `status` | `active` \| `inactive` |  | Only search rules with this status. |
+| `condition_text` | string |  | Only search rules with a condition value containing this text, ignoring case (e.g. "lamp"). |
+| `sku` | string |  | Only rules with an action on this SKU (e.g. "TENT-2P"). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `limit` | integer |  | Rows per page (1-100). |
+| `cursor` | string |  | nextCursor from the previous page. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## get_merchandising_rule
+
+**Get a merchandising rule.** Get one merchandising rule in full, by search rule id or category path: conditions, SKU actions with slots, timeframe, status and ranking boost. Use list_merchandising_rules to find ids and paths. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string |  | Search rule id, as list_merchandising_rules shows it (e.g. "rule-1"). |
+| `category_path` | string |  | Category path of a category rule, as list_merchandising_rules shows it (e.g. "camping/tents"). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## explain_query_rules
+
+**Explain query rules for a phrase.** Explain why a SKU ranks first, is pinned, buried, boosted or hidden when shoppers search a phrase: the active search rules and synonym groups it triggers, set beside live result ranks, with SKUs targeted but absent. An approximation; unknown cases are flagged. Use list_merchandising_rules to browse rules. 3 requests (rules, synonyms, one live search). Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `phrase` | string | yes | The shopper phrase to explain (e.g. "lamp"). |
+| `skus` | array |  | Focus on these SKUs (e.g. ["GLOW-OK"]): also reports SKUs no rule acts on. Default: every SKU a rule acts on. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `limit` | integer |  | How many live results to read for ranks (1-100, default 50). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## get_facet_config
+
+**Get facet configuration.** Read the facets configured in the Live Search admin for a scope: attribute, title, display mode, position, bucket limit, sort and aggregation, compared with attribute metadata. Flags facets on attributes that are not filterable in search, deleted or unknown, and lists filterable attributes that have no facet. Use get_facets for the buckets a search returns now and diagnose_facet for one missing facet. Needs the admin group and an admin credential on the scope. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `attribute` | string |  | Attribute code of one facet to look at, e.g. color. Default: every facet. |
+| `include_unfaceted` | boolean |  | Also list attributes that are filterable in search but have no facet. Default true. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |

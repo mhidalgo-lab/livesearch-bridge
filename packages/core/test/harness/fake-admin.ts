@@ -53,10 +53,13 @@ export interface AdminCall {
 
 /** Return this from an answer to make the field fail like the service does: null data and an error at its path. */
 export class AdminFieldError {
-  constructor(
-    readonly message: string,
-    readonly extensions?: Record<string, unknown>,
-  ) {}
+  // No parameter properties: the smoke test runs this file with Node's type stripping.
+  readonly message: string;
+  readonly extensions?: Record<string, unknown> | undefined;
+  constructor(message: string, extensions?: Record<string, unknown>) {
+    this.message = message;
+    this.extensions = extensions;
+  }
 }
 
 /** A canned answer for one root field: the value or a function of the call. Return `null` for "nothing set". */
@@ -76,7 +79,10 @@ export interface FakeAdminOptions {
   readonly status?: number;
   /** Respond 503 this many times before answering normally. */
   readonly failFirst?: number;
-  /** Seconds since the epoch the gateway uses to judge `exp`; default: the real clock. */
+  /**
+   * Seconds since the epoch the gateway uses to judge `exp`. Default: the clock of the test context that calls this
+   * fake when it injects one (`testContext({ clock })`), else the real clock.
+   */
   readonly now?: () => number;
   /** API keys the fake accepts; default: `FAKE_ADMIN_API_KEY` only. */
   readonly apiKeys?: readonly string[];
@@ -130,72 +136,131 @@ function defaultAnswers(): Record<string, AdminAnswer> {
     __typename: 'Query',
     synonyms: {
       synonymsGroups: [
-        { id: 'syn-1', type: 'MULTIWAY', anchor: null, terms: ['tent', 'shelter', 'bivvy'] },
-        { id: 'syn-2', type: 'ONEWAY', anchor: 'jacket', terms: ['parka', 'anorak'] },
+        { id: 'syn-1', type: 'EQUIVALENT', anchor: null, terms: ['tent', 'shelter', 'bivvy'] },
+        { id: 'syn-2', type: 'ONE_WAY', anchor: 'jacket', terms: ['parka', 'anorak'] },
       ],
     },
+    // Shapes follow the admin schema snapshot (scripts/fixtures/search-admin-schema.json.gz); the shape test
+    // `scripts/test/fake-admin-shape.test.ts` checks every default against it.
     queryRules: {
       queryRules: [
         {
           id: 'rule-1',
           name: 'Boost lanterns',
           description: 'Lanterns first for lighting searches',
-          status: 'ENABLED',
-          ruleType: 'BOOST',
-          rankingType: 'MANUAL',
+          status: 'ACTIVE',
+          ruleType: 'SEARCH_QUERY',
+          rankingType: 'NONE',
           queryConditionGroup: {
-            operator: 'AND',
-            conditions: [{ type: 'QUERY', operator: 'CONTAINS', value: 'lamp' }],
+            joinOperator: 'AND',
+            queryConditions: [{ type: 'CONTAINS', value: 'lamp' }],
           },
-          events: [],
-          timeframe: { start: null, end: null },
-          preview: null,
+          events: [
+            { action: { type: 'BOOST', slot: 1 }, targetType: 'SKU', targetValue: 'GLOW-OK', notes: null },
+          ],
+          timeframe: null,
+          preview: false,
           trendingWindow: null,
           lastUpdatedAt: '2026-01-15T10:00:00.000Z',
-          rankingBoost: [{ sku: 'GLOW-OK', position: 1 }],
+          rankingBoost: null,
         },
         {
           id: 'rule-2',
-          name: 'Hide discontinued',
+          name: 'Bury discontinued',
           description: '',
-          status: 'DISABLED',
-          ruleType: 'BURY',
-          rankingType: 'MANUAL',
-          queryConditionGroup: { operator: 'AND', conditions: [] },
+          status: 'INACTIVE',
+          ruleType: 'SEARCH_QUERY',
+          rankingType: 'NONE',
+          queryConditionGroup: { joinOperator: 'AND', queryConditions: [] },
           events: [],
-          timeframe: { start: null, end: null },
-          preview: null,
+          timeframe: null,
+          preview: false,
           trendingWindow: null,
           lastUpdatedAt: '2026-02-01T09:30:00.000Z',
-          rankingBoost: [],
+          rankingBoost: null,
         },
       ],
     },
     categoryRules: {
       categoryRules: [
-        { path: 'camping', name: 'Camping', ruleCount: 1, status: 'ENABLED' },
-        { path: 'camping/lighting', name: 'Lighting', ruleCount: 0, status: 'ENABLED' },
+        {
+          ruleId: 'crule-1',
+          rankingType: 'NONE',
+          trendingWindow: null,
+          applyToSubcategories: false,
+          parentRuleId: null,
+          ruleUpdated: '2026-01-20T08:00:00.000Z',
+          categoryId: '10',
+          categoryName: 'Camping',
+          level: 2,
+          parentId: 2,
+          children: ['camping/lighting'],
+          urlPath: 'camping',
+          path: 'camping',
+          rankingBoost: null,
+        },
       ],
     },
-    facetsConfiguration: {
-      facetsConfig: [
-        { attribute: 'color', displayName: 'Color', position: 1, enabled: true },
-        { attribute: 'material', displayName: 'Material', position: 2, enabled: true },
-      ],
-    },
+    // Shapes follow the admin schema snapshot (P7-06): the legacy surface is empty by default, the paged one holds
+    // two facets, and the attribute metadata marks `price` and `material` filterable in search.
+    facetsConfiguration: { facetsConfig: [] },
     facetConfigurationsCS: {
       items: [
-        { id: 'facet-color', attribute: 'color', displayMode: 'SWATCH', position: 1, enabled: true },
-        { id: 'facet-material', attribute: 'material', displayMode: 'LIST', position: 2, enabled: true },
+        {
+          id: 'facet-color',
+          title: 'Color',
+          attributeCode: 'color',
+          displayMode: 'PINNED',
+          valueMaxCount: 10,
+          valueSort: { type: 'COUNT' },
+          aggregation: { aggregationType: 'TERM' },
+          multiValueMatchMode: 'MATCH_ANY',
+          position: 1,
+        },
+        {
+          id: 'facet-material',
+          title: 'Material',
+          attributeCode: 'material',
+          displayMode: 'DYNAMIC',
+          valueMaxCount: 10,
+          valueSort: { type: 'ALPHABETICAL' },
+          aggregation: { aggregationType: 'TERM' },
+          multiValueMatchMode: 'MATCH_ANY',
+          position: 2,
+        },
       ],
       totalCount: 2,
-      pageInfo: { currentPage: 1, pageSize: 50, totalPages: 1 },
     },
     productAttributeMetadata: {
-      items: [
-        { attribute: 'color', label: 'Color', filterable: true, sortable: false, searchable: true },
-        { attribute: 'material', label: 'Material', filterable: true, sortable: false, searchable: true },
-        { attribute: 'price', label: 'Price', filterable: true, sortable: true, searchable: false },
+      attributes: [
+        {
+          attributeCode: 'color',
+          label: 'Color',
+          dataType: 'string',
+          filterableInSearch: true,
+          deleted: false,
+        },
+        {
+          attributeCode: 'material',
+          label: 'Material',
+          dataType: 'string',
+          filterableInSearch: true,
+          deleted: false,
+        },
+        {
+          attributeCode: 'weight',
+          label: 'Weight',
+          dataType: 'decimal',
+          filterableInSearch: true,
+          deleted: false,
+        },
+        {
+          attributeCode: 'brand',
+          label: 'Brand',
+          dataType: 'string',
+          filterableInSearch: false,
+          deleted: false,
+        },
       ],
     },
     analytics: {
@@ -230,10 +295,20 @@ export class FakeAdmin {
   readonly answers: Record<string, AdminAnswer>;
   readonly #opts: FakeAdminOptions;
   #failures = 0;
+  #clock: (() => number) | undefined;
 
   constructor(options: FakeAdminOptions = {}) {
     this.#opts = options;
     this.answers = { ...defaultAnswers(), ...(options.answers ?? {}) };
+  }
+
+  /**
+   * Judges `exp` by this clock (milliseconds, like `Clock.now`) unless the fake was given its own `now`: the
+   * gateway and the tools then agree on the time. The expiry check itself is unchanged.
+   */
+  followClock(clock: { now(): number }): this {
+    this.#clock = () => clock.now() / 1000;
+    return this;
   }
 
   /** Adds or replaces the answer for a root field. */
@@ -349,7 +424,7 @@ export class FakeAdmin {
       );
       if (!ok) return undefined;
       const claims = JSON.parse(new TextDecoder().decode(b64urlToBytes(c))) as Record<string, unknown>;
-      const now = (this.#opts.now ?? (() => Date.now() / 1000))();
+      const now = (this.#opts.now ?? this.#clock ?? (() => Date.now() / 1000))();
       if (typeof claims['exp'] === 'number' && claims['exp'] <= now) return undefined;
       return claims;
     } catch {

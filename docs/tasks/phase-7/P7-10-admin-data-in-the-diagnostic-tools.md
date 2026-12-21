@@ -1,7 +1,7 @@
 ---
 id: P7-10
 title: Admin data in the diagnostic tools
-status: todo
+status: done
 depends: [P7-05, P7-06]
 adr: ADR-0009
 ---
@@ -12,6 +12,6 @@ adr: ADR-0009
 
 ## Acceptance
 
-- [ ] Costs updated and asserted with and without the group
-- [ ] Without the group, output unchanged
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Costs updated and asserted with and without the group
+- [x] Without the group, output unchanged
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

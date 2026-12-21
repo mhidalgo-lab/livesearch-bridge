@@ -4,6 +4,8 @@
 //
 // The plugin prompts for the data space id and a sensitive API key (`userConfig` in its manifest) and the client
 // substitutes them: nothing secret is ever written in the file. The package version is pinned to the plugin's own.
+// The admin settings (ADR-0020) default to empty, which the server reads as "not set": the admin group stays off
+// until the person sets `groups` and the key pair.
 
 export const PLUGIN_PATH = 'plugins/livesearch-bridge';
 
@@ -20,7 +22,12 @@ export function pluginMcpJson(version: string): string {
         "LB_ENVIRONMENT": "\${user_config.environment}",
         "LB_WEBSITE_CODE": "\${user_config.website_code}",
         "LB_STORE_CODE": "\${user_config.store_code}",
-        "LB_STORE_VIEW_CODE": "\${user_config.store_view_code}"
+        "LB_STORE_VIEW_CODE": "\${user_config.store_view_code}",
+        "LB_GROUPS": "\${user_config.groups}",
+        "LB_ADMIN_API_KEY": "\${user_config.admin_api_key}",
+        "LB_ADMIN_PRIVATE_KEY_FILE": "\${user_config.admin_private_key_file}",
+        "LB_ADMIN_GATEWAY": "\${user_config.admin_gateway}",
+        "LB_ADMIN_URL": "\${user_config.admin_url}"
       }
     }
   }

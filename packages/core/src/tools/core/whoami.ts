@@ -47,6 +47,7 @@ export const whoami: ToolDefinition = defineTool({
       ...(ctx.tenant !== undefined && scope.api !== 'optimizer' && scope.admin !== undefined
         ? { admin: `${scope.admin.gateway} gateway, key set (not shown)` }
         : {}),
+      ...(scope.api === 'optimizer' || scope.adminUrl === undefined ? {} : { adminUrl: scope.adminUrl }),
       ...storefrontSettings(scope),
       endpoint:
         ctx.endpointOverride ??

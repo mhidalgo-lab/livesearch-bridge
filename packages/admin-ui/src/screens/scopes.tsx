@@ -87,6 +87,7 @@ function valuesOf(row: ApiScope): Values {
     storeViewCode: text(c['storeViewCode']),
     customerGroup: text(c['customerGroup']),
     customerGroupNames: linesOf(c['customerGroupNames']),
+    adminUrl: text(c['adminUrl']),
     region: text(c['region']),
     tenantId: text(c['tenantId']),
     viewId: text(c['viewId']),
@@ -160,6 +161,7 @@ function configOf(
       ...given('storeViewCode'),
       ...given('customerGroup'),
       ...(groupNames === undefined ? {} : { customerGroupNames: groupNames }),
+      ...given('adminUrl'),
       ...storefront,
     },
   };
@@ -301,6 +303,15 @@ function ScopeFields(props: {
             error={e('customerGroupNames')}
             hint="One id=Name per line, for example 0=Guest. Names help people read results; they change nothing upstream."
             spellcheck={false}
+          />
+          <TextField
+            name="adminUrl"
+            label="Commerce admin URL (optional)"
+            type="url"
+            value={v('adminUrl')}
+            error={e('adminUrl')}
+            maxlength={200}
+            hint="The https address of the Commerce admin, for example https://shop.example.test/admin. The admin tools use it to add links to their results; it is never fetched."
           />
         </>
       )}

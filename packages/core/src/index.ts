@@ -47,6 +47,7 @@ export {
   LimiterPool,
   MAX_CONCURRENCY,
 } from './graphql/limiter.ts';
+export * from './livesearch/admin-links.ts';
 export * as documents from './livesearch/documents.ts';
 export * from './livesearch/endpoints.ts';
 export { SYSTEM_FILTER_ATTRIBUTES, SYSTEM_SORT_ATTRIBUTES } from './livesearch/filters.ts';

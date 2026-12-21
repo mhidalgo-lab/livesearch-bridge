@@ -6,7 +6,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { buildClientSchema, type GraphQLSchema, type IntrospectionQuery } from 'graphql';
 
-export type SchemaName = 'catalog-service' | 'search';
+/** `search-admin`: the Live Search admin API (ADR-0020); its snapshot needs the admin key pair, so it may be absent. */
+export type SchemaName = 'catalog-service' | 'search' | 'search-admin';
 
 export function fixturePath(name: SchemaName): URL {
   return new URL(`fixtures/${name}-schema.json.gz`, import.meta.url);

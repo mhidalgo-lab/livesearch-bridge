@@ -16,6 +16,7 @@ import { assetResponse } from './assets.ts';
 import { createUiKit, requestIdOf, type UiKit } from './kit.ts';
 import { errorPage, notFoundPage } from './pages.tsx';
 import { registerAccount } from './screens/account.tsx';
+import { registerAdminCredentials } from './screens/admin-credentials.tsx';
 import { registerAudit } from './screens/audit.tsx';
 import { registerConnect } from './screens/connect.tsx';
 import { registerConnections } from './screens/connections.tsx';
@@ -38,6 +39,7 @@ function registerScreens(ui: Hono, kit: UiKit): void {
   registerOverview(ui, kit);
   registerAccount(ui, kit);
   registerCredentials(ui, kit);
+  registerAdminCredentials(ui, kit);
   registerScopes(ui, kit);
   registerWorkspaces(ui, kit);
   registerUsers(ui, kit);

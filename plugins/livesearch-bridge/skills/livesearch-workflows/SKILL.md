@@ -24,6 +24,11 @@ description: How to answer questions about an Adobe Live Search storefront catal
 | "Why does a wholesale buyer see different results?" | `compare_search_scopes` |
 | "Do these queries return what we expect?" | `check_search_queries` (if the server has it; `/ls-audit`) |
 | "Why is this facet or filter value missing or wrong?" | `diagnose_facet` (if the server has it; `/ls-facet`) |
+| "Why is SKU X pinned, buried or hidden for *phrase*?" | `explain_query_rules` (admin group; `/ls-merch`) |
+| "Which merchandising rules are active, and until when?" | `list_merchandising_rules`, then `get_merchandising_rule` (admin group) |
+| "Is *x* a synonym of *y*?" | `list_synonyms` (admin group) |
+| "Which facets are configured, in what order?" | `get_facet_config` (admin group) |
+| "What do shoppers search for, and what finds nothing?" | `get_search_performance` (admin group) |
 
 ## Debugging ladders
 
@@ -46,6 +51,25 @@ description: How to answer questions about an Adobe Live Search storefront catal
 2. If not, it must be marked filterable in search in the commerce admin and its metadata re-synced.
 3. Facets only appear for attributes configured as facets in the Live Search admin.
 
+**Ranking is not what the merchant expects** (admin group)
+1. `explain_query_rules` with the phrase and the SKU. It lists the active rules and synonym groups that apply, beside
+   the live rank. Its matching is an approximation of the service's: report what it flags as unknown as unknown.
+2. A rule that acts on the SKU but the live rank disagrees: check the schedule (`get_merchandising_rule`), the slot
+   (pin numbering is not documented), and whether a second rule acts on the same SKU.
+3. No rule explains it: `diagnose_product_visibility` (it also reads rules when the admin group is on).
+
+**Search finds nothing for a common term** (admin group)
+1. `get_search_performance` for the window, then `list_synonyms` for the term: a missing synonym is the usual cause.
+2. `check_search_queries` to see what shoppers get today.
+
+## Admin tools
+
+The `admin` group is opt-in: the tools exist only when the server was started with it and a scope has an admin key
+pair. If `explain_query_rules` and the others are not in the tool list, say so and point to the admin tools guide
+(`docs/guide/admin-tools.md`); do not ask the user to paste a key. They only read: changes are made in the commerce
+admin by a person. The MCP prompts `explain-product-ranking`, `review-merchandising-rules`,
+`review-search-performance` and `audit-facet-config` start these checks.
+
 ## Habits
 - Start with `whoami` when results look empty or wrong: a wrong store view code or environment type explains a lot.
 - Report the scope and customer group with every finding.
@@ -65,5 +89,5 @@ server added by hand). Their tools then appear under different server names, suc
 4. A server that only offers `whoami` and reports `LB_CONFIG_MISSING` is not configured: do not choose it. Tell the
    user which settings it lists as missing.
 
-Optional tools (`check_search_queries`, `diagnose_facet`) exist only in newer server versions: check the tool list, and say
+Optional tools (`check_search_queries`, `diagnose_facet`, the admin tools) exist only in newer server versions: check the tool list, and say
 that the server version does not have the tool instead of failing.

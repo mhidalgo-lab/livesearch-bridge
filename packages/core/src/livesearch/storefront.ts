@@ -32,28 +32,40 @@ function hasUnsafeChar(text: string): boolean {
   return false;
 }
 
-/** Validates and normalises `storefront_url`: the base without a trailing slash, or the problem in our words. */
-export function parseStorefrontUrl(raw: string): { url: string } | { problem: string } {
+/**
+ * Validates and normalises a base URL we build links from (the storefront's, the Commerce admin's): the base without
+ * a trailing slash, or the problem in our words. `label` names it in messages ("the storefront URL").
+ */
+export function parseBaseUrl(
+  raw: string,
+  label: string,
+  example: string,
+): { url: string } | { problem: string } {
   const text = raw.trim();
   if (text.length === 0 || text.length > MAX_URL)
-    return { problem: `the storefront URL must be 1-${MAX_URL} characters` };
+    return { problem: `${label} must be 1-${MAX_URL} characters` };
   if (hasUnsafeChar(text))
-    return { problem: 'the storefront URL must not contain spaces, control characters or backslashes' };
+    return { problem: `${label} must not contain spaces, control characters or backslashes` };
   if (text.includes('?') || text.includes('#'))
-    return { problem: 'the storefront URL must not have a query or fragment' };
+    return { problem: `${label} must not have a query or fragment` };
   let u: URL;
   try {
     u = new URL(text);
   } catch {
-    return { problem: 'the storefront URL must be an absolute URL such as https://shop.example.com' };
+    return { problem: `${label} must be an absolute URL such as ${example}` };
   }
   if (u.username !== '' || u.password !== '' || /^[a-z]+:\/\/[^/]*@/i.test(text))
-    return { problem: 'the storefront URL must not contain credentials' };
+    return { problem: `${label} must not contain credentials` };
   if (u.protocol === 'http:') {
     if (!LOOPBACK.has(u.hostname))
-      return { problem: 'the storefront URL must use https (http is allowed for loopback only)' };
-  } else if (u.protocol !== 'https:') return { problem: 'the storefront URL must use https' };
+      return { problem: `${label} must use https (http is allowed for loopback only)` };
+  } else if (u.protocol !== 'https:') return { problem: `${label} must use https` };
   return { url: `${u.origin}${u.pathname.replace(/\/+$/, '')}` };
+}
+
+/** Validates and normalises `storefront_url`: the base without a trailing slash, or the problem in our words. */
+export function parseStorefrontUrl(raw: string): { url: string } | { problem: string } {
+  return parseBaseUrl(raw, 'the storefront URL', 'https://shop.example.com');
 }
 
 type PatternKind = 'product' | 'search' | 'category';
@@ -99,7 +111,7 @@ export function storefrontProblems(sf: Storefront): string[] {
 
 /** One path segment run: encoded per segment, never a dot segment. Undefined when it cannot be made safe. */
 /** `encodeURIComponent`, plus the characters it leaves that end or break a Markdown link: ' ( ) * ! */
-function encodeSegment(value: string): string {
+export function encodeSegment(value: string): string {
   return encodeURIComponent(value).replace(
     /['()*!]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,

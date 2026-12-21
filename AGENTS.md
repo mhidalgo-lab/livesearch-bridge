@@ -42,7 +42,7 @@ pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
    Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), to the client metadata hosts the operator lists for OAuth (ADR-0019, `LB_OAUTH_CLIENT_METADATA_HOSTS`), or a loopback test endpoint. No redirects followed; responses capped before parsing.
 8. **Declared cost is a ceiling** (ADR-0009). A tool's `cost` is the most upstream requests one call can make;
    tests assert it. Descriptions of tools costing 5 or more say so.
-9. **Read-only in v1** (ADR-0010). The `admin` and `writes` groups are reserved; the registry refuses them.
+9. **Read-only** (ADR-0010, ADR-0020). The `writes` group is reserved; the registry refuses it and every kind but read.
 10. **No third-party references.** This is an open-source project: no names, identifiers, codes, attribute names,
     data or documents of any client, company or other private project, in code, comments, fixtures, docs or commit
     messages. Fixtures use the synthetic outdoor store in `packages/core/test/harness`. Platform facts go in

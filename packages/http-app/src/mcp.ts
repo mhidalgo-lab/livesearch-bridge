@@ -4,6 +4,7 @@
 // so nothing about a request lives at module level (hard rule 3).
 import { buildScopes, type EffectiveAccess, resolveAccess, ScopeBuildError } from '@livesearch-bridge/auth';
 import {
+  type AdminTokenCache,
   buildMcpServer,
   createBudget,
   isScopeName,
@@ -27,6 +28,7 @@ import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from 
 
 export interface SharedMcpServices {
   readonly pool: LimiterPool;
+  readonly adminTokens: AdminTokenCache;
   readonly responseCache: ResponseCache | undefined;
 }
 
@@ -40,6 +42,10 @@ interface RequestState {
   readonly connectionId: string | null;
   readonly access: EffectiveAccess;
   readonly scopes: ScopeSet;
+  /** The tools this request offers: the access's tools, minus admin tools when no built scope has an admin credential. */
+  readonly tools: readonly ToolDefinition[];
+  /** Admin tools hidden because no scope has a usable admin credential (ADR-0020); our own names, for `whoami`. */
+  readonly hiddenWithoutAdmin: readonly string[];
   /** Scope names the call could touch (our own labels). */
   readonly scopeNames: readonly string[];
   readonly keyFingerprint: string | null;
@@ -127,9 +133,11 @@ export function mcpRoutes(
           admitted++;
         }),
         ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
+        adminTokens: shared.adminTokens,
       },
       grantedTools: [],
       hiddenByBudget: state.access.hiddenByBudget,
+      hiddenWithoutAdmin: state.hiddenWithoutAdmin,
       tenant: {
         workspace: state.access.workspace.name,
         callBudget: state.access.callBudget,
@@ -143,7 +151,7 @@ export function mcpRoutes(
 
   /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
   const observe = (state: RequestState, event: ToolCallEvent): void => {
-    const tool = state.access.tools.find((t) => t.name === event.tool);
+    const tool = state.tools.find((t) => t.name === event.tool);
     const write = async (): Promise<void> => {
       try {
         const at = deps.clock.now();
@@ -189,7 +197,7 @@ export function mcpRoutes(
       const state = context.authInfo?.extra?.[STATE_KEY] as RequestState | undefined;
       if (state === undefined) throw new Error('MCP request without access state');
       return buildMcpServer({
-        tools: state.access.tools,
+        tools: state.tools,
         contextFor: () => contextFor(state),
         onToolCall: (event) => observe(state, event),
         ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
@@ -299,6 +307,14 @@ export function mcpRoutes(
               workspace: access.workspace.name,
               reason,
             }),
+          // An admin credential that cannot be used leaves its scope without admin tools, not the workspace down.
+          onSkippedAdmin: (scope, reason) =>
+            deps.logger.warn('admin credential skipped', {
+              requestId,
+              workspace: access.workspace.name,
+              scope,
+              reason,
+            }),
         });
       } catch (error) {
         deps.logger.error('workspace cannot be served', {
@@ -324,6 +340,18 @@ export function mcpRoutes(
       ? (await deps.storage.getUsage(access.workspace.id, utcDay(now))).upstreamRequests
       : 0;
 
+    // Admin tools need a built scope with a usable admin credential (the resolver judged the stored rows only).
+    const withAdmin = scopes.hasAdmin();
+    const tools = withAdmin ? access.tools : access.tools.filter((t) => t.group !== 'admin');
+    const hiddenWithoutAdmin = withAdmin
+      ? access.hiddenWithoutAdmin
+      : [
+          ...new Set([
+            ...access.hiddenWithoutAdmin,
+            ...access.tools.filter((t) => t.group === 'admin').map((t) => t.name),
+          ]),
+        ].sort();
+
     const state: RequestState = {
       requestId,
       userId: user.id,
@@ -331,6 +359,8 @@ export function mcpRoutes(
       connectionId: connection?.id ?? null,
       access,
       scopes,
+      tools,
+      hiddenWithoutAdmin,
       scopeNames,
       keyFingerprint,
       limiters: tenantLimiters({

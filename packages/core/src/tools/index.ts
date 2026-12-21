@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolDefinition } from '../tool.ts';
+import { explainQueryRules } from './admin/explain-query-rules.ts';
+import { getFacetConfig } from './admin/get-facet-config.ts';
+import { getSearchPerformance } from './admin/get-search-performance.ts';
+import { listSynonyms } from './admin/list-synonyms.ts';
+import { getMerchandisingRule, listMerchandisingRules } from './admin/merchandising-rules.ts';
 import { getProduct } from './catalog/get-product.ts';
 import { getProductVariants } from './catalog/get-product-variants.ts';
 import { listCategories } from './catalog/list-categories.ts';
@@ -29,4 +34,10 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   diagnoseFacet,
   scanListingQuality,
   checkSearchQueries,
+  listSynonyms,
+  getSearchPerformance,
+  listMerchandisingRules,
+  getMerchandisingRule,
+  explainQueryRules,
+  getFacetConfig,
 ] as unknown as ToolDefinition[]);

@@ -22,8 +22,8 @@ and counters; confidential to the deployment, not secret).
 | `oauth_codes` | `hash` (SHA-256), client, user, workspace, `redirect_uri`, `resource`, `challenge`, `expires_at` | **secret-derived** | Consumed at the token endpoint; expired rows are purged by the scheduled job or periodic purge (2 minutes) | With the user, workspace or client |
 | `oauth_connections` | `id`, `user_id`, `client_id`, `workspace_id`, `client_name`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`, `revoked_reason`, `code_hash` | **personal** (which app a person connected, and when it was last used) and operational | Live for at most 90 days; revoked or expired rows are purged 30 days after they end | The person ("Connected apps"), an owner or admin, `/oauth/revoke`, the client's deletion, the user's deletion (cascade) |
 | `oauth_tokens` | `prefix` (public), `hash`, `kind`, `created_at`, `expires_at`, `rotated_at`, `replaced_by`, `grace_by`, `revoked_at` | **secret-derived** (SHA-256 of 256-bit random values) | Purged once expired (access 1 hour, refresh 30 days), a week after a refresh token's rotation, or once its connection is revoked | With the connection |
-| `credentials` | `sealed` | **secret** (sealed under the master key) | Until deleted or replaced | `admin credentials delete` (refused while a scope uses it) |
-| | `hint` (last four characters of the key), `name`, `status`, `status_code`, `checked_at` | operational (the hint is a small part of a secret: treat as internal) | | |
+| `credentials` | `sealed` | **secret** (sealed under the master key; a storefront key, or an admin key pair of kind `admin-key-pair`, ADR-0020, which holds an API key and an RSA private key) | Until deleted or replaced | `admin credentials delete` (refused while a scope uses it) |
+| | `hint` (last four characters of the key), `name`, `kind`, `gateway` (admin key pairs), `status`, `status_code`, `checked_at` | operational (the hint is a small part of a secret: treat as internal) | | |
 | `member_scopes` (ADR-0018) | `sealed` | **secret** (sealed under the master key, bound to the record) | Until deleted or replaced | The person (`DELETE /me/scopes/{id}`), an owner or admin (`DELETE /member-scopes/{id}`), or the user's deletion (cascade) |
 | | `hint` (last four characters), `name` (free text the person chose), `config` (environment id and store codes), `status`, `status_code`, `checked_at`, `user_id` | **personal** (the name and what a person uses) and operational | | |
 | `scopes` | `config` (environment id, environment type, API kind, website, store, store view and customer group codes), `credential_id` | operational (the environment id identifies a tenant: internal) | Until deleted | `admin scopes delete`; removes its place in workspaces |
@@ -59,9 +59,9 @@ and counters; confidential to the deployment, not secret).
 
 ## Moving a database (transfer bundle)
 
-`admin export` copies users (personal: name, email), their sign-in identities (provider and subject: personal, not secret; never sessions, logins in flight, setup codes or any OAuth table: clients connect again after a move), credentials and members' personal scopes (secret: opened and sealed inside the bundle), scopes,
+`admin export` copies users (personal: name, email), their sign-in identities (provider and subject: personal, not secret; never sessions, logins in flight, setup codes or any OAuth table: clients connect again after a move), credentials (storefront keys and admin key pairs) and members' personal scopes (secret: opened and sealed inside the bundle), scopes,
 workspaces, grants and device-token hashes into one encrypted file. It does not copy the audit log, usage counters or
-revoked and expired tokens. The bundle is a **backup-class artifact**: it holds every storefront key, protected by
+revoked and expired tokens. The bundle is a **backup-class artifact**: it holds every storefront key and admin key pair, protected by
 the transfer key alone. Keep the transfer key apart from the bundle, delete both after the import, and treat a bundle
 that was ever stored unencrypted next to its key as a copy of the plain keys. After an import the Worker's database
 holds the same classes of data as `serve` does, sealed under the Worker's master key.

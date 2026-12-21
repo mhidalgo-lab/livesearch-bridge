@@ -4,7 +4,7 @@
 // authentication on `/mcp/*` and `/admin/*`.
 
 import { authenticate, bearerChallenge, isWorkspaceName } from '@livesearch-bridge/auth';
-import { LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
+import { AdminTokenCache, LimiterPool, ResponseCache, uuidV4 } from '@livesearch-bridge/core';
 import { LATEST_VERSION, type TokenScope } from '@livesearch-bridge/storage';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -41,6 +41,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const oauth = deps.identity?.oauth.enabled === true ? oauthRuntime(deps, deps.identity.oauth) : undefined;
   const shared = {
     pool: new LimiterPool(deps.concurrency),
+    // Imported admin keys and signed tokens (ADR-0020): one per process on `serve`, one per isolate on the Worker
+    // (the app is built once per isolate). Holds no request data; keyed by credential row id and key fingerprint.
+    adminTokens: new AdminTokenCache(),
     responseCache: deps.cache
       ? new ResponseCache({
           maxEntries: 500,

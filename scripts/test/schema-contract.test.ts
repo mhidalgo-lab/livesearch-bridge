@@ -25,6 +25,17 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   // documents, so they are checked against that schema as a proxy until a snapshot of the real one exists.
   LbProductSearchOptimizer: ['catalog-service'],
   LbProductProbeOptimizer: ['catalog-service'],
+  // Admin documents (`api: 'admin'`, ADR-0020) are validated against the `search-admin` snapshot, when one exists.
+  LbAdminProbe: ['search-admin'],
+  LbAdminFacetConfigurations: ['search-admin'],
+  LbAdminFacetsLegacy: ['search-admin'],
+  LbAdminAttributeMetadata: ['search-admin'],
+  LbAdminSynonyms: ['search-admin'],
+  LbAdminSearchAnalytics: ['search-admin'],
+  LbAdminQueryRules: ['search-admin'],
+  LbAdminCategoryRules: ['search-admin'],
+  LbAdminCategoryRuleDetail: ['search-admin'],
+  LbAdminExplainSynonyms: ['search-admin'],
 };
 
 describe('GraphQL documents', () => {
@@ -36,7 +47,7 @@ describe('GraphQL documents', () => {
     ).toEqual(Object.keys(USED_WITH).sort());
   });
 
-  for (const api of ['catalog-service', 'search'] as const) {
+  for (const api of ['catalog-service', 'search', 'search-admin'] as const) {
     const schema = loadSchema(api);
     describe.skipIf(schema === undefined)(`against the ${api} schema`, () => {
       for (const doc of definedDocuments().filter((d) => USED_WITH[d.name]?.includes(api))) {

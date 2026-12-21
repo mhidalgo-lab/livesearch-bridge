@@ -5,22 +5,29 @@
 
 import {
   generateToken,
+  grantHasAdmin,
   isRecentAuth,
   issueSetupCode,
   type KeyRing,
   MAX_LIVE_TOKENS_PER_USER,
   memberCredentialId,
   open,
+  openAdminKeyPair,
   resolveAccess,
   SealError,
   seal,
+  sealAdminKeyPair,
   tokenExpiry,
 } from '@livesearch-bridge/auth';
 import {
   type Clock,
   type FetchLike,
   HARD_LIMITS,
+  importAdminPrivateKey,
   type Logger,
+  PEM_PROBLEM_TEXT,
+  parseAdminUrl,
+  parsePkcs8Pem,
   parseStorefrontUrl,
   type Random,
   type RawScope,
@@ -70,7 +77,13 @@ import { dcrEnabled, OAUTH_DCR_SETTING } from './oauth-settings.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
 import { CLIENT_CURSOR_KEY, isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
 import * as S from './schemas.ts';
-import { type CheckResult, checkKey, type ProbeFn, validateCredential } from './validate.ts';
+import {
+  type CheckResult,
+  checkKey,
+  type ProbeFn,
+  validateAdminCredential,
+  validateCredential,
+} from './validate.ts';
 
 export interface AdminDeps {
   readonly storage: Storage;
@@ -110,6 +123,8 @@ const MEMBER_CHECK_MIN_INTERVAL_MS = 10_000;
 const SCOPE_TEST_MIN_INTERVAL_MS = 2_000;
 
 const MAX_BODY_CHARS = 64 * 1024;
+const passThroughAdminText =
+  'A pass-through workspace never serves the admin group: the admin credential is stored, and pass-through requests bring only a storefront key.';
 const SECRET_FIELDS = ['apiKey', 'credentialId', 'key', 'secret', 'token', 'password'];
 
 // ---- views (never `sealed`, never a token hash)
@@ -137,6 +152,7 @@ const credentialView = (c: CredentialRow): z.infer<typeof S.credentialView> => (
   id: c.id,
   name: c.name,
   kind: c.kind,
+  gateway: c.gateway ?? null,
   hint: c.hint,
   status: c.status,
   statusCode: c.statusCode,
@@ -161,6 +177,7 @@ const scopeView = (s: ScopeRow): z.infer<typeof S.scopeView> => ({
   name: s.name,
   config: storedConfig(s),
   credentialId: s.credentialId,
+  adminCredentialId: s.adminCredentialId ?? null,
   createdAt: s.createdAt,
   updatedAt: s.updatedAt,
 });
@@ -246,6 +263,20 @@ function requireAdmin(p: Principal): void {
 function requireOwner(p: Principal): void {
   if (p.user.role !== 'owner') throw forbidden('This needs the owner role.');
 }
+/**
+ * Who sees admin data is decided by the owner alone (ADR-0020): the admin group reads the store's search
+ * configuration and analytics through a key pair that can also change the store. An administrator may do everything
+ * else, but not widen or change that exposure; the message says which action and why.
+ */
+function requireOwnerForAdminData(p: Principal, action: string): void {
+  if (p.user.role !== 'owner') {
+    throw forbidden(
+      `This needs the owner role: ${action}. It decides who reads the store's admin data (search configuration and analytics) through a key pair that can change the store (ADR-0020).`,
+    );
+  }
+}
+const sameAdminKeyText =
+  'The admin API key is the same as the storefront API key of this scope. They are separate credentials: use the Services Connector key pair for admin (ADR-0020).';
 /**
  * Owners manage anyone's tokens; admins those of members and their own. Members manage none through the API
  * (ADR-0014): an admin does it for them until the panel (phase 5).
@@ -335,6 +366,10 @@ function rawScope(name: string, config: S.ScopeConfig): RawScope {
     const parsed = parseStorefrontUrl(c.storefront.url);
     if ('url' in parsed) c = { ...c, storefront: { ...c.storefront, url: parsed.url } };
   }
+  if (c.api !== 'optimizer' && c.adminUrl !== undefined) {
+    const parsed = parseAdminUrl(c.adminUrl);
+    if ('url' in parsed) c = { ...c, adminUrl: parsed.url };
+  }
   return { name, ...c } as unknown as RawScope;
 }
 function checkedScope(name: string, config: S.ScopeConfig): RawScope {
@@ -421,6 +456,45 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     const c = await storage.getCredential(id);
     if (c === undefined) throw notFound('credential');
     return c;
+  }
+  /** A storefront key; an admin key pair is managed through `/admin-credentials` (owner only) and never here. */
+  async function loadStorefrontCredential(id: string): Promise<CredentialRow> {
+    const c = await loadCredential(id);
+    if (c.kind !== 'storefront-key') {
+      throw invalid(
+        'This credential is an admin key pair. Manage it through /admin-credentials (owner only).',
+      );
+    }
+    return c;
+  }
+  async function loadAdminCredential(id: string): Promise<CredentialRow> {
+    const c = await loadCredential(id);
+    if (c.kind !== 'admin-key-pair') throw notFound('credential');
+    return c;
+  }
+  /** The opened storefront key of a stored credential; undefined when this server's key ring cannot open it. */
+  async function storefrontKeyOf(row: CredentialRow | undefined): Promise<Secret | undefined> {
+    if (row === undefined || row.kind !== 'storefront-key') return undefined;
+    try {
+      return await open(deps.ring, 'storefront-key', row.id, row.sealed);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      return undefined;
+    }
+  }
+  /** The opened API key of a stored admin key pair; undefined when it cannot be opened. */
+  async function adminApiKeyOf(row: CredentialRow | undefined): Promise<Secret | undefined> {
+    if (row === undefined || row.kind !== 'admin-key-pair') return undefined;
+    try {
+      return (await openAdminKeyPair(deps.ring, row.id, row.sealed)).apiKey;
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      return undefined;
+    }
+  }
+  /** Equal by fingerprint, so neither value is compared or kept in the clear. */
+  async function sameKey(a: Secret | undefined, b: Secret | undefined): Promise<boolean> {
+    return a !== undefined && b !== undefined && (await a.fingerprint()) === (await b.fingerprint());
   }
   async function loadWorkspace(id: string): Promise<WorkspaceRow> {
     const w = await storage.getWorkspace(id);
@@ -920,8 +994,18 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       response: S.credentialWithCheck,
       async handle({ principal, params, body, now, audited, storage: st }) {
         requireAdmin(principal);
-        const row = await loadCredential(params.id);
+        const row = await loadStorefrontCredential(params.id);
         const key = new Secret(body.key);
+        // A scope that also holds an admin key pair must not end up with the same key in both roles.
+        for (const scope of (await st.listScopes()).filter(
+          (x) => x.credentialId === row.id && x.adminCredentialId != null,
+        )) {
+          if (
+            await sameKey(key, await adminApiKeyOf(await st.getCredential(scope.adminCredentialId as string)))
+          ) {
+            throw invalid(sameAdminKeyText);
+          }
+        }
         const target = await probeScope(row.id, body.probe);
         await st.updateCredentialSecret(
           row.id,
@@ -952,7 +1036,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       response: S.checkResult,
       async handle({ principal, params, body, audited }) {
         requireAdmin(principal);
-        const row = await loadCredential(params.id);
+        const row = await loadStorefrontCredential(params.id);
         const target = await probeScope(row.id, body);
         if (target === undefined) {
           throw invalid(
@@ -975,11 +1059,241 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       params: S.idParams,
       async handle({ principal, params, audited, storage: st }) {
         requireAdmin(principal);
-        const row = await loadCredential(params.id);
+        const row = await loadStorefrontCredential(params.id);
         if ((await st.listScopes()).some((s) => s.credentialId === row.id)) {
           throw conflict('A scope still uses this credential. Change or delete that scope first.');
         }
         await st.deleteCredential(row.id, audited('credential.delete', row.id));
+        return undefined;
+      },
+    }),
+  );
+
+  // ================= admin key pairs (ADR-0020): owner only
+  /** The private key must be a PKCS#8 RSA PEM this server can sign with; our own message, never the key. */
+  async function requireUsableKeyPair(privateKey: string): Promise<void> {
+    const pem = parsePkcs8Pem(privateKey);
+    if (!pem.ok) throw invalid(`The private key was refused: ${PEM_PROBLEM_TEXT[pem.problem]}.`);
+    try {
+      await importAdminPrivateKey(pem.der);
+    } catch {
+      throw invalid(
+        'The private key was refused: it is a PKCS#8 PEM, but not an RSA private key this server can sign with (RS256).',
+      );
+    }
+  }
+
+  /** The scope an admin check runs against: named, or the first scope this credential is attached to. */
+  async function adminProbeScope(
+    credentialId: string,
+    target: z.infer<typeof S.adminProbeTarget> | undefined,
+  ): Promise<RawScope | undefined> {
+    const rows = await storage.listScopes();
+    if (target !== undefined) {
+      const row = rows.find((r) => r.name === target.scope);
+      if (row === undefined) throw notFound('scope');
+      const raw = scopeFromRow(row);
+      if (raw.api === 'optimizer') throw invalid('A Commerce Optimizer scope has no admin API.');
+      return raw;
+    }
+    for (const row of rows.filter((r) => r.adminCredentialId === credentialId)) {
+      const raw = scopeFromRow(row);
+      if (raw.api !== 'optimizer') return raw;
+    }
+    return undefined;
+  }
+
+  /** Opens the stored key pair and checks it against `raw`; a pair that cannot be opened is a failed credential. */
+  async function checkAdminStored(
+    row: CredentialRow,
+    raw: RawScope,
+    audited: AuditedFn,
+    name = 'admin-credential.status',
+  ): Promise<CheckResult> {
+    let pair: Awaited<ReturnType<typeof openAdminKeyPair>>;
+    try {
+      pair = await openAdminKeyPair(deps.ring, row.id, row.sealed);
+    } catch (error) {
+      if (!(error instanceof SealError)) throw error;
+      const result: CheckResult = {
+        ok: false,
+        status: 'failed',
+        code: 'LB_INTERNAL',
+        message:
+          'The stored admin key pair cannot be opened with the configured master keys. Set the key pair again, or restore the master key that sealed it.',
+        checkedAt: clock.now(),
+        scope: raw.name,
+      };
+      await storage.setCredentialStatus(
+        row.id,
+        result.status,
+        result.code,
+        result.checkedAt,
+        statusAudit(audited, row.id, name)(result),
+      );
+      return result;
+    }
+    return validateAdminCredential(
+      validateDeps,
+      row.id,
+      { ...pair, gateway: row.gateway ?? 'production', id: row.id },
+      raw,
+      statusAudit(audited, row.id, name),
+    );
+  }
+
+  routes.push(
+    route({
+      method: 'post',
+      path: '/admin-credentials',
+      id: 'createAdminCredential',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Store an admin key pair (API key and private key), sealed',
+      description:
+        'The admin read tools (ADR-0020) sign each request with this key pair. It can change every data space of its Commerce project, so only the owner may store one. Both secrets travel in the body only and are never returned: the answer shows name, kind, gateway, hint (last four characters of the API key) and status. The private key must be a PKCS#8 PEM (`openssl pkcs8 -topk8 -nocrypt` converts a PKCS#1 key). With `probe.scope` one signed read-only request checks the pair; a failed check still saves the credential, with status `failed`.',
+      access: 'owner',
+      status: 201,
+      body: S.adminCredentialCreate,
+      response: S.credentialWithCheck,
+      async handle({ principal, body, now, audited, storage: st }) {
+        requireOwner(principal);
+        await requireUsableKeyPair(body.privateKey);
+        if ((await st.getCredentialByName(body.name)) !== undefined) {
+          throw conflict('A credential with this name exists.');
+        }
+        const id = newId();
+        const row: CredentialRow = {
+          id,
+          name: body.name,
+          kind: 'admin-key-pair',
+          gateway: body.gateway,
+          sealed: await sealAdminKeyPair(deps.ring, id, body),
+          hint: new Secret(body.apiKey).hint(),
+          status: 'unknown',
+          statusCode: null,
+          checkedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const target = await adminProbeScope(id, body.probe);
+        await st.createCredential(row, audited('admin-credential.create', id));
+        const check =
+          target === undefined
+            ? null
+            : await validateAdminCredential(
+                validateDeps,
+                id,
+                {
+                  apiKey: new Secret(body.apiKey),
+                  privateKey: new Secret(body.privateKey),
+                  gateway: body.gateway,
+                  id,
+                },
+                target,
+                statusAudit(audited, id, 'admin-credential.status'),
+              );
+        return { ...credentialView(await loadCredential(id)), check };
+      },
+    }),
+    route({
+      method: 'put',
+      path: '/admin-credentials/:id/key',
+      id: 'setAdminCredentialKey',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Replace the key pair (and gateway) of an admin credential, and check it',
+      access: 'owner',
+      status: 200,
+      params: S.idParams,
+      body: S.adminCredentialKeyBody,
+      response: S.credentialWithCheck,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireOwner(principal);
+        const row = await loadAdminCredential(params.id);
+        await requireUsableKeyPair(body.privateKey);
+        const newKey = new Secret(body.apiKey);
+        for (const scope of (await st.listScopes()).filter((x) => x.adminCredentialId === row.id)) {
+          if (scope.credentialId === null) continue;
+          if (await sameKey(newKey, await storefrontKeyOf(await st.getCredential(scope.credentialId)))) {
+            throw invalid(sameAdminKeyText);
+          }
+        }
+        const gateway = body.gateway ?? row.gateway ?? 'production';
+        const target = await adminProbeScope(row.id, body.probe);
+        await st.updateCredentialSecret(
+          row.id,
+          await sealAdminKeyPair(deps.ring, row.id, body),
+          new Secret(body.apiKey).hint(),
+          now,
+          audited('admin-credential.set-key', row.id),
+          gateway,
+        );
+        const check =
+          target === undefined
+            ? null
+            : await validateAdminCredential(
+                validateDeps,
+                row.id,
+                {
+                  apiKey: new Secret(body.apiKey),
+                  privateKey: new Secret(body.privateKey),
+                  gateway,
+                  id: row.id,
+                },
+                target,
+                statusAudit(audited, row.id, 'admin-credential.status'),
+              );
+        return { ...credentialView(await loadCredential(row.id)), check };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/admin-credentials/:id/test',
+      id: 'testAdminCredential',
+      reauth: false,
+      summary: 'Check a stored admin key pair now with one signed read-only request (cost 1)',
+      description:
+        'Runs the `__typename` probe against `scope` (an existing scope) or, with no body, the first scope this credential is attached to. The answer is our own code and sentence, never a key or upstream text.',
+      access: 'owner',
+      status: 200,
+      params: S.idParams,
+      body: S.adminCredentialTestBody,
+      bodyOptional: true,
+      response: S.checkResult,
+      async handle({ principal, params, body, audited, storage: st }) {
+        requireOwner(principal);
+        const row = await loadAdminCredential(params.id);
+        const target = await adminProbeScope(row.id, body);
+        if (target === undefined) {
+          throw invalid(
+            'No scope uses this admin credential yet. Give the check a scope: `scope` (an existing scope name) in the body.',
+          );
+        }
+        // One signed request upstream per check: the slot is claimed atomically before it, like a scope test.
+        if (!(await st.claimCheck('credential', row.id, clock.now(), SCOPE_TEST_MIN_INTERVAL_MS))) {
+          throw conflict('This admin credential was checked a moment ago. Wait a few seconds.');
+        }
+        return checkAdminStored(row, target, audited, 'admin-credential.test');
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/admin-credentials/:id',
+      id: 'deleteAdminCredential',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Delete an admin credential no scope uses',
+      access: 'owner',
+      status: 204,
+      params: S.idParams,
+      async handle({ principal, params, audited, storage: st }) {
+        requireOwner(principal);
+        const row = await loadAdminCredential(params.id);
+        if ((await st.listScopes()).some((s) => s.adminCredentialId === row.id)) {
+          throw conflict('A scope still uses this admin credential. Detach it from that scope first.');
+        }
+        await st.deleteCredential(row.id, audited('admin-credential.delete', row.id));
         return undefined;
       },
     }),
@@ -997,8 +1311,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     }
     if (raw.api === 'optimizer')
       throw invalid('A Commerce Optimizer scope uses no key, so it takes no credential.');
-    if ((await storage.getCredential(credentialId)) === undefined)
-      throw invalid('credentialId is not a known credential.');
+    const credential = await storage.getCredential(credentialId);
+    if (credential === undefined) throw invalid('credentialId is not a known credential.');
+    if (credential.kind !== 'storefront-key') {
+      throw invalid(
+        'credentialId is an admin key pair, which is not a storefront key. Attach it with PUT /scopes/{id}/admin-credential (owner only).',
+      );
+    }
   }
   async function checkAfterSave(
     row: ScopeRow,
@@ -1088,8 +1407,26 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (current === undefined) throw notFound('scope');
         const raw =
           body.config === undefined ? scopeFromRow(current) : checkedScope(current.name, body.config);
+        if (current.adminCredentialId != null) {
+          // The admin key pair reaches every data space of its project and the scope's environment id is what pins it
+          // to one (ADR-0020), so changing the configuration of such a scope is the owner's.
+          if (body.config !== undefined) requireOwner(principal);
+          if (raw.api === 'optimizer') {
+            throw invalid('A Commerce Optimizer scope has no admin API. Detach the admin credential first.');
+          }
+        }
         const credentialId = body.credentialId === undefined ? current.credentialId : body.credentialId;
         await checkCredentialRef(raw, credentialId);
+        if (
+          body.credentialId != null &&
+          current.adminCredentialId != null &&
+          (await sameKey(
+            await storefrontKeyOf(await st.getCredential(body.credentialId)),
+            await adminApiKeyOf(await st.getCredential(current.adminCredentialId)),
+          ))
+        ) {
+          throw invalid(sameAdminKeyText);
+        }
         const patch: Parameters<Storage['updateScope']>[1] = {
           ...(body.config === undefined ? {} : { config: configJson(raw) }),
           ...(body.credentialId === undefined ? {} : { credentialId: body.credentialId }),
@@ -1141,13 +1478,84 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/scopes/:id',
       id: 'deleteScope',
       summary: 'Delete a scope (it leaves its workspaces)',
+      description: 'A scope that has an admin key pair attached can be deleted by the owner only (ADR-0020).',
       access: 'owner or admin',
       status: 204,
       params: S.idParams,
       async handle({ principal, params, audited, storage: st }) {
         requireAdmin(principal);
+        const row = await st.getScope(params.id);
+        if (row?.adminCredentialId != null) {
+          requireOwnerForAdminData(principal, 'delete a scope that has an admin key pair attached');
+        }
         await st.deleteScope(params.id, audited('scope.delete', params.id));
         return undefined;
+      },
+    }),
+  );
+
+  routes.push(
+    route({
+      method: 'put',
+      path: '/scopes/:id/admin-credential',
+      id: 'attachScopeAdminCredential',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Attach an admin key pair to a scope',
+      description:
+        'Only a catalog-service or search scope can have one, and only an `admin-key-pair` credential fits (a storefront key never does). Together with the `admin` group on a workspace, the scope then offers the admin read tools. Owner only.',
+      access: 'owner',
+      status: 200,
+      params: S.idParams,
+      body: S.scopeAdminBody,
+      response: S.scopeView,
+      async handle({ principal, params, body, now, audited, storage: st }) {
+        requireOwner(principal);
+        const row = await st.getScope(params.id);
+        if (row === undefined) throw notFound('scope');
+        if (scopeFromRow(row).api === 'optimizer') {
+          throw invalid('A Commerce Optimizer scope has no admin API, so it takes no admin credential.');
+        }
+        const credential = await st.getCredential(body.credentialId);
+        if (credential === undefined) throw invalid('credentialId is not a known credential.');
+        if (credential.kind !== 'admin-key-pair') {
+          throw invalid('credentialId is a storefront key. Only an admin key pair can be attached here.');
+        }
+        if (
+          row.credentialId !== null &&
+          (await sameKey(
+            await storefrontKeyOf(await st.getCredential(row.credentialId)),
+            await adminApiKeyOf(credential),
+          ))
+        ) {
+          throw invalid(sameAdminKeyText);
+        }
+        await st.updateScope(
+          row.id,
+          { adminCredentialId: credential.id },
+          now,
+          audited('scope.admin-attach', row.id),
+        );
+        return scopeView((await st.getScope(row.id)) as ScopeRow);
+      },
+    }),
+    route({
+      method: 'delete',
+      path: '/scopes/:id/admin-credential',
+      id: 'detachScopeAdminCredential',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Detach the admin key pair from a scope',
+      access: 'owner',
+      status: 200,
+      params: S.idParams,
+      response: S.scopeView,
+      async handle({ principal, params, now, audited, storage: st }) {
+        requireOwner(principal);
+        const row = await st.getScope(params.id);
+        if (row === undefined) throw notFound('scope');
+        await st.updateScope(row.id, { adminCredentialId: null }, now, audited('scope.admin-detach', row.id));
+        return scopeView((await st.getScope(row.id)) as ScopeRow);
       },
     }),
   );
@@ -1200,7 +1608,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       id: 'createWorkspace',
       summary: 'Create a workspace',
       description:
-        'Groups are limited to the servable ones (`admin` and `writes` are reserved). Tools must exist; the call budget cannot exceed the server hard limit. A `pass-through` workspace has no stored scopes.',
+        'Groups are limited to the servable ones (`writes` is reserved). The `admin` group (ADR-0020) is opt-in, owner only, and not for pass-through workspaces. Tools must exist; the call budget cannot exceed the server hard limit. A `pass-through` workspace has no stored scopes.',
       access: 'owner or admin',
       status: 201,
       body: S.workspaceCreate,
@@ -1208,6 +1616,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, body, now, audited, storage: st }) {
         requireAdmin(principal);
         checkTools(body.tools);
+        if (body.groups.includes('admin')) {
+          requireOwner(principal);
+          if (body.mode === 'pass-through') throw invalid(passThroughAdminText);
+        }
         if (body.mode === 'pass-through' && (body.scopes.length > 0 || body.defaultScope !== null)) {
           throw invalid('A pass-through workspace has no stored scopes and no default scope.');
         }
@@ -1268,6 +1680,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const scopes = await scopeNamesOf(w.id);
         checkTools(body.tools);
         const mode = body.mode ?? w.mode;
+        const groups = body.groups ?? w.groups;
+        if (groups.includes('admin')) {
+          if (mode === 'pass-through') throw invalid(passThroughAdminText);
+          if (!w.groups.includes('admin')) requireOwner(principal);
+        }
         const defaultScope = body.defaultScope === undefined ? w.defaultScope : body.defaultScope;
         if (mode === 'pass-through' && (scopes.length > 0 || defaultScope !== null)) {
           throw invalid(
@@ -1305,6 +1722,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       path: '/workspaces/:id/scopes',
       id: 'setWorkspaceScopes',
       summary: 'Replace the scopes of a workspace',
+      description:
+        'Owner only (403 for an administrator) when the workspace has the `admin` group or when a scope added or removed has an admin key pair attached (ADR-0020).',
       access: 'owner or admin',
       status: 200,
       params: S.idParams,
@@ -1320,6 +1739,24 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           );
         }
         const ids = await scopeIds(body.scopes);
+        // Which scopes a workspace holds decides which stores its admin group reads: the owner's call when the
+        // workspace has the group, or when a scope added or removed carries an admin key pair.
+        const before = new Set(await st.workspaceScopeIds(w.id));
+        const after = new Set(ids);
+        const changed = new Set([...before, ...after].filter((id) => before.has(id) !== after.has(id)));
+        if (changed.size > 0) {
+          const touchesAdminKey = (await st.listScopes()).some(
+            (sc) => changed.has(sc.id) && sc.adminCredentialId != null,
+          );
+          if (w.groups.includes('admin') || touchesAdminKey) {
+            requireOwnerForAdminData(
+              principal,
+              w.groups.includes('admin')
+                ? 'change the scopes of a workspace that has the admin group'
+                : 'add or remove a scope that has an admin key pair attached',
+            );
+          }
+        }
         await st.setWorkspaceScopes(
           w.id,
           ids,
@@ -1418,7 +1855,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       recentAuth: true,
       summary: 'Give a user access to a workspace, optionally narrowed',
       description:
-        'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.',
+        'A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace. `groups: null` means every group of the workspace except `admin`: the admin group (ADR-0020) is given only by naming it in `groups`, and only the owner may (an administrator gets 403 otherwise).',
       access: 'owner or admin',
       status: 201,
       body: S.grantCreate,
@@ -1426,6 +1863,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, body, now, audited, storage: st }) {
         requireAdmin(principal);
         const w = await loadWorkspace(body.workspaceId);
+        // `groups: null` never carries the admin group (it means every group but admin): only a grant that names it.
+        if (grantHasAdmin(w.groups, body.groups)) {
+          requireOwnerForAdminData(principal, 'give a grant the admin group');
+        }
         await loadUser(body.userId);
         if (w.mode === 'pass-through' && body.scopes !== null) {
           throw invalid('A pass-through workspace has no stored scopes to narrow.');
@@ -1471,6 +1912,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       reauth: true,
       recentAuth: true,
       summary: 'Change the narrowing of a grant (null clears a field)',
+      description:
+        "Changing a grant that gives the admin group, or giving it, is the owner's (ADR-0020); an administrator gets 403. `groups: null` never carries the admin group.",
       access: 'owner or admin',
       status: 200,
       params: S.idParams,
@@ -1481,6 +1924,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const g = await st.getGrant(params.id);
         if (g === undefined) throw notFound('grant');
         const w = await loadWorkspace(g.workspaceId);
+        // A grant that gives the admin group, before or after the change, is changed by the owner only.
+        const nextGroups = body.groups === undefined ? g.groups : body.groups;
+        if (grantHasAdmin(w.groups, g.groups) || grantHasAdmin(w.groups, nextGroups)) {
+          requireOwnerForAdminData(principal, 'change a grant that gives the admin group');
+        }
         await checkNarrowing(w, body);
         const patch: Parameters<Storage['updateGrant']>[1] = {
           ...(body.scopes === undefined ? {} : { scopes: body.scopes }),

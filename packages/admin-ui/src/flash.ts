@@ -88,7 +88,10 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
   },
   invalid: { kind: 'error', text: 'Some of what you entered is not valid. Check it and try again.' },
   not_found: { kind: 'error', text: 'That item no longer exists.' },
-  not_allowed: { kind: 'error', text: 'Your role does not allow that.' },
+  not_allowed: {
+    kind: 'error',
+    text: "Your role does not allow that. Some changes need an owner: admin key pairs, and anything that decides who can read the store's admin data (the admin group on a workspace or grant, a workspace's scopes, deleting a scope with an admin key pair).",
+  },
   conflict: { kind: 'error', text: 'That conflicts with the current state. Check it and try again.' },
   rate_limited: { kind: 'error', text: 'Too many requests. Wait a minute and try again.' },
   unavailable: {

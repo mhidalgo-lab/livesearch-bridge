@@ -112,7 +112,7 @@ you back to the page afterwards.
 
 | Screen | What it does |
 |---|---|
-| Credentials | Add a storefront key (a password field; it is sealed and never shown again), replace it, check it, delete it. Lists show the last four characters and the status of the last check. |
+| Credentials | Add a storefront key (a password field; it is sealed and never shown again), replace it, check it, delete it. Lists show the type, the last four characters and the status of the last check. Owners also add **admin key pairs** (below). |
 | Scopes | Create and edit data spaces. Choose the API kind first; the form explains the environment id, environment, website, store and store view codes and the customer group. **Test scope** runs the `whoami` probe (one upstream request) and tells whether Live Search accepts the key and whether the scope sees products. |
 | Workspaces | Create (mode, tool groups, tool allow-list, call budget, daily quota, scopes, default scope), edit, disable or enable, delete. The mode is chosen at creation. Each workspace page lists who has access and gives or removes it (a grant page narrows scopes, groups, tools and budget). |
 | Users | Add people, change roles, disable, enable, delete; see and end their sessions, unbind sign-in identities; owners create a setup code for an owner or admin (shown once, with a copy button). Only owners touch owners and admins; the last enabled owner is protected. |
@@ -221,6 +221,64 @@ The answer is our own code and sentence, never the key or upstream text. A faile
 
 A credential that a scope still uses cannot be deleted.
 
+## Admin key pairs (owners only)
+
+The tools, their risks and troubleshooting are in [admin tools](admin-tools.md); this section is the server side.
+
+The admin read tools (ADR-0020: synonyms, merchandising rules, facet configuration, search analytics) need the store's
+Services Connector key pair: an **API key** and an **RSA private key**. That pair can change every data space of its
+Commerce project, so the team server treats it more strictly than a storefront key:
+
+- Only an **owner** can store, replace, delete or attach one (admins and members get 403). Changing the configuration of
+  a scope that has one, and enabling the `admin` group on a workspace, are the owner's too. The group is not in the
+  default groups, and a pass-through workspace never serves it (the request brings only a storefront key).
+- **Who sees admin data is decided by the owner alone.** An administrator can do everything else with workspaces,
+  scopes and grants, but gets 403 (`LB_ADMIN_FORBIDDEN`, "This needs the owner role: ...") when the action would widen
+  or change that exposure: giving a grant the `admin` group, or changing a grant that has it; replacing the scopes of a
+  workspace that has the `admin` group, or adding or removing a scope that has an admin key pair attached (on any
+  workspace); deleting a scope that has an admin key pair attached. An administrator can still give a grant on a
+  workspace that has the `admin` group, as long as the grant does not give `admin`.
+- **A grant never gets `admin` by default.** A grant with `groups: null` means every group of the workspace **except
+  `admin`**; the admin group reaches a person only when it is named in the grant's `groups` (by the owner). So turning
+  the `admin` group on for a workspace later does not extend the grants it already has: each person who should read
+  admin data needs the owner to name it in their grant. (An `admin` named in a grant stays in it; if the workspace
+  drops and later regains the group, it applies again.)
+- The admin API key must differ from the storefront API key of the scope. Attaching a key pair, replacing either key or
+  changing a scope's storefront credential is refused with 400 when the two would be equal (compared by fingerprint,
+  never shown). The credential check (`POST /admin-credentials/{id}/test`) is limited to one every two seconds per
+  credential (409 otherwise).
+- It is one credential of kind `admin-key-pair`: both secrets sealed together under the master key, bound to the
+  credential row, with a `gateway` (`production` or `sandbox`: the gateway the key pair was registered with). Lists show
+  name, kind, gateway, the last four characters of the API key and the status, never a secret.
+- The private key must be an RSA key in **PKCS#8** PEM form (its first line names a `PRIVATE KEY`, with no `RSA` and no
+  `ENCRYPTED`). A PKCS#1 key (first line names an `RSA PRIVATE KEY`) is refused with the fix:
+  `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. An encrypted key is refused too.
+- A scope has at most one, attached after creation. Commerce Optimizer scopes cannot have one; personal scopes (ADR-0018)
+  never do. Admin tools are offered to a caller only when the workspace enables the `admin` group and a scope the caller
+  reaches has an admin key pair.
+- Every change is audited without secrets: `admin-credential.create`, `.set-key`, `.test`, `.status`, `.delete`,
+  `scope.admin-attach`, `scope.admin-detach`. A transfer bundle carries admin key pairs like storefront keys.
+
+In the panel: **Credentials, Add an admin key pair** (a password field for the API key, a text area for the PEM that
+is never filled back in), and on the scope page the **Admin credential** card (attach or detach, owners only). The
+workspace and grant forms show an **admin** box to owners only; an administrator whose workspace or grant already has
+the group keeps it when saving, and a refused change shows that it needs an owner.
+
+```sh
+# API: the secrets travel in the body only and are never echoed
+POST   /admin/v1/admin-credentials            {name, apiKey, privateKey, gateway, probe?: {scope}}
+PUT    /admin/v1/admin-credentials/{id}/key   {apiKey, privateKey, gateway?, probe?: {scope}}
+POST   /admin/v1/admin-credentials/{id}/test  {scope?}     # one signed read-only request (__typename)
+DELETE /admin/v1/admin-credentials/{id}                    # refused while a scope uses it
+PUT    /admin/v1/scopes/{id}/admin-credential {credentialId}
+DELETE /admin/v1/scopes/{id}/admin-credential
+```
+
+The check sends one signed `__typename` query and nothing else. Its answer is our own code and sentence: the gateway
+answers HTTP 403 for a bad signature, the wrong key pair, an expired token and a wrong gateway alike, so
+`LB_UPSTREAM_FORBIDDEN` lists the usual causes. After a leak, rotate the key pair in the Commerce admin (Services
+Connector) and replace it here.
+
 ## Connected apps and OAuth
 
 With `LB_OAUTH=on`, people connect claude.ai, the Claude mobile apps and other OAuth clients from the client itself:
@@ -268,7 +326,7 @@ livesearch-bridge admin grants create --workspace team --user bo@example.com --s
 livesearch-bridge admin grants update <grant id> --reset scopes
 ```
 
-Groups are `core`, `search`, `catalog` and `diagnostics` (`admin` and `writes` are reserved). Tool names must exist, the
+Groups are `core`, `search`, `catalog`, `diagnostics` and `admin` (`writes` is reserved). `admin` is opt-in, owner only, and not for pass-through workspaces (see Admin key pairs). A grant with no groups gets every group of its workspace except `admin`: name `admin` in the grant to give it (owner only). Tool names must exist, the
 call budget is capped at the core hard limit (100; the server's `LB_CALL_BUDGET` ceiling can lower it), and a grant can only narrow its workspace (a subset of its scopes,
 groups and tools, a lower budget). One grant per user and workspace. A disabled user or workspace, or an expired or
 revoked token, gets the same `404` as a workspace that does not exist.

@@ -49,6 +49,42 @@
           "description": "Default: default",
           "required": false,
           "env": "LB_STORE_VIEW_CODE"
+        },
+        "groups": {
+          "type": "string",
+          "title": "Tool groups (optional)",
+          "description": "Comma-separated; default core,search,catalog,diagnostics. Add admin for the admin read tools",
+          "required": false,
+          "env": "LB_GROUPS"
+        },
+        "admin_api_key": {
+          "type": "string",
+          "title": "Admin API key (optional)",
+          "description": "The Services Connector API key; with the private key file it enables the admin read tools",
+          "required": false,
+          "sensitive": true,
+          "env": "LB_ADMIN_API_KEY"
+        },
+        "admin_private_key_file": {
+          "type": "string",
+          "title": "Admin private key file (optional)",
+          "description": "Path of the Services Connector private key (PKCS#8 PEM)",
+          "required": false,
+          "env": "LB_ADMIN_PRIVATE_KEY_FILE"
+        },
+        "admin_gateway": {
+          "type": "string",
+          "title": "Admin gateway (optional)",
+          "description": "production (default) or sandbox",
+          "required": false,
+          "env": "LB_ADMIN_GATEWAY"
+        },
+        "admin_url": {
+          "type": "string",
+          "title": "Commerce admin URL (optional)",
+          "description": "Base URL of the Commerce admin, for links in answers",
+          "required": false,
+          "env": "LB_ADMIN_URL"
         }
       }
     }

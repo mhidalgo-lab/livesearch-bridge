@@ -224,6 +224,12 @@ export function defineIsolationMatrix(target: Target): void {
       diagnose_facet: { attribute: 'color' },
       scan_listing_quality: { phrase: 'tent' },
       check_search_queries: { queries: [{ phrase: 'tent' }] },
+      list_synonyms: {},
+      get_search_performance: {},
+      list_merchandising_rules: {},
+      get_merchandising_rule: { id: 'rule-1' },
+      explain_query_rules: { phrase: 'lamp' },
+      get_facet_config: {},
     };
 
     describe('P3-14 every tool that takes a scope refuses one outside the grant', () => {
@@ -235,7 +241,8 @@ export function defineIsolationMatrix(target: Target): void {
       });
       afterAll(() => w.h.close());
 
-      const scoped = CORE_TOOLS.filter((t) => 'scope' in t.inputSchema.shape);
+      // Admin tools are offered only to a workspace with the admin group and a credential: not part of this matrix.
+      const scoped = CORE_TOOLS.filter((t) => t.group !== 'admin' && 'scope' in t.inputSchema.shape);
 
       it('has an argument sample for every tool (add one when a tool is added)', () => {
         expect(CORE_TOOLS.map((t) => t.name).sort()).toEqual(Object.keys(TOOL_ARGS).sort());

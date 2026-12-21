@@ -41,7 +41,7 @@ export function render(): string {
     for (const [name, p] of props) {
       const req = schema.required?.includes(name) ? 'yes' : '';
       lines.push(
-        `| \`${name}\` | ${typeOf(p)} | ${req} | ${(p.description ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')} |`,
+        `| \`${name}\` | ${typeOf(p)} | ${req} | ${(p.description ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ')} |`,
       );
     }
     lines.push('');

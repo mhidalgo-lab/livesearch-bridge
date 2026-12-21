@@ -2,6 +2,7 @@
 // Everything a tool call may use, injected by the host (ADR-0004). Core never reads a global for request data: a
 // fresh, frozen context is built for every call (THREAT_MODEL T6), so concurrent calls never see each other's state.
 
+import type { AdminTokenCache } from './admin/signer.ts';
 import type { ResponseCache } from './cache.ts';
 import { ErrorCode, LbError } from './errors.ts';
 import type { ScopeSet } from './livesearch/scope.ts';
@@ -130,6 +131,11 @@ export interface SharedServices {
   readonly limiters: LimiterSource;
   /** Upstream responses reused for a short time (P2-15). Absent: caching is off (`LB_CACHE=off`). */
   readonly responseCache?: ResponseCache;
+  /**
+   * Imported admin private keys and signed admin tokens, per credential (ADR-0020). Absent: each admin call imports
+   * and signs for itself, which is correct and slower.
+   */
+  readonly adminTokens?: AdminTokenCache;
 }
 
 /** What `whoami` reports about the workspace a team-server call runs in. Our own configuration, never upstream text. */
@@ -160,6 +166,11 @@ export interface ToolContext {
    * call budget (or what the plan allows in one request). Sorted by name; our own names, `whoami` lists them.
    */
   readonly hiddenByBudget?: readonly string[];
+  /**
+   * Admin tools the caller's groups include but that are not offered because no scope has an admin credential
+   * (ADR-0020). Sorted by name; our own names, `whoami` explains them.
+   */
+  readonly hiddenWithoutAdmin?: readonly string[];
   /** Set by the team server only (absent on stdio). */
   readonly tenant?: TenantInfo;
   /** Test-only upstream override (loopback only, checked by the host). */

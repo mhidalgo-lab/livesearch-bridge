@@ -5,6 +5,7 @@ import {
   ARGUMENT_VOCABULARY,
   CORE_TOOLS,
   collectPropertyNames,
+  DEFAULT_GROUPS,
   inputJsonSchema,
   ToolRegistry,
 } from '../src/index.ts';
@@ -12,8 +13,12 @@ import { connect } from './helpers.ts';
 
 const MAX_DESCRIPTION_CHARS = 600;
 /** tools/list in bytes: a budget, so adding text is a decision (clients pay for it on every turn). */
-// 13 tools take about 23.6 KB (2026-12-14); the budget keeps about 25% headroom for phase 2 and 3 tools.
+// Two budgets, because a caller sees one of two catalogues. The default catalogue (DEFAULT_GROUPS: what a caller
+// without the admin group lists) takes about 24.1 KB (2026-12-21, 13 tools plus the diagnostics of phases 2-5); its
+// budget keeps about 25% headroom. The admin group (ADR-0020) is opt-in and adds six tools; the full catalogue with it
+// enabled takes about 33.1 KB, and its budget keeps about 15% headroom over that. Adding text to either is a decision.
 const TOOLS_LIST_BUDGET_BYTES = 30_000;
+const TOOLS_LIST_WITH_ADMIN_BUDGET_BYTES = 38_000;
 
 describe('catalogue', () => {
   it('registers cleanly', () => {
@@ -60,23 +65,34 @@ describe('catalogue', () => {
     }
   });
 
-  it('keeps tools/list within its budget', async () => {
+  it('keeps tools/list within its budget, with and without the admin group', async () => {
+    const defaults = CORE_TOOLS.filter((x) => DEFAULT_GROUPS.includes(x.group));
+    expect(defaults.length).toBeLessThan(CORE_TOOLS.length);
+    expect(defaults.every((x) => x.group !== 'admin')).toBe(true);
+    const base = await (await connect(undefined, { tools: defaults })).client.listTools();
+    expect(base.tools.map((x) => x.name).sort()).toEqual(defaults.map((x) => x.name).sort());
+    expect(JSON.stringify(base).length).toBeLessThanOrEqual(TOOLS_LIST_BUDGET_BYTES);
+
     const t = await connect();
     const list = await t.client.listTools();
     expect(list.tools.map((x) => x.name).sort()).toEqual(CORE_TOOLS.map((x) => x.name).sort());
-    expect(JSON.stringify(list).length).toBeLessThanOrEqual(TOOLS_LIST_BUDGET_BYTES);
+    expect(JSON.stringify(list).length).toBeLessThanOrEqual(TOOLS_LIST_WITH_ADMIN_BUDGET_BYTES);
     for (const tool of list.tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
   });
 
   it('lists prompts and the filters resource', async () => {
     const t = await connect();
     expect((await t.client.listPrompts()).prompts.map((p) => p.name).sort()).toEqual([
+      'audit-facet-config',
       'audit-search-quality',
       'check-listing-quality',
       'compare-search-scopes',
+      'explain-product-ranking',
       'explain-search-results',
       'investigate-facet',
       'investigate-missing-product',
+      'review-merchandising-rules',
+      'review-search-performance',
     ]);
     const res = await t.client.readResource({ uri: 'livesearch://reference/filters' });
     expect(JSON.stringify(res)).toContain('categoryPath');

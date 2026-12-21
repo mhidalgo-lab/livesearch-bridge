@@ -45,14 +45,34 @@ export function registerCredentials(ui: Hono, kit: UiKit): void {
     <Screen title="Credentials" panel={panel} current={BASE} flash={extra.flash} errors={extra.errors}>
       <p>
         A credential holds a storefront key, sealed on the server. The key is never shown again: only its last
-        four characters and the result of the last check.
+        four characters and the result of the last check. An admin key pair (owners only) is the credential of
+        the admin read tools.
       </p>
+      {panel.viewer.role === 'owner' ? (
+        <p>
+          <a href="/admin/admin-credentials/new">Add an admin key pair</a>
+        </p>
+      ) : null}
       <DataTable<ApiCredential>
         caption="Credentials"
         empty="No credentials yet. Add the first one below."
         rows={page.items}
         columns={[
-          { header: 'Name', cell: (r) => <a href={`${BASE}/${encodeURIComponent(r.id)}`}>{r.name}</a> },
+          {
+            header: 'Name',
+            cell: (r) => (
+              <a
+                href={`${r.kind === 'admin-key-pair' ? '/admin/admin-credentials' : BASE}/${encodeURIComponent(r.id)}`}
+              >
+                {r.name}
+              </a>
+            ),
+          },
+          {
+            header: 'Type',
+            cell: (r) =>
+              r.kind === 'admin-key-pair' ? `Admin key pair (${r.gateway ?? 'unknown'})` : 'Storefront key',
+          },
           { header: 'Key', cell: (r) => <code>{r.hint}</code> },
           { header: 'Status', cell: (r) => <StatusBadge status={r.status} /> },
           {
@@ -219,6 +239,8 @@ export function registerCredentials(ui: Hono, kit: UiKit): void {
         BASE,
       );
       if (row instanceof Response) return row;
+      if (row.kind === 'admin-key-pair')
+        return kit.redirect(`/admin/admin-credentials/${encodeURIComponent(row.id)}`);
       return page.html(detail(page.panel, row, { flash: page.flash }));
     }),
   );

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The access resolver (ADR-0014): a pure function of the rows one storage round trip returned.
 import {
+  type AdminCredential,
+  adminProblems,
   type CommerceScope,
   type RawScope,
   ScopeSet,
@@ -19,6 +21,7 @@ import type {
   WorkspaceMode,
   WorkspaceRow,
 } from '@livesearch-bridge/storage';
+import { openAdminKeyPair } from './admin-key.ts';
 import type { KeyRing } from './keyring.ts';
 import { open, SealError } from './seal.ts';
 
@@ -26,6 +29,8 @@ export interface GrantedScope {
   readonly scope: ScopeRow;
   /** The scope's credential; undefined for scopes that need none. */
   readonly credential: CredentialRow | undefined;
+  /** The scope's `admin-key-pair` credential (ADR-0020), if it has one. */
+  readonly adminCredential?: CredentialRow | undefined;
 }
 
 export interface EffectiveAccess {
@@ -50,6 +55,11 @@ export interface EffectiveAccess {
   readonly toolNames: readonly string[];
   /** Granted tools the effective call budget hides (declared cost above it), sorted by name. */
   readonly hiddenByBudget: readonly string[];
+  /**
+   * Admin tools the groups include but that are not offered because no scope of this caller has an admin credential
+   * (ADR-0020), sorted by name. Always empty in pass-through workspaces, which never offer admin tools.
+   */
+  readonly hiddenWithoutAdmin: readonly string[];
   readonly callBudget: number;
   readonly dailyQuota: number | null;
   readonly resolvedAt: number;
@@ -80,10 +90,36 @@ function registryFor(tools: readonly ToolDefinition[]): ToolRegistry {
   return registry;
 }
 
+/** The group that decides who may read admin data (ADR-0020). */
+export const ADMIN_GROUP = 'admin';
+
+/**
+ * The groups a grant leaves of a workspace's groups. A grant with `groups: null` means "every group of the workspace
+ * except `admin`": the admin group (the store's search configuration and analytics, read through a credential that can
+ * write) is never implied. It is given only by naming it in the grant, which only the owner may do (ADR-0020). So
+ * enabling `admin` on a workspace later never reaches the existing all-groups grants.
+ */
+export function grantGroups(workspaceGroups: readonly string[], grant: readonly string[] | null): string[] {
+  const servable = workspaceGroups.filter((g) => (TOOL_GROUPS as readonly string[]).includes(g));
+  return grant === null ? servable.filter((g) => g !== ADMIN_GROUP) : intersect(servable, grant);
+}
+
+/** True when this grant gives the admin group on this workspace: named in the grant, and the workspace has it. */
+export const grantHasAdmin = (workspaceGroups: readonly string[], grant: readonly string[] | null): boolean =>
+  grantGroups(workspaceGroups, grant).includes(ADMIN_GROUP);
+
 function intersect(a: readonly string[], b: readonly string[] | null): string[] {
   if (b === null) return [...a];
   const set = new Set(b);
   return a.filter((x) => set.has(x));
+}
+
+function isOptimizerConfig(config: string): boolean {
+  try {
+    return (JSON.parse(config) as { api?: unknown } | null)?.api === 'optimizer';
+  } catch {
+    return false;
+  }
 }
 
 function byName(a: ScopeRow, b: ScopeRow): number {
@@ -101,10 +137,7 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
   if (user.disabledAt !== null || workspace.disabledAt !== null) return DENIED;
   if (grant.userId !== user.id || grant.workspaceId !== workspace.id) return DENIED;
 
-  const groups = intersect(
-    workspace.groups.filter((g) => (TOOL_GROUPS as readonly string[]).includes(g)),
-    grant.groups,
-  );
+  const groups = grantGroups(workspace.groups, grant.groups);
   if (groups.length === 0) return DENIED;
 
   const budget = Math.min(
@@ -118,10 +151,26 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
   if (workspace.tools !== null) allowed = intersect(workspace.tools, grant.tools);
   else if (grant.tools !== null) allowed = [...grant.tools];
   const registry = registryFor(deps.tools);
-  const selection = { groups, ...(allowed ? { allowed } : {}) };
+  // Admin tools are offered only when a stored scope the caller reaches has an admin credential (ADR-0020). A
+  // pass-through workspace has no stored scopes, and a personal scope (ADR-0018) never has one.
+  const credentialKinds = new Map(rows.credentials.map((c) => [c.id, c.kind]));
+  const wantedScopes = grant.scopes === null ? undefined : new Set(grant.scopes);
+  const adminAvailable =
+    workspace.mode === 'stored' &&
+    rows.scopes.some(
+      (s) =>
+        (wantedScopes === undefined || wantedScopes.has(s.name)) &&
+        s.adminCredentialId != null &&
+        credentialKinds.get(s.adminCredentialId) === 'admin-key-pair' &&
+        !isOptimizerConfig(s.config),
+    );
+  const selection = { groups, adminAvailable, ...(allowed ? { allowed } : {}) };
   const tools = registry.select({ ...selection, maxCost: budget });
   if (tools.length === 0) return DENIED;
   const hiddenByBudget = registry.hiddenByBudget({ ...selection, maxCost: budget }).map((t) => t.name);
+  const hiddenWithoutAdmin = registry
+    .hiddenWithoutAdmin({ ...selection, maxCost: budget })
+    .map((t) => t.name);
 
   let scopes: GrantedScope[] = [];
   let personalScopes: MemberScopeRow[] = [];
@@ -134,9 +183,11 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
       .sort(byName)
       .filter((s) => wanted === undefined || wanted.has(s.name))
       .flatMap((scope): GrantedScope[] => {
-        if (scope.credentialId === null) return [{ scope, credential: undefined }];
+        const adminCredential =
+          scope.adminCredentialId == null ? undefined : credentials.get(scope.adminCredentialId);
+        if (scope.credentialId === null) return [{ scope, credential: undefined, adminCredential }];
         const credential = credentials.get(scope.credentialId);
-        return credential === undefined ? [] : [{ scope, credential }];
+        return credential === undefined ? [] : [{ scope, credential, adminCredential }];
       });
     // Personal scopes (ADR-0018): added to what the grant leaves, never shadowing a workspace scope of the same name.
     if (workspace.memberScopes) {
@@ -170,6 +221,7 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
       tools: Object.freeze(tools),
       toolNames: Object.freeze(tools.map((t) => t.name)),
       hiddenByBudget: Object.freeze(hiddenByBudget),
+      hiddenWithoutAdmin: Object.freeze(hiddenWithoutAdmin),
       callBudget: budget,
       dailyQuota: workspace.dailyQuota,
       resolvedAt: deps.now,
@@ -210,6 +262,40 @@ function rawFromConfig(name: string, stored: string): RawScope {
   return raw;
 }
 
+/** The admin credential of a stored scope, validated; undefined (and reported) when it cannot be used. */
+async function adminFor(
+  granted: GrantedScope,
+  ring: KeyRing,
+  options: BuildScopesOptions,
+): Promise<AdminCredential | undefined> {
+  const row = granted.scope;
+  if (row.adminCredentialId == null) return undefined;
+  const credential = granted.adminCredential;
+  if (credential === undefined || credential.kind !== 'admin-key-pair' || credential.gateway == null) {
+    options.onSkippedAdmin?.(row.name, 'invalid');
+    return undefined;
+  }
+  let pair: Awaited<ReturnType<typeof openAdminKeyPair>>;
+  try {
+    pair = await openAdminKeyPair(ring, credential.id, credential.sealed);
+  } catch (error) {
+    if (!(error instanceof SealError)) throw error;
+    options.onSkippedAdmin?.(row.name, 'key');
+    return undefined;
+  }
+  const admin: AdminCredential = {
+    apiKey: pair.apiKey,
+    privateKey: pair.privateKey,
+    gateway: credential.gateway,
+    id: credential.id,
+  };
+  if (adminProblems(admin).length > 0) {
+    options.onSkippedAdmin?.(row.name, 'invalid');
+    return undefined;
+  }
+  return admin;
+}
+
 /** The limiter and response-cache identity of a personal scope: distinct per scope, so users never share either. */
 export const memberCredentialId = (id: string): string => `member:${id}`;
 export const isMemberCredentialId = (credentialId: string): boolean => credentialId.startsWith('member:');
@@ -220,6 +306,12 @@ export interface BuildScopesOptions {
    * set and reported here with our own reason code: it is the member's own, so it must not take the workspace down.
    */
   readonly onSkippedPersonal?: (name: string, reason: 'invalid' | 'key') => void;
+  /**
+   * An admin credential that cannot be opened or is not a usable PKCS#8 RSA key is left off its scope (the scope's
+   * storefront tools keep working) and reported here with our own reason code; `ScopeSet.hasAdmin()` then tells the
+   * host whether admin tools can still be offered.
+   */
+  readonly onSkippedAdmin?: (name: string, reason: 'key' | 'invalid') => void;
 }
 
 /**
@@ -236,14 +328,21 @@ export async function buildScopes(
     throw new ScopeBuildError('', 'This workspace has no stored scopes.');
   }
   const built: StoreScope[] = [];
-  for (const { scope: row, credential } of access.scopes) {
+  for (const granted of access.scopes) {
+    const { scope: row, credential } = granted;
     const raw = rawFromConfig(row.name, row.config);
     if (raw.api === 'optimizer') {
       built.push({ ...raw, credentialId: `scope:${row.id}` } as StoreScope);
     } else if (credential === undefined) {
     } else {
       const apiKey = await open(ring, 'storefront-key', credential.id, credential.sealed);
-      built.push({ ...raw, apiKey, credentialId: credential.id } as CommerceScope);
+      const admin = await adminFor(granted, ring, options);
+      built.push({
+        ...raw,
+        apiKey,
+        credentialId: credential.id,
+        ...(admin === undefined ? {} : { admin }),
+      } as CommerceScope);
     }
   }
   for (const row of access.personalScopes) {

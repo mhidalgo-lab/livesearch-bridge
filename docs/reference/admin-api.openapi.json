@@ -20,6 +20,729 @@
     }
   ],
   "paths": {
+    "/admin-credentials": {
+      "post": {
+        "operationId": "createAdminCredential",
+        "summary": "Store an admin key pair (API key and private key), sealed",
+        "description": "The admin read tools (ADR-0020) sign each request with this key pair. It can change every data space of its Commerce project, so only the owner may store one. Both secrets travel in the body only and are never returned: the answer shows name, kind, gateway, hint (last four characters of the API key) and status. The private key must be a PKCS#8 PEM (`openssl pkcs8 -topk8 -nocrypt` converts a PKCS#1 key). With `probe.scope` one signed read-only request checks the pair; a failed check still saves the credential, with status `failed`.\n\nAccess: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "pattern": "^[a-z][a-z0-9_-]*$"
+                  },
+                  "apiKey": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 512,
+                    "pattern": "^[\\x21-\\x7e]+$",
+                    "description": "The Services Connector API key."
+                  },
+                  "privateKey": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 16384,
+                    "description": "The RSA private key as a PKCS#8 PEM (`BEGIN PRIVATE KEY`). Never returned."
+                  },
+                  "gateway": {
+                    "default": "production",
+                    "description": "Which gateway this key pair belongs to.",
+                    "type": "string",
+                    "enum": [
+                      "production",
+                      "sandbox"
+                    ]
+                  },
+                  "probe": {
+                    "type": "object",
+                    "properties": {
+                      "scope": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "^[a-z][a-z0-9_-]*$"
+                      }
+                    },
+                    "required": [
+                      "scope"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "name",
+                  "apiKey",
+                  "privateKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "storefront-key",
+                        "admin-key-pair"
+                      ]
+                    },
+                    "gateway": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "production",
+                            "sandbox"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key."
+                    },
+                    "hint": {
+                      "type": "string",
+                      "description": "The last four characters of the key (the API key, for an admin key pair)."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "statusCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "check": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ok": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "unknown",
+                                "ok",
+                                "failed"
+                              ]
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "checkedAt": {
+                              "type": "number"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "description": "The scope the check ran against (our own label)."
+                            },
+                            "productsVisible": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "ok",
+                            "status",
+                            "code",
+                            "message",
+                            "checkedAt",
+                            "scope"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "kind",
+                    "gateway",
+                    "hint",
+                    "status",
+                    "statusCode",
+                    "checkedAt",
+                    "createdAt",
+                    "updatedAt",
+                    "check"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin-credentials/{id}": {
+      "delete": {
+        "operationId": "deleteAdminCredential",
+        "summary": "Delete an admin credential no scope uses",
+        "description": "Access: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin-credentials/{id}/key": {
+      "put": {
+        "operationId": "setAdminCredentialKey",
+        "summary": "Replace the key pair (and gateway) of an admin credential, and check it",
+        "description": "Access: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "apiKey": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 512,
+                    "pattern": "^[\\x21-\\x7e]+$"
+                  },
+                  "privateKey": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 16384
+                  },
+                  "gateway": {
+                    "description": "Default: unchanged.",
+                    "type": "string",
+                    "enum": [
+                      "production",
+                      "sandbox"
+                    ]
+                  },
+                  "probe": {
+                    "type": "object",
+                    "properties": {
+                      "scope": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "^[a-z][a-z0-9_-]*$"
+                      }
+                    },
+                    "required": [
+                      "scope"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "apiKey",
+                  "privateKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "storefront-key",
+                        "admin-key-pair"
+                      ]
+                    },
+                    "gateway": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "production",
+                            "sandbox"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key."
+                    },
+                    "hint": {
+                      "type": "string",
+                      "description": "The last four characters of the key (the API key, for an admin key pair)."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "statusCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "check": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ok": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "unknown",
+                                "ok",
+                                "failed"
+                              ]
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "checkedAt": {
+                              "type": "number"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "description": "The scope the check ran against (our own label)."
+                            },
+                            "productsVisible": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "ok",
+                            "status",
+                            "code",
+                            "message",
+                            "checkedAt",
+                            "scope"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "kind",
+                    "gateway",
+                    "hint",
+                    "status",
+                    "statusCode",
+                    "checkedAt",
+                    "createdAt",
+                    "updatedAt",
+                    "check"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin-credentials/{id}/test": {
+      "post": {
+        "operationId": "testAdminCredential",
+        "summary": "Check a stored admin key pair now with one signed read-only request (cost 1)",
+        "description": "Runs the `__typename` probe against `scope` (an existing scope) or, with no body, the first scope this credential is attached to. The answer is our own code and sentence, never a key or upstream text.\n\nAccess: owner.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "pattern": "^[a-z][a-z0-9_-]*$"
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "code": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "number"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "description": "The scope the check ran against (our own label)."
+                    },
+                    "productsVisible": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status",
+                    "code",
+                    "message",
+                    "checkedAt",
+                    "scope"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/audit": {
       "get": {
         "operationId": "queryAudit",
@@ -1027,11 +1750,29 @@
                           },
                           "kind": {
                             "type": "string",
-                            "const": "storefront-key"
+                            "enum": [
+                              "storefront-key",
+                              "admin-key-pair"
+                            ]
+                          },
+                          "gateway": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "production",
+                                  "sandbox"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key."
                           },
                           "hint": {
                             "type": "string",
-                            "description": "The last four characters of the key."
+                            "description": "The last four characters of the key (the API key, for an admin key pair)."
                           },
                           "status": {
                             "type": "string",
@@ -1064,6 +1805,7 @@
                           "id",
                           "name",
                           "kind",
+                          "gateway",
                           "hint",
                           "status",
                           "statusCode",
@@ -1264,6 +2006,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -1355,6 +2102,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -1477,11 +2229,29 @@
                     },
                     "kind": {
                       "type": "string",
-                      "const": "storefront-key"
+                      "enum": [
+                        "storefront-key",
+                        "admin-key-pair"
+                      ]
+                    },
+                    "gateway": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "production",
+                            "sandbox"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key."
                     },
                     "hint": {
                       "type": "string",
-                      "description": "The last four characters of the key."
+                      "description": "The last four characters of the key (the API key, for an admin key pair)."
                     },
                     "status": {
                       "type": "string",
@@ -1565,6 +2335,7 @@
                     "id",
                     "name",
                     "kind",
+                    "gateway",
                     "hint",
                     "status",
                     "statusCode",
@@ -1663,11 +2434,29 @@
                     },
                     "kind": {
                       "type": "string",
-                      "const": "storefront-key"
+                      "enum": [
+                        "storefront-key",
+                        "admin-key-pair"
+                      ]
+                    },
+                    "gateway": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "production",
+                            "sandbox"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key."
                     },
                     "hint": {
                       "type": "string",
-                      "description": "The last four characters of the key."
+                      "description": "The last four characters of the key (the API key, for an admin key pair)."
                     },
                     "status": {
                       "type": "string",
@@ -1700,6 +2489,7 @@
                     "id",
                     "name",
                     "kind",
+                    "gateway",
                     "hint",
                     "status",
                     "statusCode",
@@ -1958,6 +2748,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -2049,6 +2844,11 @@
                                   "url"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "adminUrl": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
                               }
                             },
                             "required": [
@@ -2170,11 +2970,29 @@
                     },
                     "kind": {
                       "type": "string",
-                      "const": "storefront-key"
+                      "enum": [
+                        "storefront-key",
+                        "admin-key-pair"
+                      ]
+                    },
+                    "gateway": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "production",
+                            "sandbox"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key."
                     },
                     "hint": {
                       "type": "string",
-                      "description": "The last four characters of the key."
+                      "description": "The last four characters of the key (the API key, for an admin key pair)."
                     },
                     "status": {
                       "type": "string",
@@ -2258,6 +3076,7 @@
                     "id",
                     "name",
                     "kind",
+                    "gateway",
                     "hint",
                     "status",
                     "statusCode",
@@ -2437,6 +3256,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -2528,6 +3352,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -2945,7 +3774,7 @@
       "post": {
         "operationId": "createGrant",
         "summary": "Give a user access to a workspace, optionally narrowed",
-        "description": "A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "description": "A grant can only narrow the workspace (ADR-0014): its scopes, groups, tools and call budget must lie within the workspace. One grant per user and workspace. `groups: null` means every group of the workspace except `admin`: the admin group (ADR-0020) is given only by naming it in `groups`, and only the owner may (an administrator gets 403 otherwise).\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "requestBody": {
           "required": true,
           "content": {
@@ -2983,7 +3812,7 @@
                     "anyOf": [
                       {
                         "minItems": 1,
-                        "maxItems": 4,
+                        "maxItems": 5,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -2991,7 +3820,8 @@
                             "core",
                             "search",
                             "catalog",
-                            "diagnostics"
+                            "diagnostics",
+                            "admin"
                           ]
                         }
                       },
@@ -3328,7 +4158,7 @@
       "patch": {
         "operationId": "updateGrant",
         "summary": "Change the narrowing of a grant (null clears a field)",
-        "description": "Access: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "description": "Changing a grant that gives the admin group, or giving it, is the owner's (ADR-0020); an administrator gets 403. `groups: null` never carries the admin group.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -3367,7 +4197,7 @@
                     "anyOf": [
                       {
                         "minItems": 1,
-                        "maxItems": 4,
+                        "maxItems": 5,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -3375,7 +4205,8 @@
                             "core",
                             "search",
                             "catalog",
-                            "diagnostics"
+                            "diagnostics",
+                            "admin"
                           ]
                         }
                       },
@@ -4633,6 +5464,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -4724,6 +5560,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -5036,6 +5877,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -5127,6 +5973,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -7051,6 +7902,13 @@
                               "null"
                             ]
                           },
+                          "adminCredentialId": {
+                            "description": "The `admin-key-pair` credential of this scope (ADR-0020), or null.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "createdAt": {
                             "type": "number"
                           },
@@ -7063,6 +7921,7 @@
                           "name",
                           "config",
                           "credentialId",
+                          "adminCredentialId",
                           "createdAt",
                           "updatedAt"
                         ],
@@ -7245,6 +8104,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -7336,6 +8200,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -7477,6 +8346,13 @@
                         "null"
                       ]
                     },
+                    "adminCredentialId": {
+                      "description": "The `admin-key-pair` credential of this scope (ADR-0020), or null.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "createdAt": {
                       "type": "number"
                     },
@@ -7540,6 +8416,7 @@
                     "name",
                     "config",
                     "credentialId",
+                    "adminCredentialId",
                     "createdAt",
                     "updatedAt",
                     "check"
@@ -7645,6 +8522,13 @@
                         "null"
                       ]
                     },
+                    "adminCredentialId": {
+                      "description": "The `admin-key-pair` credential of this scope (ADR-0020), or null.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "createdAt": {
                       "type": "number"
                     },
@@ -7657,6 +8541,7 @@
                     "name",
                     "config",
                     "credentialId",
+                    "adminCredentialId",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -7824,6 +8709,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -7915,6 +8805,11 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          "adminUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
                           }
                         },
                         "required": [
@@ -8052,6 +8947,13 @@
                         "null"
                       ]
                     },
+                    "adminCredentialId": {
+                      "description": "The `admin-key-pair` credential of this scope (ADR-0020), or null.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "createdAt": {
                       "type": "number"
                     },
@@ -8115,6 +9017,7 @@
                     "name",
                     "config",
                     "credentialId",
+                    "adminCredentialId",
                     "createdAt",
                     "updatedAt",
                     "check"
@@ -8179,7 +9082,7 @@
       "delete": {
         "operationId": "deleteScope",
         "summary": "Delete a scope (it leaves its workspaces)",
-        "description": "Access: owner or admin.",
+        "description": "A scope that has an admin key pair attached can be deleted by the owner only (ADR-0020).\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "id",
@@ -8194,6 +9097,272 @@
         "responses": {
           "204": {
             "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scopes/{id}/admin-credential": {
+      "put": {
+        "operationId": "attachScopeAdminCredential",
+        "summary": "Attach an admin key pair to a scope",
+        "description": "Only a catalog-service or search scope can have one, and only an `admin-key-pair` credential fits (a storefront key never does). Together with the `admin` group on a workspace, the scope then offers the admin read tools. Owner only.\n\nAccess: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "credentialId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+                  }
+                },
+                "required": [
+                  "credentialId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "config": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "credentialId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "adminCredentialId": {
+                      "description": "The `admin-key-pair` credential of this scope (ADR-0020), or null.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "config",
+                    "credentialId",
+                    "adminCredentialId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "detachScopeAdminCredential",
+        "summary": "Detach the admin key pair from a scope",
+        "description": "Access: owner. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "config": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "credentialId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "adminCredentialId": {
+                      "description": "The `admin-key-pair` credential of this scope (ADR-0020), or null.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "config",
+                    "credentialId",
+                    "adminCredentialId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
@@ -10835,7 +12004,7 @@
       "post": {
         "operationId": "createWorkspace",
         "summary": "Create a workspace",
-        "description": "Groups are limited to the servable ones (`admin` and `writes` are reserved). Tools must exist; the call budget cannot exceed the server hard limit. A `pass-through` workspace has no stored scopes.\n\nAccess: owner or admin.",
+        "description": "Groups are limited to the servable ones (`writes` is reserved). The `admin` group (ADR-0020) is opt-in, owner only, and not for pass-through workspaces. Tools must exist; the call budget cannot exceed the server hard limit. A `pass-through` workspace has no stored scopes.\n\nAccess: owner or admin.",
         "requestBody": {
           "required": true,
           "content": {
@@ -10864,7 +12033,7 @@
                       "diagnostics"
                     ],
                     "minItems": 1,
-                    "maxItems": 4,
+                    "maxItems": 5,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -10872,7 +12041,8 @@
                         "core",
                         "search",
                         "catalog",
-                        "diagnostics"
+                        "diagnostics",
+                        "admin"
                       ]
                     }
                   },
@@ -11307,7 +12477,7 @@
                   },
                   "groups": {
                     "minItems": 1,
-                    "maxItems": 4,
+                    "maxItems": 5,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -11315,7 +12485,8 @@
                         "core",
                         "search",
                         "catalog",
-                        "diagnostics"
+                        "diagnostics",
+                        "admin"
                       ]
                     }
                   },
@@ -11609,7 +12780,7 @@
       "put": {
         "operationId": "setWorkspaceScopes",
         "summary": "Replace the scopes of a workspace",
-        "description": "Access: owner or admin.",
+        "description": "Owner only (403 for an administrator) when the workspace has the `admin` group or when a scope added or removed has an admin key pair attached (ADR-0020).\n\nAccess: owner or admin.",
         "parameters": [
           {
             "name": "id",

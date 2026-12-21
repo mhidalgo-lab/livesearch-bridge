@@ -372,8 +372,12 @@ describe('admin API: scopes, workspaces and grants', () => {
       callBudget: 10,
       mode: 'stored',
     });
+    // The admin group (ADR-0020) is the owner's to enable; `writes` stays reserved for everyone.
+    expect((await h.api('admin', 'POST', '/workspaces', { name: 'w1', groups: ['admin'] })).status).toBe(403);
+    expect(
+      (await h.api('owner', 'POST', '/workspaces', { name: 'w1', groups: ['core', 'admin'] })).status,
+    ).toBe(201);
     for (const body of [
-      { name: 'w1', groups: ['admin'] },
       { name: 'w2', groups: ['writes'] },
       { name: 'w3', tools: ['no_such_tool'] },
       { name: 'w4', callBudget: 101 },
@@ -400,7 +404,7 @@ describe('admin API: scopes, workspaces and grants', () => {
     expect(
       (await h.api('admin', 'PUT', `/workspaces/${ws.body.id}/scopes`, { scopes: ['other'] })).status,
     ).toBe(400);
-    expect((await h.api('admin', 'GET', '/workspaces')).body.items).toHaveLength(1);
+    expect((await h.api('admin', 'GET', '/workspaces')).body.items).toHaveLength(2);
     expect((await h.api('admin', 'DELETE', `/workspaces/${ws.body.id}`)).status).toBe(204);
   });
 

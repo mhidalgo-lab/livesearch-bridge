@@ -35,6 +35,8 @@ jobs:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full history with tags: plan compares the shipped manifests with the release tag through `git show`.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -71,8 +73,6 @@ jobs:
       # Renovate's pull requests carry no changeset. This writes one (a patch) listing what ships differently from the
       # release tag; `changeset version` consumes it in this run, so it never lands on main.
       - name: Changeset for shipped dependency updates
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: node scripts/release.ts dependency-changeset
       - uses: changesets/action/version@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:

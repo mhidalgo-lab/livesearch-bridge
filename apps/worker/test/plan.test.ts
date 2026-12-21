@@ -31,12 +31,25 @@ describe('presets', () => {
     expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBeLessThanOrEqual(45);
   });
 
-  it('Free hides exactly the two tools whose CPU cost cannot fit 10 ms; every other tool fits', () => {
+  it('Free hides exactly the tools whose CPU cost cannot fit 10 ms: two default tools and one admin tool; every other tool fits', () => {
     const free = PLAN_PRESETS.free;
     const ceiling = Math.min(free.callBudget, free.upstreamRequestsPerHttpRequest);
-    const hidden = CORE_TOOLS.filter((t) => t.cost > ceiling).map((t) => t.name);
-    expect(hidden.sort()).toEqual(['check_search_queries', 'diagnose_product_visibility']);
-    // The composites that stay: scan_listing_quality and diagnose_facet cost 6.
+    const hidden = CORE_TOOLS.filter((t) => t.cost > ceiling);
+    // Default catalogue: what a caller without the admin group sees hidden.
+    expect(
+      hidden
+        .filter((t) => t.group !== 'admin')
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(['check_search_queries', 'diagnose_product_visibility']);
+    // Admin tier (ADR-0020): only the rule list, which reads one page of every rule kind, cannot fit.
+    expect(
+      hidden
+        .filter((t) => t.group === 'admin')
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(['list_merchandising_rules']);
+    // The composites that stay: scan_listing_quality cost 6 and diagnose_facet 8 (its admin reads included).
     for (const name of ['scan_listing_quality', 'diagnose_facet']) {
       expect(CORE_TOOLS.find((t) => t.name === name)?.cost, name).toBeLessThanOrEqual(ceiling);
     }
@@ -239,7 +252,7 @@ describe('the Free preset in a request', () => {
 
     const small = await world({ LB_PLAN: 'free', LB_CALL_BUDGET: '5' });
     const [few] = await small.batch([small.call(1, 'whoami', { probe: false })]);
-    const expected = CORE_TOOLS.filter((t) => t.cost > 5)
+    const expected = CORE_TOOLS.filter((t) => t.group !== 'admin' && t.cost > 5)
       .map((t) => t.name)
       .sort();
     expect(few?.structuredContent?.['hiddenByBudget']).toEqual(expected);

@@ -351,7 +351,9 @@ example a new `serve` host with a different master key); it is the same code the
   the value.
 - It re-seals each credential under the Worker's **first** master key, with associated data bound to the record id,
   and then writes everything in one batch (one transaction): all or nothing.
-- It writes audit rows `database.import` and one `credential.create` per credential (ids, never keys).
+- It writes audit rows `database.import` and one `credential.create` per credential (`admin-credential.create` for an
+  admin key pair, ADR-0020; ids, never keys). The Worker keeps imported admin keys and signed tokens in memory per
+  isolate, like its other caches.
 - A bundle may hold at most 900 writes' worth of rows (about 300 users, 300 credentials, 300 scopes, 100 workspaces,
   600 grants and 600 tokens, all together under that sum): D1's Free plan allows 1 000 statements an invocation. A larger
   database is refused with a message; trim old tokens and users first.

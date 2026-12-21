@@ -1,7 +1,7 @@
 ---
 id: P7-02
 title: Admin client and fake
-status: todo
+status: done
 depends: [P7-01]
 adr: ADR-0007
 ---
@@ -12,7 +12,7 @@ Token exchange, token cache per credential in `SharedServices`, typed documents 
 
 ## Acceptance
 
-- [ ] Token cached until shortly before expiry; never logged
-- [ ] Schema snapshot and contract test for admin documents
-- [ ] Registry refuses the `admin` group without an admin credential
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Token cached until shortly before expiry; never logged
+- [x] Schema snapshot and contract test for admin documents
+- [x] Registry refuses the `admin` group without an admin credential
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

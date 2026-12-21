@@ -2,8 +2,9 @@
 // P3-14: the admin API against every role. The list of endpoints comes from the route table (the same one the OpenAPI
 // document is built from) and from the routes the app actually registers, so a new endpoint fails the coverage test
 // until it has a sample here, and then runs through the whole matrix.
-import { seal } from '@livesearch-bridge/auth';
+import { seal, sealAdminKeyPair } from '@livesearch-bridge/auth';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { adminTestKeys, FAKE_ADMIN_API_KEY } from '../../core/test/harness/index.ts';
 import { adminOpenApi } from '../src/index.ts';
 import { noAudit, type Target, type TargetHarness } from './common.ts';
 import { KEYS, seedWorld, type World } from './isolation-world.ts';
@@ -100,6 +101,23 @@ const SAMPLES: Record<string, Sample> = {
   deleteCredential: { params: () => ({ id: 'cr-unused' }) },
   setCredentialKey: { params: () => ({ id: 'cr-north' }), body: { key: 'lb-test-key-extra-0010' } },
   testCredential: { params: () => ({ id: 'cr-north' }) },
+  // Admin key pairs (ADR-0020): `$PEM` is replaced by a generated test key when the request is made.
+  createAdminCredential: {
+    body: {
+      name: 'admin-extra',
+      apiKey: 'lb-test-admin-key-0009',
+      privateKey: '$PEM',
+      gateway: 'production',
+    },
+  },
+  setAdminCredentialKey: {
+    params: () => ({ id: 'ac-north' }),
+    body: { apiKey: 'lb-test-admin-key-0010', privateKey: '$PEM' },
+  },
+  testAdminCredential: { params: () => ({ id: 'ac-north' }), body: { scope: 'north-a' } },
+  deleteAdminCredential: { params: () => ({ id: 'ac-spare' }) },
+  attachScopeAdminCredential: { params: () => ({ id: 'sc-north-a' }), body: { credentialId: 'ac-north' } },
+  detachScopeAdminCredential: { params: () => ({ id: 'sc-north-a' }) },
   listScopes: {},
   createScope: { body: { name: 'extra-scope', config: SCOPE_CONFIG, credentialId: 'cr-north' } },
   getScope: { params: () => ({ id: 'sc-north-a' }) },
@@ -175,6 +193,26 @@ export function defineAdminIsolationMatrix(target: Target): void {
         },
         noAudit(),
       );
+      // Two admin key pairs (one attached to nothing, one spare to delete), sealed like the API seals them.
+      const pem = (await adminTestKeys()).privatePem;
+      for (const id of ['ac-north', 'ac-spare']) {
+        await world.h.storage.createCredential(
+          {
+            id,
+            name: id,
+            kind: 'admin-key-pair',
+            gateway: 'production',
+            sealed: await sealAdminKeyPair(world.h.ring, id, { apiKey: FAKE_ADMIN_API_KEY, privateKey: pem }),
+            hint: FAKE_ADMIN_API_KEY.slice(-4),
+            status: 'unknown',
+            statusCode: null,
+            checkedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          noAudit(),
+        );
+      }
       for (const user of ['memberb', 'admin', 'owner']) {
         await world.h.storage.createSession(
           {
@@ -290,14 +328,16 @@ export function defineAdminIsolationMatrix(target: Target): void {
             : 'mcp' in who
               ? (world.tokens.get(who.mcp) as string)
               : who.raw;
+      const body =
+        sample.body === undefined
+          ? undefined
+          : JSON.stringify(sample.body).replace('"$PEM"', JSON.stringify((await adminTestKeys()).privatePem));
       const res = await world.h.request(
         `/admin/v1${fill(op.template, sample.params?.(subject) ?? {})}${sample.query ?? ''}`,
         {
           method: op.method,
           ...(token === undefined ? {} : { token }),
-          ...(sample.body === undefined
-            ? {}
-            : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(sample.body) }),
+          ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body }),
         },
       );
       return { status: res.status, text: await res.text(), headers: res.headers };

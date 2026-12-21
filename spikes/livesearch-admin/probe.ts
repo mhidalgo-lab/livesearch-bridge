@@ -8,7 +8,8 @@
 // and never sent. The output is behaviour: status codes, scrubbed error messages, field and type names, counts.
 // The report goes to stdout only (redirect it: `… probe.ts > spikes/livesearch-admin/results.local.md`, gitignored);
 // copy what answers a question into RESULTS.md.
-import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import {
   adminReadonlyFetch,
   checkEndpoint,
@@ -156,6 +157,37 @@ if (best !== undefined) {
         `Types that look like the admin surface: ${summary.interestingTypes.join(', ')}`,
       ].join('\n'),
     );
+}
+
+// 3b. Optional: `--schema` saves the full introspection (Adobe's types, fields and arguments; no store data) as the
+// contract-test fixture scripts/fixtures/search-admin-schema.json.gz. Review it before committing.
+const INTROSPECTION = `query LbIntrospection {
+  __schema {
+    queryType { name }
+    mutationType { name }
+    subscriptionType { name }
+    directives { name locations args { name type { ...T } } }
+    types {
+      kind name
+      interfaces { ...T }
+      fields(includeDeprecated: true) { name args { name type { ...T } } type { ...T } }
+      inputFields { name type { ...T } }
+      enumValues(includeDeprecated: true) { name }
+      possibleTypes { name }
+    }
+  }
+}
+fragment T on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }`;
+if (best !== undefined && process.argv.includes('--schema')) {
+  const a = await ask(best, INTROSPECTION);
+  const schema = (a.data as { __schema?: { types?: Array<{ name: string }> } } | undefined)?.__schema;
+  if (schema?.types === undefined) say('3b. Schema', `HTTP ${a.status}; not saved; errors: ${a.errors}`);
+  else {
+    schema.types.sort((x, y) => x.name.localeCompare(y.name));
+    const target = new URL('../../scripts/fixtures/search-admin-schema.json.gz', import.meta.url);
+    writeFileSync(target, gzipSync(`${JSON.stringify(a.data, null, 1)}\n`, { level: 9 }));
+    say('3b. Schema', `${schema.types.length} types saved to scripts/fixtures/search-admin-schema.json.gz`);
+  }
 }
 
 // 4. Optional: read queries the person wrote from the introspection (one per operation in the file). Shapes only.

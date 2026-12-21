@@ -39,8 +39,8 @@ export const roleSchema = z.enum(ROLES as unknown as [string, ...string[]]) as z
   'owner' | 'admin' | 'member'
 >;
 
-/** Groups a workspace may serve: every group but the reserved ones (ADR-0010). */
-export const SERVABLE_GROUPS = TOOL_GROUPS.filter((g) => g !== 'admin' && g !== 'writes');
+/** Groups a workspace may serve: every group but `writes`, which stays reserved (ADR-0010, ADR-0020). */
+export const SERVABLE_GROUPS = TOOL_GROUPS.filter((g) => g !== 'writes');
 const groupEnum = z.enum(SERVABLE_GROUPS as unknown as [string, ...string[]]);
 const toolName = z
   .string()
@@ -126,8 +126,12 @@ export const checkResult = z.object({
 export const credentialView = z.object({
   id: z.string(),
   name: z.string(),
-  kind: z.literal('storefront-key'),
-  hint: z.string().describe('The last four characters of the key.'),
+  kind: z.enum(['storefront-key', 'admin-key-pair']),
+  gateway: z
+    .enum(['production', 'sandbox'])
+    .nullable()
+    .describe('The gateway of an `admin-key-pair` (ADR-0020); null for a storefront key.'),
+  hint: z.string().describe('The last four characters of the key (the API key, for an admin key pair).'),
   status: z.enum(['unknown', 'ok', 'failed']),
   statusCode: z.string().nullable(),
   checkedAt: z.number().nullable(),
@@ -137,6 +141,8 @@ export const credentialView = z.object({
 export const credentialWithCheck = credentialView.extend({ check: checkResult.nullable() });
 
 export const keyText = z.string().min(8).max(512).regex(KEY_TEXT, 'must be printable ASCII without spaces');
+/** The PEM of an admin private key: shape and importability are checked by the route, with our own messages. */
+export const privateKeyText = z.string().min(64).max(16_384);
 
 // ---- scopes
 const storefront = z.strictObject({
@@ -158,6 +164,8 @@ const commerceFields = {
   customerGroup: z.string().min(1).max(40).default(SCOPE_DEFAULTS.customerGroup),
   customerGroupNames: z.record(z.string().max(40), z.string().max(40)).optional(),
   storefront: storefront.optional(),
+  /** The Commerce admin base URL the admin tools build deep links from (P7-09); validated by `scopeProblems`. */
+  adminUrl: z.string().min(1).max(200).optional(),
 };
 const commerceScopeOptions = [
   z.strictObject({ api: z.literal('catalog-service'), ...commerceFields }),
@@ -188,6 +196,10 @@ export const scopeView = z.object({
   name: z.string(),
   config: z.record(z.string(), z.unknown()),
   credentialId: z.string().nullable(),
+  adminCredentialId: z
+    .string()
+    .nullable()
+    .describe('The `admin-key-pair` credential of this scope (ADR-0020), or null.'),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -213,6 +225,28 @@ export const credentialCreate = z.strictObject({
 });
 export const credentialKeyBody = z.strictObject({ key: keyText, probe: probeTarget.optional() });
 export const credentialTestBody = probeTarget.optional();
+
+// ---- admin key pairs (ADR-0020): owner only
+const adminGateway = z.enum(['production', 'sandbox']);
+/** Where an admin check runs: an existing scope, by name (the probe needs its data space and store codes). */
+export const adminProbeTarget = z.strictObject({ scope: slugName });
+export const adminCredentialCreate = z.strictObject({
+  name: slugName,
+  apiKey: keyText.describe('The Services Connector API key.'),
+  privateKey: privateKeyText.describe(
+    'The RSA private key as a PKCS#8 PEM (`BEGIN PRIVATE KEY`). Never returned.',
+  ),
+  gateway: adminGateway.default('production').describe('Which gateway this key pair belongs to.'),
+  probe: adminProbeTarget.optional(),
+});
+export const adminCredentialKeyBody = z.strictObject({
+  apiKey: keyText,
+  privateKey: privateKeyText,
+  gateway: adminGateway.optional().describe('Default: unchanged.'),
+  probe: adminProbeTarget.optional(),
+});
+export const adminCredentialTestBody = adminProbeTarget.optional();
+export const scopeAdminBody = z.strictObject({ credentialId: idParam });
 
 // ---- workspaces
 export const workspaceView = z.object({

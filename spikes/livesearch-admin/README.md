@@ -61,6 +61,9 @@ Optionally, write read queries from the introspection into `queries.local.graphq
 small page sizes. Then add `--queries spikes/livesearch-admin/queries.local.graphql` before the `>` redirect. The
 probe records only each answer's shape (field names, array lengths), never values.
 
+To save the full admin schema for the contract test (P7-02), add `--schema`. It writes Adobe's types, fields and
+arguments, never store data, to `scripts/fixtures/search-admin-schema.json.gz`. Review it before committing.
+
 ## Step 3: record
 
 The probe prints its report on stdout; the command above saves it as `results.local.md` (gitignored). Copy the

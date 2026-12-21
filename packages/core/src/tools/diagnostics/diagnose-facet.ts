@@ -21,6 +21,8 @@ import { attributeRows, facetRows } from '../../livesearch/normalize.ts';
 import { type CommerceScope, describeScope } from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
+import { readFacetConfig } from '../admin/facet-config.ts';
+import { adminReadAllowed } from '../admin/gate.ts';
 import {
   categoryPathArg,
   customerGroupArg,
@@ -68,10 +70,12 @@ export const diagnoseFacet: ToolDefinition = defineTool({
   name: 'diagnose_facet',
   title: 'Diagnose a facet',
   description:
-    'Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 6 Live Search requests.',
+    'Diagnose a facet that is missing or has no bucket for a value, or a bucket count that looks wrong: tests whether the attribute is returned as a facet, the value has a bucket, filtering on the value gives the same count, and what a given SKU carries. Verdict per check. Use get_facets to just list facets and list_search_attributes to look up codes. Not paged. Cold call: up to 8 Live Search requests. The last 2 read get_facet_config data, only for the admin group.',
   kind: 'read',
   group: 'diagnostics',
-  cost: 6,
+  // Six without the admin tier; with it, up to two more: one page of facet configuration and, when that surface
+  // holds nothing, the legacy one (ADR-0020).
+  cost: 8,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveCommerceScope(ctx, args, 'diagnose_facet');
@@ -227,15 +231,71 @@ export const diagnoseFacet: ToolDefinition = defineTool({
       await skuChecks(ctx, scope, args.sku, attribute, args.value, args.phrase, base, checks, ask, unknown);
     }
 
-    notes.push(
-      'Facet configuration (which attributes are facets, their order and bucket limits) cannot be read with the storefront key, so it is not checked here. It lives in the Live Search admin; the admin tool group planned for a later release will read it.',
-    );
+    if (adminReadAllowed(ctx, scope, 'get_facet_config')) {
+      await adminFacetCheck(ctx, scope, attribute, filterable, checks, notes, ask, unknown);
+    } else {
+      notes.push(
+        'Facet configuration (which attributes are facets, their order and bucket limits) cannot be read with the storefront key, so it is not checked here. It lives in the Live Search admin; the admin tool group planned for a later release will read it.',
+      );
+    }
     if (resultTotal === undefined && !('error' in search)) {
       notes.push('The search did not report a total count, so counts were not compared with it.');
     }
     return finish(ctx, scope, attribute, checks, notes, blocks);
   },
 });
+
+/** The facet configuration of the attribute in the admin (one page of the paged surface, else the legacy one). */
+async function adminFacetCheck(
+  ctx: ToolContext,
+  scope: CommerceScope,
+  attribute: string,
+  filterable: boolean | undefined,
+  checks: Check[],
+  notes: string[],
+  ask: <T>(fn: () => Promise<T>) => Promise<T | { error: string }>,
+  unknown: (check: string, r: { error: string }) => number,
+): Promise<void> {
+  const name = 'facet configured in the admin';
+  const read = await ask(() => readFacetConfig(ctx, scope, 1));
+  if ('error' in read) {
+    unknown(name, read);
+    return;
+  }
+  const own = read.facets.find((f) => f.attribute === attribute);
+  if (own !== undefined) {
+    const position = own.position === null ? 'no position' : `position ${own.position}`;
+    const base = `configured as a facet (${read.surface} surface): title "${own.title}", display ${own.display || 'unknown'}, ${position}, bucket limit ${own.maxValues ?? 'unknown'}`;
+    checks.push({
+      check: name,
+      status: filterable === false ? 'fail' : 'pass',
+      detail:
+        filterable === false
+          ? `${base}; but the attribute is not filterable in search, so the facet cannot return values`
+          : base,
+    });
+  } else if (read.facets.length === 0) {
+    checks.push({
+      check: name,
+      status: 'fail',
+      detail:
+        'no facet is configured for this store view on either admin surface (paged and legacy are both empty): no attribute is returned as a facet',
+    });
+  } else if (!read.complete) {
+    checks.push({
+      check: name,
+      status: 'unknown',
+      detail: `not among the first ${read.facets.length} of ${read.totalCount ?? 'more'} facet configurations read; it may be further down (get_facet_config reads more)`,
+    });
+  } else {
+    checks.push({
+      check: name,
+      status: 'fail',
+      detail: `no facet configuration for this attribute among ${read.facets.length} configured for this store view (${read.surface} surface): add one in the Live Search admin${filterable === false ? ' after making the attribute filterable in search' : ''}`,
+    });
+  }
+  notes.push("Facet configuration was read live from the Live Search admin API for this scope's store view.");
+}
 
 /** Attribute metadata checks: filterable (with "did you mean"), sortable, numeric. */
 function metadataChecks(attribute: string, system: boolean, metadata: AttributeMetadata): Check[] {

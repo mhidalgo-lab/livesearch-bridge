@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  type AdminCredential,
+  type AdminTokenCache,
+  type Clock,
   type CommerceScope,
   createBudget,
   DEFAULT_LIMITS,
@@ -17,8 +20,11 @@ import {
   webCryptoRandom,
 } from '../../src/index.ts';
 import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE, FAKE_TENANT_ID, FAKE_VIEW_ID } from './catalog.ts';
+import { adminTestKeys, FAKE_ADMIN_API_KEY } from './fake-admin.ts';
+import { FakeLiveSearch } from './fake-livesearch.ts';
 
 export * from './catalog.ts';
+export * from './fake-admin.ts';
 export * from './fake-livesearch.ts';
 
 export function testScope(overrides: Partial<CommerceScope> = {}): CommerceScope {
@@ -33,6 +39,22 @@ export function testScope(overrides: Partial<CommerceScope> = {}): CommerceScope
     credentialId: 'scope:default',
     ...overrides,
   };
+}
+
+/** A scope with an admin credential for the fake admin API (the key pair is generated per test process). */
+export async function testAdminScope(
+  overrides: Partial<CommerceScope> = {},
+  admin: Partial<AdminCredential> = {},
+): Promise<CommerceScope> {
+  return testScope({
+    admin: {
+      apiKey: new Secret(FAKE_ADMIN_API_KEY),
+      privateKey: new Secret((await adminTestKeys()).privatePem),
+      gateway: 'production',
+      ...admin,
+    },
+    ...overrides,
+  });
 }
 
 export function testOptimizerScope(overrides: Partial<OptimizerScope> = {}): OptimizerScope {
@@ -55,14 +77,19 @@ export interface TestContextOptions {
   readonly grantedTools?: readonly string[];
   /** A response cache shared by the contexts of one test; default: none (every call goes upstream). */
   readonly responseCache?: ResponseCache;
+  /** Shared admin keys and tokens (ADR-0020); default: none, so each admin call imports and signs for itself. */
+  readonly adminTokens?: AdminTokenCache;
+  readonly clock?: Clock;
 }
 
 /** A context like the stdio host builds, with a fresh cache per test. */
 export function testContext(options: TestContextOptions): ToolContext {
+  // The fake gateway judges JWT expiry by the clock the tools sign with, unless the test gave it its own.
+  if (options.clock !== undefined) FakeLiveSearch.owning(options.fetch)?.admin.followClock(options.clock);
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   return {
     requestId: '0123456789abcdef',
-    clock: systemClock,
+    clock: options.clock ?? systemClock,
     random: webCryptoRandom,
     logger: silentLogger,
     budget: createBudget(limits.callBudget),
@@ -77,6 +104,7 @@ export function testContext(options: TestContextOptions): ToolContext {
       fetch: options.fetch,
       limiters: new LimiterPool(5),
       ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
+      ...(options.adminTokens === undefined ? {} : { adminTokens: options.adminTokens }),
     },
     grantedTools: options.grantedTools ?? [],
   };

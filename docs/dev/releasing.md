@@ -11,7 +11,7 @@ Releases are automated by `.github/workflows/release.yml` and **off** until the 
    `server.json`, both `plugin.json` files and both `.mcp.json` files).
    Renovate's pull requests carry no changeset. So when the version is already released (on npm, in a GitHub
    Release and in the MCP Registry), `plan` also compares what the package ships with the tag `v<version>`, read
-   through the GitHub contents API with the job's read-only token. What ships means:
+   from the local git history (`git show`; both jobs check out the full history with its tags). What ships means:
    - the third-party `dependencies` of `apps/cli`;
    - those of the workspace packages tsdown bundles into it (`BUNDLED_PACKAGES` in `scripts/release-deps.ts`, kept in
      step with `apps/cli/tsdown.config.ts` by a test);
@@ -65,7 +65,7 @@ Release and the MCP Registry listing were skipped earlier in that run, so step 4
 ```sh
 node scripts/release.ts sync-version --check
 GH_TOKEN=$(gh auth token) node scripts/release.ts plan   # without a token GitHub may rate-limit the check
-GH_TOKEN=$(gh auth token) node scripts/release.ts dependency-changeset   # writes the changeset if shipped deps changed
+node scripts/release.ts dependency-changeset   # writes the changeset if shipped deps changed (needs the tags: git fetch --tags)
 pnpm build && pnpm check:package && pnpm smoke:stdio
 docker build -f docker/Dockerfile -t livesearch-bridge . && docker run --rm --read-only livesearch-bridge version
 echo -e 'v0.2.0\nv0.3.0' | node scripts/docker-tags.ts 0.2.1   # the tags a release would get

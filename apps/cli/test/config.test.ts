@@ -247,6 +247,69 @@ scopes:
   });
 });
 
+describe('admin links (P7-09)', () => {
+  it('reads LB_ADMIN_URL, normalising the slash, and has none by default', () => {
+    const c = loadConfig({ ...BASE, LB_ADMIN_URL: 'https://admin.example.test/admin/' });
+    expect(c.kind === 'ready' && (c.scopes[0] as CommerceScope).adminUrl).toBe(
+      'https://admin.example.test/admin',
+    );
+    const none = loadConfig(BASE);
+    expect(none.kind === 'ready' && (none.scopes[0] as CommerceScope).adminUrl).toBeUndefined();
+  });
+
+  it('refuses http (outside loopback), credentials, a query and a fragment', () => {
+    for (const bad of [
+      'http://admin.example.test',
+      'https://u:p@admin.example.test',
+      'https://admin.example.test/?x=1',
+      'https://admin.example.test/#top',
+      'admin.example.test',
+    ]) {
+      expect(() => loadConfig({ ...BASE, LB_ADMIN_URL: bad }), bad).toThrow(/admin URL/);
+    }
+  });
+
+  it('reads adminUrl per scope from YAML, with defaults', () => {
+    const f = parseConfigFile(
+      `
+defaults:
+  environmentId: lb-test-0000-env
+  adminUrl: https://admin.example.test/admin
+scopes:
+  a: {}
+  b:
+    adminUrl: https://other.example.test/backoffice/
+`,
+      {},
+    );
+    expect((f.scopes[0] as CommerceScope).adminUrl).toBe('https://admin.example.test/admin');
+    expect((f.scopes[1] as CommerceScope).adminUrl).toBe('https://other.example.test/backoffice');
+    expect(() =>
+      parseConfigFile(
+        'scopes:\n  a:\n    environmentId: lb-test-0000-env\n    adminUrl: http://x.test\n',
+        {},
+      ),
+    ).toThrow(/admin URL/);
+  });
+
+  it('does not apply to a Commerce Optimizer scope', () => {
+    expect(() =>
+      loadConfig({
+        LB_API: 'optimizer',
+        LB_OPTIMIZER_TENANT_ID: 'tenant-1',
+        LB_OPTIMIZER_VIEW_ID: 'view-1',
+        LB_ADMIN_URL: 'https://admin.example.test',
+      }),
+    ).toThrow(/LB_ADMIN_URL/);
+    expect(() =>
+      parseConfigFile(
+        'scopes:\n  v:\n    api: optimizer\n    tenantId: t-1\n    viewId: v-1\n    adminUrl: https://a.example.test\n',
+        {},
+      ),
+    ).toThrow(/adminUrl/);
+  });
+});
+
 describe('Commerce Optimizer scopes (ADR-0013)', () => {
   const OPT = {
     LB_API: 'optimizer',

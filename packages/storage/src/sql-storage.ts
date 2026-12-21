@@ -7,6 +7,7 @@
 import { currentVersion, migrate } from './migrations.ts';
 import type {
   AccessRows,
+  AdminGateway,
   Audited,
   AuditQuery,
   AuditRow,
@@ -66,8 +67,17 @@ const CREDENTIAL = [
   'checked_at',
   'created_at',
   'updated_at',
+  'gateway',
 ] as const;
-const SCOPE = ['id', 'name', 'config', 'credential_id', 'created_at', 'updated_at'] as const;
+const SCOPE = [
+  'id',
+  'name',
+  'config',
+  'credential_id',
+  'created_at',
+  'updated_at',
+  'admin_credential_id',
+] as const;
 const WORKSPACE = [
   'id',
   'name',
@@ -266,6 +276,7 @@ const credentialFrom = (r: Row): CredentialRow => ({
   id: str(r['id']),
   name: str(r['name']),
   kind: str(r['kind']) as CredentialRow['kind'],
+  gateway: strOrNull(r['gateway']) as AdminGateway | null,
   sealed: str(r['sealed']),
   hint: str(r['hint']),
   status: str(r['status']) as CredentialStatus,
@@ -280,6 +291,7 @@ const scopeFrom = (r: Row): ScopeRow => ({
   name: str(r['name']),
   config: str(r['config']),
   credentialId: strOrNull(r['credential_id']),
+  adminCredentialId: strOrNull(r['admin_credential_id']),
   createdAt: num(r['created_at']),
   updatedAt: num(r['updated_at']),
 });
@@ -311,6 +323,16 @@ const workspaceParams = (w: WorkspaceRow): SqlValue[] => [
   w.disabledAt,
   w.createdAt,
   w.updatedAt,
+];
+
+const scopeParams = (s: ScopeRow): SqlValue[] => [
+  s.id,
+  s.name,
+  s.config,
+  s.credentialId,
+  s.createdAt,
+  s.updatedAt,
+  s.adminCredentialId ?? null,
 ];
 
 const memberScopeParams = (m: MemberScopeRow): SqlValue[] => [
@@ -693,6 +715,11 @@ function convertError(error: unknown): never {
   if (message.includes('UNIQUE constraint failed')) {
     throw new StorageConflictError(message, { cause: error });
   }
+  if (message.includes('credential kind mismatch')) {
+    throw new StorageGuardError('a storefront key and an admin key pair cannot stand in for each other', {
+      cause: error,
+    });
+  }
   if (message.includes('FOREIGN KEY constraint failed')) {
     throw new StorageConflictError(`reference constraint failed: ${message}`, { cause: error });
   }
@@ -769,7 +796,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             (SELECT json_group_array(${jsonObject(CREDENTIAL, 'c')})
                FROM (SELECT DISTINCT c.* FROM workspace_scopes ws
                        JOIN scopes s ON s.id = ws.scope_id
-                       JOIN credentials c ON c.id = s.credential_id
+                       JOIN credentials c ON c.id = s.credential_id OR c.id = s.admin_credential_id
                       WHERE ws.workspace_id = w.id ORDER BY c.id) c) AS credentials_json,
             (SELECT json_group_array(${jsonObject(MEMBER_SCOPE, 'm')})
                FROM (SELECT m.* FROM member_scopes m
@@ -1001,14 +1028,16 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           c.checkedAt,
           c.createdAt,
           c.updatedAt,
+          c.gateway ?? null,
         ]),
       ]);
     },
-    async updateCredentialSecret(id, sealed, hint, now, a) {
+    async updateCredentialSecret(id, sealed, hint, now, a, gateway) {
       await changeExisting('credentials', id, a, [
         updateStatement('credentials', id, [
           ['sealed', sealed],
           ['hint', hint],
+          ...(gateway === undefined ? [] : ([['gateway', gateway]] as Array<[string, SqlValue]>)),
           ['status', 'unknown'],
           ['status_code', null],
           ['checked_at', null],
@@ -1051,7 +1080,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     async listSealedPage(afterId, limit) {
       const rows = await all({
         sql: `SELECT id, sealed, kind FROM (
-                SELECT id, sealed, 'storefront-key' AS kind FROM credentials
+                SELECT id, sealed, kind FROM credentials
                 UNION ALL
                 SELECT id, sealed, 'member-scope' AS kind FROM member_scopes
               ) WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?`,
@@ -1082,14 +1111,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
 
     // ---- scopes
     async createScope(s, a) {
-      await create(a, [
-        insert('scopes', SCOPE, [s.id, s.name, s.config, s.credentialId, s.createdAt, s.updatedAt]),
-      ]);
+      await create(a, [insert('scopes', SCOPE, scopeParams(s))]);
     },
     async updateScope(id, patch, now, a) {
       const sets: Array<[string, SqlValue]> = [];
       if (patch.config !== undefined) sets.push(['config', patch.config]);
       if (patch.credentialId !== undefined) sets.push(['credential_id', patch.credentialId]);
+      if (patch.adminCredentialId !== undefined) sets.push(['admin_credential_id', patch.adminCredentialId]);
       sets.push(['updated_at', now]);
       await changeExisting('scopes', id, a, [updateStatement('scopes', id, sets)]);
     },
@@ -1399,12 +1427,11 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             c.checkedAt,
             c.createdAt,
             c.updatedAt,
+            c.gateway ?? null,
           ]),
         ),
         ...input.memberScopes.map((m) => guardedInsert('member_scopes', MEMBER_SCOPE, memberScopeParams(m))),
-        ...input.scopes.map((s) =>
-          guardedInsert('scopes', SCOPE, [s.id, s.name, s.config, s.credentialId, s.createdAt, s.updatedAt]),
-        ),
+        ...input.scopes.map((s) => guardedInsert('scopes', SCOPE, scopeParams(s))),
         ...input.workspaces.flatMap(({ row: w, scopeIds }) => [
           guardedInsert('workspaces', WORKSPACE, [...workspaceParams(w)]),
           ...uniqueIds(scopeIds).map((sid) =>

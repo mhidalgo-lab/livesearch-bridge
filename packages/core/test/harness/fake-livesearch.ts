@@ -3,6 +3,7 @@
 // server sends (by operation name) over the synthetic catalog, with the behaviours the tools rely on: scope headers,
 // customer-group hashing, visibility, stock, category paths, facets, paging, and productView gaps reported through
 // `extensions.valueCompletion`. It is not a GraphQL implementation: it checks the operation name and variables only.
+
 import {
   CATALOG,
   CATEGORIES,
@@ -17,6 +18,7 @@ import {
   FILTERABLE,
   SORTABLE,
 } from './catalog.ts';
+import { FakeAdmin, type FakeAdminOptions } from './fake-admin.ts';
 
 interface Clause {
   attribute: string;
@@ -45,6 +47,8 @@ export interface FakeOptions {
   readonly categories?: readonly FakeCategory[];
   /** Attributes the search returns a facet for, in order; default: color and material (price is always there). */
   readonly facetAttributes?: readonly string[];
+  /** Options of the admin side (`/search-admin/graphql`, ADR-0020). */
+  readonly admin?: FakeAdminOptions;
 }
 
 async function sha1(text: string): Promise<string> {
@@ -54,13 +58,24 @@ async function sha1(text: string): Promise<string> {
 
 const GROUP_IDS = ['0', '1', '2', '3'];
 
+const FAKES = new WeakMap<object, FakeLiveSearch>();
+
 export class FakeLiveSearch {
+  /** The fake that owns a `fetch` it handed out, if any. */
+  static owning(fetch: unknown): FakeLiveSearch | undefined {
+    return typeof fetch === 'function' ? FAKES.get(fetch) : undefined;
+  }
+
   readonly requests: RecordedRequest[] = [];
+  /** The admin API: requests to its path go here, not to `requests`. */
+  readonly admin: FakeAdmin;
   readonly #opts: FakeOptions;
   #failures = 0;
 
   constructor(options: FakeOptions = {}) {
     this.#opts = options;
+    this.admin = new FakeAdmin(options.admin);
+    FAKES.set(this.fetch, this);
   }
 
   get catalog(): readonly FakeProduct[] {
@@ -77,6 +92,7 @@ export class FakeLiveSearch {
 
   /** A `fetch` implementation. */
   readonly fetch = async (url: string, init: RequestInit): Promise<Response> => {
+    if (FakeAdmin.handles(url)) return this.admin.handle(url, init);
     const headers: Record<string, string> = {};
     new Headers(init.headers).forEach((v, k) => {
       headers[k] = v;

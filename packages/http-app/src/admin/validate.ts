@@ -4,6 +4,7 @@
 // needs a scope: the caller names one, gives one inline, or the first scope that references the credential is used.
 // The result is our own code and our own sentence; neither the key nor any upstream text is ever part of it.
 import {
+  type AdminCredential,
   type Clock,
   createBudget,
   DEFAULT_LIMITS,
@@ -13,6 +14,7 @@ import {
   LimiterPool,
   type Logger,
   probe,
+  probeAdmin,
   type Random,
   type RawScope,
   ScopeSet,
@@ -175,6 +177,105 @@ export async function validateCredential(
   audited: (result: CheckResult) => Audited,
 ): Promise<CheckResult> {
   const result = await (deps.probe ?? ((k, r) => checkKey(deps, k, r)))(key, raw);
+  await deps.storage.setCredentialStatus(
+    credentialId,
+    result.status,
+    result.code,
+    result.checkedAt,
+    audited(result),
+  );
+  return result;
+}
+
+// ---- admin key pairs (ADR-0020)
+
+/** Our own words for how an admin check failed; the gateway tells its failures apart only by HTTP status. */
+function describeAdmin(error: unknown): Outcome {
+  const code = isLbError(error) ? error.code : ErrorCode.Internal;
+  switch (code) {
+    case ErrorCode.UpstreamForbidden:
+    case ErrorCode.UpstreamAuth:
+      return {
+        status: 'failed',
+        code: ErrorCode.UpstreamForbidden,
+        message:
+          'The admin API refused the signed request (HTTP 403) and does not say why. The API key and private key may not be a pair, the gateway may not be the one this key pair was registered with, the server clock may be off, or the key pair may have been revoked.',
+      };
+    case ErrorCode.UpstreamRejected:
+      return {
+        status: 'failed',
+        code,
+        message:
+          'The admin API accepted the signature but rejected the request. The environment id of the scope is probably wrong, or its data space belongs to the other gateway.',
+      };
+    default:
+      return describe(error);
+  }
+}
+
+/**
+ * The admin check: one signed `__typename` query (`LbAdminProbe`) against the scope's data space with the key pair.
+ * Reads nothing; the result is our own code and sentence.
+ */
+export async function checkAdminKey(
+  deps: Omit<ValidateDeps, 'storage'>,
+  admin: AdminCredential,
+  raw: RawScope,
+): Promise<CheckResult> {
+  const checkedAt = deps.clock.now();
+  if (raw.api === 'optimizer') {
+    return {
+      ok: false,
+      status: 'failed',
+      code: ErrorCode.InputInvalid,
+      message: 'A Commerce Optimizer scope has no admin API.',
+      checkedAt,
+      scope: raw.name,
+    };
+  }
+  const scope = { ...raw, credentialId: 'admin-check', admin } as StoreScope;
+  const ctx: ToolContext = Object.freeze({
+    requestId: 'admin-check',
+    clock: deps.clock,
+    random: deps.random,
+    logger: deps.logger,
+    budget: createBudget(PROBE_BUDGET),
+    limits: { ...DEFAULT_LIMITS, callBudget: PROBE_BUDGET, requestTimeoutMs: PROBE_TIMEOUT_MS },
+    scopes: new ScopeSet([scope]),
+    services: { fetch: deps.fetch, limiters: new LimiterPool(1) },
+    grantedTools: [],
+    ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
+  });
+  try {
+    await probeAdmin(ctx, scope);
+    return {
+      ok: true,
+      status: 'ok',
+      code: null,
+      message: 'The admin API accepted the signed request.',
+      checkedAt,
+      scope: raw.name,
+    };
+  } catch (error) {
+    const outcome = describeAdmin(error);
+    if (outcome.code === ErrorCode.Internal) {
+      deps.logger.error('admin credential check failed', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+    return { ok: false, ...outcome, checkedAt, scope: raw.name };
+  }
+}
+
+/** Checks an admin key pair and records status, code and time with the audit row in one batch. */
+export async function validateAdminCredential(
+  deps: ValidateDeps,
+  credentialId: string,
+  admin: AdminCredential,
+  raw: RawScope,
+  audited: (result: CheckResult) => Audited,
+): Promise<CheckResult> {
+  const result = await checkAdminKey(deps, admin, raw);
   await deps.storage.setCredentialStatus(
     credentialId,
     result.status,

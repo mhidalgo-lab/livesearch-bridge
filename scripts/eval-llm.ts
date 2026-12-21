@@ -131,6 +131,18 @@ function openAiConversation(tools: McpTool[], question: string): Conversation {
   const base = (process.env['EVAL_BASE_URL'] ?? '').replace(/\/+$/, '');
   if (base === '')
     throw new Error('EVAL_BASE_URL is required with EVAL_PROVIDER=openai (e.g. http://localhost:3001/v1)');
+  // The dataset's questions and the tool list are sent to this endpoint by design: hold it to a plain http(s) URL
+  // without credentials, query or fragment, so the eval data goes only where the person running it pointed it.
+  const parsed = URL.canParse(base) ? new URL(base) : undefined;
+  if (
+    parsed === undefined ||
+    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  )
+    throw new Error('EVAL_BASE_URL must be an http(s) URL without credentials, query or fragment.');
   const key = process.env['EVAL_API_KEY'];
   const defs = tools.map((t) => ({
     type: 'function',

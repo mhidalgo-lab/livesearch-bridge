@@ -21,7 +21,21 @@ const cliPackage = JSON.parse(read('apps/cli/package.json')) as {
   mcpName: string;
   repository: { url: string };
 };
-const version = cliPackage.version;
+
+/**
+ * Values from package.json that go into URLs (registry search, GitHub releases): each must match a strict pattern,
+ * so a tampered manifest cannot point a request elsewhere or smuggle a query (CodeQL js/file-access-to-http).
+ */
+function checked(value: unknown, pattern: RegExp, what: string): string {
+  if (typeof value !== 'string' || !pattern.test(value))
+    throw new Error(`apps/cli/package.json: ${what} is not valid.`);
+  return value;
+}
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const MCP_NAME_RE = /^[a-z0-9.-]+\/[a-z0-9._-]+$/i;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const version = checked(cliPackage.version, SEMVER_RE, 'version');
+const mcpName = checked(cliPackage.mcpName, MCP_NAME_RE, 'mcpName');
 
 /** Every file that repeats the version, with the content it must have. */
 function expectedFiles(): Map<string, string> {
@@ -92,50 +106,54 @@ async function exists(url: string, headers: Record<string, string> = {}): Promis
 
 async function inRegistry(): Promise<boolean | undefined> {
   try {
-    const url = `${REGISTRY}/v0/servers?search=${encodeURIComponent(cliPackage.mcpName)}`;
+    const url = `${REGISTRY}/v0/servers?search=${encodeURIComponent(mcpName)}`;
     const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return undefined;
     const body = (await res.json()) as { servers?: Array<{ server?: { name?: string; version?: string } }> };
-    return (body.servers ?? []).some(
-      (s) => s.server?.name === cliPackage.mcpName && s.server?.version === version,
-    );
+    return (body.servers ?? []).some((s) => s.server?.name === mcpName && s.server?.version === version);
   } catch {
     return undefined;
   }
 }
 
 function repository(): string {
-  return (
+  return checked(
     process.env['GITHUB_REPOSITORY'] ??
-    cliPackage.repository.url.replace(/^git\+https:\/\/github\.com\/|\.git$/g, '')
+      cliPackage.repository.url.replace(/^git\+https:\/\/github\.com\/|\.git$/g, ''),
+    REPO_RE,
+    'the repository (owner/name)',
   );
 }
 
-/** A file as it was at a tag, through the contents API; undefined when it does not exist there. Throws when unreadable. */
-async function readAtTag(repo: string, tag: string, path: string): Promise<string | undefined> {
-  const token = process.env['GH_TOKEN'];
-  const res = await fetch(
-    `https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(tag)}`,
-    {
-      headers: {
-        accept: 'application/vnd.github.raw+json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      signal: AbortSignal.timeout(15_000),
-    },
-  );
-  if (res.status === 404) return undefined;
-  if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${path} at ${tag}`);
-  return res.text();
+/**
+ * A file as it was at a release tag, read from the local git history (`git show`), never over the network: the
+ * release jobs check out the full history with its tags. Undefined when the file does not exist at the tag; throws
+ * when the tag is not there (the caller then skips the comparison).
+ */
+function readAtTag(tag: string, path: string): string | undefined {
+  // Only the fixed list of shipped files, at a release tag of a checked version.
+  if (!(SHIPPED_FILES as readonly string[]).includes(path) || !/^v[0-9A-Za-z.-]+$/.test(tag))
+    throw new Error('readAtTag: refused a path or tag outside the release check.');
+  const git = (args: string[]): string =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
+  } catch {
+    throw new Error(`tag ${tag} is not in the local history (fetch it, or check out with full history)`);
+  }
+  try {
+    return git(['show', `refs/tags/${tag}:${path}`]);
+  } catch {
+    return undefined;
+  }
 }
 
 /** What ships differently from tag `v<version>`: changelog lines, or undefined when the tag could not be read. */
 async function changesSinceRelease(): Promise<string[] | undefined> {
   const tag = `v${version}`;
-  const repo = repository();
   try {
     const old = new Map<string, string | undefined>();
-    for (const path of SHIPPED_FILES) old.set(path, await readAtTag(repo, tag, path));
+    for (const path of SHIPPED_FILES) old.set(path, readAtTag(tag, path));
     // Without the CLI manifest the tag is not a release of this package (or does not exist): nothing to compare.
     if (old.get('apps/cli/package.json') === undefined) return undefined;
     const current = (path: string): string | undefined => {
@@ -157,6 +175,10 @@ async function changesSinceRelease(): Promise<string[] | undefined> {
   }
 }
 
+/** What a dependency change line may contain: package names, versions, image refs and digests, and our own words. */
+const SAFE_LINE_RE = /^[\w@/.:+~^ `()\u2192,-]{1,300}$/;
+const PACKAGE_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+
 async function dependencyChangesetCommand(): Promise<number> {
   const lines = await changesSinceRelease();
   if (lines === undefined || lines.length === 0) {
@@ -164,7 +186,16 @@ async function dependencyChangesetCommand(): Promise<number> {
     return 0;
   }
   const path = '.changeset/dependency-updates.md';
-  writeFileSync(new URL(path, root), dependencyChangeset(cliPackage.name, lines));
+  // The lines describe files read from a release tag: keep only plain changelog characters before writing them, so
+  // nothing in an old manifest can add front matter or markup to the changeset.
+  const safe = lines.filter((l) => SAFE_LINE_RE.test(l));
+  if (safe.length !== lines.length)
+    console.error(`Dropped ${lines.length - safe.length} unexpected line(s).`);
+  if (safe.length === 0) return 0;
+  writeFileSync(
+    new URL(path, root),
+    dependencyChangeset(checked(cliPackage.name, PACKAGE_NAME_RE, 'name'), safe),
+  );
   console.log(`Wrote ${path}:\n${lines.map((l) => `- ${l}`).join('\n')}`);
   return 0;
 }

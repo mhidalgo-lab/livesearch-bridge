@@ -39,6 +39,7 @@ const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
   LbWriteReadSynonyms: ['search-admin'],
   LbWriteReadSearchRules: ['search-admin'],
   LbWriteReadCategoryRule: ['search-admin'],
+  LbWriteFindCategory: ['search-admin'],
 };
 
 describe('GraphQL documents', () => {

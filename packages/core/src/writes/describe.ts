@@ -113,8 +113,34 @@ export const LIVE_TEXT = 'LIVE: shoppers see this as soon as you approve.';
 export const NOT_LIVE_TEXT =
   'Not live: shoppers see no difference until the rule is enabled or its schedule starts.';
 
-/** The whole change in plain text, for an elicitation. */
+function previewLines(preview: NonNullable<ChangeRecord['preview']>): string[] {
+  return [
+    '',
+    `${preview.title}:`,
+    ...preview.rows.map(
+      (r) =>
+        `  ${preview.columns
+          .filter((c) => (r[c] ?? '') !== '')
+          .map((c) => `${c} ${typeof r[c] === 'number' ? r[c] : q(r[c])}`)
+          .join(', ')}`,
+    ),
+  ];
+}
+
+/**
+ * The whole change in plain text, for an elicitation. The preview of today's results is context: when it does not fit,
+ * the message says so. The change itself is never shortened.
+ */
 export function approvalMessage(change: ChangeRecord, storeView: string): string {
+  const message = changeMessage(change, storeView);
+  if (change.preview === null) return message;
+  const full = `${message}\n${previewLines(change.preview).join('\n')}`;
+  return full.length <= MAX_ELICITATION_CHARS
+    ? full
+    : `${message}\n\nThe preview of today's results is too long to show here; it is in the tool result.`;
+}
+
+function changeMessage(change: ChangeRecord, storeView: string): string {
   const rows = diffRows(change);
   return [
     `${changeTitle(change)} in scope "${change.scopeName}" (${storeView}).`,

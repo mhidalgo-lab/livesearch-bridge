@@ -18,7 +18,9 @@ import { checkSearchQueries } from './search/check-search-queries.ts';
 import { getFacets } from './search/get-facets.ts';
 import { getSearchSuggestions } from './search/get-search-suggestions.ts';
 import { searchProducts } from './search/search-products.ts';
+import { deleteCategoryRule, setCategoryRule } from './writes/category-rules.ts';
 import { listChanges, undoChange } from './writes/changes.ts';
+import { createSearchRule, deleteSearchRule, setSearchRuleStatus, updateSearchRule } from './writes/rules.ts';
 import { createSynonymGroup, deleteSynonymGroup, updateSynonymGroup } from './writes/synonyms.ts';
 
 /** Every tool this release ships, in catalogue order. */
@@ -45,6 +47,12 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   createSynonymGroup,
   updateSynonymGroup,
   deleteSynonymGroup,
+  createSearchRule,
+  updateSearchRule,
+  setSearchRuleStatus,
+  deleteSearchRule,
+  setCategoryRule,
+  deleteCategoryRule,
   listChanges,
   undoChange,
 ] as unknown as ToolDefinition[]);

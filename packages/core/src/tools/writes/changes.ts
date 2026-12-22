@@ -103,6 +103,10 @@ export const undoChange: ToolDefinition = defineWriteTool({
         hint: 'Undoing would overwrite a later edit. Read the item and propose the change you want instead.',
       });
     let after = change.before;
+    if (after === null && change.target.kind === 'search-rules' && current?.['status'] !== 'INACTIVE')
+      throw new LbError(ErrorCode.WriteRefused, 'Undoing this would delete an enabled rule.', {
+        hint: 'Disable it with set_search_rule_status (status inactive), have that approved, then use delete_search_rule.',
+      });
     if (after !== null && change.target.kind === 'category-rule') {
       // A deleted category rule comes back as a new rule; an existing one keeps its id.
       const { ruleId: _old, ...rest } = after;

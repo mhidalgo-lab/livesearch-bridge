@@ -140,6 +140,14 @@ export const ARGUMENT_VOCABULARY: readonly string[] = Object.freeze([
   'terms',
   'add_terms',
   'remove_terms',
+  'name',
+  'description',
+  'conditions',
+  'match',
+  'actions',
+  'remove_skus',
+  'scheduled',
+  'clear_schedule',
 ]);
 
 /** The scope a call runs in: the named (or default) scope with an optional customer group override. */

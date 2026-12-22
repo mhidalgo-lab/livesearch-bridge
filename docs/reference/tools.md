@@ -28,6 +28,12 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | [`create_synonym_group`](#create_synonym_group) | writes | 4 |
 | [`update_synonym_group`](#update_synonym_group) | writes | 4 |
 | [`delete_synonym_group`](#delete_synonym_group) | writes | 4 |
+| [`create_search_rule`](#create_search_rule) | writes | 6 |
+| [`update_search_rule`](#update_search_rule) | writes | 6 |
+| [`set_search_rule_status`](#set_search_rule_status) | writes | 6 |
+| [`delete_search_rule`](#delete_search_rule) | writes | 4 |
+| [`set_category_rule`](#set_category_rule) | writes | 6 |
+| [`delete_category_rule`](#delete_category_rule) | writes | 6 |
 | [`list_changes`](#list_changes) | writes | 0 |
 | [`undo_change`](#undo_change) | writes | 4 |
 
@@ -309,6 +315,84 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Id of the synonym group, exactly as listed. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## create_search_rule
+
+**Create a search rule.** Propose a new merchandising rule for search phrases: pin, boost, bury or hide SKUs. It is saved disabled, or with scheduled it goes live by itself at from. A person must approve it; you cannot. The preview searches the condition values today. Check list_merchandising_rules for an existing rule first; enable with set_search_rule_status. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Rule name. |
+| `description` | string |  | What the rule is for. |
+| `conditions` | array | yes | Tests on the search phrase, e.g. [{"type":"contains","value":"lamp"}]. |
+| `match` | `any` \| `all` |  | any: one condition is enough. all: every one. |
+| `actions` | array | yes | One per SKU. |
+| `from` | string |  | Schedule start, ISO date or date-time (UTC); needs to. |
+| `to` | string |  | Schedule end; a date includes that day. |
+| `scheduled` | boolean |  | true: enabled, live from from (in the future). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## update_search_rule
+
+**Update a search rule.** Propose edits to one search rule by id. Only given fields change: conditions is replaced whole, actions sets the action of the SKUs named, remove_skus drops actions. Its ranking strategy is kept. A person must approve; you cannot; an enabled rule changes for shoppers at once. get_merchandising_rule shows it now; set_search_rule_status enables or disables. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the search rule, exactly as listed. |
+| `name` | string |  | Rule name. |
+| `description` | string |  | What the rule is for. |
+| `conditions` | array |  | Tests on the search phrase, e.g. [{"type":"contains","value":"lamp"}]. |
+| `match` | `any` \| `all` |  | any: one condition is enough. all: every one. |
+| `actions` | array |  | Actions to add or change. |
+| `remove_skus` | array |  | SKUs whose actions go. |
+| `from` | string |  | Schedule start, ISO date or date-time (UTC); needs to. |
+| `to` | string |  | Schedule end; a date includes that day. |
+| `clear_schedule` | boolean |  | true: remove the schedule. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## set_search_rule_status
+
+**Enable or disable a search rule.** Propose enabling (status active) or disabling (inactive) one search rule by id. Enabling makes it live for shoppers; disabling is the first step before delete_search_rule. A person must approve; you cannot. The preview searches its condition values today. list_merchandising_rules shows ids and status. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the search rule, exactly as listed. |
+| `status` | `active` \| `inactive` | yes | active: enable. inactive: disable. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## delete_search_rule
+
+**Delete a search rule.** Propose removing one disabled search rule for good, by id. An enabled rule is refused: disable it with set_search_rule_status first, which is its own approval. A person must approve the deletion; you cannot. undo_change can propose bringing the rule back. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the search rule, exactly as listed. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## set_category_rule
+
+**Set a category rule.** Propose the merchandising rule of one category page, creating it or replacing all its actions. It has no disabled state: once approved it is live, with no second step. A person must approve; you cannot. Inherited and subcategory rules are refused. The preview browses the category today. See get_merchandising_rule first; for search phrases use create_search_rule. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `category_path` | string | yes | Exact category URL path, e.g. camping/tents. |
+| `actions` | array | yes | Every action of the rule. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## delete_category_rule
+
+**Delete a category rule.** Propose deleting the rule of a category, by category_path, so its page returns to the default order. A person must approve; you cannot, and it is live at once. To change actions use set_category_rule. undo_change can propose a new rule with the old content. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `category_path` | string | yes | Exact category URL path, e.g. camping/tents. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
 

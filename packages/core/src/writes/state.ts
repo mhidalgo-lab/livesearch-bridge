@@ -100,7 +100,13 @@ export async function readTarget(
   } else if (target.kind === 'search-rules') {
     const { data, warnings } = await queryAdmin(ctx, scope, SEARCH_RULES, {}, { cache: false });
     if (warnings.length > 0) throw unreadable();
-    list = items(data.queryRules?.queryRules);
+    list = items(data.queryRules?.queryRules).map((r) => {
+      // A rule without a schedule may read as one with two nulls; sent back as `{}` the whole list would be refused.
+      const frame = r['timeframe'] as Raw | undefined;
+      if (frame === undefined || Object.keys(frame).length > 0) return r;
+      const { timeframe: _empty, ...rest } = r;
+      return rest;
+    });
     if (list.some((r) => typeof r['name'] !== 'string' || typeof r['status'] !== 'string'))
       throw unreadable();
     const fallback = data.defaultQueryRule?.defaultQueryRule;

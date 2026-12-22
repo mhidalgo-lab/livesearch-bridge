@@ -223,6 +223,19 @@ const WRITE_CALLS: Array<[string, Record<string, unknown>]> = [
   ['create_synonym_group', { type: 'equivalent', terms: ['canary', 'finch'] }],
   ['update_synonym_group', { id: 'syn-x', add_terms: ['finch'] }],
   ['delete_synonym_group', { id: 'syn-x' }],
+  [
+    'create_search_rule',
+    {
+      name: 'Canary',
+      conditions: [{ type: 'contains', value: 'lamp' }],
+      actions: [{ type: 'hide', sku: 'GLOW-OK' }],
+    },
+  ],
+  ['update_search_rule', { id: 'rule-x', name: 'Finch' }],
+  ['set_search_rule_status', { id: 'rule-x', status: 'inactive' }],
+  ['delete_search_rule', { id: 'rule-off' }],
+  ['set_category_rule', { category_path: 'camping', actions: [{ type: 'hide', sku: 'GLOW-OK' }] }],
+  ['delete_category_rule', { category_path: 'camping' }],
 ];
 const AFTER_A_CHANGE = ['list_changes', 'undo_change'];
 
@@ -231,6 +244,24 @@ function writableHostile(): FakeLiveSearch {
   fake.admin.setAnswer('synonyms', {
     synonymsGroups: [{ id: 'syn-x', type: 'ONE_WAY', anchor: POISON, terms: [`${POISON}\u202E`, 'canary'] }],
   });
+  const events = [
+    { action: { type: 'PIN', slot: 1 }, targetType: 'SKU', targetValue: POISON, notes: POISON },
+  ];
+  const rule = (id: string, status: string) => ({
+    id,
+    name: POISON,
+    description: POISON,
+    status,
+    queryConditionGroup: { joinOperator: 'OR', queryConditions: [{ type: 'CONTAINS', value: POISON }] },
+    events,
+    timeframe: { start: POISON, end: POISON },
+  });
+  fake.admin.setAnswer('queryRules', {
+    queryRules: [rule('rule-x', 'ACTIVE'), rule('rule-off', 'INACTIVE')],
+  });
+  const category = { categoryId: POISON, path: 'camping', urlPath: 'camping', ruleId: POISON };
+  fake.admin.setAnswer('categoryRules', { categoryRules: [category] });
+  fake.admin.setAnswer('categoryRuleDetail', { ...category, rankingType: 'NONE', events });
   return fake;
 }
 

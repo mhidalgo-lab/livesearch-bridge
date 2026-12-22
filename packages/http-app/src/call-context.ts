@@ -74,8 +74,9 @@ export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: Cal
 /** The approval page of a change; undefined when this server has no panel. */
 export function changePageUrl(deps: AppDeps): ((id: string) => string) | undefined {
   if (deps.identity === undefined || deps.adminRoutes === undefined) return undefined;
-  const base = deps.identity.publicUrl.replace(/\/+$/, '');
-  return (id) => `${base}/admin/changes/${id}`;
+  const { publicUrl } = deps.identity;
+  const base = publicUrl.endsWith('/') ? publicUrl : `${publicUrl}/`;
+  return (id) => `${base}admin/changes/${id}`;
 }
 
 /** The write host of one person in one workspace (its policy is not `off`; the caller checked their access). */

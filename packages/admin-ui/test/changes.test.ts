@@ -87,7 +87,9 @@ const detail = async (over: Partial<ApiChange> = {}, role: PanelRole = 'member')
 
 const textOf = (html: string): string =>
   html
-    .replace(/<[^>]*>/g, '')
+    .split('<')
+    .map((part, i) => (i === 0 ? part : part.slice(part.indexOf('>') + 1)))
+    .join('')
     .replaceAll('&quot;', '"')
     .replaceAll('&#39;', "'")
     .replaceAll('&lt;', '<')

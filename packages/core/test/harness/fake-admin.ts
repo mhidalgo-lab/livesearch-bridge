@@ -456,7 +456,7 @@ export class FakeAdmin {
     this.beforeMutation?.();
     this.mutations.push(call);
     const field = call.rootFields[0] as string;
-    const ok = () => json({ data: { [field]: { message: 'OK' } } });
+    const ok = () => json({ data: Object.fromEntries([[field, { message: 'OK' }]]) });
     if (fault === 'ignored') return ok();
     const event = (e: Record<string, unknown>, slot: number) => ({
       ...e,

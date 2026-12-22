@@ -2,6 +2,8 @@
 // The storage contract of the team server (ADR-0015). Web runtime only (ADR-0004): the SQLite adapter (Node) and the
 // D1 adapter (phase 4) supply a `SqlDriver`; everything else is shared. Times are epoch milliseconds (UTC).
 
+import type { ChangeRecord, ClaimInput, ClaimResult } from '@livesearch-bridge/core';
+
 /** A value a driver can bind or return. Booleans are stored as 0/1, JSON as text. */
 export type SqlValue = string | number | null | Uint8Array;
 
@@ -86,11 +88,40 @@ export interface ScopeRow {
   readonly credentialId: string | null;
   /** The `admin-key-pair` credential of this scope (ADR-0020), or null/absent. Never a Commerce Optimizer scope. */
   readonly adminCredentialId?: string | null;
+  /**
+   * "Allow writes" (ADR-0021), set by an owner only; false/absent by default. It means something only while the scope
+   * has an admin credential, and detaching that credential clears it.
+   */
+  readonly adminWrites?: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
 
 export type WorkspaceMode = 'stored' | 'pass-through';
+
+/** `off`: nothing is written; `requester`: the person who asked may approve; `second-person`: somebody else must. */
+export type WritePolicy = 'off' | 'requester' | 'requester-prompt' | 'second-person';
+export const WRITE_POLICIES: readonly WritePolicy[] = Object.freeze([
+  'off',
+  'requester',
+  'requester-prompt',
+  'second-person',
+]);
+
+/**
+ * What a caller checked before a change, repeated in SQL so a concurrent change of an owner-only setting cannot slip
+ * past the check: when the row no longer matches, nothing is written and `StorageGuardError` is thrown.
+ */
+export interface WorkspaceExpectation {
+  readonly groups: readonly string[];
+  readonly writePolicy: WritePolicy;
+}
+
+/** The changes of these workspaces that target these scopes: what one person may see (ADR-0021). */
+export interface ChangeVisibility {
+  readonly workspaceId: string;
+  readonly scopeName: string;
+}
 
 export interface WorkspaceRow {
   readonly id: string;
@@ -108,6 +139,8 @@ export interface WorkspaceRow {
   readonly defaultScope: string | null;
   /** Members may add personal scopes with their own keys here (ADR-0018). Only meaningful in `stored` mode. */
   readonly memberScopes: boolean;
+  /** Who approves writes here (ADR-0021), set by an owner only; absent means `off`. */
+  readonly writePolicy?: WritePolicy;
   readonly disabledAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -164,6 +197,11 @@ export interface DeviceTokenRow {
   readonly expiresAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /**
+   * Whose authority it carries: its user, when they or an owner issued it (decided then, so it survives a later change of
+   * the issuer); otherwise the issuer, and then it never carries `admin` or `writes`. Null or absent: before 0.8.
+   */
+  readonly issuedBy?: string | null | undefined;
 }
 
 /** A browser session (ADR-0017). The cookie secret is never stored: only its SHA-256, lower-case hex. */
@@ -253,6 +291,9 @@ export interface OAuthClientRow {
 export type OAuthGrantTypeName = 'authorization_code' | 'refresh_token';
 
 /** An authorization code (ADR-0019): only its SHA-256 is stored; consumed once. */
+/** 0: no writes. 1: the app may propose changes. 2: it may also approve them (`requester-prompt`). */
+export type WritesConsent = 0 | 1 | 2;
+
 export interface OAuthCodeRow {
   /** SHA-256 of the code, lower-case hex. */
   readonly hash: string;
@@ -267,11 +308,20 @@ export interface OAuthCodeRow {
   readonly challenge: string;
   readonly createdAt: number;
   readonly expiresAt: number;
+  readonly writesConsent?: WritesConsent;
+  readonly adminWithheld?: boolean;
 }
 
 /** Why a connection ended. Our own codes. */
 export type OAuthRevokedReason =
-  'replaced' | 'user' | 'admin' | 'client' | 'code-reuse' | 'refresh-reuse' | 'user-disabled';
+  | 'replaced'
+  | 'user'
+  | 'admin'
+  | 'client'
+  | 'code-reuse'
+  | 'refresh-reuse'
+  | 'user-disabled'
+  | 'privileged-grant';
 
 /** A connected app ("device"): one per (user, client, workspace) while live (ADR-0019). */
 export interface OAuthConnectionRow {
@@ -289,6 +339,10 @@ export interface OAuthConnectionRow {
   readonly revokedReason: OAuthRevokedReason | null;
   /** SHA-256 of the code it was issued from, to revoke it when that code is presented again. */
   readonly codeHash: string | null;
+  /** The writes the person consented to (ADR-0021); absent: none. */
+  readonly writesConsent?: WritesConsent;
+  /** The admin group is left out of this connection. */
+  readonly adminWithheld?: boolean;
 }
 
 export type OAuthTokenKind = 'access' | 'refresh';
@@ -601,10 +655,19 @@ export interface Storage {
     id: string,
     patch: Partial<Pick<UserRow, 'name' | 'email' | 'role' | 'disabledAt'>>,
     a: Audited,
-    options?: KeepOwner,
+    /** `unmanaged`: only while no grant of the user names `writes` or `admin` (ADR-0021). */
+    options?: KeepOwner & { readonly unmanaged?: boolean },
   ): Promise<void>;
   deleteUser(id: string, a: Audited, options?: KeepOwner): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
+  /** The users among these ids, in one query. */
+  getUsers(ids: readonly string[]): Promise<UserRow[]>;
+  /** True when a grant of the user names `writes` or `admin`: only an owner manages them (ADR-0021). */
+  holdsManagedGrant(userId: string): Promise<boolean>;
+  /** `loadAccess` of many (user, workspace) pairs in one query. */
+  loadAccessPairs(
+    pairs: readonly { readonly userId: string; readonly workspaceId: string }[],
+  ): Promise<AccessRows[]>;
   listUsers(): Promise<UserRow[]>;
   /** A page of users ordered by id. */
   listUsersPage(page?: KeysetPage): Promise<PageResult<UserRow>>;
@@ -660,9 +723,17 @@ export interface Storage {
   createScope(row: ScopeRow, a: Audited): Promise<void>;
   updateScope(
     id: string,
-    patch: Partial<Pick<ScopeRow, 'config' | 'credentialId' | 'adminCredentialId'>>,
+    patch: Partial<Pick<ScopeRow, 'config' | 'credentialId' | 'adminCredentialId' | 'adminWrites'>>,
     now: number,
     a: Audited,
+    /** Only while the scope still has these: what the caller read when it decided who may change it. */
+    options?: {
+      readonly expect?: {
+        readonly credentialId: string | null;
+        readonly adminCredentialId: string | null;
+        readonly adminWrites: boolean;
+      };
+    },
   ): Promise<void>;
   /** Also clears `defaultScope` of every workspace that names the scope, in the same batch. */
   deleteScope(id: string, a: Audited): Promise<void>;
@@ -719,14 +790,27 @@ export interface Storage {
         | 'dailyQuota'
         | 'defaultScope'
         | 'memberScopes'
+        | 'writePolicy'
         | 'disabledAt'
       >
     >,
     now: number,
     a: Audited,
+    options?: { readonly expect?: WorkspaceExpectation },
   ): Promise<void>;
-  setWorkspaceScopes(id: string, scopeIds: readonly string[], now: number, a: Audited): Promise<void>;
-  deleteWorkspace(id: string, a: Audited): Promise<void>;
+  setWorkspaceScopes(
+    id: string,
+    scopeIds: readonly string[],
+    now: number,
+    a: Audited,
+    options?: { readonly expect?: WorkspaceExpectation },
+  ): Promise<void>;
+  /** Deletes the workspace with its grants and its changes. */
+  deleteWorkspace(
+    id: string,
+    a: Audited,
+    options?: { readonly expect?: WorkspaceExpectation },
+  ): Promise<void>;
   getWorkspace(id: string): Promise<WorkspaceRow | undefined>;
   getWorkspaceByName(name: string): Promise<WorkspaceRow | undefined>;
   listWorkspaces(): Promise<WorkspaceRow[]>;
@@ -745,6 +829,7 @@ export interface Storage {
     id: string,
     patch: Partial<Pick<GrantRow, 'scopes' | 'groups' | 'tools' | 'callBudget'>>,
     a: Audited,
+    options?: { readonly expectGroups?: readonly string[] | null },
   ): Promise<void>;
   deleteGrant(id: string, a: Audited): Promise<void>;
   getGrant(id: string): Promise<GrantRow | undefined>;
@@ -777,11 +862,13 @@ export interface Storage {
   createToken(
     row: DeviceTokenRow,
     a: Audited,
-    options?: { readonly userRole?: Role; readonly cap?: number },
+    options?: { readonly userRole?: Role; readonly cap?: number; readonly unmanaged?: boolean },
   ): Promise<void>;
   getToken(id: string): Promise<DeviceTokenRow | undefined>;
   /** The token and its user in one query; undefined if the prefix is unknown. */
-  findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;
+  findTokenByPrefix(
+    prefix: string,
+  ): Promise<{ token: DeviceTokenRow; user: UserRow; issuerTrusted: boolean } | undefined>;
   /** Sets last-used only if it is older than `minIntervalMs` (at most one write a minute per token). */
   touchToken(id: string, now: number, minIntervalMs: number): Promise<void>;
   revokeToken(id: string, now: number, a: Audited): Promise<void>;
@@ -814,7 +901,7 @@ export interface Storage {
   bindIdentity(row: IdentityRow, a: Audited): Promise<void>;
   /** Creates a user and binds their first identity, with the audit row, in one batch (auto-provisioning). */
   provisionUser(user: UserRow, identity: IdentityRow, a: Audited): Promise<void>;
-  deleteIdentity(id: string, a: Audited): Promise<void>;
+  deleteIdentity(id: string, a: Audited, options?: { readonly unmanagedUser?: string }): Promise<void>;
 
   // setup codes (ADR-0017)
   /** Stores a new code (the audit row first) and drops codes that expired more than a day ago. */
@@ -963,6 +1050,50 @@ export interface Storage {
     filter: { readonly userId?: string; readonly memberOrSelf?: string; readonly liveAt?: number },
     page?: KeysetPage,
   ): Promise<PageResult<OAuthConnectionListRow>>;
+
+  // changes (ADR-0021): proposed writes. Terms and rules, never secrets.
+  /**
+   * Inserts a proposed change unless its requester already has `maxPending` waiting in that workspace (counted in the
+   * insert). The same batch drops a few changes past their retention, so a host without scheduled jobs stays small.
+   */
+  createChange(row: ChangeRecord, maxPending: number): Promise<'ok' | 'too_many'>;
+  getChange(id: string): Promise<ChangeRecord | undefined>;
+  /** Newest first, of one workspace (null: stdio). */
+  listChanges(query: {
+    readonly workspaceId: string | null;
+    readonly limit: number;
+  }): Promise<ChangeRecord[]>;
+  /**
+   * A page of the changes the caller may see, newest first; the page key is `{createdAt}:{id}`, `after` means older.
+   * An empty `visible` is an empty page.
+   */
+  listChangesPage(visible: readonly ChangeVisibility[], page?: KeysetPage): Promise<PageResult<ChangeRecord>>;
+  /**
+   * `pending` to `applying` in one batch with `audit`: stale claims are freed as `unknown`, then the change is claimed
+   * if it is pending, unexpired, matches the nonce (elicitation), the hourly limit of the whole table is not reached and
+   * no other change of the same target is being applied. When the audit write fails, nothing is claimed.
+   */
+  claimChange(input: ClaimInput, audit: NewAuditRow): Promise<ClaimResult>;
+  /** Ends an `applying` change, with its audit row; false when it was not being applied (a freed stale claim). */
+  finishChange(
+    input: {
+      readonly id: string;
+      readonly status: 'applied' | 'failed' | 'unknown';
+      readonly outcome: string;
+      readonly now: number;
+    },
+    audit: NewAuditRow,
+  ): Promise<boolean>;
+  /** `pending` to `rejected`, with its audit row; false when it was no longer pending. */
+  rejectChange(
+    input: { readonly id: string; readonly by: string; readonly now: number },
+    audit: NewAuditRow,
+  ): Promise<boolean>;
+  /**
+   * Deletes at most `limit` changes past their retention at `now`: 90 days after they were last touched, 7 days for
+   * one nobody ever claimed. Returns how many.
+   */
+  purgeChanges(now: number, limit?: number): Promise<number>;
 
   // audit
   appendAudit(row: NewAuditRow): Promise<void>;

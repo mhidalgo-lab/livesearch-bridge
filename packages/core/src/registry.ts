@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import { TOOL_GROUPS, type ToolDefinition, type ToolGroup, type ToolKind } from './tool.ts';
+import { TOOL_GROUPS, type ToolDefinition, type ToolGroup } from './tool.ts';
+import { isWriteTool } from './writes/define.ts';
 
 const NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
@@ -27,6 +28,11 @@ export interface SelectOptions {
    * offered only when it is true: left out, it counts as false, so a host that forgets it fails closed (ADR-0020).
    */
   readonly adminAvailable?: boolean;
+  /**
+   * Whether the host allows writes for this caller and a scope of theirs does too (`ScopeSet.hasWrites()`). The writes
+   * group is offered only when it is true; left out, it counts as false (ADR-0021).
+   */
+  readonly writesAvailable?: boolean;
 }
 
 /** Every property name anywhere in a JSON Schema. */
@@ -78,18 +84,18 @@ export class ToolRegistry {
     if (typeof def.description !== 'string' || def.description.trim().length < 20) {
       throw new RegistryError(`Tool "${def.name}" needs a real description (agents choose tools by it).`);
     }
-    if (def.kind !== 'read') {
-      throw new RegistryError(
-        `Tool "${def.name}" is "${def.kind}": this release registers read tools only (ADR-0010).`,
-      );
-    }
     if (!(TOOL_GROUPS as readonly string[]).includes(def.group)) {
       throw new RegistryError(`Tool "${def.name}" has an unknown group "${String(def.group)}".`);
     }
-    if (def.group === 'writes') {
-      throw new RegistryError(
-        `Tool "${def.name}": the writes group is reserved until its phase (ADR-0010, docs/ROADMAP.md).`,
-      );
+    if (def.kind !== 'read') {
+      if (def.group !== 'writes')
+        throw new RegistryError(
+          `Tool "${def.name}" is "${def.kind}": only the writes group may write (ADR-0021).`,
+        );
+      if (!isWriteTool(def))
+        throw new RegistryError(`Tool "${def.name}" must be made with defineWriteTool (ADR-0021).`);
+      if (!/a person (must|has to) approve/i.test(def.description))
+        throw new RegistryError(`Tool "${def.name}": the description must say that a person must approve.`);
     }
     if (!Number.isInteger(def.cost) || def.cost < 0) {
       throw new RegistryError(
@@ -114,17 +120,16 @@ export class ToolRegistry {
     return [...this.#tools.values()];
   }
 
-  /** Tools for one caller: registered ∩ granted names ∩ enabled groups ∩ within budget. Read kind only. */
+  /** Tools for one caller: registered ∩ granted names ∩ enabled groups ∩ within budget. */
   select(options: SelectOptions = {}): ToolDefinition[] {
-    const kinds: ReadonlySet<ToolKind> = new Set(['read']);
     const allowed = options.allowed === undefined ? undefined : new Set(options.allowed);
     const groups = options.groups === undefined ? undefined : new Set<string>(options.groups);
     return this.list().filter(
       (t) =>
-        kinds.has(t.kind) &&
         (allowed === undefined || allowed.has(t.name)) &&
         (groups === undefined || groups.has(t.group as ToolGroup)) &&
         (t.group !== 'admin' || options.adminAvailable === true) &&
+        (t.group !== 'writes' || options.writesAvailable === true) &&
         (options.maxCost === undefined || t.cost <= options.maxCost),
     );
   }

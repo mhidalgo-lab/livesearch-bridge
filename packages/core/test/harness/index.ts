@@ -17,6 +17,7 @@ import {
   silentLogger,
   systemClock,
   type ToolContext,
+  type WriteHost,
   webCryptoRandom,
 } from '../../src/index.ts';
 import { FAKE_API_KEY, FAKE_ENVIRONMENT_ID, FAKE_STORE, FAKE_TENANT_ID, FAKE_VIEW_ID } from './catalog.ts';
@@ -26,6 +27,7 @@ import { FakeLiveSearch } from './fake-livesearch.ts';
 export * from './catalog.ts';
 export * from './fake-admin.ts';
 export * from './fake-livesearch.ts';
+export * from './memory-changes.ts';
 
 export function testScope(overrides: Partial<CommerceScope> = {}): CommerceScope {
   return {
@@ -80,6 +82,8 @@ export interface TestContextOptions {
   /** Shared admin keys and tokens (ADR-0020); default: none, so each admin call imports and signs for itself. */
   readonly adminTokens?: AdminTokenCache;
   readonly clock?: Clock;
+  /** Allows writes (ADR-0021); default: a host without writes. */
+  readonly writes?: WriteHost;
 }
 
 /** A context like the stdio host builds, with a fresh cache per test. */
@@ -107,5 +111,6 @@ export function testContext(options: TestContextOptions): ToolContext {
       ...(options.adminTokens === undefined ? {} : { adminTokens: options.adminTokens }),
     },
     grantedTools: options.grantedTools ?? [],
+    ...(options.writes === undefined ? {} : { writes: options.writes }),
   };
 }

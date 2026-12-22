@@ -8,6 +8,7 @@ import { ErrorCode, LbError } from './errors.ts';
 import type { ScopeSet } from './livesearch/scope.ts';
 import type { Logger } from './logger.ts';
 import type { FetchLike } from './outbound.ts';
+import type { WriteHost } from './writes/types.ts';
 
 export interface Clock {
   now(): number;
@@ -149,6 +150,16 @@ export interface TenantInfo {
   readonly usedToday: number;
 }
 
+/** The client side of an approval through elicitation (ADR-0021). */
+export interface Interaction {
+  /** The client declared form elicitation. */
+  readonly canElicit: boolean;
+  /** The echoed state of an earlier round: untrusted, checked against the stored change. */
+  readonly state?: string;
+  /** The person's answer in this round. `approve` is true only for an accepted form with an explicit yes. */
+  readonly answer?: 'approve' | 'reject';
+}
+
 export interface ToolContext {
   readonly requestId: string;
   readonly clock: Clock;
@@ -173,6 +184,10 @@ export interface ToolContext {
   readonly hiddenWithoutAdmin?: readonly string[];
   /** Set by the team server only (absent on stdio). */
   readonly tenant?: TenantInfo;
+  /** Set by a host that allows writes (ADR-0021): where changes are stored and how they are approved. */
+  readonly writes?: WriteHost;
+  /** What this request's client can do and answered; set by the MCP server, never by a host or a tool argument. */
+  readonly interaction?: Interaction;
   /** Test-only upstream override (loopback only, checked by the host). */
   readonly endpointOverride?: string;
   /**

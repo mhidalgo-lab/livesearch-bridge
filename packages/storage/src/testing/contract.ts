@@ -22,6 +22,7 @@ import type {
   WorkspaceRow,
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
+import { changesContract } from './contract-changes.ts';
 import { oauthContract } from './contract-oauth.ts';
 import { pagingContract } from './contract-paging.ts';
 
@@ -90,6 +91,7 @@ const scope = (id: string, over: Partial<ScopeRow> = {}): ScopeRow => ({
   config: JSON.stringify({ environmentId: `env-${id}`, region: 'na' }),
   credentialId: null,
   adminCredentialId: null,
+  adminWrites: false,
   createdAt: T0,
   updatedAt: T0,
   ...over,
@@ -108,6 +110,7 @@ const workspace = (id: string, over: Partial<WorkspaceRow> = {}): WorkspaceRow =
   dailyQuota: null,
   defaultScope: null,
   memberScopes: false,
+  writePolicy: 'off',
   disabledAt: null,
   createdAt: T0,
   updatedAt: T0,
@@ -152,6 +155,7 @@ const token = (id: string, userId: string, over: Partial<DeviceTokenRow> = {}): 
   expiresAt: T0 + 90 * 86_400_000,
   lastUsedAt: null,
   revokedAt: null,
+  issuedBy: null,
   ...over,
 });
 
@@ -277,6 +281,10 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   sql: 'INSERT INTO scopes (id, name, config, credential_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
                   params: ['s-old', 'scope-old', '{}', 'c-old', T0, T0],
                 });
+                await d.run({
+                  sql: 'INSERT INTO workspaces (id, name, mode, groups, call_budget, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                  params: ['w-old', 'ws-old', 'stored', '["core"]', 10, T0, T0],
+                });
               }
               // One version at a time, each step leaving a database at a whole version.
               for (let v = from + 1; v <= LATEST_VERSION; v++) {
@@ -291,7 +299,10 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                 expect(await s.getScope('s-old')).toMatchObject({
                   credentialId: 'c-old',
                   adminCredentialId: null,
+                  adminWrites: false,
                 });
+                // Upgrading allows nothing: no workspace writes and no scope takes writes.
+                expect((await s.getWorkspace('w-old'))?.writePolicy).toBe('off');
               }
               // The upgraded schema works end to end.
               await s.createUser(user('u-new'), audit('user.create'));
@@ -306,6 +317,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
               expect(tables.map((t) => t.name)).toEqual(
                 [
                   'audit',
+                  'changes',
                   'credentials',
                   'device_tokens',
                   'grants',
@@ -635,6 +647,65 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
     });
 
     describe('grants', () => {
+      test('unlinking a sign-in ends the sessions it opened, and no others', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.bindIdentity(identity('i1', 'u1'), audit('b'));
+        await s.createSession(session('a1', 'u1'), 5, T0, audit('x'));
+        await s.createSession(session('a2', 'u1', { provider: 'github' }), 5, T0, audit('x'));
+        await s.deleteIdentity('i1', audit('c'), { unmanagedUser: 'u1' });
+        expect((await s.getSession('a1'))?.revokedAt).not.toBeNull();
+        expect((await s.getSession('a2'))?.revokedAt).toBeNull();
+      });
+
+      test('a first privileged grant ends what somebody else may have opened as this person', async (s) => {
+        const live = async (id: string) => (await s.getSession(id))?.revokedAt === null;
+        for (const u of ['owner', 'u1', 'u2']) await s.createUser(user(u), audit('a'));
+        for (const w of ['w1', 'w2']) await s.createWorkspace(workspace(w), [], audit('a'));
+        for (const [id, u] of [
+          ['a1', 'u1'],
+          ['a2', 'u2'],
+          ['a0', 'owner'],
+        ] as const)
+          await s.createSession(session(id, u), 5, T0, audit('x'));
+        await s.createSetupCode(setupCode('c1', { userId: 'u1' }), audit('x'));
+        for (const u of ['u1', 'owner']) await s.bindIdentity(identity(`i-${u}`, u), audit('x'));
+        for (const [id, issuedBy] of [
+          ['own', 'u1'],
+          ['old', null],
+          ['theirs', 'u2'],
+        ] as const)
+          await s.createToken(token(id, 'u1', { issuedBy }), audit('x'));
+        const tokens = async () =>
+          Promise.all(['own', 'old', 'theirs'].map(async (id) => (await s.getToken(id))?.revokedAt === null));
+        // An ordinary grant ends nothing.
+        await s.createGrant(
+          grant('g1', 'w1', 'u1', { groups: ['catalog'] }),
+          audit('a', { userId: 'owner' }),
+        );
+        expect(await live('a1')).toBe(true);
+        expect(await tokens()).toEqual([true, true, true]);
+        expect(await s.listIdentities('u1')).toHaveLength(1);
+        await s.updateGrant('g1', { groups: ['catalog', 'writes'] }, audit('b', { userId: 'owner' }), {
+          expectGroups: ['catalog'],
+        });
+        expect([await live('a1'), await live('a2')]).toEqual([false, true]);
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 1)).toBeUndefined();
+        expect(await tokens()).toEqual([true, false, false]);
+        expect(await s.listIdentities('u1')).toEqual([]);
+        // Somebody who already holds one of the groups stays signed in.
+        await s.createSession(session('a3', 'u1'), 5, T0, audit('x'));
+        await s.createGrant(grant('g2', 'w2', 'u1', { groups: ['admin'] }), audit('a', { userId: 'owner' }));
+        expect(await live('a3')).toBe(true);
+        // A new grant counts too, and an owner naming themselves keeps their session.
+        await s.createGrant(grant('g3', 'w1', 'u2', { groups: ['admin'] }), audit('a', { userId: 'owner' }));
+        await s.createGrant(
+          grant('g4', 'w1', 'owner', { groups: ['writes'] }),
+          audit('a', { userId: 'owner' }),
+        );
+        expect([await live('a2'), await live('a0')]).toEqual([false, true]);
+        expect(await s.listIdentities('owner')).toHaveLength(1);
+      });
+
       test('create, get, list with filters, update, delete', async (s) => {
         await s.createUser(user('u1'), audit('a'));
         await s.createUser(user('u2'), audit('a'));
@@ -1029,6 +1100,37 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.getGrant('g1')).toBeUndefined();
         expect(await s.getUsage('w1', '2026-01-01')).toMatchObject({ calls: 0, upstreamRequests: 0 });
         expect(await s.getUser('u1')).toBeDefined();
+      });
+    });
+
+    describe('people who only owners manage (ADR-0021)', () => {
+      test('guards writes about a person with writes or admin in a grant, and reads pages in one go', async (s) => {
+        await s.createUser(user('m1'), audit('a1'));
+        await s.createUser(user('boss', { role: 'owner' }), audit('a2'));
+        await s.createWorkspace(workspace('w1'), [], audit('a3'));
+        expect(await s.holdsManagedGrant('m1')).toBe(false);
+        await s.createGrant(grant('g1', 'w1', 'm1', { groups: ['writes'] }), audit('a7'));
+        await s.createToken(token('tk1', 'm1', { issuedBy: 'm1' }), audit('a4'));
+        await s.createToken(token('tk2', 'm1', { issuedBy: 'boss' }), audit('a5'));
+        await s.bindIdentity(identity('i1', 'm1'), audit('a6'));
+        expect(await s.holdsManagedGrant('m1')).toBe(true);
+
+        const refused = async (p: Promise<unknown>) => expect(p).rejects.toBeInstanceOf(StorageGuardError);
+        await refused(s.createToken(token('tk3', 'm1'), audit('a8'), { unmanaged: true }));
+        await refused(s.updateUser('m1', { email: 'x@example.test' }, audit('a9'), { unmanaged: true }));
+        await refused(s.deleteIdentity('i1', audit('a10'), { unmanagedUser: 'm1' }));
+        expect(await s.getToken('tk3')).toBeUndefined();
+        expect(await s.listIdentities('m1')).toHaveLength(1);
+
+        const trusted = async (id: string) =>
+          (await s.findTokenByPrefix(token(id, 'm1').prefix))?.issuerTrusted;
+        expect([await trusted('tk1'), await trusted('tk2')]).toEqual([true, false]);
+        expect((await s.getUsers(['m1', 'boss', 'gone'])).map((u) => u.id).sort()).toEqual(['boss', 'm1']);
+        const pairs = await s.loadAccessPairs([
+          { userId: 'm1', workspaceId: 'w1' },
+          { userId: 'boss', workspaceId: 'w1' },
+        ]);
+        expect(pairs.map((r) => [r.user.id, r.workspace.id])).toEqual([['m1', 'w1']]);
       });
     });
 
@@ -2103,5 +2205,6 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
 
     pagingContract(withStorage);
     oauthContract(withStorage);
+    changesContract(withStorage);
   });
 }

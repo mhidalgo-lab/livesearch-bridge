@@ -2,7 +2,7 @@
 
 # Tool reference
 
-Every tool is read-only. "Cost" is the most Live Search requests one call can make; a call stops when the per-call budget (`LB_CALL_BUDGET`, default 20) runs out.
+Tools are read-only, except those of the opt-in `writes` group, which propose a change that a person must approve (docs/guide/writes.md). "Cost" is the most Live Search requests one call can make; a call stops when the per-call budget (`LB_CALL_BUDGET`, default 20) runs out.
 
 | Tool | Group | Cost |
 |---|---|---|
@@ -25,6 +25,17 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`get_merchandising_rule`](#get_merchandising_rule) | admin | 1 |
 | [`explain_query_rules`](#explain_query_rules) | admin | 3 |
 | [`get_facet_config`](#get_facet_config) | admin | 4 |
+| [`create_synonym_group`](#create_synonym_group) | writes | 4 |
+| [`update_synonym_group`](#update_synonym_group) | writes | 4 |
+| [`delete_synonym_group`](#delete_synonym_group) | writes | 4 |
+| [`create_search_rule`](#create_search_rule) | writes | 6 |
+| [`update_search_rule`](#update_search_rule) | writes | 6 |
+| [`set_search_rule_status`](#set_search_rule_status) | writes | 6 |
+| [`delete_search_rule`](#delete_search_rule) | writes | 4 |
+| [`set_category_rule`](#set_category_rule) | writes | 6 |
+| [`delete_category_rule`](#delete_category_rule) | writes | 6 |
+| [`list_changes`](#list_changes) | writes | 0 |
+| [`undo_change`](#undo_change) | writes | 4 |
 
 ## whoami
 
@@ -270,3 +281,137 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `include_unfaceted` | boolean |  | Also list attributes that are filterable in search but have no facet. Default true. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## create_synonym_group
+
+**Create a synonym group.** Add a new synonym group, one_way or equivalent, so searching one word also finds others. This only proposes: a person must approve the exact change, and you cannot. Live for shoppers once approved. Check list_synonyms first: a word that already has a group belongs in update_synonym_group. dry_run only previews. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `type` | `one_way` \| `equivalent` | yes | one_way: searching the anchor also finds the terms, not the other way round. equivalent: every word finds every other. |
+| `anchor` | string |  | The word people search for (one_way only), e.g. "jacket". |
+| `terms` | array | yes | The synonyms, without the anchor, e.g. ["parka","anorak"]. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## update_synonym_group
+
+**Update a synonym group.** Edit one existing synonym group by id: add or remove terms, or change its anchor or type. This only proposes: a person must approve the before and after, and you cannot. Live for shoppers once approved. list_synonyms shows ids and current terms. dry_run only previews. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the synonym group, exactly as listed. |
+| `add_terms` | array |  | Terms to add. |
+| `remove_terms` | array |  | Terms to remove, as list_synonyms shows them (upper and lower case do not matter). |
+| `type` | `one_way` \| `equivalent` |  | one_way: searching the anchor also finds the terms, not the other way round. equivalent: every word finds every other. |
+| `anchor` | string |  | The word people search for (one_way only), e.g. "jacket". |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## delete_synonym_group
+
+**Delete a synonym group.** Delete one whole synonym group by id. This only proposes: a person must approve it, and you cannot. Live for shoppers once approved. To take out single words use update_synonym_group. dry_run only previews. undo_change can propose bringing the group back. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the synonym group, exactly as listed. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## create_search_rule
+
+**Create a search rule.** Create a new merchandising search rule: pin, boost, bury or hide SKUs when shoppers search a phrase. Saved disabled, or with scheduled it goes live by itself at from. This only proposes: a person must approve it, and you cannot. The preview searches the condition values today. Check list_merchandising_rules first; enable later with set_search_rule_status. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Rule name. |
+| `description` | string |  | What the rule is for. |
+| `conditions` | array | yes | Tests on the search phrase, e.g. [{"type":"contains","value":"lamp"}]. |
+| `match` | `any` \| `all` |  | any: one condition is enough. all: every one. |
+| `actions` | array | yes | One per SKU. |
+| `from` | string |  | Schedule start, ISO date or date-time (UTC); needs to. |
+| `to` | string |  | Schedule end; a date includes that day. |
+| `scheduled` | boolean |  | true: enabled, live from from (in the future). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## update_search_rule
+
+**Update a search rule.** Change an existing search rule by id: its name, conditions, schedule, or which SKUs it boosts, pins, buries or hides. conditions is replaced whole; actions sets the SKUs named; remove_skus drops some. Ranking strategy is kept. A person must approve; you cannot. An enabled rule changes for shoppers at once. get_merchandising_rule shows it now. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the search rule, exactly as listed. |
+| `name` | string |  | Rule name. |
+| `description` | string |  | What the rule is for. |
+| `conditions` | array |  | Tests on the search phrase, e.g. [{"type":"contains","value":"lamp"}]. |
+| `match` | `any` \| `all` |  | any: one condition is enough. all: every one. |
+| `actions` | array |  | Actions to add or change. |
+| `remove_skus` | array |  | SKUs whose actions go. |
+| `from` | string |  | Schedule start, ISO date or date-time (UTC); needs to. |
+| `to` | string |  | Schedule end; a date includes that day. |
+| `clear_schedule` | boolean |  | true: remove the schedule. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## set_search_rule_status
+
+**Enable or disable a search rule.** Enable or disable one search rule by id. Enabling (status active) makes it go live for shoppers; disabling (inactive) comes before delete_search_rule. A person must approve; you cannot. The preview searches its condition values today. Use update_search_rule for its content. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the search rule, exactly as listed. |
+| `status` | `active` \| `inactive` | yes | active: enable. inactive: disable. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## delete_search_rule
+
+**Delete a search rule.** Remove one inactive search rule permanently, by id. An enabled rule is refused: disable it with set_search_rule_status first, which is its own approval. A person must approve; you cannot. undo_change can propose bringing it back. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the search rule, exactly as listed. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## set_category_rule
+
+**Set a category rule.** Set which SKUs one category page pins, boosts, buries or hides: creates its merchandising rule or replaces all its actions. No disabled state: once approved it is live, with no second step. A person must approve; you cannot. Inherited and subcategory rules are refused. The preview browses the category today. For search phrases use create_search_rule. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `category_path` | string | yes | Exact category URL path, e.g. camping/tents. |
+| `actions` | array | yes | Every action of the rule. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## delete_category_rule
+
+**Delete a category rule.** Delete the merchandising rule of a category page, by category_path: the default order returns. A person must approve; you cannot, and it is live at once. To change actions use set_category_rule. undo_change can propose a new rule with the old content. Cold call: up to 6 Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `category_path` | string | yes | Exact category URL path, e.g. camping/tents. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## list_changes
+
+**List proposed and applied changes.** List recent changes the write tools proposed for synonyms and merchandising rules, newest first: what each one does, its scope and whether it is pending, applied, rejected, expired, failed or unknown. Pass id for one change in full. Use it after a person had time to approve a change, or to find the id for undo_change. Raise limit to see more. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string |  | Change id, as list_changes or a write tool shows it (chg_…). |
+| `limit` | integer |  | Rows per page (1-50). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## undo_change
+
+**Undo a change.** Propose taking back an applied change by its change id: the synonym group or rule goes back to how it was. Refused when the item was edited again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Change id, as list_changes or a write tool shows it (chg_…). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |

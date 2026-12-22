@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A member in the panel: only My access, Connect and Account; every management page refuses; device tokens of their own
+// A member in the panel: only Changes, My access, Connect and Account; every management page refuses; device tokens of their own
 // (shown once, revoked), personal scopes where a workspace allows them, and the Connect snippets with the token filled
 // in once and never in an address.
 import { expect, test } from '../fixtures.ts';
@@ -106,6 +106,7 @@ test('a member sees only My access, Connect and Account', async ({ page, server 
   await signInAs(page, server, asMember(m));
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Overview');
   expect((await navLinks(page)).map((l) => l.href)).toEqual([
+    '/admin/changes',
     '/admin/me',
     '/admin/connect',
     '/admin/account',
@@ -113,6 +114,7 @@ test('a member sees only My access, Connect and Account', async ({ page, server 
   await expect(page.getByRole('main')).toContainText(`Welcome, ${m.name}`);
   // The overview offers the same three and nothing else.
   await expect(page.getByRole('main').getByRole('link')).toHaveText([
+    'Open Changes',
     'Open My access',
     'Open Connect',
     'Open Account',
@@ -143,6 +145,7 @@ test('every management page refuses a member, and so does the admin API', async 
     await expect(page.getByRole('main')).not.toContainText(/lb[a-z]_/);
     // No management link on the refusal page either.
     expect((await navLinks(page)).map((l) => l.href)).toEqual([
+      '/admin/changes',
       '/admin/me',
       '/admin/connect',
       '/admin/account',

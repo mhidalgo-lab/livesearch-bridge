@@ -19,6 +19,7 @@ const ABOUT: Readonly<Record<string, string>> = Object.freeze({
   '/admin/usage': 'How much each workspace used.',
   '/admin/oauth': 'OAuth clients, every connected app, and whether apps may register themselves.',
   '/admin/connections': 'Apps you connected with OAuth (claude.ai, mobile, IDEs): see and disconnect them.',
+  '/admin/changes': 'Changes assistants proposed to the store: read the exact difference, approve or reject.',
   '/admin/me': 'The workspaces you can use.',
   '/admin/connect': 'How to connect your tools to this server.',
   '/admin/account': 'Your sign-in, and signing out.',

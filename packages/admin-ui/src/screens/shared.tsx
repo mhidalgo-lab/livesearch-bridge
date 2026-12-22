@@ -51,6 +51,8 @@ export interface ApiScope {
   readonly config: Readonly<Record<string, unknown>>;
   readonly credentialId: string | null;
   readonly adminCredentialId: string | null;
+  /** Writes allowed on this scope (ADR-0021): owners only. */
+  readonly adminWrites?: boolean;
   readonly updatedAt: number;
 }
 export interface ApiWorkspace {
@@ -65,6 +67,51 @@ export interface ApiWorkspace {
   readonly memberScopes?: boolean;
   readonly disabled: boolean;
   readonly scopes: readonly string[];
+  /** Who approves a proposed change (ADR-0021): owners only. */
+  readonly writePolicy?: WritePolicy;
+}
+export type WritePolicy = 'off' | 'requester' | 'requester-prompt' | 'second-person';
+export type ChangeStatus = 'pending' | 'applying' | 'applied' | 'failed' | 'unknown' | 'rejected' | 'expired';
+/** A proposed change (ADR-0021). `item`, `diff` values and preview rows are upstream text: untrusted. */
+export interface ApiChange {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly workspaceName: string;
+  readonly scopeName: string;
+  readonly storeView: string;
+  readonly tool: string;
+  readonly title: string;
+  readonly item: string;
+  readonly live: boolean;
+  readonly status: ChangeStatus;
+  readonly warnings: readonly string[];
+  readonly diff: readonly { readonly field: string; readonly before: string; readonly after: string }[];
+  readonly unchanged: readonly { readonly field: string; readonly value: string }[];
+  readonly preview: {
+    readonly title: string;
+    readonly columns: readonly string[];
+    readonly rows: readonly Readonly<Record<string, string | number>>[];
+  } | null;
+  readonly requesterId: string;
+  readonly requesterName: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly decidedByName: string | null;
+  readonly decidedAt: number | null;
+  readonly via: 'elicitation' | 'page' | null;
+  readonly finishedAt: number | null;
+  readonly outcome: string | null;
+  readonly undoOf: string | null;
+  readonly canApprove: boolean;
+  readonly canReject: boolean;
+  readonly blockedReason:
+    | 'status'
+    | 'expired'
+    | 'session'
+    | 'scope-moved'
+    | 'second-person'
+    | 'access'
+    | null;
 }
 export interface ApiGrant {
   readonly id: string;

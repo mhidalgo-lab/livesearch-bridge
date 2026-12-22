@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Errors of the admin API. Messages are our own text: they never echo a submitted value (hard rule 4, ADR-0008).
 import { ErrorCode } from '@livesearch-bridge/core';
-import { StorageConflictError, StorageNotFoundError } from '@livesearch-bridge/storage';
+import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '@livesearch-bridge/storage';
 import type { ZodError } from 'zod';
 
 /** Codes the admin API adds to the core set (they describe the caller's rights and state, not Live Search). */
@@ -66,5 +66,8 @@ export function toAdminError(error: unknown): AdminError {
     );
   }
   if (error instanceof StorageNotFoundError) return notFound('record');
+  if (error instanceof StorageGuardError) {
+    return conflict('The record changed while this request was handled. Reload and try again.');
+  }
   return new AdminError(500, ErrorCode.Internal, 'The request failed inside the server.');
 }

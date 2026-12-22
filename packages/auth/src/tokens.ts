@@ -72,7 +72,13 @@ export type AuthFailure =
   | 'scope';
 
 export type AuthResult =
-  | { readonly ok: true; readonly user: UserRow; readonly token: DeviceTokenRow }
+  | {
+      readonly ok: true;
+      readonly user: UserRow;
+      readonly token: DeviceTokenRow;
+      /** False: somebody else than the user or a current owner issued it (ADR-0021). */
+      readonly issuerTrusted: boolean;
+    }
   | { readonly ok: false; readonly reason: AuthFailure };
 
 const DUMMY_HASH = '0'.repeat(64);
@@ -108,7 +114,9 @@ export async function authenticate(
   }
   if (found.token.scope === 'admin' && found.user.role === 'member') return { ok: false, reason: 'scope' };
   await storage.touchToken(found.token.id, now, options.touchIntervalMs ?? TOKEN_TOUCH_INTERVAL_MS);
-  return { ok: true, user: found.user, token: found.token };
+  // Owner powers are never reached through a token somebody else made (planted before the person was promoted).
+  if (!found.issuerTrusted && found.user.role === 'owner') return { ok: false, reason: 'revoked' };
+  return { ok: true, user: found.user, token: found.token, issuerTrusted: found.issuerTrusted };
 }
 
 export interface FailureThrottleOptions {

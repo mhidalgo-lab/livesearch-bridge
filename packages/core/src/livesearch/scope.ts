@@ -118,6 +118,29 @@ export function requireAdminScope(scope: StoreScope, what: string): AdminScope {
   return scope as AdminScope;
 }
 
+/** The scope, checked for writes (ADR-0021): an admin credential, and writes allowed on this very scope. */
+export function requireWriteScope(scope: StoreScope, what: string): AdminScope {
+  const admin = requireAdminScope(scope, what);
+  if (admin.admin.writes === true) return admin;
+  throw new LbError(ErrorCode.WriteRefused, `Writes are not allowed on scope "${scope.name}".`, {
+    hint: 'Writes are allowed per scope: LB_ADMIN_WRITES=on, or admin: { writes: true } in the configuration file; on the team server an owner allows them on the scope.',
+  });
+}
+
+/**
+ * Where a write lands: gateway, data space and store view. Two scopes with the same key write to the same lists, so
+ * the pipeline locks and checks by this, not by the scope's name. Our own configuration, no key in it.
+ */
+export function writeKey(scope: AdminScope): string {
+  return [
+    scope.admin.gateway,
+    scope.environmentId,
+    scope.websiteCode,
+    scope.storeCode,
+    scope.storeViewCode,
+  ].join('|');
+}
+
 /** The id the admin credential's limiter and token cache use: distinct from the storefront credential's. */
 export function adminCredentialId(scope: AdminScope): string {
   return scope.admin.id ?? `${scope.credentialId}:admin`;
@@ -432,7 +455,7 @@ export function describeScope(scope: StoreScope): Record<string, string> {
       scope.admin === undefined
         ? 'not set'
         : // Presence and gateway only, never a key or a hint: this object is in every tool's structured content.
-          `set (${scope.admin.gateway} gateway)`,
+          `set (${scope.admin.gateway} gateway${scope.admin.writes === true ? ', writes allowed' : ''})`,
   };
 }
 
@@ -453,6 +476,11 @@ export class ScopeSet {
   /** True when at least one scope has an admin credential: only then are admin tools offered (ADR-0020). */
   hasAdmin(): boolean {
     return [...this.#scopes.values()].some((s) => s.api !== 'optimizer' && s.admin !== undefined);
+  }
+
+  /** True when at least one scope allows writes (ADR-0021). */
+  hasWrites(): boolean {
+    return [...this.#scopes.values()].some((s) => s.api !== 'optimizer' && s.admin?.writes === true);
   }
 
   names(): string[] {

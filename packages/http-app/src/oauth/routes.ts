@@ -47,9 +47,11 @@ import {
   registrationResponse,
   resolveAccess,
   type SessionCheck,
+  UNTRUSTED_ISSUER_WITHHOLDS,
   validateAuthorizationRequest,
   validateRegistration,
   verifyPkceS256,
+  WRITES_GROUP,
   workspaceFromResource,
 } from '@livesearch-bridge/auth';
 import { isScopeName, uuidV4 } from '@livesearch-bridge/core';
@@ -58,9 +60,11 @@ import {
   type OAuthClientRow,
   type OAuthConnectionRow,
   type OAuthTokenRow,
+  type SessionRow,
   StorageGuardError,
   StorageNotFoundError,
   type UserRow,
+  type WritesConsent,
 } from '@livesearch-bridge/storage';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -68,6 +72,7 @@ import { checkCsrf } from '../csrf.ts';
 import type { AppDeps } from '../deps.ts';
 import type { AppEnv } from '../env.ts';
 import { authAudit, errorPage, htmlPage, type IdentityRuntime, readCookie, recordAuth } from '../identity.ts';
+import { untrustedIssuer } from '../issuer.ts';
 import { OAUTH_REGISTER_GLOBAL_KEY } from '../ratelimit.ts';
 import { builtInConsentPage, type ConsentPageInput } from './pages.ts';
 import type { ClientResolution, OAuthRuntime } from './runtime.ts';
@@ -192,12 +197,14 @@ export async function effectiveAccess(
   userId: string,
   workspace: string,
   now: number,
+  withhold?: readonly string[],
 ): Promise<EffectiveAccess | undefined> {
   if (!isScopeName(workspace)) return undefined;
   const resolved = resolveAccess(await deps.storage.loadAccess(userId, workspace), {
     now,
     tools: deps.tools,
     hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
+    withhold,
   });
   return resolved.ok ? resolved.access : undefined;
 }
@@ -227,6 +234,9 @@ interface Prepared {
   readonly display: string;
   readonly request: OAuthAuthorizationRequest;
   readonly access: EffectiveAccess;
+  /** What this consent would give about changes: stored on the code and then on the connection. */
+  readonly writesConsent: WritesConsent;
+  readonly adminWithheld: boolean;
   readonly atCap: boolean;
   readonly replaces: boolean;
 }
@@ -438,8 +448,9 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     c: Ctx,
     params: URLSearchParams,
     user: UserRow,
-    sessionId: string,
+    session: SessionRow,
   ): Promise<Response | Prepared> {
+    const sessionId = session.id;
     const now = clock.now();
     // Refusals are audited only while this person stays under the failure throttle (keyed by user, never consulted for
     // a login), so a loop over a bad request writes a handful of rows, not one per request.
@@ -489,7 +500,14 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       );
     }
     // A missing workspace and a missing grant look the same, and never redirect: the client learns nothing.
-    const access = await effectiveAccess(deps, user.id, v.request.workspace, now);
+    // A session from a token never consents to writes (it cannot approve either), and one from a token somebody else
+    // issued gives neither `writes` nor `admin` away (ADR-0021).
+    const issuer = await untrustedIssuer(storage, { user, via: 'session', session });
+    const fromToken = session.provider === 'token' || session.tokenId !== null;
+    const access = await effectiveAccess(deps, user.id, v.request.workspace, now, [
+      ...(issuer === undefined ? [] : UNTRUSTED_ISSUER_WITHHOLDS),
+      ...(fromToken ? [WRITES_GROUP] : []),
+    ]);
     if (access === undefined) {
       await denied('no_access');
       return errorPage(c, rt, 403, 'You have no access to this workspace');
@@ -499,9 +517,20 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       storage.findLiveOAuthConnection(user.id, resolved.client.clientId, access.workspace.id, now),
     ]);
     const replaces = existing !== undefined;
+    const writesConsent: WritesConsent =
+      access.writesAvailable && access.groups.includes(WRITES_GROUP)
+        ? access.writePolicy === 'requester-prompt'
+          ? 2
+          : 1
+        : 0;
     const display = (
       await hashOAuthSecret(
-        JSON.stringify([resolved.client.kind, resolved.client.name, [...resolved.client.redirectUris]]),
+        JSON.stringify([
+          resolved.client.kind,
+          resolved.client.name,
+          [...resolved.client.redirectUris],
+          writesConsent,
+        ]),
       )
     ).slice(0, 32);
     return {
@@ -510,6 +539,8 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       display,
       request: v.request,
       access,
+      writesConsent,
+      adminWithheld: issuer !== undefined,
       replaces,
       atCap: !replaces && live >= OAUTH_MAX_CONNECTIONS_PER_USER,
     };
@@ -539,7 +570,8 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
       ...(p.registeredAt === undefined ? {} : { registeredAgo: registeredAgo(p.registeredAt, clock.now()) }),
       redirectHost: redirectDisplayHost(request.redirectUri),
       workspace: request.workspace,
-      tools: p.access.tools.map((t) => t.name),
+      tools: p.access.tools.filter((t) => p.writesConsent > 0 || t.group !== WRITES_GROUP).map((t) => t.name),
+      writes: p.writesConsent === 2 ? 'approve' : p.writesConsent === 1 ? 'propose' : 'none',
       replaces: p.replaces,
       atCap: p.atCap,
       maxConnections: OAUTH_MAX_CONNECTIONS_PER_USER,
@@ -580,7 +612,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     }
     const busy = await personLimited(c, check.user.id);
     if (busy !== undefined) return busy;
-    const p = await prepare(c, url.searchParams, check.user, check.session.id);
+    const p = await prepare(c, url.searchParams, check.user, check.session);
     if (p instanceof Response) return p;
     return consentPage(c, p, check.session.csrf);
   });
@@ -611,7 +643,7 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
     const busy = await personLimited(c, user.id);
     if (busy !== undefined) return busy;
     // Everything is checked again: the form is the person's, but its fields came through the browser.
-    const p = await prepare(c, params, user, session.id);
+    const p = await prepare(c, params, user, session);
     if (p instanceof Response) return p;
     const { client, request, access } = p;
     const now = clock.now();
@@ -663,6 +695,8 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
           userId: user.id,
           workspaceId: access.workspace.id,
           redirectUri: request.redirectUri,
+          writesConsent: p.writesConsent,
+          adminWithheld: p.adminWithheld,
           resource: request.resource,
           challenge: request.codeChallenge,
           createdAt: now,
@@ -781,6 +815,8 @@ export function oauthRoutes(deps: AppDeps, rt: IdentityRuntime, ort: OAuthRuntim
         revokedAt: null,
         revokedReason: null,
         codeHash: hash,
+        writesConsent: row.writesConsent ?? 0,
+        adminWithheld: row.adminWithheld === true,
       };
       let exchanged: { pair: Awaited<ReturnType<typeof tokenPair>>; ok: boolean; reason?: 'cap' | 'user' };
       try {

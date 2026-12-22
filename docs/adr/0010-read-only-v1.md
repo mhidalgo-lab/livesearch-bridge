@@ -1,6 +1,6 @@
 # ADR-0010: Read-only v1; writes as an opt-in later phase
 
-- Status: accepted
+- Status: accepted; the write phase is designed in [ADR-0021](0021-write-pipeline.md)
 - Date: 2026-12-10
 
 ## Context

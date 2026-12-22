@@ -1,9 +1,9 @@
 ---
 id: P8-02
 title: Write framework
-status: todo
+status: done
 depends: [P8-01]
-adr: ADR-0010
+adr: ADR-0021
 ---
 
 # P8-02: Write framework
@@ -12,7 +12,7 @@ adr: ADR-0010
 
 ## Acceptance
 
-- [ ] Audit row written before the mutation; refused if it cannot be written
-- [ ] Idempotency key per attempt
-- [ ] Description lint for write tools; destructive hints set
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Audit row written before the mutation; refused if it cannot be written
+- [x] Idempotency key per attempt: the change id. A change is claimed once and its mutation is sent once
+- [x] Description lint for write tools; destructive hints set
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

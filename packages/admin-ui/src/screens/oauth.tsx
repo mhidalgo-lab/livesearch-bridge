@@ -48,6 +48,7 @@ const REASONS: Readonly<Record<string, string>> = Object.freeze({
   'code-reuse': 'code used twice',
   'refresh-reuse': 'refresh token reused',
   'user-disabled': 'user disabled',
+  'privileged-grant': 'ended when the person was given admin or writes',
 });
 
 const stateOf = (r: ApiConnection, now: number) =>

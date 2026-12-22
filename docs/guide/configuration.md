@@ -11,6 +11,10 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts in setup mode with one tool that says what is missing. |
 | `LB_ADMIN_API_KEY` / `LB_ADMIN_PRIVATE_KEY_FILE` / `LB_ADMIN_GATEWAY` | | The optional [admin credential](#admin-credential): the Services Connector API key, the path of its private key file, and `production` (default) or `sandbox`. Key and file go together; one without the other fails startup. |
 | `LB_ADMIN_URL` | | The Commerce admin base URL (https, no query or fragment). When set, admin tools add links to the Live Search admin pages (in structured content only); the links are built from this value only, never from upstream text. The path may use only letters, digits and `. _ ~ - /`: no spaces, percent-encoding or Markdown punctuation. The admin API key must differ from `LB_API_KEY`. The page paths are to-verify (`docs/RESEARCH.md`). |
+| `LB_WRITES` | `off` | `on` or `off`. One of the four switches of [writes](#writes). |
+| `LB_ADMIN_WRITES` | `off` | `on` allows writes on the environment-variable scope. With `LB_CONFIG` use `writes: true` in the scope's `admin` block instead. |
+| `LB_WRITES_PER_HOUR` | `30` | Most approved changes per hour, 1 to 1000. |
+| `LB_WRITES_DB` | state directory | Absolute path of the local change store. See [writes](writes.md#what-is-stored-and-where). |
 | `LB_ENVIRONMENT` | `production` | `production` or `sandbox`. Must match the key. |
 | `LB_API` | `catalog-service` | `catalog-service` (all tools), `search` (Live Search GraphQL; no variants) or `optimizer` (Commerce Optimizer catalog view; see [below](#commerce-optimizer-catalog-views)). |
 | `LB_WEBSITE_CODE` | `base` | Website code. |
@@ -22,7 +26,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_STOREFRONT_URL` | | Base URL of the storefront (`https://shop.example.com`). Turns on [storefront links](#storefront-links). |
 | `LB_STOREFRONT_PRODUCT_PATH` / `LB_STOREFRONT_SEARCH_PATH` / `LB_STOREFRONT_CATEGORY_PATH` | `{url_key}.html` / `catalogsearch/result/?q={phrase}` / `{category_path}.html` | Link path patterns, relative to the storefront URL. Need `LB_STOREFRONT_URL`. |
 | `LB_TOOLS` | all | Comma-separated tool names to offer. |
-| `LB_GROUPS` | `core,search,catalog,diagnostics` | Comma-separated tool groups to offer. `admin` is opt-in and only offers tools when a scope has an [admin credential](#admin-credential). |
+| `LB_GROUPS` | `core,search,catalog,diagnostics` | Comma-separated tool groups to offer. `admin` is opt-in and only offers tools when a scope has an [admin credential](#admin-credential). `writes` is opt-in and needs all four switches of [writes](#writes). |
 | `LB_CALL_BUDGET` | `20` | Most Live Search requests one tool call may make (max 100). Tools that need more are hidden. |
 | `LB_CONCURRENCY` | `5` | Parallel requests per credential (max 25). |
 | `LB_LIMITS_DEFAULT_ROWS` / `LB_LIMITS_MAX_ROWS` | `20` / `100` | Rows per call when `limit` is not given / at most. |
@@ -77,6 +81,7 @@ setup on the team server, the tools and troubleshooting, is [admin tools](admin-
 |---|---|
 | `LB_ADMIN_API_KEY` / `apiKey` | The Services Connector API key. In YAML it must be an environment reference such as `${LB_ADMIN_API_KEY}`, like the storefront key. |
 | `LB_ADMIN_PRIVATE_KEY_FILE` / `privateKeyFile` | Path of the private key, a PKCS#8 PEM (`BEGIN PRIVATE KEY`). The key itself is never a setting. The file is read once at start; a warning goes to stderr when group or others can read it (`chmod 600`). A PKCS#1 key (`BEGIN RSA PRIVATE KEY`) is refused: convert it with `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. |
+| `LB_ADMIN_WRITES` / `writes` | `on`, or `writes: true` in YAML: allow [writes](#writes) on this scope. Off by default. |
 | `LB_ADMIN_GATEWAY` / `gateway` | `production` (default) or `sandbox`: the gateway of the key pair the data space was registered with, not the type of the data space. A wrong choice answers `Authorization failed`; try the other one. |
 
 ```yaml
@@ -94,6 +99,21 @@ Enable the tools with `LB_GROUPS=core,search,catalog,diagnostics,admin`. They ar
 has an admin credential; `whoami` shows which scopes have one and why admin tools are missing. A Commerce Optimizer
 scope cannot have one, and the credential applies only with the settings of its own scope (not with `LB_CONFIG`
 environment overrides). `livesearch-bridge doctor` reports whether each scope has one, never its value.
+
+## Writes
+
+The `writes` group proposes changes to synonyms and merchandising rules that a person approves. All four switches are
+needed: the group, the admin credential, a scope that allows writes and `LB_WRITES=on`. With only some of them the
+server says on stderr which are missing and offers no write tool. Read the [writes guide](writes.md) first.
+
+| Setting (env / YAML) | Default | Meaning |
+|---|---|---|
+| `LB_GROUPS` / `groups` | no `writes` | Must include `writes`. |
+| `LB_ADMIN_API_KEY`, `LB_ADMIN_PRIVATE_KEY_FILE` / `admin.apiKey`, `admin.privateKeyFile` | | The [admin credential](#admin-credential). |
+| `LB_ADMIN_WRITES` / `admin.writes` | `off` / `false` | The scope allows writes. |
+| `LB_WRITES` | `off` | Writes are on. |
+| `LB_WRITES_PER_HOUR` | `30` | Rate limit of approved changes. |
+| `LB_WRITES_DB` | state directory | The change store, an absolute path. |
 
 ## Commerce Optimizer (catalog views)
 

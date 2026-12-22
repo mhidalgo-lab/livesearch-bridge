@@ -101,7 +101,8 @@ function requestError(scope: AdminScope, errors: readonly UpstreamMessage[]): Lb
   return undefined;
 }
 
-function adminTransport(ctx: ToolContext, scope: AdminScope): Transport {
+/** Shared with the write client (`mutateAdmin`), which adds its own checks. */
+export function adminTransport(ctx: ToolContext, scope: AdminScope): Transport {
   const tokens = callCache(ctx);
   return {
     service: 'Live Search admin',

@@ -7,6 +7,7 @@ import {
   type ResponseCache,
   type ToolContext,
   type ToolDefinition,
+  type WriteHost,
 } from '../src/index.ts';
 import { FakeLiveSearch, type TestContextOptions, testContext } from './harness/index.ts';
 
@@ -17,6 +18,10 @@ export interface ConnectOptions {
   readonly scopes?: TestContextOptions['scopes'];
   /** Tools to grant instead of CORE_TOOLS. */
   readonly tools?: readonly ToolDefinition[];
+  /** Allows writes (ADR-0021). */
+  readonly writes?: WriteHost;
+  /** Answers an approval prompt; without it the client declares no elicitation. */
+  readonly onApproval?: (message: string) => Record<string, unknown>;
 }
 
 export interface Connected {
@@ -46,6 +51,7 @@ export async function connect(
         fetch: fake.fetch,
         ...(options.scopes ? { scopes: options.scopes } : {}),
         ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
+        ...(options.writes === undefined ? {} : { writes: options.writes }),
       });
       contexts.push(ctx);
       return ctx;
@@ -53,7 +59,14 @@ export async function connect(
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
-  const client = new Client({ name: 'test', version: '0.0.0' });
+  const { onApproval } = options;
+  const client = new Client(
+    { name: 'test', version: '0.0.0' },
+    onApproval === undefined ? {} : { capabilities: { elicitation: { form: {} } } },
+  );
+  if (onApproval !== undefined)
+    client.setRequestHandler('elicitation/create', (async (request: { params: { message: string } }) =>
+      onApproval(request.params.message)) as never);
   await client.connect(clientSide);
   return {
     client,

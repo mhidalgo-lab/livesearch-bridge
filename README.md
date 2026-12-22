@@ -7,8 +7,9 @@ store view and customer group, and **why a product does not show up**.
 > **Unofficial.** livesearch-bridge is an independent open-source project. It is not affiliated with, endorsed by or
 > supported by Adobe. Adobe, Adobe Commerce and Live Search are trademarks of Adobe Inc. See [NOTICE](NOTICE).
 
-- **Read-only.** v1 uses the storefront APIs only (Catalog Service and Live Search GraphQL) with the store's public
-  API key. It cannot change products, synonyms, rules or facets.
+- **Read-only by default.** Out of the box it uses the storefront APIs only (Catalog Service and Live Search GraphQL)
+  with the store's public API key and cannot change anything. Synonyms and merchandising rules can be changed only
+  after you turn on [writes](docs/guide/writes.md), and a person approves every change.
 - **Commerce Optimizer.** A scope can also be a public Commerce Optimizer catalog view (`LB_API=optimizer`); search,
   facets, products, variants and attributes work there, the customer-group and category-tree tools do not. See the
   [configuration guide](docs/guide/configuration.md#commerce-optimizer-catalog-views).
@@ -46,7 +47,8 @@ The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridg
 
 More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
 stores, views and customer groups, group names, storefront links), [admin tools](docs/guide/admin-tools.md) (opt-in:
-merchandising rules, synonyms, facets, search analytics; read the risk first), [troubleshooting](docs/guide/troubleshooting.md).
+merchandising rules, synonyms, facets, search analytics; read the risk first), [writes](docs/guide/writes.md) (opt-in:
+approved changes to synonyms and rules), [troubleshooting](docs/guide/troubleshooting.md).
 For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
 [managing it](docs/guide/admin.md).
 
@@ -87,6 +89,11 @@ Opt-in **admin** group (`LB_GROUPS=…,admin`, needs the Commerce Services Conne
 `get_facet_config` and `get_search_performance`. It also lets the two diagnostic tools read rules and facet
 configuration. All read-only.
 
+Opt-in **writes** group (four switches, off by default; see the [writes guide](docs/guide/writes.md)):
+`create_synonym_group`, `update_synonym_group`, `delete_synonym_group`, `create_search_rule`, `update_search_rule`,
+`set_search_rule_status`, `delete_search_rule`, `set_category_rule`, `delete_category_rule`, `list_changes` and
+`undo_change`. A person approves every change.
+
 Full arguments: [docs/reference/tools.md](docs/reference/tools.md).
 
 Prompts (shown only when the tools they use are available): `investigate-missing-product`, `explain-search-results`,
@@ -102,8 +109,7 @@ Resources: `livesearch://scopes` (configured scopes, no keys), `livesearch://sco
 ## Status and roadmap
 
 The local stdio server, a self-hosted team server (Node/Docker), a Cloudflare Worker, sign-in and OAuth are built, and
-the opt-in admin read group is built and awaiting its release (0.7.0). Opt-in, human-approved writes for synonyms and
-rules are planned:
+the opt-in admin read group and opt-in, human-approved writes for synonyms and rules are built and await a release:
 see [docs/ROADMAP.md](docs/ROADMAP.md). Feed ingestion is out of scope.
 
 ## Contributing and security

@@ -7,6 +7,7 @@
 //   GET /admin/account          who I am, sign out
 //   GET /admin/audit            audit log with filters (owner, admin)
 //   GET /admin/usage            usage per day and tool against quotas (owner, admin)
+//   GET /admin/changes[/:id]    proposed changes and their approval (any signed-in role, ADR-0021)
 //   GET /admin/assets/:file     static assets (public, hashed names, immutable)
 //   ALL /admin/*                signed-in 404 page (signed-out requests: redirect to sign-in)
 //
@@ -18,6 +19,7 @@ import { errorPage, notFoundPage } from './pages.tsx';
 import { registerAccount } from './screens/account.tsx';
 import { registerAdminCredentials } from './screens/admin-credentials.tsx';
 import { registerAudit } from './screens/audit.tsx';
+import { registerChanges } from './screens/changes.tsx';
 import { registerConnect } from './screens/connect.tsx';
 import { registerConnections } from './screens/connections.tsx';
 import { registerCredentials } from './screens/credentials.tsx';
@@ -45,6 +47,7 @@ function registerScreens(ui: Hono, kit: UiKit): void {
   registerUsers(ui, kit);
   registerTokens(ui, kit);
   registerAudit(ui, kit);
+  registerChanges(ui, kit);
   registerOAuth(ui, kit);
   registerConnections(ui, kit);
   registerUsage(ui, kit);

@@ -23,6 +23,10 @@ export const ErrorCode = {
   UpstreamUnavailable: 'LB_UPSTREAM_UNAVAILABLE',
   UpstreamRejected: 'LB_UPSTREAM_REJECTED',
   UpstreamError: 'LB_UPSTREAM_ERROR',
+  Conflict: 'LB_CONFLICT',
+  WriteRefused: 'LB_WRITE_REFUSED',
+  WriteLimit: 'LB_WRITE_LIMIT',
+  ApprovalInvalid: 'LB_APPROVAL_INVALID',
   Internal: 'LB_INTERNAL',
 } as const;
 
@@ -48,6 +52,10 @@ const FAULT: Readonly<Record<ErrorCode, FaultClass>> = {
   LB_UPSTREAM_UNAVAILABLE: 'upstream',
   LB_UPSTREAM_REJECTED: 'upstream',
   LB_UPSTREAM_ERROR: 'upstream',
+  LB_CONFLICT: 'caller',
+  LB_WRITE_REFUSED: 'caller',
+  LB_WRITE_LIMIT: 'caller',
+  LB_APPROVAL_INVALID: 'caller',
   LB_INTERNAL: 'server',
 };
 

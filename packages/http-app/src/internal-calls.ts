@@ -4,12 +4,14 @@
 // The map is private to the package (not exported from the index), and a request that arrives over HTTP is a different
 // object, so no outside caller can be in it. The admin API therefore never reads a session cookie.
 import type { Context } from 'hono';
+import type { ChangeRuntime } from './approvals.ts';
 import type { AppEnv, Principal } from './env.ts';
 
 export interface InternalCall {
   readonly principal: Principal;
   readonly requestId: string;
   readonly clientAddress: string;
+  readonly changeRuntime?: ChangeRuntime;
 }
 
 export const internalCalls: WeakMap<Request, InternalCall> = new WeakMap();
@@ -45,7 +47,9 @@ export async function callAdminApi(
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+  const changeRuntime = c.get('changeRuntime');
   internalCalls.set(request, {
+    ...(changeRuntime === undefined ? {} : { changeRuntime }),
     principal,
     requestId: c.get('requestId'),
     clientAddress: c.get('clientAddress'),

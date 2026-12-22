@@ -16,5 +16,5 @@ export default defineConfig({
     ]),
   ),
   deps: { alwaysBundle: [/^@livesearch-bridge\//] },
-  outputOptions: { inlineDynamicImports: true },
+  // Dynamic imports stay separate chunks: the database driver (node:sqlite) loads only when something opens a database.
 });

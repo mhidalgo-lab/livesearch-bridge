@@ -22,7 +22,7 @@ export function render(): string {
     '',
     '# Tool reference',
     '',
-    'Every tool is read-only. "Cost" is the most Live Search requests one call can make; a call stops when the per-call budget (`LB_CALL_BUDGET`, default 20) runs out.',
+    'Tools are read-only, except those of the opt-in `writes` group, which propose a change that a person must approve (docs/guide/writes.md). "Cost" is the most Live Search requests one call can make; a call stops when the per-call budget (`LB_CALL_BUDGET`, default 20) runs out.',
     '',
     '| Tool | Group | Cost |',
     '|---|---|---|',

@@ -134,3 +134,53 @@ export function defineDocument<TData, TVars extends Record<string, unknown> = Re
   MADE.add(doc);
   return doc;
 }
+
+// ---- mutations (ADR-0021)
+
+declare const mutationBrand: unique symbol;
+
+/**
+ * A static admin mutation. A type of its own: the read clients take `GraphQLDocument`s and refuse anything
+ * `defineDocument` did not make, and only the write pipeline sends one of these (`mutateAdmin`, with a claim ticket).
+ */
+export interface MutationDocument<TVars extends Record<string, unknown>> {
+  readonly api: 'admin';
+  readonly name: string;
+  readonly query: string;
+  readonly cache: 'none';
+  readonly [mutationBrand]: { variables: TVars };
+}
+
+const MUTATIONS: MutationDocument<Record<string, unknown>>[] = [];
+const MADE_MUTATIONS = new WeakSet<object>();
+
+/** True only for an object `defineMutation` returned. */
+export const isDefinedMutation = (doc: unknown): boolean =>
+  typeof doc === 'object' && doc !== null && MADE_MUTATIONS.has(doc);
+
+/** Every mutation defined in this process (the schema contract test and the test that pins the list). */
+export const definedMutations = (): readonly MutationDocument<Record<string, unknown>>[] => MUTATIONS;
+
+/** The same rules as `defineDocument`, for exactly one named mutation. */
+export function defineMutation<TVars extends Record<string, unknown>>(
+  query: string,
+): MutationDocument<TVars> {
+  const op = OPERATION_RE.exec(query);
+  if (!op?.[2] || op[1] !== 'mutation')
+    throw new DocumentError('Write documents must start with a named mutation.');
+  if (query.includes('"'))
+    throw new DocumentError(`Document ${op[2]} contains a string literal; pass values as GraphQL variables.`);
+  if (!singleOperation(query))
+    throw new DocumentError(`Document ${op[2]} must hold exactly one operation and nothing after it.`);
+  if (DEFINED.some((d) => d.name === op[2]) || MUTATIONS.some((d) => d.name === op[2]))
+    throw new DocumentError(`Duplicate document name ${op[2]}.`);
+  const doc = Object.freeze({
+    api: 'admin' as const,
+    name: op[2],
+    query: query.trim(),
+    cache: 'none' as const,
+  }) as unknown as MutationDocument<TVars>;
+  MUTATIONS.push(doc as unknown as MutationDocument<Record<string, unknown>>);
+  MADE_MUTATIONS.add(doc);
+  return doc;
+}

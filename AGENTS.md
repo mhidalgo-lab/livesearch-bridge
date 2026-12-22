@@ -30,7 +30,8 @@ pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
 1. **Core is web-only** (ADR-0004). No `node:*`, `process`, `Buffer` or `require` in `packages/core/src`;
    `scripts/check-runtime-imports.ts` enforces it. Node-only code lives in `apps/`.
 2. **GraphQL values are always variables** (ADR-0007). Documents are named queries made with `defineDocument`; no
-   string literals, no mutations, no subscriptions, no raw-GraphQL tool.
+   string literals, no subscriptions, no raw-GraphQL tool. The few mutations are made with `defineMutation`, listed by
+   name in a test, and sent only by `applyChange` for an approved change (ADR-0021).
 3. **No module-level request state.** Everything a call needs arrives in its frozen `ToolContext`. Caches shared
    across calls live in `SharedServices` and are keyed by scope.
 4. **No secrets as tool arguments.** Credentials come from configuration only; the registry refuses secret-like
@@ -41,8 +42,10 @@ pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
 7. **Outbound requests only through `outbound.ts`** and only to the fixed hosts in `livesearch/endpoints.ts` (plus the one ADR-0013 pattern for
    Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), to the client metadata hosts the operator lists for OAuth (ADR-0019, `LB_OAUTH_CLIENT_METADATA_HOSTS`), or a loopback test endpoint. No redirects followed; responses capped before parsing.
 8. **Declared cost is a ceiling** (ADR-0009). A tool's `cost` is the most upstream requests one call can make;
-   tests assert it. Descriptions of tools costing 5 or more say so.
-9. **Read-only** (ADR-0010, ADR-0020). The `writes` group is reserved; the registry refuses it and every kind but read.
+   tests assert it. Descriptions of tools costing 5 or more say so. A write tool's cost counts the plan and the apply.
+9. **Writes only through the pipeline** (ADR-0010, ADR-0020, ADR-0021). Every tool outside the opt-in `writes` group is
+   read-only. A write tool is made with `defineWriteTool`: it proposes a change, a person approves the exact diff, and
+   the pipeline applies it once. No tool argument, tool or command line approves a change. A mutation is never retried.
 10. **No third-party references.** This is an open-source project: no names, identifiers, codes, attribute names,
     data or documents of any client, company or other private project, in code, comments, fixtures, docs or commit
     messages. Fixtures use the synthetic outdoor store in `packages/core/test/harness`. Platform facts go in

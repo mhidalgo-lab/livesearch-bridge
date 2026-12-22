@@ -115,6 +115,7 @@ export function seeders(storage: Storage, ring: KeyRing, clock: { now(): number 
           expiresAt: tokenExpiry(clock.now()),
           lastUsedAt: null,
           revokedAt: null,
+          issuedBy: id,
         },
         noAudit(),
       );

@@ -89,15 +89,15 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P7-09: Admin deep links](phase-7/P7-09-admin-deep-links.md) | done |
 | [P7-10: Admin data in the diagnostic tools](phase-7/P7-10-admin-data-in-the-diagnostic-tools.md) | done |
 | [P7-11: Admin group: prompts, eval cases, guide and release 0.7.0](phase-7/P7-11-admin-group-prompts-eval-cases-guide-and-release.md) | doing |
-| [P8-01: ADR: write pipeline](phase-8/P8-01-adr-write-pipeline.md) | todo |
-| [P8-02: Write framework](phase-8/P8-02-write-framework.md) | todo |
-| [P8-03: Approval through elicitation and an approval page](phase-8/P8-03-approval-through-elicitation-and-an-approval-pag.md) | todo |
-| [P8-04: Deployment-wide write limiter](phase-8/P8-04-deployment-wide-write-limiter.md) | todo |
-| [P8-05: Snapshots and undo](phase-8/P8-05-snapshots-and-undo.md) | todo |
-| [P8-06: Writes wave 1: synonyms](phase-8/P8-06-writes-wave-1-synonyms.md) | todo |
-| [P8-07: Writes wave 2: merchandising rules](phase-8/P8-07-writes-wave-2-merchandising-rules.md) | todo |
-| [P8-08: Sandbox write verification](phase-8/P8-08-sandbox-write-verification.md) | todo |
-| [P8-09: Writes: threat model, docs and release 0.8.0](phase-8/P8-09-writes-threat-model-docs-and-release-0-8-0.md) | todo |
+| [P8-01: ADR: write pipeline](phase-8/P8-01-adr-write-pipeline.md) | done |
+| [P8-02: Write framework](phase-8/P8-02-write-framework.md) | done |
+| [P8-03: Approval through elicitation and an approval page](phase-8/P8-03-approval-through-elicitation-and-an-approval-pag.md) | done |
+| [P8-04: Deployment-wide write limiter](phase-8/P8-04-deployment-wide-write-limiter.md) | done |
+| [P8-05: Snapshots and undo](phase-8/P8-05-snapshots-and-undo.md) | done |
+| [P8-06: Writes wave 1: synonyms](phase-8/P8-06-writes-wave-1-synonyms.md) | done |
+| [P8-07: Writes wave 2: merchandising rules](phase-8/P8-07-writes-wave-2-merchandising-rules.md) | done |
+| [P8-08: Sandbox write verification](phase-8/P8-08-sandbox-write-verification.md) | doing |
+| [P8-09: Writes: threat model, docs and release 0.8.0](phase-8/P8-09-writes-threat-model-docs-and-release-0-8-0.md) | doing |
 | [P9-01: MCP Tasks for long tools](phase-9/P9-01-mcp-tasks-for-long-tools.md) | todo |
 | [P9-02: MCP Apps: charts](phase-9/P9-02-mcp-apps-charts.md) | todo |
 | [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | todo |

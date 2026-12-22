@@ -209,6 +209,7 @@ describe('navigation', () => {
       'Tokens',
       'Audit',
       'Usage',
+      'Changes',
       'My access',
       'Connect',
       'Account',
@@ -218,7 +219,7 @@ describe('navigation', () => {
   });
 
   it('members see only their own', () => {
-    expect(nav('member')).toEqual(['My access', 'Connect', 'Account']);
+    expect(nav('member')).toEqual(['Changes', 'My access', 'Connect', 'Account']);
   });
 
   it('shows the OAuth entries only while OAuth is on (ADR-0019)', () => {

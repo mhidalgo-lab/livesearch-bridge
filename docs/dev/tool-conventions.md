@@ -6,8 +6,10 @@ Rules for every tool in `packages/core/src/tools`. The catalogue tests (`catalog
 
 - `verb_noun` in snake_case: `search_products`, `get_product`, `list_search_attributes`, `diagnose_…`, `compare_…`.
 - Title: at most 40 characters, sentence case.
-- Group: `core` (whoami), `search`, `catalog`, `diagnostics`. `admin` and `writes` are reserved (ADR-0006, ADR-0010).
-- Kind: `read`. Annotations are derived (`readOnlyHint: true`, `openWorldHint: true`).
+- Group: `core` (whoami), `search`, `catalog`, `diagnostics`; opt-in: `admin` (ADR-0020) and
+  `writes` (ADR-0021).
+- Kind: `read`, except in the `writes` group: `write` adds something, `destructive` changes or removes something.
+  Annotations are derived from it.
 
 ## Descriptions
 
@@ -37,6 +39,18 @@ when two descriptions share too many words. Run `pnpm eval:router` after changin
 - Declare `cost` as the worst case; the tools test measures it.
 - Validate filter and sort attributes against attribute metadata before searching, with a "did you mean" hint.
 
+## Write tools (ADR-0021)
+
+- Make them with `defineWriteTool`. The `plan` function reads the state with `readTarget` and returns the item before and
+  after; it cannot send a mutation. The pipeline adds `scope` and `dry_run`, stores the change, asks a person, applies
+  it once and reads it back.
+- Build `after` by spreading `before`, so fields we do not know pass through unchanged.
+- `live` says whether shoppers see the change as soon as it is approved. When in doubt it is `true`.
+- Warnings are our own words: upstream text goes in the preview rows, never in a warning.
+- Refuse with `LB_WRITE_REFUSED` what cannot be undone or sent back exactly.
+- The description says that a person must approve.
+- `cost` is `planCost` plus the three requests of the apply.
+
 ## Output
 
 Return through `shapeResult`: `summary` (one line, ours), `notes` (ours), `blocks` (upstream data, enveloped),
@@ -53,6 +67,7 @@ that names the next step (often another tool). Upstream text goes into `details`
 - [ ] definition, registered in `tools/index.ts`
 - [ ] behaviour tests against `FakeLiveSearch` (extend the synthetic catalog if needed)
 - [ ] a case in `hostile.test.ts`
+- [ ] for a write tool: the exact mutation variables, other items untouched, refusals, and undo
 - [ ] router eval cases in `scripts/evals/dataset.json`, baseline updated if it improves
 - [ ] `pnpm docs:tools`
 - [ ] a line in the plugin's workflows skill and the README table

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   type CallToolResult,
+  CLIENT_CAPABILITIES_META_KEY,
   completable,
+  type InputRequiredResult,
+  inputRequired,
+  inputResponse,
   McpServer,
+  type ServerContext,
   type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { type Completer, createCompleters } from './completion.ts';
-import { freezeContext, type ToolContext } from './context.ts';
+import { freezeContext, type Interaction, type ToolContext } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, LbError, toProtocolError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
 import { availablePrompts, type CompletionKind, type PromptDefinition } from './prompts.ts';
@@ -160,6 +165,60 @@ function completableArguments(
   return z.object(shape);
 }
 
+const APPROVAL_KEY = 'approval';
+
+/**
+ * What the client can do and answered (ADR-0021). The capabilities are the request's own on the current protocol and
+ * the connection's on the older one; a stateless older request has none. Approving takes an accepted form with an
+ * explicit `approve: true`; anything else that is an answer is a no.
+ */
+export function interactionOf(server: McpServer, mcp: ServerContext): Interaction {
+  const envelope = mcp.mcpReq.envelope as Record<string, unknown> | undefined;
+  const declared = (envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities()) as
+    | { elicitation?: Record<string, unknown> }
+    | undefined;
+  const elicitation = declared?.elicitation;
+  const canElicit =
+    elicitation !== undefined && (Object.keys(elicitation).length === 0 || elicitation['form'] !== undefined);
+  const state = mcp.mcpReq.requestState<unknown>();
+  if (mcp.mcpReq.inputResponses === undefined) return { canElicit };
+  const answer = inputResponse(mcp.mcpReq.inputResponses, APPROVAL_KEY) as {
+    kind: string;
+    action?: string;
+    content?: Record<string, unknown>;
+  };
+  const yes = answer.kind === 'elicit' && answer.action === 'accept' && answer.content?.['approve'] === true;
+  return {
+    canElicit,
+    ...(typeof state === 'string' ? { state } : {}),
+    answer: yes ? 'approve' : 'reject',
+  };
+}
+
+/** The approval of a stored change as an input request: one required yes or no, no by default. */
+function approvalRequest(approval: NonNullable<ToolOutput['approval']>): InputRequiredResult {
+  return inputRequired({
+    inputRequests: {
+      [APPROVAL_KEY]: inputRequired.elicit({
+        message: approval.message,
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            approve: {
+              type: 'boolean',
+              title: 'Apply this change',
+              description: 'Yes writes it to Live Search. No leaves everything as it is.',
+              default: false,
+            },
+          },
+          required: ['approve'],
+        },
+      }),
+    },
+    requestState: approval.state,
+  });
+}
+
 /**
  * Builds an MCP server for one connection (stdio) or one request (HTTP, stateless). Tools not in `tools` are not
  * registered, so they are neither listed nor callable. Prompts appear only when every tool they use is granted.
@@ -188,8 +247,12 @@ export function buildMcpServer({
         inputSchema: advertisedSchema(def.inputSchema as unknown as StandardSchemaWithJSON),
         annotations: annotationsFor(def),
       },
-      async (input: unknown): Promise<CallToolResult> => {
-        const ctx = freezeContext({ ...contextFor(), grantedTools: granted });
+      async (input: unknown, mcp: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
+        const ctx = freezeContext({
+          ...contextFor(),
+          grantedTools: granted,
+          ...(def.kind === 'read' ? {} : { interaction: interactionOf(server, mcp) }),
+        });
         const logger = ctx.logger.child({ requestId: ctx.requestId, tool: def.name });
         const started = ctx.clock.now();
         const observe = (status: 'ok' | 'error', errorCode: string | null) => {
@@ -209,7 +272,7 @@ export function buildMcpServer({
           const out = await def.handler(parseInput(def, input), ctx);
           logger.debug('tool ok', { ms: ctx.clock.now() - started, requests: ctx.budget.used });
           observe('ok', null);
-          return toCallToolResult(out);
+          return out.approval === undefined ? toCallToolResult(out) : approvalRequest(out.approval);
         } catch (error) {
           const result = toToolErrorResult(error, ctx.requestId, {
             renderUntrusted: envelopeRenderer(newEnvelopeId(ctx.random)),

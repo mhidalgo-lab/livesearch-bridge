@@ -4,12 +4,12 @@ import type { z } from 'zod';
 import type { ToolContext } from './context.ts';
 
 /**
- * Tool classification (docs/dev/tool-conventions.md): v1 registers `read` tools only (ADR-0010). `write` and
- * `destructive` exist so the registry can refuse them until the write pipeline is built.
+ * Tool classification (docs/dev/tool-conventions.md). `write` adds something, `destructive` changes or removes what is
+ * there. Both are made by `defineWriteTool` only and live in the `writes` group (ADR-0021).
  */
 export type ToolKind = 'read' | 'write' | 'destructive';
 
-/** Catalogue groups. `admin` and `writes` are reserved and empty in v1 (docs/ROADMAP.md). */
+/** Catalogue groups. */
 export const TOOL_GROUPS = ['core', 'search', 'catalog', 'diagnostics', 'admin', 'writes'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
@@ -31,6 +31,18 @@ export interface ToolOutput<O = unknown> {
   readonly structured?: O;
   /** `_meta["livesearch-bridge/result"]`. */
   readonly meta?: Record<string, unknown>;
+  /**
+   * Ask the person behind the client to approve a stored change (ADR-0021). Set by the write pipeline only; the
+   * server turns it into an input request, and `text` is then not sent.
+   */
+  readonly approval?: ApprovalRequest;
+}
+
+export interface ApprovalRequest {
+  /** The whole change in plain text, for the person. */
+  readonly message: string;
+  /** Names the change and proves the request came from this server; echoed by the client. */
+  readonly state: string;
 }
 
 export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown> {

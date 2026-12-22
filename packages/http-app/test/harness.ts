@@ -78,11 +78,16 @@ export interface HarnessOptions {
   readonly oauthFetch?: FetchLike;
   readonly panel?: Hono<AppEnv>;
   readonly authPages?: AuthPageRenderer;
+  /** The upstream (default a read-only fake); the write tests pass a writable one. */
+  readonly fake?: FakeLiveSearch;
+  readonly writesPerHour?: number;
 }
 
 export interface Harness extends Seeders {
   readonly app: Hono<AppEnv>;
   readonly storage: Storage;
+  /** One raw statement, for a state the storage itself refuses to write. */
+  sql(statement: SqlStatement): Promise<unknown>;
   readonly ring: KeyRing;
   readonly fake: FakeLiveSearch;
   /** Every upstream request's `X-Api-Key` header, in order. */
@@ -115,7 +120,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   const storage = createSqlStorage(driver);
   await storage.migrate();
   const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
-  const fake = new FakeLiveSearch();
+  const fake = options.fake ?? new FakeLiveSearch();
   const upstreamKeys: string[] = [];
   let upstreamKey: string | undefined = FAKE_API_KEY;
   // The loopback upstream: records the key each request carried and lets a test make the fake accept any key.
@@ -182,6 +187,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     throttle: options.throttle ?? memoryFailureThrottle(new FailureThrottle()),
     ...(options.bootstrapSecret === undefined ? {} : { bootstrapSecret: options.bootstrapSecret }),
     version: 'test',
+    ...(options.writesPerHour === undefined ? {} : { writesPerHour: options.writesPerHour }),
     ...(admin === undefined ? {} : { adminRoutes: admin }),
     ...(identity === undefined ? {} : { identity }),
     ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
@@ -202,6 +208,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   };
 
   return {
+    sql: (statement) => driver.run(statement),
     app,
     storage,
     ring,

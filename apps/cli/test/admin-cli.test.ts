@@ -640,3 +640,29 @@ describe('rotate-keys', () => {
     expect(bad).toBe(2);
   });
 });
+
+describe('admin writes switches (ADR-0021)', () => {
+  it('sets the write policy and allows writes with their own flags, and refuses other values', async () => {
+    await admin(['init', '--workspace', 'team', '--json']);
+    const fake = new FakeLiveSearch();
+    await admin(['credentials', 'create', '--name', 'k', '--key-stdin', '--json'], {
+      stdin: FAKE_API_KEY,
+      fake,
+    });
+    const made = await admin(
+      ['scopes', 'create', '--name', 'shop', ...SCOPE_FLAGS, '--credential', 'k', '--json'],
+      { fake },
+    );
+    expect(made.code, made.err).toBe(0);
+    const set = await admin(['workspaces', 'update', 'team', '--write-policy', 'second-person', '--json']);
+    expect(set.code, set.err).toBe(0);
+    expect(set.json.writePolicy).toBe('second-person');
+    expect((await admin(['workspaces', 'update', 'team', '--write-policy', 'anyone'])).code).not.toBe(0);
+    // A scope without an admin credential cannot allow writes.
+    expect((await admin(['scopes', 'update', 'shop', '--admin-writes', 'on'])).code).not.toBe(0);
+    expect((await admin(['scopes', 'update', 'shop', '--admin-writes', 'maybe'])).code).toBe(2);
+    const off = await admin(['scopes', 'update', 'shop', '--admin-writes', 'off', '--json']);
+    expect(off.code, off.err).toBe(0);
+    expect(off.json.adminWrites).toBe(false);
+  });
+});

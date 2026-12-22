@@ -21,11 +21,14 @@ import {
   type ToolContext,
   type ToolDefinition,
   ToolRegistry,
+  type WriteHost,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
-import { ConfigError, type LoadedConfig, type ServerConfig } from './config.ts';
+import { ConfigError, type LoadedConfig, type ServerConfig, writeSwitchWarning } from './config.ts';
+import { LocalWrites, type StoreOpener } from './writes.ts';
+import { openChangeStore } from './writes-store.ts';
 
 export const SETUP_HINT =
   'Set LB_ENVIRONMENT_ID (the Live Search data space id) and LB_API_KEY (the storefront API key) in the env block of your MCP client, plus LB_STORE_CODE and LB_STORE_VIEW_CODE if your store does not use the defaults, then restart the server. See docs/guide/configuration.md.';
@@ -66,9 +69,14 @@ function checkedRegistry(config: ServerConfig): ToolRegistry {
   return registry;
 }
 
+/** `LB_WRITES=on` and a scope that allows writes; the writes group is checked by the registry selection. */
+const writesAllowed = (config: ServerConfig): boolean =>
+  config.writes?.enabled === true && new ScopeSet(config.scopes, config.defaultScope).hasWrites();
+
 const selectionOf = (config: ServerConfig) => ({
   groups: config.groups,
   adminAvailable: new ScopeSet(config.scopes, config.defaultScope).hasAdmin(),
+  writesAvailable: writesAllowed(config),
   ...(config.tools === undefined ? {} : { allowed: config.tools }),
 });
 
@@ -94,6 +102,19 @@ export function hiddenWithoutAdmin(config: ServerConfig): string[] {
 export interface Services {
   readonly fetch: FetchLike;
   readonly logger: Logger;
+  /** The process's writes; built from the configuration when the caller does not hand one in. */
+  readonly writes?: LocalWrites | undefined;
+}
+
+/** Undefined when writes are off. Building it opens nothing. */
+export function localWrites(
+  config: ServerConfig,
+  logger: Logger,
+  open: StoreOpener = openChangeStore,
+): LocalWrites | undefined {
+  if (config.writes === undefined || !config.groups.includes('writes') || !writesAllowed(config))
+    return undefined;
+  return new LocalWrites({ dbPath: config.writes.dbPath, perHour: config.writes.perHour, logger, open });
 }
 
 /** A context factory: shared services for the process, a fresh budget and request id per call. */
@@ -117,8 +138,12 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
     // One per process: imported admin keys and signed tokens (ADR-0020). Holds no request data.
     adminTokens: new AdminTokenCache(),
   };
-  return () => ({
-    requestId: newRequestId(webCryptoRandom),
+  const writes = services.writes ?? localWrites(config, services.logger);
+  const hostFor = (requestId: string): { writes?: WriteHost } =>
+    writes === undefined ? {} : { writes: writes.hostFor(requestId) };
+  const build = (requestId: string): ToolContext => ({
+    requestId,
+    ...hostFor(requestId),
     clock: systemClock,
     random: webCryptoRandom,
     logger: services.logger,
@@ -131,6 +156,7 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
     hiddenWithoutAdmin: noAdmin,
     ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
   });
+  return () => build(newRequestId(webCryptoRandom));
 }
 
 export interface StdioHandle {
@@ -190,12 +216,22 @@ export function startStdio(
     source: config.source,
     scopes: config.scopes.map((s) => s.name),
   });
-  const contextFor = contextFactory(config, { fetch: options.fetch ?? outboundFetch, logger });
-  return serveStdio(() =>
+  const warning = writeSwitchWarning(config);
+  if (warning !== undefined) logger.warn(warning);
+  const writes = localWrites(config, logger);
+  const contextFor = contextFactory(config, { fetch: options.fetch ?? outboundFetch, logger, writes });
+  const handle = serveStdio(() =>
     buildMcpServer({
       tools,
       contextFor,
       onToolCall: (e) => logger.info('tool call', { ...e }),
     }),
   );
+  if (writes === undefined) return handle;
+  return {
+    async close() {
+      await handle.close();
+      await writes.close();
+    },
+  };
 }

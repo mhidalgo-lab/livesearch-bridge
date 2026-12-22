@@ -9,6 +9,7 @@ import type {
   UserRow,
 } from '@livesearch-bridge/storage';
 import type { Hono } from 'hono';
+import type { ChangeRuntime } from './approvals.ts';
 
 /**
  * The authenticated caller of one request: set by the bearer-token middleware (`via: 'token'`, `/mcp/*` and
@@ -17,7 +18,12 @@ import type { Hono } from 'hono';
  * workspace of its connection.
  */
 export type Principal =
-  | { readonly user: UserRow; readonly via: 'token'; readonly token: DeviceTokenRow }
+  | {
+      readonly user: UserRow;
+      readonly via: 'token';
+      readonly token: DeviceTokenRow;
+      readonly issuerTrusted: boolean;
+    }
   | { readonly user: UserRow; readonly via: 'session'; readonly session: SessionRow }
   | { readonly user: UserRow; readonly via: 'oauth'; readonly connection: OAuthConnectionRow };
 
@@ -50,6 +56,8 @@ export interface AppVariables {
   readonly panel: PanelContext;
   /** The admin API app that `callAdminApi` runs in process (set with `panel`). */
   readonly adminApp: Hono<AppEnv>;
+  /** Applies an approved change (ADR-0021): set with the panel session and carried into its in-process calls. */
+  readonly changeRuntime: ChangeRuntime;
 }
 
 export interface AppEnv {

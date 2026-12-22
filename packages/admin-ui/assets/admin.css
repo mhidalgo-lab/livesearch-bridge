@@ -512,6 +512,16 @@ fieldset.tool-group legend {
   flex-wrap: wrap;
 }
 
+.check input {
+  flex: none;
+}
+
+/* A long label wraps beside its box, not under it. */
+.check label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .check .hint {
   flex-basis: 100%;
   color: var(--muted);
@@ -620,4 +630,51 @@ dd > .badge:first-child {
 
 .form-errors p {
   margin: 0;
+}
+
+/* Changes (ADR-0021): the approval page. Nothing here may hide or reorder a value. */
+
+.live-statement {
+  border: 3px solid var(--danger);
+  background: var(--error-bg);
+  color: var(--error-fg);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+  font-weight: 700;
+}
+
+.live-statement.not-live {
+  border: 1px solid var(--border);
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.live-statement p {
+  margin: 0;
+}
+
+.untrusted {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.untrusted bdi {
+  unicode-bidi: isolate;
+}
+
+table.diff {
+  table-layout: fixed;
+  margin: 0 0 1rem;
+}
+
+table.diff th,
+table.diff td {
+  overflow-wrap: anywhere;
+}
+
+table.diff thead th:first-child {
+  width: 22%;
 }

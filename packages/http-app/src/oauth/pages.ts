@@ -21,6 +21,8 @@ export interface ConsentPageInput {
   readonly workspace: string;
   /** Tool names the token would reach (the person's effective tools). */
   readonly tools: readonly string[];
+  /** What the app could do about changes to the store (ADR-0021): nothing, propose them, or also approve them. */
+  readonly writes: ConsentWrites;
   /** A connection of this client to this workspace exists and would be replaced. */
   readonly replaces: boolean;
   /** The person holds the most connections allowed and none would be replaced: no Allow button. */
@@ -31,6 +33,16 @@ export interface ConsentPageInput {
   /** The authorization request, posted back unchanged as hidden fields. */
   readonly fields: ReadonlyArray<readonly [string, string]>;
 }
+
+export type ConsentWrites = 'none' | 'propose' | 'approve';
+
+/** The sentence of the consent page about changes. */
+export const CONSENT_WRITES_TEXT: Readonly<Record<ConsentWrites, string>> = {
+  none: 'It cannot change anything on this server.',
+  propose: 'It can propose changes to the store. Nothing is sent until the change is approved.',
+  approve:
+    'It can propose changes to the store and can approve them itself: the server cannot tell your answer from the answer of an app. Allow only an app you would trust to change the store as you.',
+};
 
 const hidden = (name: string, value: string): string =>
   `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`;
@@ -79,7 +91,7 @@ ${
 <p>It will be able to call these tools:</p>
 ${tools}
 ${replaces}
-<p>It cannot change anything on this server, and you can disconnect it at any time in Connected apps.</p>
+<p>${escapeHtml(CONSENT_WRITES_TEXT[p.writes])} You can disconnect it at any time in Connected apps.</p>
 ${actions}
 <p><small>Request ${escapeHtml(p.requestId)}</small></p>
 </main>

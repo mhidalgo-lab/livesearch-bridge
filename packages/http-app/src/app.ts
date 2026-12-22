@@ -10,6 +10,7 @@ import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { bootstrapRoute } from './admin/bootstrap.ts';
+import { changeRuntime } from './approvals.ts';
 import { authRoutes } from './auth-routes.ts';
 import type { AppDeps } from './deps.ts';
 import { DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';
@@ -184,7 +185,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       await next();
     });
     app.route('/auth', authRoutes(deps, panel));
-    app.use('/admin/*', panelSession(deps, panel));
+    app.use('/admin/*', panelSession(deps, panel, changeRuntime(deps, shared)));
     if (oauth !== undefined) {
       app.route('/.well-known', wellKnownRoutes(oauth));
       app.route('/oauth', oauthRoutes(deps, panel, oauth));
@@ -317,7 +318,12 @@ function bearerAuth(
     } else {
       const result = await authenticate(deps.storage, header, now, { requiredScope });
       if (result.ok) {
-        c.set('principal', { user: result.user, via: 'token', token: result.token });
+        c.set('principal', {
+          user: result.user,
+          via: 'token',
+          token: result.token,
+          issuerTrusted: result.issuerTrusted,
+        });
         return next();
       }
       reason = result.reason;

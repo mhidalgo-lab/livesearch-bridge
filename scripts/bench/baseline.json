@@ -18,8 +18,8 @@
     "diagnose_product_visibility": 7.585
   },
   "bundle": {
-    "bytes": 2198495,
-    "gzipBytes": 431823
+    "bytes": 2723492,
+    "gzipBytes": 550348
   },
   "coldStartMs": {
     "freshDatabase": 74,

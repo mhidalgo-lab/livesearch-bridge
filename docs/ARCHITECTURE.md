@@ -219,7 +219,31 @@ team server the key pair is a sealed credential of kind `admin-key-pair`, manage
 scope; pass-through workspaces and personal scopes never carry one. Admin prompts are listed only to callers who hold the
 admin tools they use. Guide: [admin tools](guide/admin-tools.md).
 
+## The write pipeline (phase 8, ADR-0021)
+
+A write tool cannot write. It plans a change; the pipeline stores it, asks a person, and applies it:
+
+```
+write tool (defineWriteTool) ─▶ plan: readTarget → before, after, hash of the whole list
+        │ dry_run stops here
+        ▼
+ChangeStore.create  (pending, 30 minutes)
+        │
+        ├─ client with elicitation ─▶ input request with the full diff, bound to the change by a nonce
+        └─ team server             ─▶ /admin/changes/{id}: browser session, recent sign-in, CSRF
+        ▼
+applyChange ─▶ ChangeStore.claim   one atomic step: pending → applying, expiry, hourly limit, lock on the list, audit row
+            ─▶ read again          another hash than at the proposal: LB_CONFLICT, nothing sent
+            ─▶ mutateAdmin         one mutation, one attempt, needs the ticket of this claim
+            ─▶ read back           applied, failed or unknown
+```
+
+The host decides whether writes exist by putting a `WriteHost` in the `ToolContext`: who asks, the workspace's policy,
+the hourly limit, the store and, on the team server, the address of the approval page. On stdio the store is a local SQLite
+file; on `serve` and the Worker it is the `changes` table. `undo_change` proposes the opposite of an applied change
+through the same steps. Guide: [writes](guide/writes.md).
+
 ## What later phases add without touching core
 
 `serve` and the Worker provide another `contextFor` (per-user scopes from storage, per-tenant budgets), an HTTP
-transport, auth and storage packages. Writes arrive as a new tool kind behind an approval pipeline (ADR-0010).
+transport, auth and storage packages.

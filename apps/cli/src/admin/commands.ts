@@ -438,9 +438,9 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   'scopes update': {
-    flags: [...SCOPE_FLAGS, 'credential', 'no-credential'],
+    flags: [...SCOPE_FLAGS, 'credential', 'no-credential', 'admin-writes'],
     usage:
-      'scopes update <name|id> [scope flags | --file scope.json] [--credential <name|id> | --no-credential]',
+      'scopes update <name|id> [scope flags | --file scope.json] [--credential <name|id> | --no-credential] [--admin-writes on|off]',
     async run(p, ctx) {
       const scope = await findScope(ctx, oneArg(p, 'scope'));
       if (str(p, 'credential') !== undefined && bool(p, 'no-credential'))
@@ -456,11 +456,17 @@ const COMMANDS: Record<string, Command> = {
       const credRef = str(p, 'credential') ?? file.credential;
       if (credRef !== undefined) body['credentialId'] = (await findCredential(ctx, credRef)).id;
       if (bool(p, 'no-credential')) body['credentialId'] = null;
+      const adminWrites = str(p, 'admin-writes');
+      if (adminWrites !== undefined) {
+        if (adminWrites !== 'on' && adminWrites !== 'off')
+          throw new UsageError('--admin-writes must be on or off.');
+        body['adminWrites'] = adminWrites === 'on';
+      }
       if (Object.keys(body).length === 0)
-        throw new UsageError('Nothing to change: give a scope flag, --file or --credential.');
+        throw new UsageError('Nothing to change: give a scope flag, --file, --credential or --admin-writes.');
       const data = (await call(ctx.client, 'PATCH', `/scopes/${scope.id}`, body)) as Record<string, unknown>;
       ctx.out.result(data, () => [
-        ...fields(withoutCheck(data), ['id', 'name', 'credentialId']),
+        ...fields(withoutCheck(data), ['id', 'name', 'credentialId', 'adminWrites']),
         ...describeCheck(data['check']),
       ]);
       return checkExit(data['check']);
@@ -512,9 +518,19 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   'workspaces update': {
-    flags: ['mode', 'groups', 'tools', 'call-budget', 'daily-quota', 'default-scope', 'disable', 'enable'],
+    flags: [
+      'mode',
+      'groups',
+      'tools',
+      'call-budget',
+      'daily-quota',
+      'default-scope',
+      'disable',
+      'enable',
+      'write-policy',
+    ],
     usage:
-      'workspaces update <name|id> [--mode m] [--groups a,b] [--tools a,b|all] [--call-budget N] [--daily-quota N|none] [--default-scope S|none] [--disable|--enable]',
+      'workspaces update <name|id> [--mode m] [--groups a,b] [--tools a,b|all] [--call-budget N] [--daily-quota N|none] [--default-scope S|none] [--disable|--enable] [--write-policy off|requester|requester-prompt|second-person]',
     async run(p, ctx) {
       const ws = await findWorkspace(ctx, oneArg(p, 'workspace'));
       if (bool(p, 'disable') && bool(p, 'enable')) throw new UsageError('Choose --disable or --enable.');
@@ -522,6 +538,8 @@ const COMMANDS: Record<string, Command> = {
       delete body['scopes'];
       if (bool(p, 'disable')) body['disabled'] = true;
       if (bool(p, 'enable')) body['disabled'] = false;
+      const writePolicy = str(p, 'write-policy');
+      if (writePolicy !== undefined) body['writePolicy'] = writePolicy;
       if (Object.keys(body).length === 0) throw new UsageError('Nothing to change.');
       const data = (await call(ctx.client, 'PATCH', `/workspaces/${ws.id}`, body)) as Record<string, unknown>;
       ctx.out.result(data, () => fields(data));

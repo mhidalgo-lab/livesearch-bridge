@@ -31,6 +31,8 @@ export interface AppDeps {
   readonly requestBudget?: number;
   /** Upstream requests in flight per credential. */
   readonly concurrency: number;
+  /** Writes claimed per hour over the whole deployment (`LB_WRITES_PER_HOUR`, ADR-0021). Default 30. */
+  readonly writesPerHour?: number;
   /** Response cache on or off (`LB_CACHE`). */
   readonly cache: boolean;
   /**

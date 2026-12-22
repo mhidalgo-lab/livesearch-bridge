@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "livesearch-bridge",
   "version": "0.7.0",
-  "description": "Search, inspect and diagnose your Adobe Live Search catalog through the livesearch-bridge MCP server (unofficial, read-only).",
+  "description": "Search, inspect and diagnose your Adobe Live Search catalog through the livesearch-bridge MCP server (unofficial). Read-only unless you turn on approved writes.",
   "author": {
     "name": "Matias Hidalgo",
     "url": "https://github.com/mhidalgo-lab"
@@ -53,7 +53,7 @@
         "groups": {
           "type": "string",
           "title": "Tool groups (optional)",
-          "description": "Comma-separated; default core,search,catalog,diagnostics. Add admin for the admin read tools",
+          "description": "Comma-separated; default core,search,catalog,diagnostics. Add admin for the admin read tools, writes for approved changes",
           "required": false,
           "env": "LB_GROUPS"
         },
@@ -85,6 +85,34 @@
           "description": "Base URL of the Commerce admin, for links in answers",
           "required": false,
           "env": "LB_ADMIN_URL"
+        },
+        "writes": {
+          "type": "string",
+          "title": "Writes (optional)",
+          "description": "on lets the assistant propose changes to synonyms and merchandising rules that you approve. Also needs writes in Tool groups, Admin writes on and the admin key pair. Leave empty to keep writes off",
+          "required": false,
+          "env": "LB_WRITES"
+        },
+        "admin_writes": {
+          "type": "string",
+          "title": "Admin writes (optional)",
+          "description": "on allows writes on this store view. Leave empty for off",
+          "required": false,
+          "env": "LB_ADMIN_WRITES"
+        },
+        "writes_per_hour": {
+          "type": "string",
+          "title": "Writes per hour (optional)",
+          "description": "Most approved changes per hour. Leave empty for 30",
+          "required": false,
+          "env": "LB_WRITES_PER_HOUR"
+        },
+        "writes_db": {
+          "type": "string",
+          "title": "Change store file (optional)",
+          "description": "Absolute path of the local file that keeps proposed changes for undo. Leave empty for your state directory",
+          "required": false,
+          "env": "LB_WRITES_DB"
         }
       }
     }

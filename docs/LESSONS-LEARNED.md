@@ -193,6 +193,14 @@ atomically first. *Applied:* conditional update before every personal-scope prob
 merges small was an ADR written first, interface signatures given to both sides, and migration versions reserved per
 branch. The conflicts that remained were in shared tables (task index, threat-model row numbers, a required new field).
 
+**L-076 A write to a "replace the whole list" API is a read-modify-write you must build yourself.** The admin API has no
+version check and answers `OK` whatever happened. *Applied:* a hash of the list at the proposal, a second read before the
+write, a single attempt, and a read-back that decides between applied, failed and unknown.
+
+**L-077 Probe a write API before designing for it.** The probe showed that an anchor does not make a synonym group one-way,
+that ids we send are kept, and that defaults are filled in. The first corrected a shipped reading tool; the others decided how
+the read-back compares. *Applied:* `synonym-kind.ts`, `sameItem`.
+
 ## Supply chain and release
 
 **L-030 Pin everything, wait before upgrading.** Exact versions, a minimum release age, SHA-pinned actions.

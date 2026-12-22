@@ -257,6 +257,41 @@ describe('admin import', () => {
     expect(second.err).toContain('LB_ADMIN_CONFLICT');
   });
 
+  it('never carries writes over, and says that they are off (ADR-0021)', async () => {
+    await seed();
+    const source = createSqlStorage(openSqlite(env['LB_DB_PATH'] as string));
+    const [ws] = await source.listWorkspaces();
+    await source.updateWorkspace(ws?.id ?? '', { writePolicy: 'requester' }, Date.now(), {
+      audit: {
+        at: Date.now(),
+        requestId: 'seed',
+        userId: null,
+        tokenId: null,
+        workspaceId: null,
+        scopes: [],
+        action: 'admin',
+        name: 'seed',
+        target: null,
+        argNames: [],
+        upstreamRequests: 0,
+        durationMs: 0,
+        outcome: 'ok',
+        keyFingerprint: null,
+      },
+    });
+    await source.close();
+    const bundle = join(dir, 'w.json');
+    const keyFile = join(dir, 'w-key.txt');
+    expect((await admin(['export', '--out', bundle, '--key-file', keyFile])).code).toBe(0);
+    const target = { LB_DB_PATH: join(dir, 'w-new.db'), LB_MASTER_KEY: masterKey };
+    const r = await admin(['import', '--local', '--bundle', bundle, '--key-file', keyFile], { env: target });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('Writes are off on the new host (1 workspaces had a write policy');
+    const storage = createSqlStorage(openSqlite(target.LB_DB_PATH));
+    expect((await storage.listWorkspaces()).map((w) => w.writePolicy)).toEqual(['off']);
+    await storage.close();
+  });
+
   it('sends the secrets in headers only, never in the URL or the body, and reads the secret from the environment', async () => {
     const { bundle, keyFile } = await exported();
     const seen: Array<{ url: string; headers: Headers; body: string }> = [];

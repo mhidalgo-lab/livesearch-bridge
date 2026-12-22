@@ -337,7 +337,7 @@ describe('the admin group in the panel forms (ADR-0020)', () => {
     expect(withAdmin).toMatch(hidden);
     expect(withAdmin).toContain('only an owner can change it');
     // A grant of such a workspace says admin is never implied.
-    expect(withAdmin).toContain('except admin, which is never implied');
+    expect(withAdmin).toContain('except admin and writes, which are never implied');
     // A refusal from the API is explained.
     const refused = await w.post(
       `/admin/workspaces/${s.workspaceId}/grants`,
@@ -345,6 +345,37 @@ describe('the admin group in the panel forms (ADR-0020)', () => {
       w.admin,
     );
     expect(flashOf(refused)).toBe('not_allowed');
+  });
+});
+
+describe('giving writes or admin (ADR-0021)', () => {
+  it('shows the owner who the person is, on the grant screen they land on', async () => {
+    const w = await world();
+    const s = await seedStore(w);
+    await w.h.storage.updateWorkspace(
+      s.workspaceId,
+      { groups: ['core', 'search', 'writes'] },
+      w.h.clock.now(),
+      noAudit(),
+    );
+    await w.h.storage.bindIdentity(
+      { id: 'idn-adm', userId: 'adm', provider: 'github', subject: '7', createdAt: 1 },
+      noAudit(),
+    );
+    const created = await w.post(
+      `/admin/workspaces/${s.workspaceId}/grants`,
+      { userId: 'adm', groups: ['core', 'writes'] },
+      w.owner,
+    );
+    expect(locationOf(created)).toMatch(/^\/admin\/grants\//);
+    const page = await html(await w.get(locationOf(created), w.owner));
+    expect(page).toContain('Check who this is');
+    expect(page).toContain('adm@example.test');
+    expect(page).toContain('for the first time signs');
+    expect(await w.h.storage.listIdentities('adm')).toEqual([]);
+    expect(await html(await w.get(locationOf(created).split('?')[0] as string, w.admin))).not.toContain(
+      'Check who this is',
+    );
   });
 });
 

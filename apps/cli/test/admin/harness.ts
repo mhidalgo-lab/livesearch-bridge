@@ -116,6 +116,7 @@ export async function harness(fakeOptions: FakeOptions = {}): Promise<Harness> {
           lastUsedAt: null,
           revokedAt: null,
         },
+        issuerTrusted: true,
       });
     }
     await next();

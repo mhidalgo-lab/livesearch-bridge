@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
-import { adminCommand, rotateKeysCommand } from './admin/index.ts';
 import { ConfigError, loadConfig, verifyAdminKeys } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
 import { healthcheck } from './healthcheck.ts';
-import { startServe } from './serve.ts';
 import { loadServeConfig } from './serve-config.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
@@ -78,15 +76,17 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
       }
       case 'serve': {
         const config = loadServeConfig(io.env);
+        // Imported when used, here and below: stdio must not load the database driver (ADR-0021).
+        const { startServe } = await import('./serve.ts');
         await startServe(config);
         return 'serving';
       }
       case 'healthcheck':
         return await healthcheck(io);
       case 'admin':
-        return await adminCommand(rest, io);
+        return await (await import('./admin/index.ts')).adminCommand(rest, io);
       case 'rotate-keys':
-        return await rotateKeysCommand(rest, io);
+        return await (await import('./admin/index.ts')).rotateKeysCommand(rest, io);
       case 'stdio': {
         const config = loadConfig(io.env);
         await verifyAdminKeys(config);

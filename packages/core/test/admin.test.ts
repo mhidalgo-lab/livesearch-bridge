@@ -504,13 +504,14 @@ describe('registry and selection', () => {
   });
   const coreTool: ToolDefinition = { ...adminTool, name: 'list_test_core', group: 'core' };
 
-  it('registers the admin group, still refuses writes and any kind but read', () => {
+  it('registers the admin group and refuses any kind but read in it', () => {
     const r = new ToolRegistry().register(adminTool);
     expect(r.get('list_test_admin')?.group).toBe('admin');
-    expect(() => new ToolRegistry().register({ ...adminTool, group: 'writes' })).toThrow(/reserved/);
-    expect(() => new ToolRegistry().register({ ...adminTool, kind: 'write' })).toThrow(/read tools only/);
+    expect(() => new ToolRegistry().register({ ...adminTool, kind: 'write' })).toThrow(
+      /only the writes group may write/,
+    );
     expect(() => new ToolRegistry().register({ ...adminTool, kind: 'destructive' })).toThrow(
-      /read tools only/,
+      /only the writes group may write/,
     );
     expect(DEFAULT_GROUPS).not.toContain('admin');
   });

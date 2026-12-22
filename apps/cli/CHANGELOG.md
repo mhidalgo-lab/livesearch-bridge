@@ -1,5 +1,44 @@
 # livesearch-bridge
 
+## 0.8.0
+
+### Minor Changes
+
+- 76cf067: Team server: people who hold the `admin` or `writes` group are managed by owners only. An administrator could create an
+  access token for such a person, or change their email or sign-in, and so read admin data as them. Administrators can still
+  disable them and revoke their tokens. A token issued from now on by somebody who is neither its user nor an owner does not
+  carry these groups.
+  
+  - **When a grant first gives a person `admin` or `writes`,** their sessions, connected apps, linked sign-ins and tokens
+    issued by others (or before this version) end. They sign in again with the email the owner sees on the grant screen.
+  - **Unlinking a sign-in** now ends the sessions it opened.
+  - **After upgrading:** tokens of people who already hold `admin` keep working, whoever issued them, because earlier
+    versions did not record it. If an administrator who is not an owner may have issued one, revoke it.
+- 156d568: The Claude Code plugin has the settings **Writes**, **Admin writes**, **Writes per hour** and **Change store file**,
+  empty (off) by default, and its skills say how to treat write tools: propose only what was asked, preview with
+  `dry_run` when unsure, and never repeat a change whose outcome is unknown.
+- 156d568: Opt-in writes on stdio (ADR-0021): the `writes` group proposes changes to synonyms and merchandising rules, and a
+  person approves each one through an MCP elicitation. A client without elicitation only gets a preview.
+  
+  - **Four switches, all off by default:** `writes` in `LB_GROUPS`, the admin key pair, `LB_ADMIN_WRITES=on` (or
+    `writes: true` in a scope's `admin` block) and `LB_WRITES=on`. With only some of them, a startup warning names the
+    missing ones.
+  - **New settings:** `LB_WRITES`, `LB_ADMIN_WRITES`, `LB_WRITES_PER_HOUR` (default 30) and `LB_WRITES_DB`. Changes are
+    kept for 90 days in a local SQLite file under your state directory (directory 0700, file 0600), so they can be
+    listed and undone.
+  - **doctor** reports the switches and the change store.
+  
+  See `docs/guide/writes.md`.
+- 76cf067: Opt-in writes on the team server and the Worker (ADR-0021): an owner allows writes per scope, names the `writes` group in
+  a grant and sets the workspace's write policy. A person approves each change on its page in the panel
+  (`/admin/changes/{id}`) with a recent sign-in, or a second person where the policy asks for one. An owner can let the MCP
+  client's prompt count too, which makes an access token equal write access. `LB_WRITES_PER_HOUR` (default 30) limits
+  writes for the whole deployment. The database gets migration 10.
+
+### Patch Changes
+
+- 04b55ae: `list_synonyms` and `explain_query_rules` read a synonym group's kind from its type. An equivalent group that also has an anchor was reported as `one_way`, and `explain_query_rules` missed it when the phrase was one of its terms.
+
 ## 0.7.0
 
 ### Minor Changes

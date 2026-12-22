@@ -11,20 +11,17 @@ export interface DiffRow {
   readonly after: string;
 }
 
-// Characters a person cannot see or that reorder what they see. An approval shows them as codes instead of hiding them.
+// Characters a person cannot see or that reorder what they see: control, format, private-use and ignorable ones, every
+// space but the ordinary one, the blank braille cell and the object placeholder. An approval shows them as codes.
 const HIDDEN_RE =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: showing control characters is the point.
-  /[\u0000-\u001F\u007F-\u00A0\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\u3164\uFEFF\uFFA0\uFFF0-\uFFFB]|\u034F|[\u180B-\u180D\u180F]|[\uFE00-\uFE0F]|[\u{E0000}-\u{E0FFF}]/gu;
+  /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\uFFFC]|(?! )\p{Zs}/gu;
 
 /** Text with invisible and direction characters written as `\u{202E}`. */
 export const visible = (text: string): string =>
   text.replace(HIDDEN_RE, (c) => `\\u{${(c.codePointAt(0) as number).toString(16).toUpperCase()}}`);
 
-/** Quoted, so where a value starts and ends cannot be faked by its content. */
-const q = (value: unknown): string =>
-  `"${visible(String(value ?? ''))
-    .replace(/\\(?!u\{)/g, '\\\\')
-    .replace(/"/g, '\\"')}"`;
+/** Quoted, so where a value starts and ends, and which codes are ours, cannot be faked by its content. */
+const q = (value: unknown): string => `"${visible(String(value ?? '').replace(/[\\"]/g, (c) => `\\${c}`))}"`;
 const words = (value: unknown): string =>
   String(value ?? '')
     .toLowerCase()
@@ -58,6 +55,7 @@ function fields(target: ChangeTarget, item: WriteItem | null): Map<string, strin
         .map((c) => `${words(c['type'])} ${q(c['value'])}`)
         .join(` ${String(group?.['joinOperator'] ?? '?')} `),
     );
+    if (conditions.length > 0) set('conditions needed', group?.['joinOperator'] === 'OR' ? 'any' : 'all');
   } else set('category', q(target.path));
   set(
     'actions',
@@ -87,6 +85,17 @@ export function diffRows(change: Pick<ChangeRecord, 'target' | 'before' | 'after
     .filter((r) => r.before !== r.after);
 }
 
+/** The fields a change leaves as they are: what a person needs to know what an item does when only its status changes. */
+export function unchangedRows(
+  change: Pick<ChangeRecord, 'target' | 'before' | 'after'>,
+): Array<{ readonly field: string; readonly value: string }> {
+  if (change.before === null || change.after === null) return [];
+  const after = fields(change.target, change.after);
+  return [...fields(change.target, change.before)]
+    .filter(([field, value]) => after.get(field) === value)
+    .map(([field, value]) => ({ field, value }));
+}
+
 const NOUN: Record<ChangeTarget['kind'], string> = {
   synonyms: 'synonym group',
   'search-rules': 'search rule',
@@ -104,14 +113,17 @@ export function changeTitle(change: Pick<ChangeRecord, 'target' | 'before' | 'af
 export function itemLabel(change: Pick<ChangeRecord, 'target' | 'before' | 'after'>): string {
   const item = change.before ?? change.after ?? {};
   if (change.target.kind === 'category-rule') return q(change.target.path);
-  if (change.target.kind === 'search-rules') return q(item['name']);
+  // Two items can share a name, so an existing one is shown with its id.
+  const id = change.before === null ? '' : ` (id ${q(item['id'])})`;
+  if (change.target.kind === 'search-rules') return `${q(item['name'])}${id}`;
   const terms = (item['terms'] as unknown[] | undefined) ?? [];
-  return item['anchor'] ? q(item['anchor']) : q(terms[0]);
+  return `${q(item['anchor'] || terms[0])}${id}`;
 }
 
-export const LIVE_TEXT = 'LIVE: shoppers see this as soon as you approve.';
+export const LIVE_TEXT =
+  'LIVE: approving puts this in front of shoppers, at once or when its schedule starts.';
 export const NOT_LIVE_TEXT =
-  'Not live: shoppers see no difference until the rule is enabled or its schedule starts.';
+  'Not live: shoppers see no difference until the rule is enabled, which needs another approval.';
 
 function previewLines(preview: NonNullable<ChangeRecord['preview']>): string[] {
   return [
@@ -137,11 +149,12 @@ export function approvalMessage(change: ChangeRecord, storeView: string): string
   const full = `${message}\n${previewLines(change.preview).join('\n')}`;
   return full.length <= MAX_ELICITATION_CHARS
     ? full
-    : `${message}\n\nThe preview of today's results is too long to show here; it is in the tool result.`;
+    : `${message}\n\nThe preview of today's results is too long to show here; ask for it with dry_run to read it first.`;
 }
 
 function changeMessage(change: ChangeRecord, storeView: string): string {
   const rows = diffRows(change);
+  const same = unchangedRows(change);
   return [
     `${changeTitle(change)} in scope "${change.scopeName}" (${storeView}).`,
     change.live ? LIVE_TEXT : NOT_LIVE_TEXT,
@@ -159,6 +172,7 @@ function changeMessage(change: ChangeRecord, storeView: string): string {
               `    after: ${r.after || '(not set)'}`,
             ],
     ),
+    ...(same.length === 0 ? [] : ['  unchanged:', ...same.map((r) => `    ${r.field}: ${r.value}`)]),
   ].join('\n');
 }
 /** Longer than this and a client may cut it, so the change needs its page. */

@@ -154,7 +154,7 @@ export const createSearchRule: ToolDefinition = defineWriteTool({
       before: null,
       after,
       baseHash: state.hash,
-      live: false,
+      live: args.scheduled,
       warnings:
         args.scheduled && frame !== undefined
           ? [`Scheduled: this rule goes live by itself at ${frame.start}, with no further approval.`]

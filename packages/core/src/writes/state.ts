@@ -126,13 +126,13 @@ export async function readTarget(
     if (warnings.length > 0) throw unreadable();
     const raw = data.categoryRuleDetail;
     list = [];
+    if (raw?.['parentRuleId'] || raw?.['applyToSubcategories'] === true)
+      throw refuse(
+        'This category rule also covers subcategories or comes from a parent category; it is read-only here.',
+        'What a write does to the categories below is not known, so it could not be undone. Change it in the Commerce admin.',
+      );
     if (raw !== null && raw !== undefined && typeof raw['ruleId'] === 'string' && raw['ruleId'] !== '') {
       if (raw['categoryId'] !== target.categoryId) throw unreadable();
-      if (raw['parentRuleId'] || raw['applyToSubcategories'] === true)
-        throw refuse(
-          'This category rule also covers subcategories or comes from a parent category; it is read-only here.',
-          'What a write does to the categories below is not known, so it could not be undone. Change it in the Commerce admin.',
-        );
       const { path: _path, parentRuleId: _parent, ...rest } = compact(raw) as Raw;
       list = [{ ...rest, applyToSubcategories: false, preview: false }];
     }

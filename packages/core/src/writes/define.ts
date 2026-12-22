@@ -22,6 +22,7 @@ import {
   type ChangePlan,
   type ChangeRecord,
   MAX_PENDING_CHANGES,
+  statusAt,
   type WriteHost,
 } from './types.ts';
 
@@ -147,7 +148,16 @@ export function defineWriteTool<S extends z.ZodRawShape>(spec: WriteToolSpec<S>)
     if (ctx.interaction?.answer !== undefined) {
       const { change, nonceHash } = await answeredChange(ctx, host, spec.name);
       if (ctx.interaction.answer === 'reject') {
-        await host.store.reject({ id: change.id, by: host.actor, now: ctx.clock.now() });
+        const rejected = await host.store.reject({ id: change.id, by: host.actor, now: ctx.clock.now() });
+        if (!rejected) {
+          // It was decided elsewhere (its page) while this prompt was open, or it expired.
+          const current = (await host.store.get(change.id)) ?? change;
+          const status = statusAt(current, ctx.clock.now());
+          return shapeResult(ctx, {
+            summary: `Not approved here, but this change is already ${status}. Look at it with list_changes before doing anything else.`,
+            structured: { change_id: change.id, status, outcome: current.outcome ?? '' },
+          });
+        }
         return shapeResult(ctx, {
           summary: 'Not approved: nothing was changed. Do not propose it again unless the person asks.',
           structured: { change_id: change.id, status: 'rejected' },
@@ -208,6 +218,11 @@ export function defineWriteTool<S extends z.ZodRawShape>(spec: WriteToolSpec<S>)
       return shapeResult(ctx, {
         summary: 'Nothing to change: the item is already as asked.',
         structured: { scope: describeScope(scope), status: 'no_change' },
+      });
+    // What a person cannot see they cannot approve.
+    if (diffRows(draft).length === 0)
+      throw new LbError(ErrorCode.WriteRefused, 'This change has a difference that cannot be shown.', {
+        hint: 'Make it in the Commerce admin.',
       });
     if (dryRun)
       return shapeResult(ctx, {

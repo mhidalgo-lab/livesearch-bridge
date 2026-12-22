@@ -94,10 +94,10 @@ describe('create_search_rule', () => {
     expect(r.text).toContain('Only the first 2 condition values were searched.');
   });
 
-  it('scheduled: enabled with a future start, not live, and says when it goes live', async () => {
+  it('scheduled: enabled with a future start, live by itself, and says when', async () => {
     const s = await setup();
     const r = await s.call('create_search_rule', { ...NEW, from: FUTURE, to: LATER, scheduled: true });
-    expect(s.changeRows()[0]?.live).toBe(false);
+    expect(s.changeRows()[0]?.live).toBe(true);
     const made = sentRules(s.sent()[0] as Item)[2] as Item;
     expect(made['status']).toBe('ACTIVE');
     expect(made['timeframe']).toEqual({
@@ -105,6 +105,7 @@ describe('create_search_rule', () => {
       end: '2099-04-01T23:59:59.999Z',
     });
     expect(s.seen[0]).toContain('goes live by itself at 2099-03-01T00:00:00.000Z');
+    expect(s.seen[0]).toContain('LIVE: ');
   });
 
   it('undo of an enabled create is refused: only a disabled rule is ever deleted', async () => {
@@ -293,6 +294,10 @@ describe('set_search_rule_status and delete_search_rule', () => {
     const id = String(sentRules(s.sent()[0] as Item)[2]?.['id']);
     const on = await s.call('set_search_rule_status', { id, status: 'active' });
     expect(s.changeRows()[1]?.live).toBe(true);
+    // Enabling changes one word, so the prompt also says what the rule does and which one it is.
+    expect(s.seen[1]).toContain('unchanged:');
+    expect(s.seen[1]).toContain('actions: pin "GLOW-OOS" at position 1');
+    expect(s.seen[1]).toContain(`(id "${id}")`);
     expect(s.rule(id)['status']).toBe('ACTIVE');
     const again = await s.call('set_search_rule_status', { id, status: 'active' });
     expect(again.structured?.['status']).toBe('no_change');
@@ -375,6 +380,7 @@ describe('category rules', () => {
 
   it.each([
     ['inherited', { parentRuleId: 'crule-0' }],
+    ['inherited without an id of its own', { ruleId: null, parentRuleId: 'crule-0' }],
     ['applied to subcategories', { applyToSubcategories: true }],
   ])('leaves a rule that is %s alone', async (_n, over) => {
     const s = await setup();

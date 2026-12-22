@@ -59,6 +59,16 @@ async function send(
     : mutateAdmin(ctx, scope, SAVE_CATEGORY_RULE, { rule }, ticket);
 }
 
+/** Answers that say the write was not taken, or errors raised before it was sent. */
+const REFUSALS: ReadonlySet<string> = new Set([
+  ErrorCode.UpstreamRejected,
+  ErrorCode.UpstreamAuth,
+  ErrorCode.UpstreamForbidden,
+  ErrorCode.UpstreamRateLimited,
+  ErrorCode.WriteRefused,
+  ErrorCode.InputInvalid,
+]);
+
 export interface ApplyResult {
   readonly status: 'applied' | 'failed' | 'unknown';
   /** `ok` or an `LB_*` code. */
@@ -140,11 +150,9 @@ export async function applyChange(
     // The outcome stays unconfirmed.
   }
   if (now === expected) return finish('applied', 'ok');
-  // Unchanged after an answer that says it was refused: it failed. After a timeout or a lost connection the write may
-  // still arrive, and after an `OK` it should have: both are unknown.
-  const refused =
-    failure !== undefined && code !== ErrorCode.UpstreamTimeout && code !== ErrorCode.UpstreamUnavailable;
-  return refused && now === change.baseHash
+  // Unchanged after a definite refusal: it failed. After anything else (a timeout, a lost connection, a server error, an
+  // answer that could not be read) the write may still arrive, and after an `OK` it should have: those are unknown.
+  return REFUSALS.has(code) && now === change.baseHash
     ? finish('failed', code)
     : finish('unknown', code === 'ok' ? ErrorCode.Conflict : code);
 }

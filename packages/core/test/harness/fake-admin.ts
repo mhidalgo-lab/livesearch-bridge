@@ -98,7 +98,7 @@ export interface FakeAdminOptions {
 }
 
 /** How the next mutation goes wrong. `lost`: it is stored but the answer never comes (a timeout after the write). */
-export type MutationFault = 'reject' | 'unavailable' | 'lost' | 'ignored';
+export type MutationFault = 'reject' | 'error' | 'unavailable' | 'lost' | 'ignored';
 
 const b64urlToBytes = (text: string): Uint8Array => {
   const b64 = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
@@ -451,6 +451,7 @@ export class FakeAdmin {
     const fault = this.nextFault;
     this.nextFault = undefined;
     if (fault === 'reject') return json({ errors: [{ message: 'Validation error(s)' }] }, 400);
+    if (fault === 'error') return new Response('error', { status: 500 });
     if (fault === 'unavailable') return new Response('unavailable', { status: 503 });
     this.beforeMutation?.();
     this.mutations.push(call);

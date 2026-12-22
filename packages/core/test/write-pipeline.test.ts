@@ -12,7 +12,7 @@ import {
   ToolRegistry,
   type WriteHost,
 } from '../src/index.ts';
-import { visible } from '../src/writes/describe.ts';
+import { diffRows, visible } from '../src/writes/describe.ts';
 import { FakeLiveSearch, testAdminScope, testContext, testWriteHost } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
@@ -45,7 +45,7 @@ describe('approval through elicitation', () => {
     expect(r.isError).toBe(false);
     expect(r.structured?.['status']).toBe('applied');
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toContain('LIVE: shoppers see this as soon as you approve.');
+    expect(seen[0]).toContain('LIVE: approving puts this in front of shoppers');
     expect(seen[0]).toContain('"stove"');
     expect(seen[0]).toContain('"burner"');
     expect(s.synonyms()).toHaveLength(before.length + 1);
@@ -78,6 +78,39 @@ describe('approval through elicitation', () => {
     expect(r.structured?.['status']).toBe('preview_only');
     expect(s.rows()).toHaveLength(0);
     expect(s.fake.admin.mutations).toHaveLength(0);
+  });
+
+  it('a prompt declined after the change was applied on its page says so', async () => {
+    const s = await setup(
+      () => {
+        const [change] = [...s.writes.store.rows.values()];
+        if (change) s.writes.store.rows.set(change.id, { ...change, status: 'applied', outcome: 'ok' });
+        return { action: 'decline' };
+      },
+      { pageUrl: (id) => `https://b.example/${id}` },
+    );
+    const r = await s.t.call('create_synonym_group', NEW);
+    expect(r.structured?.['status']).toBe('applied');
+    expect(r.text).not.toContain('nothing was changed');
+  });
+
+  it('shows a one-condition any/all switch, and tells hidden characters from their codes', async () => {
+    const item = { id: 'r', name: 'n', status: 'INACTIVE', events: [] };
+    const group = (joinOperator: string) => ({
+      ...item,
+      queryConditionGroup: { joinOperator, queryConditions: [{ type: 'EQUALS', value: 'a' }] },
+    });
+    const target = { kind: 'search-rules' } as const;
+    expect(diffRows({ target, before: group('AND'), after: group('OR') })).toEqual([
+      { field: 'conditions needed', before: 'all', after: 'any' },
+    ]);
+    const words = (term: string) => ({ id: 's', type: 'EQUIVALENT', anchor: '', terms: [term] });
+    const swap = {
+      target: { kind: 'synonyms' },
+      before: words('a\u200B'),
+      after: words('a\\u{200B}'),
+    } as const;
+    expect(diffRows(swap)).toHaveLength(1);
   });
 
   it('dry_run asks nobody', async () => {
@@ -170,6 +203,7 @@ describe('what stops a write', () => {
 describe('the outcome of a write', () => {
   it.each([
     ['reject', 'failed'],
+    ['error', 'unknown'],
     ['unavailable', 'unknown'],
     ['ignored', 'unknown'],
     // Stored, though the answer was lost: reading back finds it.
@@ -325,4 +359,7 @@ describe('nothing else can write', () => {
 
 it('shows characters a person cannot see', () => {
   expect(visible('a\u202Eb\u200Bc d\u00A0e')).toBe('a\\u{202E}b\\u{200B}c d\\u{A0}e');
+  for (const c of ['\u1680', '\u2800', '\u{1D173}', '\uE000', '\u0600', '\uFFFC', '\uFE0F'])
+    expect(visible(c)).toMatch(/^\\u\{/);
+  expect(visible('Zelt für 2 – “groß” 帳篷')).toBe('Zelt für 2 – “groß” 帳篷');
 });

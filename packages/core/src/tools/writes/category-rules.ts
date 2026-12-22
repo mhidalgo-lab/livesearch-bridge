@@ -18,12 +18,13 @@ interface Entry {
   categoryId: string | null;
   path: string | null;
   urlPath: string | null;
+  parentRuleId: string | null;
 }
 
 const FIND_CATEGORY = defineDocument<
   { categoryRules: { categoryRules: Array<Entry | null> | null } | null },
   Record<string, never>
->('query LbWriteFindCategory { categoryRules { categoryRules { categoryId path urlPath } } }', {
+>('query LbWriteFindCategory { categoryRules { categoryRules { categoryId path urlPath parentRuleId } } }', {
   api: 'admin',
 });
 
@@ -42,9 +43,14 @@ async function findCategory(ctx: ToolContext, scope: AdminScope, input: string):
   const wanted = input.replace(/^\/+|\/+$/g, '');
   const { data, warnings } = await queryAdmin(ctx, scope, FIND_CATEGORY, {}, { cache: false });
   const hits = new Map<string, string>();
+  let inherited = false;
   for (const c of data.categoryRules?.categoryRules ?? []) {
     const path = c?.path || c?.urlPath;
-    if (c?.categoryId && path && (c.path === wanted || c.urlPath === wanted)) hits.set(c.categoryId, path);
+    if (c?.categoryId && path && (c.path === wanted || c.urlPath === wanted)) {
+      hits.set(c.categoryId, path);
+      // The rule detail is empty for a category without a rule of its own, so only this list shows inheritance.
+      if (c.parentRuleId) inherited = true;
+    }
   }
   const [hit, ...more] = [...hits];
   if (hit === undefined)
@@ -54,6 +60,10 @@ async function findCategory(ctx: ToolContext, scope: AdminScope, input: string):
   if (more.length > 0 || warnings.length > 0)
     throw new LbError(ErrorCode.WriteRefused, 'That path does not name exactly one category.', {
       hint: 'Nothing was written. Make this change in the Commerce admin.',
+    });
+  if (inherited)
+    throw new LbError(ErrorCode.WriteRefused, 'This category takes its rule from a parent category.', {
+      hint: 'What a rule of its own does to that is not known, so it is read-only here. Change it in the Commerce admin.',
     });
   return { kind: 'category-rule', categoryId: hit[0], path: hit[1] };
 }

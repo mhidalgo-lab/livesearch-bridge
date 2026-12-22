@@ -9,6 +9,7 @@ export {
   itemLabel,
   LIVE_TEXT,
   NOT_LIVE_TEXT,
+  unchangedRows,
   visible,
 } from './describe.ts';
 export * from './types.ts';

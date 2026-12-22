@@ -14,6 +14,10 @@ export interface WriteTicket {
 }
 
 const live = new WeakSet<WriteTicket>();
+const sent = new WeakSet<WriteTicket>();
+
+/** False when the mutation was refused here (budget, quota, rate limit, a check) before a request left. */
+export const wasSent = (ticket: WriteTicket): boolean => sent.has(ticket);
 
 /** Called by the write pipeline after a claim. Not exported from the package. */
 export function issueTicket(changeId: string): WriteTicket {
@@ -32,8 +36,18 @@ export async function mutateAdmin<TVars extends Record<string, unknown>>(
   requireWriteScope(scope, `Document ${document.name}`);
   if (!isDefinedMutation(document) || !live.delete(ticket))
     throw new LbError(ErrorCode.Internal, `Document ${document.name} was refused: no approved change.`);
+  const watched: ToolContext = {
+    ...ctx,
+    services: {
+      ...ctx.services,
+      fetch: (url, init) => {
+        sent.add(ticket);
+        return ctx.services.fetch(url, init);
+      },
+    },
+  };
   const result = await runQuery<Record<string, unknown>, TVars>(
-    ctx,
+    watched,
     adminTransport(ctx, scope),
     document as unknown as AdminDocument<Record<string, unknown>, TVars>,
     variables,

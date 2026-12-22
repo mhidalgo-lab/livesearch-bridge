@@ -142,6 +142,9 @@ export const CHANGE_RETENTION_MS: number = 90 * 24 * 60 * 60 * 1000;
 export const targetKey = (writeKey: string, target: ChangeTarget): string =>
   `${writeKey}|${target.kind}${target.kind === 'category-rule' ? `|${target.categoryId}` : ''}`;
 
-/** The status a person sees: a pending change past its expiry is expired. */
-export const statusAt = (change: ChangeRecord, now: number): ChangeStatus =>
-  change.status === 'pending' && change.expiresAt <= now ? 'expired' : change.status;
+/** The status a person sees: a pending change past its expiry is expired, a claim that never finished is unknown. */
+export function statusAt(change: ChangeRecord, now: number): ChangeStatus {
+  if (change.status === 'pending' && change.expiresAt <= now) return 'expired';
+  if (change.status === 'applying' && (change.decidedAt ?? 0) <= now - STALE_CLAIM_MS) return 'unknown';
+  return change.status;
+}

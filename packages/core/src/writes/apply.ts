@@ -2,7 +2,7 @@
 // Applying an approved change (ADR-0021): claim, read again, send once, read back. Both ways to approve end here.
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, isLbError, LbError } from '../errors.ts';
-import { issueTicket, mutateAdmin, type WriteTicket } from '../graphql/admin-write-client.ts';
+import { issueTicket, mutateAdmin, type WriteTicket, wasSent } from '../graphql/admin-write-client.ts';
 import { defineMutation } from '../graphql/document.ts';
 import { type AdminScope, requireWriteScope, writeKey } from '../livesearch/scope.ts';
 import { applyItem, hashState, readTarget } from './state.ts';
@@ -59,14 +59,12 @@ async function send(
     : mutateAdmin(ctx, scope, SAVE_CATEGORY_RULE, { rule }, ticket);
 }
 
-/** Answers that say the write was not taken, or errors raised before it was sent. */
+/** Answers that say the write was not taken. */
 const REFUSALS: ReadonlySet<string> = new Set([
   ErrorCode.UpstreamRejected,
   ErrorCode.UpstreamAuth,
   ErrorCode.UpstreamForbidden,
   ErrorCode.UpstreamRateLimited,
-  ErrorCode.WriteRefused,
-  ErrorCode.InputInvalid,
 ]);
 
 export interface ApplyResult {
@@ -136,13 +134,15 @@ export async function applyChange(
     throw error;
   }
 
+  const ticket = issueTicket(change.id);
   let failure: unknown;
   try {
-    await send(ctx, scope, change, next, issueTicket(change.id));
+    await send(ctx, scope, change, next, ticket);
   } catch (error) {
     failure = error;
   }
   const code = failure === undefined ? 'ok' : isLbError(failure) ? failure.code : ErrorCode.Internal;
+  if (failure !== undefined && !wasSent(ticket)) return finish('failed', code);
   let now: string | undefined;
   try {
     now = (await readTarget(ctx, scope, change.target)).hash;

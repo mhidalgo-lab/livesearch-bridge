@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The write pipeline on stdio (ADR-0021): the four switches, where the change store lives, and the store itself, a
 // local SQLite file opened only when a write tool first needs it. Nothing here imports `node:sqlite` until then.
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import {
@@ -51,6 +51,15 @@ const statOf = (path: string) => {
   }
 };
 
+const realDir = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return path;
+    throw error;
+  }
+};
+
 const octal = (mode: number): string => (mode & 0o777).toString(8).padStart(4, '0');
 
 /**
@@ -59,7 +68,8 @@ const octal = (mode: number): string => (mode & 0o777).toString(8).padStart(4, '
  */
 export function inspectStore(path: string, platform: NodeJS.Platform = process.platform): StoreState {
   try {
-    const dir = statOf(platform === 'win32' ? win32.dirname(path) : posix.dirname(path));
+    // The directory may be reached through a link (a home kept elsewhere); what counts is where it leads.
+    const dir = statOf(realDir(platform === 'win32' ? win32.dirname(path) : posix.dirname(path)));
     const file = statOf(path);
     const state = {
       exists: file !== undefined,

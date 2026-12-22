@@ -9,6 +9,8 @@ import {
   ErrorCode,
   type LbError,
   queryAdmin,
+  STALE_CLAIM_MS,
+  statusAt,
   ToolRegistry,
   type WriteHost,
 } from '../src/index.ts';
@@ -216,6 +218,29 @@ describe('the outcome of a write', () => {
     expect(s.rows()[0]?.status).toBe(status);
     const sent = s.fake.admin.requests.filter((q) => /^\s*mutation/.test(q.query));
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('a write this server refused to send', () => {
+  it('is failed, not unknown', async () => {
+    const s = await setup(undefined, { pageUrl: (id) => `https://b.example/${id}` });
+    await s.t.call('create_synonym_group', NEW);
+    const change = s.rows()[0] as NonNullable<ReturnType<typeof s.rows>[0]>;
+    const ctx = testContext({
+      fetch: s.fake.fetch,
+      scopes: [s.scope],
+      writes: s.writes,
+      limits: { callBudget: 1 },
+    });
+    const result = await applyChange(ctx, s.writes, change, { by: 'someone', via: 'page' });
+    expect(result).toEqual({ status: 'failed', outcome: ErrorCode.BudgetExhausted });
+    expect(s.fake.admin.mutations).toHaveLength(0);
+  });
+
+  it('a claim that never finished reads as unknown', () => {
+    const c = { status: 'applying', decidedAt: 1000, expiresAt: 5000 } as never;
+    expect(statusAt(c, 1000 + STALE_CLAIM_MS - 1)).toBe('applying');
+    expect(statusAt(c, 1000 + STALE_CLAIM_MS)).toBe('unknown');
   });
 });
 

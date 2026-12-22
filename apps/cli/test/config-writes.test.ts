@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Writes on stdio (ADR-0021): the settings and their four switches, the place and permissions of the change store,
 // lazy opening, and what doctor reports.
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type FetchLike, silentLogger } from '@livesearch-bridge/core';
@@ -177,6 +186,16 @@ describe.runIf(POSIX)('the place of the change store', () => {
     writeFileSync(join(dir, 'other'), '');
     symlinkSync(join(dir, 'other'), path);
     expect(() => prepareStore(path)).toThrow(/not a regular file/);
+  });
+
+  it('follows a linked directory and judges where it leads', () => {
+    mkdirSync(join(dir, 'real'), { mode: 0o700 });
+    symlinkSync(join(dir, 'real'), join(dir, 'linked'));
+    expect(() => prepareStore(join(dir, 'linked', 'changes.db'))).not.toThrow();
+    chmodSync(join(dir, 'real'), 0o777);
+    expect(() => prepareStore(join(dir, 'linked', 'changes.db'))).toThrow(
+      /directory can be written by others/,
+    );
   });
 });
 

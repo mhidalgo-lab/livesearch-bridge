@@ -8,6 +8,7 @@ import { bindingHash, decodeCursor, encodeCursor } from '../../paging.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { cursorArg, formatArg, limitArg, resolveScope, scopeArg } from '../common.ts';
 import { adminPageLinks, linksField } from './links.ts';
+import { KNOWN_SYNONYM_TYPES, synonymKind } from './synonym-kind.ts';
 
 interface SynonymsData {
   synonyms: {
@@ -37,19 +38,13 @@ const input = z.object({
     .enum(['one_way', 'equivalent'])
     .optional()
     .describe(
-      'one_way: searching the anchor also finds the terms. equivalent: every term finds every other. Default: both.',
+      'one_way: searching the anchor also finds the terms. equivalent: every word finds every other. Default: both.',
     ),
   scope: scopeArg,
   limit: limitArg(100, 20),
   cursor: cursorArg,
   format: formatArg,
 });
-
-/** A group with an anchor is one_way (searching the anchor also finds the terms); without one, equivalent. */
-const kindOf = (anchor: string | null): 'one_way' | 'equivalent' =>
-  anchor !== null && anchor !== '' ? 'one_way' : 'equivalent';
-
-const KNOWN_TYPES: ReadonlySet<string> = new Set(['ONE_WAY', 'EQUIVALENT']);
 
 export const listSynonyms: ToolDefinition = defineTool({
   name: 'list_synonyms',
@@ -81,7 +76,7 @@ export const listSynonyms: ToolDefinition = defineTool({
     const matching = groups
       .map((g) => ({
         id: g.id,
-        kind: kindOf(g.anchor),
+        kind: synonymKind(g.type, g.anchor),
         type: g.type ?? '',
         anchor: g.anchor ?? '',
         terms: g.terms ?? [],
@@ -107,7 +102,7 @@ export const listSynonyms: ToolDefinition = defineTool({
     } else if (matching.length === 0) {
       notes.push('No synonym group matches the filters.');
     }
-    if (groups.some((g) => g.type !== null && !KNOWN_TYPES.has(g.type))) {
+    if (groups.some((g) => g.type !== null && !KNOWN_SYNONYM_TYPES.has(g.type))) {
       notes.push(
         'Some groups have a type value this tool does not know; it is shown as the service gives it and the one_way or equivalent reading rests on the anchor alone.',
       );
@@ -115,7 +110,7 @@ export const listSynonyms: ToolDefinition = defineTool({
     const links = adminPageLinks(scope, ['synonyms']);
     notes.push(...links.notes);
     notes.push(
-      'one_way means the group has an anchor: searching the anchor also finds the terms, not the other way round. equivalent has no anchor: every term finds every other.',
+      'one_way: searching the anchor also finds the terms, not the other way round. equivalent: every word of the group finds every other, the anchor included when there is one.',
     );
     return shapeResult(ctx, {
       summary: `${groups.length} synonym group(s) in scope "${scope.name}"; ${matching.length} match; showing ${items.length} from row ${matching.length === 0 ? 0 : start + 1}.`,

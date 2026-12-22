@@ -203,7 +203,7 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `term` | string |  | Keep groups whose anchor or terms contain this text, ignoring case (e.g. "jacket"). |
-| `type` | `one_way` \| `equivalent` |  | one_way: searching the anchor also finds the terms. equivalent: every term finds every other. Default: both. |
+| `type` | `one_way` \| `equivalent` |  | one_way: searching the anchor also finds the terms. equivalent: every word finds every other. Default: both. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `limit` | integer |  | Rows per page (1-100). |
 | `cursor` | string |  | nextCursor from the previous page. |

@@ -461,6 +461,8 @@ describe('explain_query_rules', () => {
         { id: 'two', type: 'EQUIVALENT', anchor: null, terms: ['lamp', 'light'] },
         { id: 'three', type: 'ONE_WAY', anchor: 'tent', terms: ['lamp'] },
         { id: 'four', type: 'EQUIVALENT', anchor: null, terms: ['tent', 'bivvy'] },
+        { id: 'five', type: 'EQUIVALENT', anchor: 'torch', terms: ['lamp'] },
+        { id: 'six', type: 'EQUIVALENT', anchor: 'lamp', terms: ['beacon'] },
       ],
     });
     const r = await run(explainQueryRules as never, ctx, { phrase: 'lamp', skus: ['GLOW-OK', 'GLOW-OOS'] });
@@ -468,7 +470,12 @@ describe('explain_query_rules', () => {
       ['GLOW-OOS', 'applies'],
       ['GLOW-OK', 'none'],
     ]);
-    expect((r.structured['synonyms'] as Array<{ id: string }>).map((g) => g.id)).toEqual(['one', 'two']);
+    expect((r.structured['synonyms'] as Array<{ id: string }>).map((g) => g.id)).toEqual([
+      'one',
+      'two',
+      'five',
+      'six',
+    ]);
   });
 
   it('reads only as many live results as asked and says a later SKU is not in them', async () => {

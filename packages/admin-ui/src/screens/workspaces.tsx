@@ -44,12 +44,13 @@ import {
   readPicker,
   rejected,
   Screen,
+  type WritePolicy,
   whole,
 } from './shared.tsx';
 
 const BASE = '/admin/workspaces';
 const wsHref = (id: string): string => `${BASE}/${encodeURIComponent(id)}`;
-/** Groups every role may give (`writes` is reserved; `admin` is the owner's, see GroupBoxes); the admin API checks again. */
+/** Groups every role may give (`admin` and `writes` are the owner's, see GroupBoxes); the admin API checks again. */
 const WORKSPACE_GROUPS: readonly { value: string; label: string }[] = [
   { value: 'core', label: 'core: server and scope information' },
   { value: 'search', label: 'search: product search and facets' },
@@ -57,21 +58,31 @@ const WORKSPACE_GROUPS: readonly { value: string; label: string }[] = [
   { value: 'diagnostics', label: 'diagnostics: checks on the data space' },
 ];
 
-const ADMIN_GROUP_LABEL =
-  "admin: read the store's search configuration and analytics (owner only; needs an admin key pair on a scope)";
+/** The groups only an owner gives (ADR-0020, ADR-0021). */
+const OWNER_GROUPS: readonly { value: 'admin' | 'writes'; label: string }[] = [
+  {
+    value: 'admin',
+    label:
+      "admin: read the store's search configuration and analytics (owner only; needs an admin key pair on a scope)",
+  },
+  {
+    value: 'writes',
+    label:
+      'writes: can propose and approve changes to synonyms and merchandising rules (owner only; also needs the write policy and a scope that allows writes)',
+  },
+];
 
 /**
- * The tool group boxes. `admin` is the owner's to give (ADR-0020): an owner gets a box for it; an administrator gets no
- * box, but a workspace or grant that already has it keeps it (a hidden field), so saving the form never drops it.
+ * The tool group boxes. `admin` and `writes` are the owner's to give: an owner gets a box for each; an administrator
+ * gets none, but a workspace or grant that already has one keeps it (a hidden field), so saving the form never drops it.
  */
 function GroupBoxes(props: {
   readonly selected: readonly string[];
   readonly legend: string;
   readonly role: string;
-  /** False when the admin group is not on offer here (a grant of a workspace without it). */
-  readonly adminOffered?: boolean;
+  /** The owner-only groups on offer here; a grant offers those of its workspace. Default: all. */
+  readonly offered?: readonly string[];
 }): JSX.Element {
-  const hasAdmin = props.selected.includes('admin');
   return (
     <fieldset class="field">
       <legend>{props.legend}</legend>
@@ -84,23 +95,31 @@ function GroupBoxes(props: {
           checked={props.selected.includes(g.value)}
         />
       ))}
-      {props.adminOffered === false && !hasAdmin ? null : props.role === 'owner' ? (
-        <Checkbox
-          name="groups"
-          id="groups-admin"
-          value="admin"
-          label={ADMIN_GROUP_LABEL}
-          checked={hasAdmin}
-        />
-      ) : hasAdmin ? (
-        <>
-          <input type="hidden" name="groups" value="admin" />
-          <p class="hint">The admin group is on; only an owner can change it.</p>
-        </>
-      ) : null}
+      {OWNER_GROUPS.map((g) => {
+        const has = props.selected.includes(g.value);
+        if (props.offered !== undefined && !props.offered.includes(g.value) && !has) return null;
+        if (props.role === 'owner')
+          return (
+            <Checkbox name="groups" id={`groups-${g.value}`} value={g.value} label={g.label} checked={has} />
+          );
+        return has ? (
+          <>
+            <input type="hidden" name="groups" value={g.value} />
+            <p class="hint">{`The ${g.value} group is on; only an owner can change it.`}</p>
+          </>
+        ) : null;
+      })}
     </fieldset>
   );
 }
+
+const WRITE_POLICIES: readonly { value: WritePolicy; label: string }[] = [
+  { value: 'off', label: 'Off: nothing can be changed' },
+  { value: 'requester', label: 'The person who asked approves' },
+  { value: 'second-person', label: 'A second person approves' },
+];
+const policyText = (policy: WritePolicy | undefined): string =>
+  WRITE_POLICIES.find((p) => p.value === (policy ?? 'off'))?.label ?? 'Off: nothing can be changed';
 
 const MEMBER_SCOPES_HINT =
   'Their audit and quota still count against this workspace. Stored workspaces only.';
@@ -330,6 +349,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
                     ],
                   ]
                 : []),
+              ...(ws.mode === 'stored' ? [['Writes', policyText(ws.writePolicy)] as [string, string]] : []),
               ['Connection address', <code>{`/mcp/${ws.name}`}</code>],
             ]}
           />
@@ -396,6 +416,16 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
                 value={typed('settings', 'defaultScope') ?? ws.defaultScope ?? undefined}
                 error={e('defaultScope')}
                 hint="One of the scopes of this workspace."
+              />
+            ) : null}
+            {ws.mode === 'stored' && panel.viewer.role === 'owner' ? (
+              <SelectField
+                name="writePolicy"
+                label="Write policy"
+                value={typed('settings', 'writePolicy') ?? ws.writePolicy ?? 'off'}
+                options={WRITE_POLICIES}
+                error={e('writePolicy')}
+                hint="Whether assistants may propose changes to the store, and who approves each one before it is sent. It also needs the writes group and a scope that allows writes."
               />
             ) : null}
             {ws.mode === 'stored' ? (
@@ -564,6 +594,8 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         ...(form.fields.has('defaultScope') ? { defaultScope: optional(form, 'defaultScope') ?? null } : {}),
         // Only when the box was drawn (pass-through workspaces have none).
         ...(form.fields.has('memberScopesShown') ? { memberScopes: form.fields.has('memberScopes') } : {}),
+        // Only an owner is shown the control; the API refuses it from anybody else.
+        ...(form.fields.has('writePolicy') ? { writePolicy: field(form, 'writePolicy') } : {}),
       };
       const result = await kit.api(c, 'PATCH', adminPath`/admin/v1/workspaces/${id}`, body, form);
       if (result.status !== 200) return failDetail(c, form, id, result, 'settings');
@@ -796,9 +828,9 @@ function NarrowingFields(props: {
         />
       ) : null}
       <GroupBoxes
-        legend={`Tool groups (none ticked: every group of the workspace except admin, which is never implied: ${ws.groups.join(', ')})`}
+        legend={`Tool groups (none ticked: every group of the workspace except admin and writes, which are never implied: ${ws.groups.join(', ')})`}
         role={props.role}
-        adminOffered={ws.groups.includes('admin')}
+        offered={ws.groups}
         selected={(props.values['groups'] ?? '').split(' ').filter(Boolean)}
       />
       <TextAreaField

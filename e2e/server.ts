@@ -42,6 +42,8 @@ export interface TestServer {
    * which sensitive actions ask to sign in again). Changes the database file directly.
    */
   ageSessions(minutes?: number): void;
+  /** Makes every proposed change `minutes` older, so a waiting one expires (they last 30 minutes). */
+  ageChanges(minutes?: number): void;
   /** Everything the server wrote to stderr so far (structured logs: must never hold a secret). */
   logs(): string;
   stop(): Promise<void>;
@@ -159,6 +161,18 @@ export async function startServer(options: StartOptions = {}): Promise<TestServe
       try {
         db.exec('PRAGMA busy_timeout = 5000');
         db.prepare('UPDATE sessions SET auth_at = auth_at - ?').run(minutes * 60_000);
+      } finally {
+        db.close();
+      }
+    },
+    ageChanges(minutes = 31) {
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        db.prepare('UPDATE changes SET created_at = created_at - ?, expires_at = expires_at - ?').run(
+          minutes * 60_000,
+          minutes * 60_000,
+        );
       } finally {
         db.close();
       }

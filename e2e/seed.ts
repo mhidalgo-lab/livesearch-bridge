@@ -113,6 +113,24 @@ async function rpc(
   };
 }
 
+/** One tool call over MCP with a device token, from a client that cannot ask anybody (no elicitation). */
+export async function callTool(
+  server: TestServer,
+  workspace: string,
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const url = `${server.base}/mcp/${workspace}`;
+  const init = await rpc(url, token, undefined, 1, 'initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'e2e-writes', version: '0.0.0' },
+  });
+  await rpc(url, token, init.session, undefined, 'notifications/initialized', {});
+  return (await rpc(url, token, init.session, 2, 'tools/call', { name, arguments: args })).result;
+}
+
 /** Runs real tool calls (the audit log and the usage counters record them) as a member with a device token. */
 async function callTools(
   server: TestServer,

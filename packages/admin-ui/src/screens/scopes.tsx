@@ -7,6 +7,7 @@ import type { Context, Hono } from 'hono';
 import {
   Button,
   Card,
+  Checkbox,
   ConfirmAction,
   DataTable,
   Facts,
@@ -369,8 +370,11 @@ function AdminCredentialCard(props: {
           ],
         ]}
       />
+      {row.adminCredentialId === null ? null : (
+        <Facts items={[['Writes', row.adminWrites === true ? 'allowed' : 'not allowed']]} />
+      )}
       {panel.viewer.role !== 'owner' ? (
-        <p>Only an owner can attach or detach an admin key pair.</p>
+        <p>Only an owner can attach or detach an admin key pair, or allow writes.</p>
       ) : (
         <>
           {credentials.length === 0 ? (
@@ -393,6 +397,21 @@ function AdminCredentialCard(props: {
                 ]}
               />
               <Button>Attach</Button>
+            </Form>
+          )}
+          {row.adminCredentialId === null ? null : (
+            <Form
+              action={`${BASE}/${encodeURIComponent(row.id)}/writes`}
+              csrf={panel.csrfToken}
+              label="Writes"
+            >
+              <Checkbox
+                name="adminWrites"
+                label="Allow writes"
+                checked={row.adminWrites === true}
+                hint="Lets approved changes to synonyms and merchandising rules be sent to this scope's data space. A workspace also needs a write policy and the writes group."
+              />
+              <Button>Save writes setting</Button>
             </Form>
           )}
           {row.adminCredentialId === null ? null : (
@@ -695,6 +714,23 @@ export function registerScopes(ui: Hono, kit: UiKit): void {
         'PUT',
         adminPath`/admin/v1/scopes/${id}/admin-credential`,
         { credentialId: field(form, 'adminCredentialId') },
+        form,
+      );
+      if (result.status !== 200) return kit.fail(c, result, back);
+      return kit.redirect(back, 'saved');
+    }),
+  );
+
+  ui.post(
+    '/scopes/:id/writes',
+    kit.form('admin', async (c, form) => {
+      const id = c.req.param('id') ?? '';
+      const back = `${BASE}/${encodeURIComponent(id)}`;
+      const result = await kit.api(
+        c,
+        'PATCH',
+        adminPath`/admin/v1/scopes/${id}`,
+        { adminWrites: form.fields.has('adminWrites') },
         form,
       );
       if (result.status !== 200) return kit.fail(c, result, back);

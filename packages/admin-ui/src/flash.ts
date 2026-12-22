@@ -36,7 +36,13 @@ export type FlashCode =
   | 'conflict'
   | 'rate_limited'
   | 'unavailable'
-  | 'failed';
+  | 'failed'
+  | 'change_applied'
+  | 'change_failed'
+  | 'change_unknown'
+  | 'change_rejected'
+  | 'change_conflict'
+  | 'change_limited';
 
 /** Every flash message the panel can show. */
 export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.freeze({
@@ -90,7 +96,7 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
   not_found: { kind: 'error', text: 'That item no longer exists.' },
   not_allowed: {
     kind: 'error',
-    text: "Your role does not allow that. Some changes need an owner: admin key pairs, and anything that decides who can read the store's admin data (the admin group on a workspace or grant, a workspace's scopes, deleting a scope with an admin key pair).",
+    text: "Your role does not allow that. Some changes need an owner: admin key pairs, everything that allows writes, and anything that decides who can read the store's admin data (the admin group on a workspace or grant, a workspace's scopes, deleting a scope with an admin key pair).",
   },
   conflict: { kind: 'error', text: 'That conflicts with the current state. Check it and try again.' },
   rate_limited: { kind: 'error', text: 'Too many requests. Wait a minute and try again.' },
@@ -99,6 +105,21 @@ export const FLASH_MESSAGES: Readonly<Record<FlashCode, FlashMessage>> = Object.
     text: 'The service is unavailable right now. Nothing changed. Try again in a moment.',
   },
   failed: { kind: 'error', text: 'That did not work. Try again in a moment.' },
+  change_applied: { kind: 'success', text: 'Approved and applied.' },
+  change_failed: { kind: 'error', text: 'Approved, but nothing was changed. The outcome is shown below.' },
+  change_unknown: {
+    kind: 'error',
+    text: 'The outcome could not be confirmed. Check the current state of the store before proposing this change again.',
+  },
+  change_rejected: { kind: 'success', text: 'Rejected. Nothing was changed.' },
+  change_conflict: {
+    kind: 'error',
+    text: 'That was not done: the change is no longer in a state that allows it. Its status is shown below.',
+  },
+  change_limited: {
+    kind: 'error',
+    text: 'Nothing was sent: there were too many requests, or the write limit of this hour is reached. Try again later.',
+  },
 });
 
 const SECURE_NAME = '__Host-lb_flash';

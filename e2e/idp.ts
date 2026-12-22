@@ -37,7 +37,8 @@ export async function startIdp(user: IdpUser): Promise<BrowserIdp> {
   let fake: FakeOidc | undefined;
   const authorizations: URLSearchParams[] = [];
   const state: { user: IdpUser; deny: boolean } = { user, deny: false };
-  const upstream = new FakeLiveSearch();
+  // The admin side accepts the write pipeline's mutations and keeps their effect (changes.spec.ts).
+  const upstream = new FakeLiveSearch({ admin: { writable: true } });
 
   const server: Server = createServer((incoming, outgoing) => {
     const chunks: Buffer[] = [];

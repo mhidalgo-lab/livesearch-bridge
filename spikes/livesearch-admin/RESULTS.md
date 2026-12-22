@@ -35,7 +35,7 @@ identifiers, keys, codes, attribute names or data. When an answer changes `docs/
   one-off variants of the signing step outside the harness; all were reads.
 - 2026-12-20: open items closed: cross-data-space read with one key pair (two Testing spaces, reads only), analytics
   retention (quarterly, weekly and daily windows in both spaces), and the sandbox gateway with both key pairs.
-- 2026-12-22 (phase 8 write probe, `write-probe.ts`): production gateway, a Testing-type data space, after a backup.
+- 2026-12-22 (phase 8 write probe, a one-off script outside the harness, run with the owner's agreement): production gateway, a Testing-type data space, after a backup.
   `synonyms` and `queryRules` replace the whole list and accept an empty one; `categoryRule` and `deleteCategoryRule`
   work on one category and take effect at once. Client ids are kept, the service fills defaults, and there is no
   concurrency check. Every probe item was removed and the lists compared equal to the backup; the one trace left is the

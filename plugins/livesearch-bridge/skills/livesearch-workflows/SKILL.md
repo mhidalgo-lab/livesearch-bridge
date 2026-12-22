@@ -66,9 +66,23 @@ description: How to answer questions about an Adobe Live Search storefront catal
 
 The `admin` group is opt-in: the tools exist only when the server was started with it and a scope has an admin key
 pair. If `explain_query_rules` and the others are not in the tool list, say so and point to the admin tools guide
-(`docs/guide/admin-tools.md`); do not ask the user to paste a key. They only read: changes are made in the commerce
-admin by a person. The MCP prompts `explain-product-ranking`, `review-merchandising-rules`,
+(`docs/guide/admin-tools.md`); do not ask the user to paste a key. They only read. The MCP prompts `explain-product-ranking`, `review-merchandising-rules`,
 `review-search-performance` and `audit-facet-config` start these checks.
+
+## Write tools
+
+The `writes` group is opt-in and off by default. If its tools are not in the list, changes are made in the commerce
+admin by a person; point to `docs/guide/writes.md`. With them:
+
+| Request | Tool |
+|---|---|
+| "Add *parka* as a synonym of *jacket*" | `list_synonyms` first, then `create_synonym_group` or `update_synonym_group` |
+| "Remove this synonym group" | `delete_synonym_group` |
+| "Boost, pin, bury or hide products for a phrase" | `create_search_rule` or `update_search_rule`, then `set_search_rule_status` to turn it on |
+| "Rank products on a category page" | `set_category_rule` (live at once) or `delete_category_rule` |
+| "What did we change?", "Undo that" | `list_changes`, then `undo_change` |
+
+A person approves every change. See the conduct skill for the rules.
 
 ## Habits
 - Start with `whoami` when results look empty or wrong: a wrong store view code or environment type explains a lot.

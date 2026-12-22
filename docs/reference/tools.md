@@ -284,7 +284,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## create_synonym_group
 
-**Create a synonym group.** Propose a new Live Search synonym group for a scope, one_way or equivalent. A person must approve the exact change before anything is written; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. Check list_synonyms first: a word that is already in a group belongs in update_synonym_group. Not paged.
+**Create a synonym group.** Add a new synonym group, one_way or equivalent, so searching one word also finds others. This only proposes: a person must approve the exact change, and you cannot. Live for shoppers once approved. Check list_synonyms first: a word that already has a group belongs in update_synonym_group. dry_run only previews. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -296,7 +296,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## update_synonym_group
 
-**Update a synonym group.** Propose a change to one existing synonym group: add or remove terms, or change its anchor or type. A person must approve the exact before and after; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. list_synonyms shows ids and current terms. Not paged.
+**Update a synonym group.** Edit one existing synonym group by id: add or remove terms, or change its anchor or type. This only proposes: a person must approve the before and after, and you cannot. Live for shoppers once approved. list_synonyms shows ids and current terms. dry_run only previews. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -310,7 +310,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## delete_synonym_group
 
-**Delete a synonym group.** Propose deleting one whole synonym group by id. A person must approve it; you cannot, and it is live for shoppers once approved. To take out single words use update_synonym_group. Use dry_run to only preview. undo_change can propose bringing the group back. Not paged.
+**Delete a synonym group.** Delete one whole synonym group by id. This only proposes: a person must approve it, and you cannot. Live for shoppers once approved. To take out single words use update_synonym_group. dry_run only previews. undo_change can propose bringing the group back. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -320,7 +320,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## create_search_rule
 
-**Create a search rule.** Propose a new merchandising rule for search phrases: pin, boost, bury or hide SKUs. It is saved disabled, or with scheduled it goes live by itself at from. A person must approve it; you cannot. The preview searches the condition values today. Check list_merchandising_rules for an existing rule first; enable with set_search_rule_status. Cold call: up to 6 Live Search requests. Not paged.
+**Create a search rule.** Create a new merchandising search rule: pin, boost, bury or hide SKUs when shoppers search a phrase. Saved disabled, or with scheduled it goes live by itself at from. This only proposes: a person must approve it, and you cannot. The preview searches the condition values today. Check list_merchandising_rules first; enable later with set_search_rule_status. Cold call: up to 6 Live Search requests. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -337,7 +337,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## update_search_rule
 
-**Update a search rule.** Propose edits to one search rule by id. Only given fields change: conditions is replaced whole, actions sets the action of the SKUs named, remove_skus drops actions. Its ranking strategy is kept. A person must approve; you cannot; an enabled rule changes for shoppers at once. get_merchandising_rule shows it now; set_search_rule_status enables or disables. Cold call: up to 6 Live Search requests. Not paged.
+**Update a search rule.** Change an existing search rule by id: its name, conditions, schedule, or which SKUs it boosts, pins, buries or hides. conditions is replaced whole; actions sets the SKUs named; remove_skus drops some. Ranking strategy is kept. A person must approve; you cannot. An enabled rule changes for shoppers at once. get_merchandising_rule shows it now. Cold call: up to 6 Live Search requests. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -356,7 +356,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## set_search_rule_status
 
-**Enable or disable a search rule.** Propose enabling (status active) or disabling (inactive) one search rule by id. Enabling makes it live for shoppers; disabling is the first step before delete_search_rule. A person must approve; you cannot. The preview searches its condition values today. list_merchandising_rules shows ids and status. Cold call: up to 6 Live Search requests. Not paged.
+**Enable or disable a search rule.** Enable or disable one search rule by id. Enabling (status active) makes it go live for shoppers; disabling (inactive) comes before delete_search_rule. A person must approve; you cannot. The preview searches its condition values today. Use update_search_rule for its content. Cold call: up to 6 Live Search requests. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -367,7 +367,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## delete_search_rule
 
-**Delete a search rule.** Propose removing one disabled search rule for good, by id. An enabled rule is refused: disable it with set_search_rule_status first, which is its own approval. A person must approve the deletion; you cannot. undo_change can propose bringing the rule back. Not paged.
+**Delete a search rule.** Remove one inactive search rule permanently, by id. An enabled rule is refused: disable it with set_search_rule_status first, which is its own approval. A person must approve; you cannot. undo_change can propose bringing it back. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -377,7 +377,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## set_category_rule
 
-**Set a category rule.** Propose the merchandising rule of one category page, creating it or replacing all its actions. It has no disabled state: once approved it is live, with no second step. A person must approve; you cannot. Inherited and subcategory rules are refused. The preview browses the category today. See get_merchandising_rule first; for search phrases use create_search_rule. Cold call: up to 6 Live Search requests. Not paged.
+**Set a category rule.** Set which SKUs one category page pins, boosts, buries or hides: creates its merchandising rule or replaces all its actions. No disabled state: once approved it is live, with no second step. A person must approve; you cannot. Inherited and subcategory rules are refused. The preview browses the category today. For search phrases use create_search_rule. Cold call: up to 6 Live Search requests. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -388,7 +388,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## delete_category_rule
 
-**Delete a category rule.** Propose deleting the rule of a category, by category_path, so its page returns to the default order. A person must approve; you cannot, and it is live at once. To change actions use set_category_rule. undo_change can propose a new rule with the old content. Cold call: up to 6 Live Search requests. Not paged.
+**Delete a category rule.** Delete the merchandising rule of a category page, by category_path: the default order returns. A person must approve; you cannot, and it is live at once. To change actions use set_category_rule. undo_change can propose a new rule with the old content. Cold call: up to 6 Live Search requests. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -408,7 +408,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## undo_change
 
-**Undo a change.** Propose taking back a change a write tool applied to a synonym group, search rule or category rule: the item goes back to how it was before. Refused when the item was changed again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.
+**Undo a change.** Propose taking back an applied change by its change id: the synonym group or rule goes back to how it was. Refused when the item was edited again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

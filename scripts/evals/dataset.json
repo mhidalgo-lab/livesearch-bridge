@@ -1,5 +1,5 @@
 {
-  "//": "Router eval: which tool should answer each question first. Synthetic questions about a generic store; keep them free of real store names.",
+  "//": "Router eval: which tool should answer each question first. Synthetic questions about a generic store; keep them free of real store names. Cases with writes: true are scored with the opt-in write tools listed (ADR-0021); the others without them, as a server is by default.",
   "cases": [
     {
       "q": "Is the Live Search connection working and which store view am I querying?",
@@ -330,6 +330,131 @@
     {
       "q": "Are any configured facets on attributes that are deleted or not filterable in search?",
       "tool": "get_facet_config"
+    },
+    {
+      "q": "Add a new synonym group so that searching stove also finds burner",
+      "tool": "create_synonym_group",
+      "writes": true
+    },
+    {
+      "q": "Create a one-way synonym: coat should also find parka",
+      "tool": "create_synonym_group",
+      "writes": true
+    },
+    {
+      "q": "Add the word bivouac to the existing synonym group for tent",
+      "tool": "update_synonym_group",
+      "writes": true
+    },
+    {
+      "q": "Remove the term anorak from the jacket synonym group",
+      "tool": "update_synonym_group",
+      "writes": true
+    },
+    {
+      "q": "Delete the synonym group that links tent and shelter",
+      "tool": "delete_synonym_group",
+      "writes": true
+    },
+    {
+      "q": "Get rid of that whole synonym group, we no longer want it",
+      "tool": "delete_synonym_group",
+      "writes": true
+    },
+    {
+      "q": "Create a merchandising rule that pins TENT-2P first when shoppers search for tent",
+      "tool": "create_search_rule",
+      "writes": true
+    },
+    {
+      "q": "Propose a new search rule to bury discontinued lamps for the phrase lamp",
+      "tool": "create_search_rule",
+      "writes": true
+    },
+    {
+      "q": "Change the existing search rule rule-1 so it also boosts STOVE-PRO",
+      "tool": "update_search_rule",
+      "writes": true
+    },
+    {
+      "q": "Rename search rule rule-2 and edit its conditions",
+      "tool": "update_search_rule",
+      "writes": true
+    },
+    {
+      "q": "Enable the search rule rule-2 so it goes live",
+      "tool": "set_search_rule_status",
+      "writes": true
+    },
+    {
+      "q": "Disable search rule rule-1 for now",
+      "tool": "set_search_rule_status",
+      "writes": true
+    },
+    {
+      "q": "Delete the disabled search rule rule-2 for good",
+      "tool": "delete_search_rule",
+      "writes": true
+    },
+    {
+      "q": "Permanently remove that inactive search rule",
+      "tool": "delete_search_rule",
+      "writes": true
+    },
+    {
+      "q": "Pin TENT-2P at the top of the camping/tents category page",
+      "tool": "set_category_rule",
+      "writes": true
+    },
+    {
+      "q": "Set the category rule of camping/lighting to hide LAMP-OLD",
+      "tool": "set_category_rule",
+      "writes": true
+    },
+    {
+      "q": "Delete the category rule of camping/tents so the page returns to the default order",
+      "tool": "delete_category_rule",
+      "writes": true
+    },
+    {
+      "q": "Remove the rule from the camping category page",
+      "tool": "delete_category_rule",
+      "writes": true
+    },
+    {
+      "q": "Was the change I approved earlier applied, rejected or expired?",
+      "tool": "list_changes",
+      "writes": true
+    },
+    {
+      "q": "Show the recent changes proposed by the write tools and their status",
+      "tool": "list_changes",
+      "writes": true
+    },
+    {
+      "q": "Undo the last change to the synonym group",
+      "tool": "undo_change",
+      "writes": true
+    },
+    {
+      "q": "Take back the rule change we applied this morning",
+      "tool": "undo_change",
+      "writes": true
+    },
+    {
+      "q": "Do we already have a synonym for stove?",
+      "tool": "list_synonyms",
+      "writes": true
+    },
+    {
+      "q": "Show me the current synonym groups before I change anything",
+      "tool": "list_synonyms",
+      "writes": true
+    },
+    {
+      "q": "Is there already an active search rule for the phrase lamp?",
+      "tool": "list_merchandising_rules",
+      "writes": true
     }
   ]
 }

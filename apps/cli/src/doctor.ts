@@ -2,8 +2,9 @@
 // `livesearch-bridge doctor`: read-only. Loads the configuration, prints what each scope points at (never the key),
 // and sends one minimal search per scope.
 import { CORE_TOOLS, isLbError, type Logger } from '@livesearch-bridge/core';
-import type { ServerConfig } from './config.ts';
+import { type ServerConfig, writeSwitches } from './config.ts';
 import { contextFactory, type Services } from './stdio.ts';
+import { inspectStore } from './writes.ts';
 
 export async function doctor(
   config: ServerConfig,
@@ -17,11 +18,33 @@ export async function doctor(
   out(
     `Configuration source: ${config.source}. Scopes: ${config.scopes.map((s) => s.name).join(', ')} (default ${config.defaultScope}).`,
   );
+  const switches = writeSwitches(config);
+  const allowing = config.scopes.flatMap((s) =>
+    s.api !== 'optimizer' && s.admin?.writes === true ? [s.name] : [],
+  );
+  const onOff = (v: boolean) => (v ? 'on' : 'off');
+  out(
+    `Writes: ${switches.missing.length === 0 ? 'on' : 'off'}. writes group ${onOff(switches.group)}, LB_WRITES ${onOff(switches.enabled)}, scopes that allow writes: ${allowing.join(', ') || 'none'}.`,
+  );
+  if ((switches.group || switches.enabled || switches.scope) && switches.missing.length > 0)
+    out(`Writes need: ${switches.missing.join('; ')}.`);
+  if (config.writes?.enabled === true) {
+    const { dbPath, perHour } = config.writes;
+    const state = inspectStore(dbPath);
+    const mode = (m: number | undefined) => (m === undefined ? 'none' : m.toString(8).padStart(4, '0'));
+    out(
+      `Change store: ${dbPath} (${state.exists ? `file mode ${mode(state.fileMode)}, directory ${mode(state.dirMode)}` : 'not created yet'}). Limit: ${perHour} writes per hour.`,
+    );
+    if (state.problem !== undefined) {
+      out(`Change store refused: ${state.problem}.`);
+      failures++;
+    }
+  }
   for (const scope of config.scopes) {
     // Presence and gateway only: never a key, not even a hint.
     const gateway = scope.api === 'optimizer' ? undefined : scope.admin?.gateway;
     out(
-      `[${scope.name}] admin credential: ${gateway === undefined ? 'not set' : `set (${gateway} gateway)`}`,
+      `[${scope.name}] admin credential: ${gateway === undefined ? 'not set' : `set (${gateway} gateway${allowing.includes(scope.name) ? ', writes allowed' : ''})`}`,
     );
     const ctx = { ...contextFor(), grantedTools: [] };
     try {

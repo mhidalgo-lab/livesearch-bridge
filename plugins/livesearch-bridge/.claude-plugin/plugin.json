@@ -2,7 +2,7 @@
   "name": "livesearch-bridge",
   "displayName": "Live Search Bridge",
   "version": "0.6.0",
-  "description": "Search, inspect and diagnose your Adobe Live Search catalog from Claude Code through the livesearch-bridge MCP server (unofficial, read-only).",
+  "description": "Search, inspect and diagnose your Adobe Live Search catalog from Claude Code through the livesearch-bridge MCP server (unofficial). Read-only unless you turn on approved writes.",
   "author": {
     "name": "Matias Hidalgo",
     "url": "https://github.com/mhidalgo-lab"
@@ -63,7 +63,7 @@
     "groups": {
       "type": "string",
       "title": "Tool groups (optional)",
-      "description": "Comma-separated. Leave empty for core,search,catalog,diagnostics. Add admin to read synonyms, merchandising rules, facet configuration and search analytics (needs the admin key pair below)",
+      "description": "Comma-separated. Leave empty for core,search,catalog,diagnostics. Add admin to read synonyms, merchandising rules, facet configuration and search analytics (needs the admin key pair below). Add writes for changes you approve (see Writes)",
       "required": false,
       "default": ""
     },
@@ -93,6 +93,34 @@
       "type": "string",
       "title": "Commerce admin URL (optional)",
       "description": "The base URL of the Commerce admin, for links to rules, synonyms and facets in answers. Leave empty for no links",
+      "required": false,
+      "default": ""
+    },
+    "writes": {
+      "type": "string",
+      "title": "Writes (optional)",
+      "description": "on lets the assistant propose changes to synonyms and merchandising rules that you approve. Also needs writes in Tool groups, Admin writes on and the admin key pair. Leave empty to keep writes off",
+      "required": false,
+      "default": ""
+    },
+    "admin_writes": {
+      "type": "string",
+      "title": "Admin writes (optional)",
+      "description": "on allows writes on this store view. Leave empty for off",
+      "required": false,
+      "default": ""
+    },
+    "writes_per_hour": {
+      "type": "string",
+      "title": "Writes per hour (optional)",
+      "description": "Most approved changes per hour. Leave empty for 30",
+      "required": false,
+      "default": ""
+    },
+    "writes_db": {
+      "type": "string",
+      "title": "Change store file (optional)",
+      "description": "Absolute path of the local file that keeps proposed changes for undo. Leave empty for your state directory",
       "required": false,
       "default": ""
     }

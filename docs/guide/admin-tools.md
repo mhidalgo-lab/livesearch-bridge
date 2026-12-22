@@ -2,7 +2,8 @@
 
 The opt-in `admin` tool group reads what the storefront key cannot: the synonyms and merchandising rules in force, the
 facets configured in the Live Search admin, and search analytics. With it, "why is this SKU pinned for *lamp*?" gets an
-answer from the rules themselves instead of a guess from the result list. It only reads. Decisions:
+answer from the rules themselves instead of a guess from the result list. These tools only read; approved changes are a separate opt-in, the
+[writes guide](writes.md). Decisions:
 [ADR-0020](../adr/0020-admin-read-tier.md); what was observed about the API: [RESEARCH](../RESEARCH.md#admin-api).
 
 This page is about the **tools and their credential**. Managing the team server (users, workspaces, the panel) is
@@ -17,8 +18,8 @@ offers no read-only form of it:
 - It **reaches every data space of the Commerce project**, not only the one you configure: the environment id selects
   a space, it does not limit access.
 
-livesearch-bridge never sends a mutation (it cannot define one, and the admin client checks again before sending), and
-it pins the environment: no tool takes an environment argument, only the id in your configuration is ever sent. That
+The admin tools never send a mutation (the client that reads refuses one), and only [writes](writes.md), off by
+default and approved by a person, sends any. The bridge also pins the environment: no tool takes an environment argument, only the id in your configuration is ever sent. That
 protects you from this server's mistakes, not from the key pair leaking. Anyone who holds the files can do more than
 the bridge does. So:
 

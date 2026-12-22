@@ -21,7 +21,7 @@
 | 4 | Cloudflare Worker | The same server on Workers and D1 within Free-plan limits, setup script, scheduled jobs, migration from `serve` | 0.4 | released (0.4.0) |
 | 5 | Identity and admin panel | Google, GitHub, Cloudflare Access or OIDC sign-in; manage scopes, workspaces, grants and tokens in the browser; usage and audit views; members bring their own key | 0.5 | released (0.5.0) |
 | 6 | OAuth 2.1 for MCP clients | claude.ai web, Claude mobile and IDE clients connect with OAuth; per-device sessions | 0.6 | released (0.6.0); real-client check open (P6-08) |
-| 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance (catalog sync status is not on the admin API: dropped) | 0.7 | built, release pending (live verification and 0.7.0 open: P7-11) |
+| 7 | Admin read group (opt-in) | Synonyms, merchandising rules, "why is this SKU pinned or hidden", facet configuration, search performance (catalog sync status is not on the admin API: dropped) | 0.7 | released (0.7.0) |
 | 8 | Opt-in writes | Synonym and rule changes with preview, diff, human approval, audit and undo | 0.8 | built, release pending (0.8.0 needs the owner's approval: P8-09) |
 | 9 | Power features | MCP Tasks, MCP Apps charts, scheduled search quality monitors, telemetry, keychain, import/export, quotas, schema drift watch | 0.9 | planned |
 | 10 | Hardening and launch | Final threat-model review, independent review, benchmarks, docs site, support policy, MCP Registry | **1.0** | planned |

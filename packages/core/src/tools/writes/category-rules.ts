@@ -82,7 +82,7 @@ export const setCategoryRule: ToolDefinition = defineWriteTool({
   name: 'set_category_rule',
   title: 'Set a category rule',
   description:
-    'Propose the merchandising rule of one category page, creating it or replacing all its actions. It has no disabled state: once approved it is live, with no second step. A person must approve; you cannot. Inherited and subcategory rules are refused. The preview browses the category today. See get_merchandising_rule first; for search phrases use create_search_rule. Cold call: up to 6 Live Search requests. Not paged.',
+    'Set which SKUs one category page pins, boosts, buries or hides: creates its merchandising rule or replaces all its actions. No disabled state: once approved it is live, with no second step. A person must approve; you cannot. Inherited and subcategory rules are refused. The preview browses the category today. For search phrases use create_search_rule. Cold call: up to 6 Live Search requests. Not paged.',
   kind: 'destructive',
   // categoryRules (1) + categoryRuleDetail (1) + one browse (1).
   planCost: 3,
@@ -126,7 +126,7 @@ export const deleteCategoryRule: ToolDefinition = defineWriteTool({
   name: 'delete_category_rule',
   title: 'Delete a category rule',
   description:
-    'Propose deleting the rule of a category, by category_path, so its page returns to the default order. A person must approve; you cannot, and it is live at once. To change actions use set_category_rule. undo_change can propose a new rule with the old content. Cold call: up to 6 Live Search requests. Not paged.',
+    'Delete the merchandising rule of a category page, by category_path: the default order returns. A person must approve; you cannot, and it is live at once. To change actions use set_category_rule. undo_change can propose a new rule with the old content. Cold call: up to 6 Live Search requests. Not paged.',
   kind: 'destructive',
   planCost: 3,
   input: { category_path: categoryArg },

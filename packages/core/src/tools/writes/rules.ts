@@ -111,7 +111,7 @@ export const createSearchRule: ToolDefinition = defineWriteTool({
   name: 'create_search_rule',
   title: 'Create a search rule',
   description:
-    'Propose a new merchandising rule for search phrases: pin, boost, bury or hide SKUs. It is saved disabled, or with scheduled it goes live by itself at from. A person must approve it; you cannot. The preview searches the condition values today. Check list_merchandising_rules for an existing rule first; enable with set_search_rule_status. Cold call: up to 6 Live Search requests. Not paged.',
+    'Create a new merchandising search rule: pin, boost, bury or hide SKUs when shoppers search a phrase. Saved disabled, or with scheduled it goes live by itself at from. This only proposes: a person must approve it, and you cannot. The preview searches the condition values today. Check list_merchandising_rules first; enable later with set_search_rule_status. Cold call: up to 6 Live Search requests. Not paged.',
   kind: 'write',
   // queryRules (1) + one search per previewed condition value.
   planCost: 1 + MAX_PREVIEW_PHRASES,
@@ -168,7 +168,7 @@ export const updateSearchRule: ToolDefinition = defineWriteTool({
   name: 'update_search_rule',
   title: 'Update a search rule',
   description:
-    'Propose edits to one search rule by id. Only given fields change: conditions is replaced whole, actions sets the action of the SKUs named, remove_skus drops actions. Its ranking strategy is kept. A person must approve; you cannot; an enabled rule changes for shoppers at once. get_merchandising_rule shows it now; set_search_rule_status enables or disables. Cold call: up to 6 Live Search requests. Not paged.',
+    'Change an existing search rule by id: its name, conditions, schedule, or which SKUs it boosts, pins, buries or hides. conditions is replaced whole; actions sets the SKUs named; remove_skus drops some. Ranking strategy is kept. A person must approve; you cannot. An enabled rule changes for shoppers at once. get_merchandising_rule shows it now. Cold call: up to 6 Live Search requests. Not paged.',
   kind: 'destructive',
   planCost: 1 + MAX_PREVIEW_PHRASES,
   input: {
@@ -238,7 +238,7 @@ export const setSearchRuleStatus: ToolDefinition = defineWriteTool({
   name: 'set_search_rule_status',
   title: 'Enable or disable a search rule',
   description:
-    'Propose enabling (status active) or disabling (inactive) one search rule by id. Enabling makes it live for shoppers; disabling is the first step before delete_search_rule. A person must approve; you cannot. The preview searches its condition values today. list_merchandising_rules shows ids and status. Cold call: up to 6 Live Search requests. Not paged.',
+    'Enable or disable one search rule by id. Enabling (status active) makes it go live for shoppers; disabling (inactive) comes before delete_search_rule. A person must approve; you cannot. The preview searches its condition values today. Use update_search_rule for its content. Cold call: up to 6 Live Search requests. Not paged.',
   kind: 'destructive',
   planCost: 1 + MAX_PREVIEW_PHRASES,
   input: {
@@ -291,7 +291,7 @@ export const deleteSearchRule: ToolDefinition = defineWriteTool({
   name: 'delete_search_rule',
   title: 'Delete a search rule',
   description:
-    'Propose removing one disabled search rule for good, by id. An enabled rule is refused: disable it with set_search_rule_status first, which is its own approval. A person must approve the deletion; you cannot. undo_change can propose bringing the rule back. Not paged.',
+    'Remove one inactive search rule permanently, by id. An enabled rule is refused: disable it with set_search_rule_status first, which is its own approval. A person must approve; you cannot. undo_change can propose bringing it back. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: { id: itemIdArg('search rule') },

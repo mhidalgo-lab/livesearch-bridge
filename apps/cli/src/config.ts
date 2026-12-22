@@ -5,10 +5,12 @@
 // Every LB_* name is known: an unknown one fails startup with the list of valid names, so a typo never silently
 // changes what the server searches as. Secrets never come from command-line flags.
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { posix, win32 } from 'node:path';
 import {
   type AdminCredential,
   API_KINDS,
   DEFAULT_GROUPS,
+  DEFAULT_WRITES_PER_HOUR,
   ENVIRONMENT_TYPES,
   groupNameProblems,
   importAdminPrivateKey,
@@ -43,6 +45,7 @@ import {
   oneOf,
 } from '@livesearch-bridge/http-app';
 import { parse as parseYaml } from 'yaml';
+import { defaultWritesDbPath } from './writes.ts';
 
 export const ENV_KEYS = [
   'LB_CONFIG',
@@ -53,6 +56,10 @@ export const ENV_KEYS = [
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
   'LB_ADMIN_URL',
+  'LB_ADMIN_WRITES',
+  'LB_WRITES',
+  'LB_WRITES_PER_HOUR',
+  'LB_WRITES_DB',
   'LB_ENVIRONMENT',
   'LB_API',
   'LB_WEBSITE_CODE',
@@ -96,6 +103,19 @@ export {
 } from '@livesearch-bridge/http-app';
 export { SCOPE_DEFAULTS };
 
+/** The write settings (ADR-0021). The other switches are the `writes` group and the scope's admin block. */
+export interface WritesConfig {
+  /** `LB_WRITES=on`. */
+  readonly enabled: boolean;
+  /** Somebody asked for a scope that allows writes, with or without an admin credential (for the warnings). */
+  readonly scopeRequested: boolean;
+  readonly perHour: number;
+  readonly dbPath: string;
+}
+
+/** The most `LB_WRITES_PER_HOUR` may be. */
+export const MAX_WRITES_PER_HOUR = 1000;
+
 export interface ServerConfig {
   readonly kind: 'ready';
   readonly source: 'env' | 'file';
@@ -109,6 +129,8 @@ export interface ServerConfig {
   readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
+  /** Absent: writes are off. */
+  readonly writes?: WritesConfig;
 }
 
 /** No data space configured: the server starts and its only tool explains what to set. */
@@ -156,6 +178,7 @@ const COMMERCE_ENV = [
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
   'LB_ADMIN_URL',
+  'LB_ADMIN_WRITES',
   'LB_WEBSITE_CODE',
   'LB_STORE_CODE',
   'LB_STORE_VIEW_CODE',
@@ -276,9 +299,76 @@ function groupsFrom(env: Env): ToolGroup[] {
   const unknown = names.filter((g) => !(TOOL_GROUPS as readonly string[]).includes(g));
   if (unknown.length > 0)
     throw new ConfigError(
-      `Unknown group(s) in LB_GROUPS: ${unknown.join(', ')}. Valid: ${[...DEFAULT_GROUPS, 'admin'].join(', ')}.`,
+      `Unknown group(s) in LB_GROUPS: ${unknown.join(', ')}. Valid: ${TOOL_GROUPS.join(', ')}.`,
     );
   return names as ToolGroup[];
+}
+
+// ---- Writes (ADR-0021) ---------------------------------------------------------------------------------------------
+
+/** An on/off setting; unset or empty is off. */
+const onOff = (env: Env, name: string): boolean =>
+  oneOf(name, env[name]?.trim().toLowerCase(), ['on', 'off'] as const, 'off') === 'on';
+
+/** The settings that are not a scope's. Values are checked even when writes are off, so a typo never waits. */
+function writesFrom(env: Env, scopeRequested: boolean, platform: NodeJS.Platform): { writes?: WritesConfig } {
+  const enabled = onOff(env, 'LB_WRITES');
+  const perHour = int(
+    'LB_WRITES_PER_HOUR',
+    env['LB_WRITES_PER_HOUR'],
+    DEFAULT_WRITES_PER_HOUR,
+    MAX_WRITES_PER_HOUR,
+  );
+  const given = env['LB_WRITES_DB']?.trim();
+  // An MCP client starts the server in a directory the person does not choose: a relative path would move.
+  if (given && !(platform === 'win32' ? win32 : posix).isAbsolute(given))
+    throw new ConfigError('LB_WRITES_DB must be an absolute path.');
+  if (!enabled && !scopeRequested) return {};
+  return {
+    writes: { enabled, scopeRequested, perHour, dbPath: given || defaultWritesDbPath(env, platform) },
+  };
+}
+
+/** The four switches of this configuration, and the startup warning when only some of them are set. */
+export function writeSwitches(config: ServerConfig): {
+  group: boolean;
+  credential: boolean;
+  scope: boolean;
+  enabled: boolean;
+  missing: readonly string[];
+} {
+  const commerce = config.scopes.flatMap((s) => (s.api === 'optimizer' ? [] : [s]));
+  const group = config.groups.includes('writes');
+  const credential = commerce.some((s) => s.admin !== undefined);
+  const scope = commerce.some((s) => s.admin?.writes === true) || config.writes?.scopeRequested === true;
+  const enabled = config.writes?.enabled === true;
+  const file = config.source === 'file';
+  const missing = [
+    ...(group ? [] : ['the writes group (add writes to LB_GROUPS)']),
+    ...(credential
+      ? []
+      : [
+          file
+            ? 'an admin credential (admin: apiKey and privateKeyFile in a scope)'
+            : 'the admin credential (LB_ADMIN_API_KEY and LB_ADMIN_PRIVATE_KEY_FILE)',
+        ]),
+    ...(scope
+      ? []
+      : [
+          file
+            ? "a scope that allows writes (writes: true in a scope's admin block)"
+            : 'a scope that allows writes (LB_ADMIN_WRITES=on)',
+        ]),
+    ...(enabled ? [] : ['LB_WRITES=on']),
+  ];
+  return { group, credential, scope, enabled, missing };
+}
+
+/** One line when writes were asked for but cannot be offered; undefined when all or nothing is set. */
+export function writeSwitchWarning(config: ServerConfig): string | undefined {
+  const s = writeSwitches(config);
+  if (!(s.group || s.enabled || s.scope) || s.missing.length === 0) return undefined;
+  return `Writes are off: missing ${s.missing.join('; ')}.`;
 }
 
 // ---- Admin credential (ADR-0020) -----------------------------------------------------------------------------------
@@ -324,7 +414,7 @@ const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
   platform: o.platform ?? process.platform,
 });
 
-const ADMIN_KEYS = ['apiKey', 'privateKeyFile', 'gateway'] as const;
+const ADMIN_KEYS = ['apiKey', 'privateKeyFile', 'gateway', 'writes'] as const;
 
 interface AdminSettings {
   readonly apiKey: Secret | undefined;
@@ -338,6 +428,7 @@ function adminFrom(
   names: { readonly apiKey: string; readonly file: string; readonly gateway: string },
   where: string,
   opts: Required<LoadOptions>,
+  writes = false,
 ): AdminCredential | undefined {
   const { apiKey, privateKeyFile, gateway } = raw;
   if (apiKey === undefined && privateKeyFile === undefined) {
@@ -374,6 +465,7 @@ function adminFrom(
     apiKey,
     privateKey: new Secret(file.text),
     gateway: oneOf(names.gateway, gateway, ENVIRONMENT_TYPES, 'production'),
+    ...(writes ? { writes: true } : {}),
   };
 }
 
@@ -470,10 +562,11 @@ function adminFromFile(
   env: Env,
   where: string,
   opts: Required<LoadOptions>,
+  onWrites: () => void,
 ): AdminCredential | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== 'object' || Array.isArray(raw))
-    throw new ConfigError(`${where} must be a mapping with apiKey, privateKeyFile and gateway.`);
+    throw new ConfigError(`${where} must be a mapping with apiKey, privateKeyFile, gateway and writes.`);
   const a = raw as Record<string, unknown>;
   const unknown = Object.keys(a).filter((k) => !(ADMIN_KEYS as readonly string[]).includes(k));
   if (unknown.some((k) => /^(?:.*(?:private|secret).*|.*key)$/i.test(k) && k !== 'apiKey'))
@@ -488,6 +581,9 @@ function adminFromFile(
     if (typeof v !== 'string') throw new ConfigError(`${where}.${k} must be a string.`);
     return v;
   };
+  const writes = a['writes'] ?? false;
+  if (typeof writes !== 'boolean') throw new ConfigError(`${where}.writes must be true or false.`);
+  if (writes) onWrites();
   return adminFrom(
     {
       apiKey: secretRef(text('apiKey'), env, where),
@@ -497,6 +593,7 @@ function adminFromFile(
     { apiKey: `${where}.apiKey`, file: `${where}.privateKeyFile`, gateway: `${where}.gateway` },
     where,
     opts,
+    writes,
   );
 }
 
@@ -504,7 +601,16 @@ export function parseConfigFile(
   text: string,
   env: Env,
   loadOptions: LoadOptions = {},
-): { scopes: StoreScope[]; defaultScope: string; tools?: string[]; groups?: string[]; callBudget?: number } {
+): {
+  scopes: StoreScope[];
+  defaultScope: string;
+  tools?: string[];
+  groups?: string[];
+  callBudget?: number;
+  /** A scope's admin block says `writes: true`. */
+  writesRequested?: true;
+} {
+  let writesRequested = false;
   const opts = resolveOptions(loadOptions);
   const keyReads = new Map<string, KeyFile>();
   const cachedOpts: Required<LoadOptions> = {
@@ -615,7 +721,9 @@ export function parseConfigFile(
     if (environmentId === undefined)
       throw new ConfigError(`${where}: environmentId is required (in the scope or in defaults).`);
     const apiKey = secretRef(pick('apiKey'), env, where);
-    const admin = adminFromFile(s['admin'] ?? defaults['admin'], env, `${where}.admin`, cachedOpts);
+    const admin = adminFromFile(s['admin'] ?? defaults['admin'], env, `${where}.admin`, cachedOpts, () => {
+      writesRequested = true;
+    });
     const names = {
       ...groupNames(defaults['customerGroupNames'], 'defaults.customerGroupNames'),
       ...groupNames(s['customerGroupNames'], `${where}.customerGroupNames`),
@@ -665,13 +773,14 @@ export function parseConfigFile(
     ...(tools ? { tools } : {}),
     ...(groups ? { groups } : {}),
     ...(typeof budget === 'number' ? { callBudget: budget } : {}),
+    ...(writesRequested ? { writesRequested: true as const } : {}),
   };
 }
 
 /** One Commerce Optimizer catalog view from LB_OPTIMIZER_* (ADR-0013): public views only, no key. */
 function optimizerFromEnv(
   env: Env,
-  rest: Pick<ServerConfig, 'limits' | 'concurrency' | 'cache' | 'logLevel' | 'endpointOverride'>,
+  rest: Pick<ServerConfig, 'limits' | 'concurrency' | 'cache' | 'logLevel' | 'endpointOverride' | 'writes'>,
 ): LoadedConfig {
   if (isSet(env['LB_API_KEY']))
     throw new ConfigError(`LB_API_KEY does not apply to LB_API=optimizer. ${PRIVATE_VIEW_MESSAGE}.`);
@@ -732,6 +841,7 @@ const ENV_SCOPE_ONLY = [
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
   'LB_ADMIN_URL',
+  'LB_ADMIN_WRITES',
   'LB_CUSTOMER_GROUP_NAMES',
   'LB_STOREFRONT_URL',
   'LB_STOREFRONT_PRODUCT_PATH',
@@ -795,11 +905,19 @@ export function loadConfig(
       cache,
       logLevel,
       endpointOverride,
+      ...writesFrom(env, file.writesRequested === true, opts.platform),
     };
   }
   const api = oneOf('LB_API', env['LB_API'], API_KINDS, SCOPE_DEFAULTS.api);
   if (api === 'optimizer')
-    return optimizerFromEnv(env, { logLevel, limits: limitsFrom(env), concurrency, cache, endpointOverride });
+    return optimizerFromEnv(env, {
+      logLevel,
+      limits: limitsFrom(env),
+      concurrency,
+      cache,
+      endpointOverride,
+      ...writesFrom(env, false, opts.platform),
+    });
   const strayOptimizer = OPTIMIZER_ENV.filter((k) => isSet(env[k]));
   if (strayOptimizer.length > 0)
     throw new ConfigError(
@@ -817,6 +935,7 @@ export function loadConfig(
     return { kind: 'setup', missing, logLevel };
   }
   const names = groupNames(env['LB_CUSTOMER_GROUP_NAMES'], 'LB_CUSTOMER_GROUP_NAMES');
+  const adminWrites = onOff(env, 'LB_ADMIN_WRITES');
   const adminKey = env['LB_ADMIN_API_KEY']?.trim();
   const adminFile = env['LB_ADMIN_PRIVATE_KEY_FILE']?.trim();
   const admin = adminFrom(
@@ -828,6 +947,7 @@ export function loadConfig(
     { apiKey: 'LB_ADMIN_API_KEY', file: 'LB_ADMIN_PRIVATE_KEY_FILE', gateway: 'LB_ADMIN_GATEWAY' },
     'Configuration',
     opts,
+    adminWrites,
   );
   const adminUrl = adminUrlFrom(env['LB_ADMIN_URL'], 'LB_ADMIN_URL');
   const storefront = storefrontFrom(
@@ -876,5 +996,6 @@ export function loadConfig(
     cache,
     logLevel,
     endpointOverride,
+    ...writesFrom(env, adminWrites, opts.platform),
   };
 }

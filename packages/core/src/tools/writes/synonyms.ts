@@ -67,7 +67,7 @@ export const createSynonymGroup: ToolDefinition = defineWriteTool({
   name: 'create_synonym_group',
   title: 'Create a synonym group',
   description:
-    'Propose a new Live Search synonym group for a scope, one_way or equivalent. A person must approve the exact change before anything is written; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. Check list_synonyms first: a word that is already in a group belongs in update_synonym_group. Not paged.',
+    'Add a new synonym group, one_way or equivalent, so searching one word also finds others. This only proposes: a person must approve the exact change, and you cannot. Live for shoppers once approved. Check list_synonyms first: a word that already has a group belongs in update_synonym_group. dry_run only previews. Not paged.',
   kind: 'write',
   planCost: 1,
   input: {
@@ -100,7 +100,7 @@ export const updateSynonymGroup: ToolDefinition = defineWriteTool({
   name: 'update_synonym_group',
   title: 'Update a synonym group',
   description:
-    'Propose a change to one existing synonym group: add or remove terms, or change its anchor or type. A person must approve the exact before and after; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. list_synonyms shows ids and current terms. Not paged.',
+    'Edit one existing synonym group by id: add or remove terms, or change its anchor or type. This only proposes: a person must approve the before and after, and you cannot. Live for shoppers once approved. list_synonyms shows ids and current terms. dry_run only previews. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: {
@@ -152,7 +152,7 @@ export const deleteSynonymGroup: ToolDefinition = defineWriteTool({
   name: 'delete_synonym_group',
   title: 'Delete a synonym group',
   description:
-    'Propose deleting one whole synonym group by id. A person must approve it; you cannot, and it is live for shoppers once approved. To take out single words use update_synonym_group. Use dry_run to only preview. undo_change can propose bringing the group back. Not paged.',
+    'Delete one whole synonym group by id. This only proposes: a person must approve it, and you cannot. Live for shoppers once approved. To take out single words use update_synonym_group. dry_run only previews. undo_change can propose bringing the group back. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: { id: itemIdArg('synonym group') },

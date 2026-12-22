@@ -269,6 +269,17 @@ describe('undo', () => {
   });
 });
 
+it('a change made for another store view cannot be seen or undone from this one', async () => {
+  const s = await setup(yes);
+  const made = await s.t.call('delete_synonym_group', { id: 'syn-2' });
+  const id = String(made.structured?.['change_id']);
+  const moved = await testAdminScope({ storeViewCode: 'other' }, { writes: true });
+  const t = await connect(s.fake, { scopes: [moved], writes: s.writes, onApproval: yes });
+  expect((await t.call('undo_change', { id })).text).toContain(ErrorCode.NotFound);
+  expect((await t.call('list_changes')).structured?.['items']).toEqual([]);
+  expect(s.fake.admin.mutations).toHaveLength(1);
+});
+
 describe('nothing else can write', () => {
   it('only the pinned mutations exist', () => {
     expect(

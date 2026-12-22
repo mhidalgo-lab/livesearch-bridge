@@ -59,9 +59,11 @@ export function ownText(description: string, others: readonly string[]): string 
     .join(' ');
 }
 
-export function corpus(): Doc[] {
-  const names = CORE_TOOLS.map((t) => t.name);
-  return CORE_TOOLS.map((t) => ({
+/** The tools a server lists: the write tools only where writes are on (ADR-0021). */
+export function corpus(options: { writes?: boolean } = {}): Doc[] {
+  const tools = CORE_TOOLS.filter((t) => options.writes === true || t.group !== 'writes');
+  const names = tools.map((t) => t.name);
+  return tools.map((t) => ({
     name: t.name,
     terms: tokens(
       `${t.name} ${t.title} ${ownText(

@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import type { ToolContext } from '../../context.ts';
 import { ErrorCode, LbError } from '../../errors.ts';
+import { writeKey } from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { changeBlocks, defineWriteTool, requireWriteHost } from '../../writes/define.ts';
@@ -16,14 +17,18 @@ const changeId = z
   .regex(/^chg_[0-9a-f]{32}$/, 'a change id such as chg_ followed by 32 hex digits')
   .describe('Change id, as list_changes or a write tool shows it (chg_…).');
 
+/** Whether the caller reaches the scope of a change, and that scope still is the store view the change was made for. */
+function reaches(ctx: ToolContext, change: ChangeRecord): boolean {
+  if (!ctx.scopes.names().includes(change.scopeName)) return false;
+  const scope = ctx.scopes.get(change.scopeName);
+  if (scope.api === 'optimizer' || scope.admin === undefined) return false;
+  return writeKey({ ...scope, admin: scope.admin }) === change.writeKey;
+}
+
 /** A change of this workspace on a scope the caller reaches; anything else does not exist for them. */
 async function visibleChange(ctx: ToolContext, host: WriteHost, id: string): Promise<ChangeRecord> {
   const change = await host.store.get(id);
-  if (
-    change === undefined ||
-    change.workspaceId !== host.workspaceId ||
-    !ctx.scopes.names().includes(change.scopeName)
-  )
+  if (change === undefined || change.workspaceId !== host.workspaceId || !reaches(ctx, change))
     throw new LbError(ErrorCode.NotFound, 'There is no change with that id.', {
       hint: 'list_changes shows the recent ones.',
     });
@@ -60,9 +65,8 @@ export const listChanges: ToolDefinition = defineTool({
         },
       });
     }
-    const scopes = new Set(ctx.scopes.names());
     const items = (await host.store.list({ workspaceId: host.workspaceId, limit: args.limit }))
-      .filter((c) => scopes.has(c.scopeName))
+      .filter((c) => reaches(ctx, c))
       .map((c) => ({
         id: c.id,
         proposed: iso(c.createdAt),
@@ -86,7 +90,7 @@ export const undoChange: ToolDefinition = defineWriteTool({
   name: 'undo_change',
   title: 'Undo a change',
   description:
-    'Propose taking back a change a write tool applied to a synonym group, search rule or category rule: the item goes back to how it was before. Refused when the item was changed again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.',
+    'Propose taking back an applied change by its change id: the synonym group or rule goes back to how it was. Refused when the item was edited again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: { id: changeId },

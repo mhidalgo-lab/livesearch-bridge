@@ -84,6 +84,18 @@ describe('list_synonyms', () => {
     expect((twoWay.structured['items'] as Array<{ id: string }>).map((g) => g.id)).toEqual(['syn-1']);
   });
 
+  it('reads kind from the type: an equivalent group may have an anchor', async () => {
+    const { fake, ctx } = await setup();
+    fake.admin.setAnswer('synonyms', {
+      synonymsGroups: [{ id: 'x', type: 'EQUIVALENT', anchor: 'tent', terms: ['shelter'] }],
+    });
+    const r = await run(listSynonyms, ctx, { type: 'equivalent' });
+    expect(r.structured['items']).toEqual([
+      { id: 'x', kind: 'equivalent', type: 'EQUIVALENT', anchor: 'tent', terms: ['shelter'] },
+    ]);
+    expect((await run(listSynonyms, ctx, { type: 'one_way' })).structured['totalCount']).toBe(0);
+  });
+
   it('reports an unknown type as given and still reads kind from the anchor', async () => {
     const { fake, ctx } = await setup();
     fake.admin.setAnswer('synonyms', {

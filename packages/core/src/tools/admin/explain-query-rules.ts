@@ -15,6 +15,7 @@ import { runProductSearch } from '../search/run.ts';
 import { adminPageLinks, linksField, withAdminLink } from './links.ts';
 import { actionText, conditionsText, rankingText, readSearchRules } from './merchandising-rules.ts';
 import { judgeRule, matchRule, normalisePhrase, sameSku } from './rule-judge.ts';
+import { synonymKind } from './synonym-kind.ts';
 
 export { judgeRule, matchRule, normalisePhrase };
 
@@ -164,24 +165,18 @@ export const explainQueryRules: ToolDefinition = defineTool({
     const synonymRows: Array<Record<string, string>> = [];
     for (const g of groups) {
       const terms = g.terms ?? [];
-      const oneWay = g.anchor !== null && g.anchor !== '';
-      if (oneWay && normalisePhrase(g.anchor ?? '') === phrase) {
-        synonymRows.push({
-          id: g.id,
-          kind: 'one_way',
-          anchor: g.anchor ?? '',
-          terms: terms.join(', '),
-          why: 'phrase equals the anchor',
-        });
-      } else if (!oneWay && terms.some((t) => normalisePhrase(t) === phrase)) {
-        synonymRows.push({
-          id: g.id,
-          kind: 'equivalent',
-          anchor: '',
-          terms: terms.join(', '),
-          why: 'phrase equals a term',
-        });
-      }
+      const kind = synonymKind(g.type, g.anchor);
+      const anchor = g.anchor ?? '';
+      const atAnchor = anchor !== '' && normalisePhrase(anchor) === phrase;
+      const atTerm = kind === 'equivalent' && terms.some((t) => normalisePhrase(t) === phrase);
+      if (!atAnchor && !atTerm) continue;
+      synonymRows.push({
+        id: g.id,
+        kind,
+        anchor,
+        terms: terms.join(', '),
+        why: atAnchor ? 'phrase equals the anchor' : 'phrase equals a term',
+      });
     }
 
     const notes = [...NOTES];

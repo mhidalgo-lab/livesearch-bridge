@@ -1,5 +1,40 @@
 # livesearch-bridge
 
+## 0.7.0
+
+### Minor Changes
+
+- c2d90cd: Add optional admin deep links. Set `LB_ADMIN_URL` (or `adminUrl` per scope in the configuration file, or on a scope of the team server) to the https address of the Commerce admin, and the admin tools add links to the Live Search admin pages for synonyms, search rules, category rules and facets, and to a search rule by id, in their structured content. Links are built from the configured URL and fixed paths only; an upstream id is encoded as one path segment. The page paths are best effort and not yet verified against a live admin. Without the setting nothing changes.
+- c2d90cd: Add `get_facet_config` to the opt-in `admin` group: the facets configured in the Live Search admin, their order and type, compared with attribute metadata. `diagnose_product_visibility` and `diagnose_facet` now also read admin data (a hiding or burying merchandising rule, a missing facet configuration) when the caller holds the admin group and the scope has an admin credential; otherwise their output and requests are unchanged. Their declared costs rise to 10 and 8 requests (worst case, with admin).
+- c2d90cd: Add three admin-group tools: `list_merchandising_rules` and `get_merchandising_rule` read search and category rules (conditions, pin/bury/boost/hide actions, schedule, status), and `explain_query_rules` explains which rules and synonyms a phrase triggers beside the live result ranks.
+- c74ffe4: Team server: who reads admin data is now the owner's alone. A grant with no groups (`groups: null`) now means every group of the workspace except `admin`, so people with an existing all-groups grant do not get the admin tools when an owner turns the `admin` group on; the owner names `admin` in a person's grant to give it (existing grants that named it keep it). Administrators get 403 when they give or change a grant that has the admin group, change the scopes of a workspace that has it (or add or remove a scope that has an admin key pair), or delete such a scope; they can still manage everything else. An admin API key equal to the storefront API key is refused (configuration load, attaching, rotating), and the admin key pair check is limited to one every two seconds per credential.
+- c2d90cd: Add four MCP prompts for merchandising questions (`explain-product-ranking`, `review-merchandising-rules`, `review-search-performance`, `audit-facet-config`), offered only to callers who hold the admin tools they use, so the prompt list of everyone else is unchanged. The Claude Code plugin gains settings for tool groups and the admin key pair (all empty by default, which leaves the admin group off), a `/ls-merch` command and skill guidance for the admin tools. New guide: `docs/guide/admin-tools.md` (the risk of the key pair, setup on stdio and the team server, the gateway, troubleshooting the opaque 403, rotating a leaked key).
+- c203074: New opt-in `admin` tool group: read-only tools over the Live Search admin API (ADR-0020). They use the store's
+  Services Connector key pair, an API key and an RSA private key in PKCS#8 form, to sign each request with a
+  short-lived JWT. The key pair can write and can reach every data space of its Commerce project, so the bridge
+  enforces the limits itself: it sends queries only, and the environment id comes from configuration, never from a tool
+  argument.
+  
+  - **stdio:** set `LB_ADMIN_API_KEY`, `LB_ADMIN_PRIVATE_KEY_FILE` and `LB_ADMIN_GATEWAY` (`production` or `sandbox`),
+    or `admin: { apiKey, privateKeyFile, gateway }` per scope in a config file, and add `admin` to `LB_GROUPS`.
+  - **Team server:** a new credential kind, `admin-key-pair`, sealed like storefront keys. Only an owner can store,
+    replace, delete or attach it, or enable the `admin` group on a workspace. It is refused in pass-through
+    workspaces and member personal scopes, and every change is audited. Storage migration 9 adds it.
+  - **whoami** reports whether each scope has an admin credential and its gateway, and names the admin tools a caller
+    does not get and why.
+  
+  See `docs/guide/admin-tools.md`.
+- c2d90cd: Add `list_synonyms` and `get_search_performance` to the opt-in `admin` group (they need an admin credential on the scope). `list_synonyms` lists the synonym groups of a store view (`one_way` or `equivalent`), filterable by term and paged. `get_search_performance` reports search analytics for a date window (`to` excluded; default the last 30 full days): totals, most shown products, zero-result phrases and most frequent phrases, as the service gives them.
+
+### Patch Changes
+
+- c74ffe4: Admin tools: `diagnose_product_visibility` now judges merchandising rules exactly like `explain_query_rules` (preview and default rules, unreadable timeframes and empty or unknown conditions are unknown, SKUs compare ignoring case and width) and reports an unknown check instead of a pass or a fail. Rule timeframes are read the same everywhere: a time without a zone is UTC on every runtime, a date-only end covers that whole day, and the end is inclusive. An empty condition value no longer matches everything. `get_facet_config` reports an incomplete read when the last page was full and the service gave no total. The scope in every tool's structured content shows only whether an admin credential is set and its gateway (no key hint). Admin links are restricted to a plain URL path and appear in structured content only. The admin client sends only documents made by `defineDocument`, and its token cache evicts the least recently used credential. `get_search_performance` and `list_merchandising_rules` describe their window and cost accurately.
+- Dependency updates:
+  
+  - `@hono/node-server` 2.1.11 → 2.1.13
+  - `@modelcontextprotocol/server` 2.5.0 → 2.6.0
+  - `jose` 6.2.19 → 6.3.1 (bundled)
+
 ## 0.6.0
 
 ### Minor Changes

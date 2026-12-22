@@ -243,6 +243,12 @@ Commerce project, so the team server treats it more strictly than a storefront k
   the `admin` group on for a workspace later does not extend the grants it already has: each person who should read
   admin data needs the owner to name it in their grant. (An `admin` named in a grant stays in it; if the workspace
   drops and later regains the group, it applies again.)
+- **People who hold `admin` or `writes` are managed by owners only.** Creating a token for them, changing their email or
+  role, their sign-ins and setup codes, and enabling them again get 403 for an administrator, who could otherwise act as
+  them. An administrator can still disable them and revoke their tokens. A token issued by somebody who is neither its
+  user nor an owner does not carry these two groups; let an owner issue it, or connect the client with OAuth.
+- [Writes](writes.md#approval-on-the-team-server) have the same rules, plus the workspace's write policy, "allow writes"
+  on a scope, and the tool list, default scope, re-enabling and deletion of a workspace that writes.
 - The admin API key must differ from the storefront API key of the scope. Attaching a key pair, replacing either key or
   changing a scope's storefront credential is refused with 400 when the two would be equal (compared by fingerprint,
   never shown). The credential check (`POST /admin-credentials/{id}/test`) is limited to one every two seconds per

@@ -32,10 +32,17 @@ A write tool is offered only when all of these hold. Each is off by default.
 | Group | `writes` in `LB_GROUPS` | `writes` in the workspace's groups and **named** in the person's grant (`groups: null` never includes it) |
 | Credential | the scope's admin key pair (ADR-0020) | the same, attached by an owner |
 | Scope | `writes: true` in the scope's `admin` block (`LB_ADMIN_WRITES=on` for the environment scope) | "allow writes" on the scope, owner only |
-| Switch | `LB_WRITES=on` | the workspace's write policy, `off`, `requester` or `second-person`, owner only |
+| Switch | `LB_WRITES=on` | the workspace's write policy, `off`, `requester`, `requester-prompt` or `second-person`, owner only |
 
 Pass-through workspaces, personal scopes and Commerce Optimizer scopes never write. Giving or changing a grant that has
 `writes` is the owner's alone, as for `admin`.
+
+**People who hold `writes` or `admin` are managed by owners only.** An administrator who could mint a token for such a
+person, or change their email or sign-in, could act as them, and even be both people of a `second-person` workspace. So
+those actions are the owner's, checked in the statement that writes. A token issued by somebody who is neither its user nor
+an owner does not carry the two groups, so one made before the grant does not help either. An administrator can still take
+access away. In a workspace that writes, the tool list, the default scope, enabling it again and deleting it are the
+owner's too. An OAuth connection gets `writes` only when the person consented to it with writes on.
 
 ### A write tool only proposes
 
@@ -59,12 +66,15 @@ document (`defineMutation`) is a different type that the read clients refuse.
 ### Approval
 
 - The model can neither approve nor see a way to: no tool argument approves, and no tool applies a change by id.
-- **Elicitation.** When the client declares form elicitation, the tool returns an input request that shows the diff and
+- **Where a client's prompt counts.** On stdio it does: it is the only way to ask. On the team server it does not, unless
+  an owner sets the workspace's policy to `requester-prompt`. The server cannot tell a person from a client that answers
+  by itself, so with that policy an access token, or a connected app, equals write access. (Changed after the security
+  audit of 2026-12-22 showed it; the first version accepted prompts in every `requester` workspace.)
+- **Elicitation.** Where it counts and the client declares form elicitation, the tool returns an input request that shows the diff and
   asks for an explicit `approve: true`. It is bound to one change by a random nonce whose hash is stored with the change.
-  The server cannot tell a person from a client that answers by itself; the guides say so.
 - **Panel page** (team server). `/admin/changes/{id}` shows the diff in a browser session. Approving needs a recent
-  sign-in, the CSRF layers, and an approver who has the `writes` group and the scope at that moment. Only a session
-  approves: device and OAuth tokens are refused.
+  sign-in, the CSRF layers, and an approver who has the `writes` group, the tool and the scope at that moment. Only a
+  session from an identity provider approves: device and OAuth tokens, and a session made from a token, are refused.
 - `second-person` workspaces accept the page only, from somebody other than the requester.
 - The access of the requester is checked again when a change is applied.
 - **stdio without elicitation**: the tool answers with the preview and says the change cannot be applied from this client.
@@ -88,7 +98,8 @@ the same pipeline, and is refused when the item is no longer as the change left 
 ### Limits and storage
 
 - Writes are counted where they are claimed, in the shared database, so the limit holds for the whole deployment on
-  `serve` and on Workers alike: `LB_WRITES_PER_HOUR`, default 30. A person may have at most 20 pending changes.
+  `serve` and on Workers alike: `LB_WRITES_PER_HOUR`, default 30, shared by all workspaces. A person may have at most 20
+  pending changes and propose 60 an hour. Changes nobody approved are deleted after 7 days.
 - Team server: table `changes`. stdio: the same store in a local SQLite file (`LB_WRITES_DB`, default under the user's
   state directory, mode 0600). Changes hold synonym terms and rules, not secrets; the audit log still holds no values.
 

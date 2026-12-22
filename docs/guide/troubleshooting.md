@@ -16,6 +16,9 @@ use and run one minimal search.
 | `LB_UPSTREAM_FORBIDDEN` | Production key used with `LB_ENVIRONMENT=sandbox` or the reverse | Match `LB_ENVIRONMENT` to the key |
 | Admin tools: `LB_UPSTREAM_FORBIDDEN` with no explanation, or `Authorization failed` | The admin gateway answers one opaque 403 for a wrong gateway, mismatched key pair, clock skew or a data space of another project | Follow [admin tools: when it does not work](admin-tools.md#when-it-does-not-work) |
 | No admin tools in the list | Group `admin` is off, or no scope has an admin credential | `whoami` says which; see [admin tools](admin-tools.md) |
+| No write tools in the list | One of the four switches is off, or the token was issued by an administrator, or the app was connected before writes were on | [The four switches](writes.md#the-four-switches); have an owner issue the token, or connect the app again |
+| `LB_CONFLICT` on a write | Somebody changed the same list after the proposal | Nothing was written. Look at the current state and propose it again |
+| A change is `unknown` | The write was sent, but the answer or the read-back did not confirm it | Check the current state before repeating it ([outcomes](writes.md#outcomes)) |
 | Searches return 0 products but the store has some | Wrong store codes: `LB_STORE_CODE` must be the **store group** code; `LB_STORE_VIEW_CODE` the view code | Check the codes in *Stores › All Stores* |
 | Items listed "without productView data" | View data not indexed for this store view, or wrong store view code | Check the store view code; check the catalog sync |
 | A product shows for guests but not for a B2B buyer (or the reverse) | Customer-group permissions, shared catalogs or prices not exported for the group | `compare_search_scopes` or `get_product` with `customer_groups: ["0", "2"]` (one row per group; set `LB_CUSTOMER_GROUP_NAMES` to see names) |

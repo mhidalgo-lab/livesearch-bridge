@@ -153,8 +153,11 @@ test.describe('@screenshots', () => {
     await expect(page.getByLabel('Environment id')).toBeVisible();
     await shot(page, 'scope-form', { fullPage: true });
     await page.goto(`${server.base}/admin/scopes/${data.scopeIds['summit']}`);
-    await page.getByRole('button', { name: 'Test scope' }).click();
-    await expect(page.locator('.flash')).toContainText('Check passed');
+    // The seed checked this key a moment ago, and repeated checks are limited.
+    await expect(async () => {
+      await page.getByRole('button', { name: 'Test scope' }).click();
+      await expect(page.locator('.flash')).toContainText('Check passed', { timeout: 1000 });
+    }).toPass({ timeout: 20_000 });
     await shot(page, 'scope', { fullPage: true });
   });
 

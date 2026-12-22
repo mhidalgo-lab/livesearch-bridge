@@ -69,18 +69,3 @@ arguments, never store data, to `scripts/fixtures/search-admin-schema.json.gz`. 
 The probe prints its report on stdout; the command above saves it as `results.local.md` (gitignored). Copy the
 answers into `RESULTS.md`: behaviour only, never ids, keys, codes or data. Then the admin read tier ADR (P7-01) can
 be written from it.
-
-## Step 4: write probe (online, writes)
-
-`write-probe.ts` answers how the mutations behave (phase 8). It **writes**, so run it only on a testing data space
-whose owner agreed. It uses the variables of step 2 and `LB_SPIKE_BACKUP_FILE`, a path outside the repository: the
-backup holds store data.
-
-```sh
-node spikes/livesearch-admin/write-probe.ts backup      # first: saves every list, refuses to overwrite a backup
-node spikes/livesearch-admin/write-probe.ts synonyms    # adds one synthetic group, then sends the saved list
-node spikes/livesearch-admin/write-probe.ts rules       # the same with one INACTIVE search rule
-node spikes/livesearch-admin/write-probe.ts category    # one category rule on a SKU that does not exist, then deletes it
-node spikes/livesearch-admin/write-probe.ts check       # compares with the backup
-node spikes/livesearch-admin/write-probe.ts restore     # sends the saved synonyms and search rules
-```

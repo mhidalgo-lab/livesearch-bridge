@@ -151,6 +151,7 @@ export class LocalWrites {
       actor: 'local',
       workspaceId: null,
       policy: 'requester',
+      prompts: true,
       perHour: this.#options.perHour,
     };
   }

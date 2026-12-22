@@ -87,6 +87,7 @@ export function testWriteHost(overrides: Partial<WriteHost> = {}): WriteHost & {
     actor: 'local',
     workspaceId: null,
     policy: 'requester',
+    prompts: true,
     perHour: DEFAULT_WRITES_PER_HOUR,
     ...overrides,
   } as WriteHost & { store: MemoryChanges };

@@ -126,6 +126,21 @@ describe('approval through elicitation', () => {
     expect([asked, s.rows().length, s.fake.admin.mutations.length]).toEqual([0, 0, 0]);
   });
 
+  it('where client prompts are not allowed, only the page approves', async () => {
+    const pageUrl = (id: string) => `https://bridge.example/admin/changes/${id}`;
+    const s = await setup(yes, { prompts: false, pageUrl });
+    const r = await s.t.call('create_synonym_group', NEW);
+    expect(r.structured?.['status']).toBe('pending');
+    expect(s.rows()[0]?.nonceHash).toBeNull();
+    const change = { ...(s.rows()[0] as object), nonceHash: 'a'.repeat(64) } as never;
+    const ctx = testContext({ fetch: s.fake.fetch, scopes: [s.scope], writes: s.writes });
+    const forged = { by: 'local', via: 'elicitation', nonceHash: 'a'.repeat(64) } as const;
+    await expect(applyChange(ctx, s.writes, change, forged)).rejects.toThrow(/cannot be approved from here/);
+    const bare = await setup(yes, { prompts: false });
+    expect((await bare.t.call('create_synonym_group', NEW)).structured?.['status']).toBe('preview_only');
+    expect(s.fake.admin.mutations.length + bare.fake.admin.mutations.length).toBe(0);
+  });
+
   it('a second-person workspace, and a change too long to show whole, only get the page', async () => {
     const pageUrl = (id: string) => `https://bridge.example/admin/changes/${id}`;
     const s = await setup(yes, { policy: 'second-person', pageUrl });

@@ -72,7 +72,8 @@ export function requireWriteHost(ctx: ToolContext): WriteHost {
   return ctx.writes;
 }
 
-const storeViewOf = (scope: AdminScope): string => `${scope.environment}, store view ${scope.storeViewCode}`;
+const storeViewOf = (scope: AdminScope): string =>
+  `${scope.environment} data space ${scope.environmentId}, store view ${scope.storeViewCode}`;
 
 /** The change as rows: the same diff the person sees. */
 export function changeBlocks(
@@ -234,6 +235,7 @@ export function defineWriteTool<S extends z.ZodRawShape>(spec: WriteToolSpec<S>)
     const message = approvalMessage(draft, storeViewOf(scope));
     const elicit =
       ctx.interaction?.canElicit === true &&
+      host.prompts &&
       host.policy === 'requester' &&
       message.length <= MAX_ELICITATION_CHARS;
     if (!elicit && host.pageUrl === undefined)
@@ -241,9 +243,11 @@ export function defineWriteTool<S extends z.ZodRawShape>(spec: WriteToolSpec<S>)
         summary: `Preview only: ${changeTitle(draft)} in scope "${scope.name}". Nothing was changed.`,
         ...base,
         notes: [
-          ctx.interaction?.canElicit === true
-            ? 'This change is too long to be shown whole in an approval prompt, so it cannot be approved from here. Split it, or make it in the Commerce admin.'
-            : 'This MCP client cannot ask a person for approval (it has no elicitation), so the change cannot be applied from here. Use a client that can, or make it in the Commerce admin.',
+          !host.prompts
+            ? 'Changes are approved in the panel, and this server has none configured, so the change cannot be applied from here. An owner can set up the panel, or allow approval in the MCP client for this workspace.'
+            : ctx.interaction?.canElicit === true
+              ? 'This change is too long to be shown whole in an approval prompt, so it cannot be approved from here. Split it, or make it in the Commerce admin.'
+              : 'This MCP client cannot ask a person for approval (it has no elicitation), so the change cannot be applied from here. Use a client that can, or make it in the Commerce admin.',
           ...base.notes,
         ],
         structured: structured('preview_only'),

@@ -125,6 +125,11 @@ export interface WriteHost {
   readonly actor: string;
   readonly workspaceId: string | null;
   readonly policy: 'requester' | 'second-person';
+  /**
+   * Whether an answer the MCP client gives counts as approval. On stdio it does. On the team server only where an owner
+   * allowed it: the server cannot tell a person from a client that answers by itself, so a token then equals write access.
+   */
+  readonly prompts: boolean;
   readonly perHour: number;
   /** The approval page of a change (team server with the panel). Absent: elicitation is the only way. */
   readonly pageUrl?: (id: string) => string;

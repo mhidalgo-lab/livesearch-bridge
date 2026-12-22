@@ -86,7 +86,12 @@ export async function applyChange(
   if (change.workspaceId !== host.workspaceId)
     throw new LbError(ErrorCode.NotFound, 'There is no change with that id.');
   if (approval.via === 'elicitation') {
-    if (host.policy !== 'requester' || approval.by !== change.requesterId || approval.nonceHash === undefined)
+    if (
+      !host.prompts ||
+      host.policy !== 'requester' ||
+      approval.by !== change.requesterId ||
+      approval.nonceHash === undefined
+    )
       throw new LbError(ErrorCode.ApprovalInvalid, 'This change cannot be approved from here.', {
         hint: 'It needs its approval page.',
       });

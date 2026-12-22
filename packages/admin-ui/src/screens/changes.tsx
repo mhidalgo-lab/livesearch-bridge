@@ -82,6 +82,33 @@ function StatusWord(props: { readonly status: ChangeStatus }): JSX.Element {
 const when = (at: number | null): Child =>
   typeof at === 'number' && Number.isFinite(at) ? <Time at={at} /> : 'not known';
 
+/** What a change of an existing item leaves as it is: a status change says little without the rule's own words. */
+function Unchanged(props: { readonly change: ApiChange }): JSX.Element | null {
+  const rows = props.change.unchanged ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <table class="diff">
+      <caption>Unchanged</caption>
+      <thead>
+        <tr>
+          <th scope="col">Field</th>
+          <th scope="col">Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr>
+            <th scope="row">{r.field}</th>
+            <td>
+              <Untrusted text={r.value} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** Whether shoppers see it, in words that fit where the change stands. */
 function LiveStatement(props: { readonly change: ApiChange }): JSX.Element {
   const { live, status } = props.change;
@@ -89,12 +116,12 @@ function LiveStatement(props: { readonly change: ApiChange }): JSX.Element {
   let text: string;
   if (live) {
     text = open
-      ? 'LIVE: shoppers see this as soon as you approve.'
-      : 'LIVE change: once applied, shoppers see it at once.';
+      ? 'LIVE: approving puts this in front of shoppers, at once or when its schedule starts.'
+      : 'LIVE change: once applied, it is in front of shoppers, at once or when its schedule starts.';
   } else {
     text = open
-      ? 'Not live: shoppers see no difference until the rule is enabled or its schedule starts.'
-      : 'Not a live change: shoppers see no difference until the rule is enabled or its schedule starts.';
+      ? 'Not live: shoppers see no difference until the rule is enabled, which needs another approval.'
+      : 'Not a live change: shoppers see no difference until the rule is enabled, which needs another approval.';
   }
   return (
     <div class={live ? 'live-statement' : 'live-statement not-live'}>
@@ -209,7 +236,7 @@ function Decision(props: { readonly panel: PanelContext; readonly change: ApiCha
               summary="Approve this live change"
               confirm="Approve and make it live"
             >
-              <p>Shoppers see it as soon as it is sent.</p>
+              <p>Shoppers see it at once, or when its schedule starts.</p>
             </ConfirmAction>
           ) : (
             <Form action={`${here}/approve`} csrf={panel.csrfToken} label="Approve the change">
@@ -269,6 +296,7 @@ function ChangeScreen(props: {
       </Card>
       <Card id="difference" title="Difference">
         <Diff change={c} />
+        <Unchanged change={c} />
       </Card>
       {c.preview === null ? null : (
         <Card id="preview" title="Preview">

@@ -86,6 +86,7 @@ export interface ApiChange {
   readonly status: ChangeStatus;
   readonly warnings: readonly string[];
   readonly diff: readonly { readonly field: string; readonly before: string; readonly after: string }[];
+  readonly unchanged: readonly { readonly field: string; readonly value: string }[];
   readonly preview: {
     readonly title: string;
     readonly columns: readonly string[];

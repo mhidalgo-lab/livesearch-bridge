@@ -4,21 +4,17 @@
 // so nothing about a request lives at module level (hard rule 3).
 import { buildScopes, type EffectiveAccess, resolveAccess, ScopeBuildError } from '@livesearch-bridge/auth';
 import {
-  type AdminTokenCache,
   buildMcpServer,
-  createBudget,
   isScopeName,
-  type LimiterPool,
-  newRequestId,
-  type ResponseCache,
   ScopeSet,
   type ToolCallEvent,
-  type ToolContext,
   type ToolDefinition,
+  type WriteHost,
 } from '@livesearch-bridge/core';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Hono } from 'hono';
 import { utcDay } from './audit.ts';
+import { type SharedMcpServices, toolContext, writeHost } from './call-context.ts';
 import type { AppDeps } from './deps.ts';
 import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv } from './env.ts';
@@ -26,11 +22,7 @@ import { httpError } from './http.ts';
 import { parsePassThrough } from './passthrough.ts';
 import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from './tenant.ts';
 
-export interface SharedMcpServices {
-  readonly pool: LimiterPool;
-  readonly adminTokens: AdminTokenCache;
-  readonly responseCache: ResponseCache | undefined;
-}
+export type { SharedMcpServices } from './call-context.ts';
 
 /** What one request carries from the route to the server factory. */
 interface RequestState {
@@ -46,6 +38,8 @@ interface RequestState {
   readonly tools: readonly ToolDefinition[];
   /** Admin tools hidden because no scope has a usable admin credential (ADR-0020); our own names, for `whoami`. */
   readonly hiddenWithoutAdmin: readonly string[];
+  /** Set when the caller may write (ADR-0021). */
+  readonly writes: WriteHost | undefined;
   /** Scope names the call could touch (our own labels). */
   readonly scopeNames: readonly string[];
   readonly keyFingerprint: string | null;
@@ -115,40 +109,6 @@ export function mcpRoutes(
 ): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
-  const contextFor = (state: RequestState): ToolContext => {
-    // Attempts admitted by the limiters, per call: what billing and the audit row count (an attempt the request
-    // ceiling, the rate limit or the quota refused spent the call's budget but never reached upstream).
-    let admitted = 0;
-    return {
-      requestId: newRequestId(deps.random),
-      clock: deps.clock,
-      random: deps.random,
-      logger: deps.logger.child({ httpRequestId: state.requestId, workspace: state.access.workspace.name }),
-      budget: createBudget(state.access.callBudget),
-      limits: { ...deps.limits, callBudget: state.access.callBudget },
-      scopes: state.scopes,
-      services: {
-        fetch: deps.fetch,
-        limiters: state.limiters.forCall(() => {
-          admitted++;
-        }),
-        ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
-        adminTokens: shared.adminTokens,
-      },
-      grantedTools: [],
-      hiddenByBudget: state.access.hiddenByBudget,
-      hiddenWithoutAdmin: state.hiddenWithoutAdmin,
-      tenant: {
-        workspace: state.access.workspace.name,
-        callBudget: state.access.callBudget,
-        dailyQuota: state.access.dailyQuota,
-        usedToday: state.usedToday,
-      },
-      ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
-      admittedRequests: () => admitted,
-    };
-  };
-
   /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
   const observe = (state: RequestState, event: ToolCallEvent): void => {
     const tool = state.tools.find((t) => t.name === event.tool);
@@ -198,7 +158,7 @@ export function mcpRoutes(
       if (state === undefined) throw new Error('MCP request without access state');
       return buildMcpServer({
         tools: state.tools,
-        contextFor: () => contextFor(state),
+        contextFor: () => toolContext(deps, shared, state),
         onToolCall: (event) => observe(state, event),
         ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
         completion: state.completion,
@@ -340,9 +300,34 @@ export function mcpRoutes(
       ? (await deps.storage.getUsage(access.workspace.id, utcDay(now))).upstreamRequests
       : 0;
 
-    // Admin tools need a built scope with a usable admin credential (the resolver judged the stored rows only).
+    // Admin tools need a built scope with a usable admin credential (the resolver judged the stored rows only), and
+    // write tools one that also allows writes.
     const withAdmin = scopes.hasAdmin();
-    const tools = withAdmin ? access.tools : access.tools.filter((t) => t.group !== 'admin');
+    const withWrites = access.writesAvailable && scopes.hasWrites();
+    const tools = access.tools.filter(
+      (t) => (withAdmin || t.group !== 'admin') && (withWrites || t.group !== 'writes'),
+    );
+    // One proposing call per HTTP request (ADR-0021): each stores a change and may ask a person, and a batch of them
+    // would multiply the database queries of one request (ADR-0016).
+    const writing = calls.filter((x) => tools.some((t) => t.name === x.tool && t.kind !== 'read'));
+    if (writing.length > 1) {
+      return httpError(
+        c,
+        400,
+        'LB_INPUT_INVALID',
+        'A batch may hold at most one call that changes something; send the others in separate requests.',
+      );
+    }
+    const writes =
+      withWrites && access.groups.includes('writes')
+        ? writeHost(deps, access, {
+            requestId,
+            userId: user.id,
+            tokenId,
+            connectionId: connection?.id ?? null,
+            sessionId: null,
+          })
+        : undefined;
     const hiddenWithoutAdmin = withAdmin
       ? access.hiddenWithoutAdmin
       : [
@@ -361,6 +346,7 @@ export function mcpRoutes(
       scopes,
       tools,
       hiddenWithoutAdmin,
+      writes,
       scopeNames,
       keyFingerprint,
       limiters: tenantLimiters({

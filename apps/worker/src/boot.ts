@@ -83,6 +83,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     limits: config.limits,
     requestBudget: config.plan.upstreamRequestsPerHttpRequest,
     concurrency: config.concurrency,
+    writesPerHour: config.writesPerHour,
     cache: config.cache,
     cacheMaxBytes: config.cacheMaxBytes,
     allowedHosts: config.allowedHosts ?? [],

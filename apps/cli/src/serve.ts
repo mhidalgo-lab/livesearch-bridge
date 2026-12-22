@@ -122,6 +122,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       tools: CORE_TOOLS,
       limits: config.limits,
       concurrency: config.concurrency,
+      writesPerHour: config.writesPerHour,
       cache: config.cache,
       allowedHosts: config.allowedHosts,
       allowedOrigins: config.allowedOrigins,
@@ -144,7 +145,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     const purge = (): void => {
       purgeStaleState(storage, Date.now(), config.auditRetentionDays).then(
         (r) => {
-          if (r.usage + r.toolUsage + r.sessions + r.loginTransactions + r.setupCodes > 0)
+          if (r.usage + r.toolUsage + r.sessions + r.loginTransactions + r.setupCodes + r.changes > 0)
             logger.info('stale rows purged', { ...r });
         },
         (error: unknown) =>

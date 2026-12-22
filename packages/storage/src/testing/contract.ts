@@ -22,6 +22,7 @@ import type {
   WorkspaceRow,
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
+import { changesContract } from './contract-changes.ts';
 import { oauthContract } from './contract-oauth.ts';
 import { pagingContract } from './contract-paging.ts';
 
@@ -90,6 +91,7 @@ const scope = (id: string, over: Partial<ScopeRow> = {}): ScopeRow => ({
   config: JSON.stringify({ environmentId: `env-${id}`, region: 'na' }),
   credentialId: null,
   adminCredentialId: null,
+  adminWrites: false,
   createdAt: T0,
   updatedAt: T0,
   ...over,
@@ -108,6 +110,7 @@ const workspace = (id: string, over: Partial<WorkspaceRow> = {}): WorkspaceRow =
   dailyQuota: null,
   defaultScope: null,
   memberScopes: false,
+  writePolicy: 'off',
   disabledAt: null,
   createdAt: T0,
   updatedAt: T0,
@@ -277,6 +280,10 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   sql: 'INSERT INTO scopes (id, name, config, credential_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
                   params: ['s-old', 'scope-old', '{}', 'c-old', T0, T0],
                 });
+                await d.run({
+                  sql: 'INSERT INTO workspaces (id, name, mode, groups, call_budget, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                  params: ['w-old', 'ws-old', 'stored', '["core"]', 10, T0, T0],
+                });
               }
               // One version at a time, each step leaving a database at a whole version.
               for (let v = from + 1; v <= LATEST_VERSION; v++) {
@@ -291,7 +298,10 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                 expect(await s.getScope('s-old')).toMatchObject({
                   credentialId: 'c-old',
                   adminCredentialId: null,
+                  adminWrites: false,
                 });
+                // Upgrading allows nothing: no workspace writes and no scope takes writes.
+                expect((await s.getWorkspace('w-old'))?.writePolicy).toBe('off');
               }
               // The upgraded schema works end to end.
               await s.createUser(user('u-new'), audit('user.create'));
@@ -306,6 +316,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
               expect(tables.map((t) => t.name)).toEqual(
                 [
                   'audit',
+                  'changes',
                   'credentials',
                   'device_tokens',
                   'grants',
@@ -2103,5 +2114,6 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
 
     pagingContract(withStorage);
     oauthContract(withStorage);
+    changesContract(withStorage);
   });
 }

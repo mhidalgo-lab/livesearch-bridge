@@ -30,6 +30,7 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
       return n;
     },
     purgeToolUsage: async () => 0,
+    purgeChanges: async () => 0,
     purgeUsage: async () => 0,
     purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
     appendAudit: async (row: { name: string; target: string | null; outcome: string }) => {
@@ -54,6 +55,7 @@ describe('audit purge job', () => {
     const appended: string[] = [];
     const storage = {
       purgeAudit: async () => 0,
+      purgeChanges: async () => 0,
       purgeUsage: async () => 0,
       purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
       purgeToolUsage: async (day: string, limit?: number) => {
@@ -82,6 +84,7 @@ describe('audit purge job', () => {
     const storage = {
       purgeAudit: async () => 0,
       purgeToolUsage: async () => 0,
+      purgeChanges: async () => 0,
       purgeUsage: async (day: string, limit?: number) => {
         seen.push(`usage ${day} ${limit}`);
         return 2;
@@ -124,6 +127,7 @@ describe('audit purge job', () => {
       const storage = {
         purgeAudit: async () => 0,
         purgeToolUsage: async () => 0,
+        purgeChanges: async () => 0,
         purgeUsage: async () => 0,
         purgeAuthState: async (_now: number, o?: { limit?: number }) => {
           calls++;
@@ -195,6 +199,7 @@ describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
         return n;
       },
       purgeToolUsage: async () => 0,
+      purgeChanges: async () => 0,
       purgeAuthState: async (_now: number, o?: { limit?: number }) => {
         const n = Math.min(sessions, o?.limit ?? 0);
         sessions -= n;
@@ -209,6 +214,7 @@ describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
       loginTransactions: 0,
       setupCodes: 0,
       oauth: 0,
+      changes: 0,
     });
     expect(new Set(days)).toEqual(new Set(['2026-05-12']));
     await expect(purgeStaleState(storage, 0, 0)).rejects.toThrow(RangeError);

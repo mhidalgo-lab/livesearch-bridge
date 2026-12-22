@@ -7,7 +7,7 @@ import {
   MasterKeyError,
   parseMasterKeys,
 } from '@livesearch-bridge/auth';
-import type { Limits } from '@livesearch-bridge/core';
+import { DEFAULT_WRITES_PER_HOUR, type Limits } from '@livesearch-bridge/core';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -35,6 +35,7 @@ export const WORKER_ENV_KEYS = [
   'LB_RATE_LIMIT_PER_MINUTE',
   'LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE',
   'LB_CALL_BUDGET',
+  'LB_WRITES_PER_HOUR',
   'LB_CONCURRENCY',
   'LB_CACHE',
   'LB_CACHE_MAX_BYTES',
@@ -68,6 +69,8 @@ export interface WorkerConfig {
   /** Per-call limits, never above the plan preset. */
   readonly limits: Limits;
   readonly concurrency: number;
+  /** Writes claimed per hour over the whole deployment (ADR-0021). */
+  readonly writesPerHour: number;
   readonly cache: boolean;
   /** Most estimated heap bytes of the response cache: the plan preset, or `LB_CACHE_MAX_BYTES` when lower. */
   readonly cacheMaxBytes: number;
@@ -187,6 +190,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       plan.cacheMaxBytes,
       1_048_576,
     ),
+    writesPerHour: int('LB_WRITES_PER_HOUR', env['LB_WRITES_PER_HOUR'], DEFAULT_WRITES_PER_HOUR, 1_000),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     identity,

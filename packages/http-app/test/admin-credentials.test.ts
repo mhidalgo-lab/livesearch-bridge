@@ -433,12 +433,15 @@ describe('the admin group on a workspace', () => {
   const create = (w: World, token: string, body: Record<string, unknown>) =>
     api(w.h, token, 'POST', '/workspaces', body);
 
-  it('is accepted for an owner, refused to an admin, never with writes, and never in pass-through', async () => {
+  it('is accepted for an owner, refused to an admin, writes by the owner only, and never in pass-through', async () => {
     const w = await world();
     const groups = ['core', 'admin'];
     expect((await create(w, w.owner, { name: 'with-admin', groups })).status).toBe(201);
     expect((await create(w, w.admin, { name: 'by-admin', groups })).status).toBe(403);
-    expect((await create(w, w.owner, { name: 'with-writes', groups: ['core', 'writes'] })).status).toBe(400);
+    expect((await create(w, w.owner, { name: 'with-writes', groups: ['core', 'writes'] })).status).toBe(201);
+    expect((await create(w, w.admin, { name: 'writes-by-admin', groups: ['core', 'writes'] })).status).toBe(
+      403,
+    );
     expect((await create(w, w.owner, { name: 'pt-admin', mode: 'pass-through', groups })).status).toBe(400);
     // Patching: an admin cannot add the group, an owner can, and a pass-through workspace cannot take it.
     const plain = await create(w, w.owner, { name: 'plain' });

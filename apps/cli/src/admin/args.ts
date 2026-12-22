@@ -51,6 +51,8 @@ const STRING_FLAGS = [
   'bundle',
   'bootstrap-secret-file',
   'minutes',
+  'write-policy',
+  'admin-writes',
 ] as const;
 const BOOLEAN_FLAGS = ['json', 'key-stdin', 'disable', 'enable', 'no-credential', 'local', 'help'] as const;
 const ALWAYS = ['json', 'server', 'as', 'help'];

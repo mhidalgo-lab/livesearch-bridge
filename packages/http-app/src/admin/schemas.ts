@@ -39,8 +39,8 @@ export const roleSchema = z.enum(ROLES as unknown as [string, ...string[]]) as z
   'owner' | 'admin' | 'member'
 >;
 
-/** Groups a workspace may serve: every group but `writes`, which stays reserved (ADR-0010, ADR-0020). */
-export const SERVABLE_GROUPS = TOOL_GROUPS.filter((g) => g !== 'writes');
+/** Groups a workspace may serve. `admin` and `writes` are opt-in and owner only (ADR-0020, ADR-0021). */
+export const SERVABLE_GROUPS = TOOL_GROUPS;
 const groupEnum = z.enum(SERVABLE_GROUPS as unknown as [string, ...string[]]);
 const toolName = z
   .string()
@@ -200,6 +200,9 @@ export const scopeView = z.object({
     .string()
     .nullable()
     .describe('The `admin-key-pair` credential of this scope (ADR-0020), or null.'),
+  adminWrites: z
+    .boolean()
+    .describe('"Allow writes" on this scope (ADR-0021): owner only, needs an admin credential.'),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -210,7 +213,11 @@ export const scopeCreate = z.strictObject({
   credentialId: idParam.nullable().optional(),
 });
 export const scopePatch = z
-  .strictObject({ config: scopeConfig.optional(), credentialId: idParam.nullable().optional() })
+  .strictObject({
+    config: scopeConfig.optional(),
+    credentialId: idParam.nullable().optional(),
+    adminWrites: z.boolean().optional().describe('Owner only (ADR-0021).'),
+  })
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
 
 // ---- credential create / key / test bodies
@@ -249,6 +256,7 @@ export const adminCredentialTestBody = adminProbeTarget.optional();
 export const scopeAdminBody = z.strictObject({ credentialId: idParam });
 
 // ---- workspaces
+export const writePolicy = z.enum(['off', 'requester', 'second-person']);
 export const workspaceView = z.object({
   id: z.string(),
   name: z.string(),
@@ -261,6 +269,7 @@ export const workspaceView = z.object({
   memberScopes: z
     .boolean()
     .describe('Members may add personal scopes with their own keys to this workspace (ADR-0018).'),
+  writePolicy: writePolicy.describe('Who approves writes (ADR-0021); `off` writes nothing.'),
   disabled: z.boolean(),
   disabledAt: z.number().nullable(),
   scopes: z.array(z.string()),
@@ -296,6 +305,7 @@ export const workspacePatch = z
     dailyQuota: workspaceFields.dailyQuota.optional(),
     defaultScope: workspaceFields.defaultScope.optional(),
     memberScopes: workspaceFields.memberScopes.optional(),
+    writePolicy: writePolicy.optional().describe('Owner only (ADR-0021); only for a `stored` workspace.'),
     disabled: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
@@ -397,6 +407,55 @@ export const auditQuery = z
 export const auditPage = z.object({
   items: z.array(auditView),
   nextBeforeId: z.number().nullable().describe('Pass as beforeId to read the next (older) page.'),
+});
+
+// ---- changes (ADR-0021)
+const changeStatus = z.enum(['pending', 'applying', 'applied', 'failed', 'unknown', 'rejected', 'expired']);
+export const changeView = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  workspaceName: z.string(),
+  scopeName: z.string(),
+  storeView: z.string(),
+  tool: z.string(),
+  title: z.string().describe('Our own words.'),
+  item: z.string().describe('What identifies the item. Store text: untrusted, escape it.'),
+  live: z.boolean().describe('Shoppers see it as soon as it is approved.'),
+  status: changeStatus,
+  warnings: z.array(z.string()),
+  diff: z
+    .array(z.object({ field: z.string(), before: z.string(), after: z.string() }))
+    .describe('Every difference. `before` and `after` are store text: untrusted.'),
+  unchanged: z
+    .array(z.object({ field: z.string(), value: z.string() }))
+    .describe('The fields a change of an existing item leaves as they are. Store text: untrusted.'),
+  preview: z
+    .object({
+      title: z.string(),
+      columns: z.array(z.string()),
+      rows: z.array(z.record(z.string(), z.union([z.string(), z.number()]))),
+    })
+    .nullable()
+    .describe('Extra rows, such as the results a rule would move. Store text: untrusted.'),
+  requesterId: z.string(),
+  requesterName: z.string(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  decidedByName: z.string().nullable(),
+  decidedAt: z.number().nullable(),
+  via: z.enum(['elicitation', 'page']).nullable(),
+  finishedAt: z.number().nullable(),
+  outcome: z.string().nullable().describe('`ok` or an `LB_*` code.'),
+  undoOf: z.string().nullable(),
+  canApprove: z.boolean(),
+  canReject: z.boolean(),
+  blockedReason: z.enum(['status', 'expired', 'second-person', 'access']).nullable(),
+});
+export const changeQuery = z.strictObject({ workspaceId: idParam.optional(), ...pageQueryFields });
+export const changeApproved = z.object({
+  change: changeView,
+  status: z.enum(['applied', 'failed', 'unknown']),
+  outcome: z.string(),
 });
 
 // ---- usage
@@ -664,6 +723,10 @@ export const bootstrapImportResult = z.object({
   sealedUnder: z
     .string()
     .describe('Key id (8 hex characters) of the master key the credentials are sealed under.'),
+  writesTurnedOff: z
+    .object({ workspaces: z.number(), scopes: z.number() })
+    .optional()
+    .describe('The bundle allowed writes (ADR-0021); an import never does. The owner sets them again.'),
 });
 export const bootstrapResult = z.object({
   user: z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), role: roleSchema }),

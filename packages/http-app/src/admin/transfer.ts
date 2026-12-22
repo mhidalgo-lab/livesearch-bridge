@@ -90,6 +90,8 @@ const scopeRow = z.strictObject({
   credentialId: ID.nullable(),
   /** Bundles written before the admin tier existed have no such field: none. */
   adminCredentialId: ID.nullable().default(null),
+  /** "Allow writes" (ADR-0021). Written only when on, so a bundle that allows nothing still imports on older hosts. */
+  adminWrites: z.boolean().optional(),
   createdAt: ms,
   updatedAt: ms,
 });
@@ -114,6 +116,8 @@ const workspaceRow = z.strictObject({
   defaultScope: S.workspaceFields.defaultScope,
   /** Bundles written before personal scopes existed have no such field: off. */
   memberScopes: S.workspaceFields.memberScopes.default(false),
+  /** The write policy (ADR-0021), written only when it is not `off`. */
+  writePolicy: S.writePolicy.optional(),
   disabledAt: msOrNull,
   createdAt: ms,
   updatedAt: ms,
@@ -445,6 +449,7 @@ export async function exportBundle(
       config: JSON.parse(s.config) as unknown,
       credentialId: s.credentialId,
       adminCredentialId: s.adminCredentialId ?? null,
+      ...(s.adminWrites === true ? { adminWrites: true } : {}),
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     })),
@@ -460,6 +465,7 @@ export async function exportBundle(
         dailyQuota: w.dailyQuota,
         defaultScope: w.defaultScope,
         memberScopes: w.memberScopes,
+        ...(w.writePolicy === undefined || w.writePolicy === 'off' ? {} : { writePolicy: w.writePolicy }),
         disabledAt: w.disabledAt,
         createdAt: w.createdAt,
         updatedAt: w.updatedAt,
@@ -615,10 +621,19 @@ export async function importBundle(
     config: JSON.stringify(s.config),
     credentialId: s.credentialId,
     adminCredentialId: s.adminCredentialId,
+    // Allowing writes is a deliberate act of the owner of the host they happen on: an import never carries it over.
+    adminWrites: false,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   }));
-  const workspaces = p.workspaces.map(({ scopeIds, ...row }) => ({ row: row as WorkspaceRow, scopeIds }));
+  const workspaces = p.workspaces.map(({ scopeIds, ...row }) => ({
+    row: { ...row, writePolicy: 'off' } as WorkspaceRow,
+    scopeIds,
+  }));
+  const turnedOff = {
+    workspaces: p.workspaces.filter((w) => w.writePolicy !== undefined && w.writePolicy !== 'off').length,
+    scopes: p.scopes.filter((s) => s.adminWrites === true).length,
+  };
   const grants: GrantRow[] = p.grants;
   const tokens: DeviceTokenRow[] = p.tokens;
   const identities: IdentityRow[] = p.identities;
@@ -676,5 +691,6 @@ export async function importBundle(
       identities: identities.length,
     },
     sealedUnder: deps.ring.sealingKid,
+    ...(turnedOff.workspaces + turnedOff.scopes > 0 ? { writesTurnedOff: turnedOff } : {}),
   };
 }

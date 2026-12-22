@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CHANGE_RETENTION_MS } from '@livesearch-bridge/core';
 import type { OAuthPurgeCounts, Storage } from '@livesearch-bridge/storage';
 
 const DAY_MS = 86_400_000;
@@ -22,6 +23,7 @@ export interface StalePurged {
   readonly setupCodes: number;
   /** OAuth codes, tokens, connections and unused registered clients (ADR-0019), together. */
   readonly oauth: number;
+  readonly changes: number;
 }
 
 /** The OAuth rows one `purgeAuthState` call deleted, and whether any kind filled its chunk. */
@@ -38,7 +40,7 @@ export function oauthPurged(
  * sessions, login transactions, setup codes and OAuth state that can no longer be used. Chunk by chunk until nothing is left.
  */
 export async function purgeStaleState(
-  storage: Pick<Storage, 'purgeUsage' | 'purgeToolUsage' | 'purgeAuthState'>,
+  storage: Pick<Storage, 'purgeUsage' | 'purgeToolUsage' | 'purgeAuthState' | 'purgeChanges'>,
   now: number,
   days: number,
 ): Promise<StalePurged> {
@@ -63,7 +65,11 @@ export async function purgeStaleState(
     oauth += o.rows;
     more = r.sessions >= CHUNK || r.loginTransactions >= CHUNK || r.setupCodes >= CHUNK || o.full;
   }
-  return { usage, toolUsage, sessions, loginTransactions, setupCodes, oauth };
+  // Changes keep their own retention (ADR-0021: how long one can be undone), whatever the audit retention is.
+  let changes = 0;
+  for (let n = CHUNK; n >= CHUNK; )
+    changes += n = await storage.purgeChanges(now - CHANGE_RETENTION_MS, CHUNK);
+  return { usage, toolUsage, sessions, loginTransactions, setupCodes, oauth, changes };
 }
 
 /** `YYYY-MM-DD` in UTC, the day a quota counts in. */

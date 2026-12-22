@@ -47,6 +47,7 @@ const CHANGE: ApiChange = {
   live: true,
   status: 'pending',
   warnings: ['1 other synonym group(s) already use one of these words.'],
+  unchanged: [],
   diff: [
     { field: 'kind', before: '', after: 'equivalent' },
     { field: 'terms', before: '', after: '"tent", "shelter"' },
@@ -157,6 +158,7 @@ describe('hostile text', () => {
     item: HOSTILE,
     warnings: [HOSTILE],
     diff: [{ field: HOSTILE, before: HOSTILE, after: `https://evil.test/ ${HOSTILE}` }],
+    unchanged: [{ field: HOSTILE, value: HOSTILE }],
     preview: { title: HOSTILE, columns: [HOSTILE], rows: [{ [HOSTILE]: HOSTILE }] },
     requesterName: HOSTILE,
     decidedByName: HOSTILE,
@@ -200,7 +202,7 @@ describe('the approval page', () => {
     const html = await detail();
     for (const text of [
       '<h1>Create a synonym group</h1>',
-      'LIVE: shoppers see this as soon as you approve.',
+      'LIVE: approving puts this in front of shoppers, at once or when its schedule starts.',
       'base-camp',
       'summit',
       'store view default',
@@ -272,9 +274,17 @@ describe('the approval page', () => {
       expect(html, status).toContain(text);
       expect(html).not.toContain('/approve"');
       expect(html).not.toContain('/reject"');
-      expect(html).not.toContain('as soon as you approve');
+      expect(html).not.toContain('approving puts this');
     }
     expect(await detail({ status: 'failed', outcome: 'LB_CONFLICT' })).toContain('somebody else');
+  });
+
+  it('shows what a change leaves as it is in its own table, isolated like the difference', async () => {
+    const html = await detail({ unchanged: [{ field: 'actions', value: 'boost "tent\u202e"' }] });
+    expect(html).toContain('<caption>Unchanged</caption>');
+    expect(html).toContain('<bdi>&quot;tent');
+    expect(html).not.toContain('\u202e');
+    expect(await detail({ unchanged: [] })).not.toContain('<caption>Unchanged</caption>');
   });
 
   it('cannot approve a change with no difference to read', async () => {

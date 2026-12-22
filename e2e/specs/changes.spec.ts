@@ -86,7 +86,9 @@ test('the person who asked reads the difference and approves a live change', asy
   await page.getByRole('link', { name: 'Create a synonym group' }).first().click();
   await expect(page).toHaveURL(`${server.base}${path}`);
   await visit(page, server, path);
-  await expect(page.getByText('LIVE: shoppers see this as soon as you approve.')).toBeVisible();
+  await expect(
+    page.getByText('LIVE: approving puts this in front of shoppers, at once or when its schedule starts.'),
+  ).toBeVisible();
   await expect(page.getByRole('table', { name: 'Every difference, in full' })).toContainText('shelter');
   const before = mutations(server);
   await confirmAction(

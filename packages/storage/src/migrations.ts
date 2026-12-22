@@ -380,6 +380,56 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
         BEGIN SELECT RAISE(ABORT, 'credential kind mismatch'); END`,
     ],
   },
+  {
+    version: 10,
+    name: 'writes',
+    statements: [
+      // ADR-0021: both switches are off until an owner turns them on.
+      `ALTER TABLE scopes ADD COLUMN admin_writes INTEGER NOT NULL DEFAULT 0 CHECK (admin_writes IN (0, 1))`,
+      `ALTER TABLE workspaces ADD COLUMN write_policy TEXT NOT NULL DEFAULT 'off'
+        CHECK (write_policy IN ('off', 'requester', 'second-person'))`,
+      // No foreign keys: stdio uses the same table with workspace NULL and requester 'local'. A workspace's changes are
+      // deleted with it in code.
+      `CREATE TABLE changes (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('pending', 'applying', 'applied', 'failed', 'unknown', 'rejected', 'expired')),
+        requester_id TEXT NOT NULL,
+        workspace_id TEXT,
+        scope_name TEXT NOT NULL,
+        write_key TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        target TEXT NOT NULL,
+        target_key TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        before_item TEXT,
+        after_item TEXT,
+        base_hash TEXT NOT NULL,
+        live INTEGER NOT NULL CHECK (live IN (0, 1)),
+        warnings TEXT NOT NULL,
+        preview TEXT,
+        undo_of TEXT,
+        nonce_hash TEXT,
+        decided_by TEXT,
+        decided_at INTEGER,
+        via TEXT CHECK (via IN ('elicitation', 'page')),
+        finished_at INTEGER,
+        outcome TEXT
+      )`,
+      // The lock of a target: one change of it is being applied at a time, whatever writes the row.
+      `CREATE UNIQUE INDEX changes_applying ON changes (target_key) WHERE status = 'applying'`,
+      // A workspace's list, newest first.
+      `CREATE INDEX changes_list ON changes (workspace_id, created_at, id)`,
+      // The pending cap of a person.
+      `CREATE INDEX changes_pending ON changes (requester_id, workspace_id) WHERE status = 'pending'`,
+      // The hourly limit counts claims of the whole table.
+      `CREATE INDEX changes_claimed ON changes (decided_at) WHERE via IS NOT NULL`,
+      // The retention purge walks by creation time.
+      `CREATE INDEX changes_created ON changes (created_at)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

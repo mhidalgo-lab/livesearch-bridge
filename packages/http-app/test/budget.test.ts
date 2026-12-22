@@ -53,7 +53,7 @@ describe('request ceiling', () => {
     const client = await h.connect('main', token);
     const offered = (await client.listTools()).tools.map((t) => t.name);
     const hidden = // Admin tools are absent without an admin credential (reported as hiddenWithoutAdmin), never "hidden by budget".
-      CORE_TOOLS.filter((t) => t.group !== 'admin' && t.cost > 5)
+      CORE_TOOLS.filter((t) => t.group !== 'admin' && t.group !== 'writes' && t.cost > 5)
         .map((t) => t.name)
         .sort();
     expect(hidden.length).toBeGreaterThan(0);
@@ -85,7 +85,7 @@ describe('request ceiling', () => {
     await h.addWorkspace('main', 'u1', { callBudget: 4 });
     const client = await h.connect('main', token);
     const who = (await client.callTool({ name: 'whoami', arguments: { probe: false } })) as ToolResult;
-    const expected = CORE_TOOLS.filter((t) => t.group !== 'admin' && t.cost > 4)
+    const expected = CORE_TOOLS.filter((t) => t.group !== 'admin' && t.group !== 'writes' && t.cost > 4)
       .map((t) => t.name)
       .sort();
     expect(who.structuredContent?.['hiddenByBudget']).toEqual(expected);

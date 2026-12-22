@@ -252,7 +252,7 @@ describe('the Free preset in a request', () => {
 
     const small = await world({ LB_PLAN: 'free', LB_CALL_BUDGET: '5' });
     const [few] = await small.batch([small.call(1, 'whoami', { probe: false })]);
-    const expected = CORE_TOOLS.filter((t) => t.group !== 'admin' && t.cost > 5)
+    const expected = CORE_TOOLS.filter((t) => t.group !== 'admin' && t.group !== 'writes' && t.cost > 5)
       .map((t) => t.name)
       .sort();
     expect(few?.structuredContent?.['hiddenByBudget']).toEqual(expected);

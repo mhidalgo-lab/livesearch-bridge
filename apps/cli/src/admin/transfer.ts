@@ -327,6 +327,7 @@ export async function importCommand(
 interface ImportReport {
   readonly imported: Record<string, number>;
   readonly sealedUnder: string;
+  readonly writesTurnedOff?: { readonly workspaces: number; readonly scopes: number } | undefined;
 }
 
 function report(p: ReturnType<typeof printer>, result: ImportReport): void {
@@ -341,6 +342,11 @@ function report(p: ReturnType<typeof printer>, result: ImportReport): void {
       : []),
     `${c['tokens']} device tokens were carried over and keep working (revoked and expired ones are not moved).`,
     `Credentials are sealed under master key ${plain(String(result.sealedUnder))}.`,
+    ...(result.writesTurnedOff === undefined
+      ? []
+      : [
+          `Writes are off on the new host (${result.writesTurnedOff.workspaces} workspaces had a write policy, ${result.writesTurnedOff.scopes} scopes allowed writes). An owner turns them on again: admin scopes update <name> --admin-writes on, and admin workspaces update <name> --write-policy <policy>.`,
+        ]),
     'Next: delete the bundle and the transfer key, then remove the bootstrap secret from the Worker (the setup script does it, or: wrangler secret delete LB_BOOTSTRAP_SECRET).',
   ]);
 }

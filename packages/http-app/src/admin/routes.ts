@@ -4,6 +4,7 @@
 // authorization (roles) is decided here, per route, because it often depends on the target record.
 
 import {
+  type EffectiveAccess,
   generateToken,
   grantHasAdmin,
   isRecentAuth,
@@ -18,12 +19,16 @@ import {
   seal,
   sealAdminKeyPair,
   tokenExpiry,
+  WRITES_GROUP,
 } from '@livesearch-bridge/auth';
 import {
+  type ChangeRecord,
   type Clock,
+  ErrorCode,
   type FetchLike,
   HARD_LIMITS,
   importAdminPrivateKey,
+  isLbError,
   type Logger,
   PEM_PROBLEM_TEXT,
   parseAdminUrl,
@@ -33,12 +38,14 @@ import {
   type RawScope,
   Secret,
   scopeProblems,
+  statusAt,
   type ToolDefinition,
   uuidV4,
 } from '@livesearch-bridge/core';
 import {
   type Audited,
   type CredentialRow,
+  changeStore,
   type DeviceTokenRow,
   type GrantRow,
   type IdentityRow,
@@ -58,10 +65,19 @@ import {
 } from '@livesearch-bridge/storage';
 import { Hono } from 'hono';
 import { z } from 'zod';
+import type { ChangeRuntime } from '../approvals.ts';
 import type { AppEnv, Principal } from '../env.ts';
 import { internalCalls } from '../internal-calls.ts';
 import type { RateLimiter } from '../ratelimit.ts';
 import { BOOTSTRAP_ROUTE_DOC } from './bootstrap.ts';
+import {
+  type BlockedReason,
+  type ChangeView,
+  canSee,
+  changeViews,
+  visibilityOf,
+  writerAccess,
+} from './changes.ts';
 import {
   AdminCode,
   AdminError,
@@ -123,6 +139,8 @@ const MEMBER_CHECK_MIN_INTERVAL_MS = 10_000;
 const SCOPE_TEST_MIN_INTERVAL_MS = 2_000;
 
 const MAX_BODY_CHARS = 64 * 1024;
+const passThroughWritesText =
+  'A pass-through workspace never writes: writes need the stored admin credential and a stored scope that allows them.';
 const passThroughAdminText =
   'A pass-through workspace never serves the admin group: the admin credential is stored, and pass-through requests bring only a storefront key.';
 const SECRET_FIELDS = ['apiKey', 'credentialId', 'key', 'secret', 'token', 'password'];
@@ -178,6 +196,7 @@ const scopeView = (s: ScopeRow): z.infer<typeof S.scopeView> => ({
   config: storedConfig(s),
   credentialId: s.credentialId,
   adminCredentialId: s.adminCredentialId ?? null,
+  adminWrites: s.adminWrites === true && s.adminCredentialId != null,
   createdAt: s.createdAt,
   updatedAt: s.updatedAt,
 });
@@ -203,6 +222,7 @@ const workspaceView = (w: WorkspaceRow, scopes: string[]): z.infer<typeof S.work
   dailyQuota: w.dailyQuota,
   defaultScope: w.defaultScope,
   memberScopes: w.memberScopes,
+  writePolicy: w.writePolicy ?? 'off',
   disabled: w.disabledAt !== null,
   disabledAt: w.disabledAt,
   scopes,
@@ -275,6 +295,17 @@ function requireOwnerForAdminData(p: Principal, action: string): void {
     );
   }
 }
+/**
+ * Who may change a store is decided by the owner alone (ADR-0021): the writes group, "allow writes" on a scope and the
+ * write policy of a workspace.
+ */
+function requireOwnerForWrites(p: Principal, action: string): void {
+  if (p.user.role !== 'owner') {
+    throw forbidden(`This needs the owner role: ${action}. It decides who may change the store (ADR-0021).`);
+  }
+}
+/** A grant that names the writes group, whether or not the workspace has it now. */
+const namesWrites = (groups: readonly string[] | null): boolean => groups?.includes(WRITES_GROUP) === true;
 const sameAdminKeyText =
   'The admin API key is the same as the storefront API key of this scope. They are separate credentials: use the Services Connector key pair for admin (ADR-0020).';
 /**
@@ -303,6 +334,14 @@ async function keepingOwner(change: () => Promise<void>): Promise<void> {
   }
 }
 
+const BLOCKED_TEXT: Record<BlockedReason, string> = {
+  status: 'This change is not waiting for approval any more.',
+  expired: 'This change expired before it was approved. Propose it again.',
+  'second-person': 'This workspace needs a second person to approve a change.',
+  access:
+    'This change cannot be applied: you or the person who asked no longer have the access it needs. It can only be rejected.',
+};
+
 // ---- the route table
 interface RouteCtx<P, Q, B> {
   readonly deps: AdminDeps;
@@ -313,6 +352,8 @@ interface RouteCtx<P, Q, B> {
   readonly params: P;
   readonly query: Q;
   readonly body: B;
+  /** Set for the in-process calls of a panel session: applies an approved change. */
+  readonly changeRuntime?: ChangeRuntime | undefined;
   /** Names of the fields the caller sent (never values), for the audit row. */
   readonly fields: readonly string[];
   /** An audit row for an admin change, for the storage method to write first in its batch. */
@@ -1415,6 +1456,15 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             throw invalid('A Commerce Optimizer scope has no admin API. Detach the admin credential first.');
           }
         }
+        const changesWrites =
+          body.adminWrites !== undefined && body.adminWrites !== (current.adminWrites === true);
+        if (body.adminWrites !== undefined) {
+          requireOwnerForWrites(principal, 'allow or forbid writes on a scope');
+          if (changesWrites) requireRecentSession(principal, now);
+          if (body.adminWrites && current.adminCredentialId == null) {
+            throw invalid('Writes need an admin credential. Attach one to this scope first.');
+          }
+        }
         const credentialId = body.credentialId === undefined ? current.credentialId : body.credentialId;
         await checkCredentialRef(raw, credentialId);
         if (
@@ -1430,10 +1480,13 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const patch: Parameters<Storage['updateScope']>[1] = {
           ...(body.config === undefined ? {} : { config: configJson(raw) }),
           ...(body.credentialId === undefined ? {} : { credentialId: body.credentialId }),
+          // Only a real change is written, so a form that resends the value cannot undo a concurrent one.
+          ...(changesWrites ? { adminWrites: body.adminWrites === true } : {}),
         };
         await st.updateScope(current.id, patch, now, audited('scope.update', current.id));
         const next = (await st.getScope(current.id)) as ScopeRow;
-        return { ...scopeView(next), check: await checkAfterSave(next, raw, audited) };
+        const touchesKey = body.config !== undefined || body.credentialId !== undefined;
+        return { ...scopeView(next), check: touchesKey ? await checkAfterSave(next, raw, audited) : null };
       },
     }),
     route({
@@ -1620,6 +1673,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           requireOwner(principal);
           if (body.mode === 'pass-through') throw invalid(passThroughAdminText);
         }
+        if (body.groups.includes('writes')) {
+          requireOwnerForWrites(principal, 'create a workspace with the writes group');
+          if (body.mode === 'pass-through') throw invalid(passThroughWritesText);
+        }
         if (body.mode === 'pass-through' && (body.scopes.length > 0 || body.defaultScope !== null)) {
           throw invalid('A pass-through workspace has no stored scopes and no default scope.');
         }
@@ -1642,6 +1699,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           dailyQuota: body.dailyQuota,
           defaultScope: body.defaultScope,
           memberScopes: body.memberScopes,
+          writePolicy: 'off',
           disabledAt: null,
           createdAt: now,
           updatedAt: now,
@@ -1685,6 +1743,18 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           if (mode === 'pass-through') throw invalid(passThroughAdminText);
           if (!w.groups.includes('admin')) requireOwner(principal);
         }
+        const currentPolicy = w.writePolicy ?? 'off';
+        const writePolicy = body.writePolicy ?? currentPolicy;
+        if (groups.includes('writes') && !w.groups.includes('writes')) {
+          requireOwnerForWrites(principal, 'add the writes group to a workspace');
+        }
+        if (body.writePolicy !== undefined) {
+          requireOwnerForWrites(principal, 'set the write policy of a workspace');
+          if (writePolicy !== currentPolicy) requireRecentSession(principal, now);
+        }
+        if (mode === 'pass-through' && (groups.includes('writes') || writePolicy !== 'off')) {
+          throw invalid(passThroughWritesText);
+        }
         const defaultScope = body.defaultScope === undefined ? w.defaultScope : body.defaultScope;
         if (mode === 'pass-through' && (scopes.length > 0 || defaultScope !== null)) {
           throw invalid(
@@ -1709,11 +1779,14 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
           ...(body.defaultScope === undefined ? {} : { defaultScope: body.defaultScope }),
           ...(body.memberScopes === undefined ? {} : { memberScopes: body.memberScopes }),
+          ...(writePolicy === currentPolicy ? {} : { writePolicy }),
           ...(body.disabled === undefined
             ? {}
             : { disabledAt: body.disabled ? (w.disabledAt ?? now) : null }),
         };
-        await st.updateWorkspace(w.id, patch, now, audited('workspace.update', w.id, { workspaceId: w.id }));
+        await st.updateWorkspace(w.id, patch, now, audited('workspace.update', w.id, { workspaceId: w.id }), {
+          expect: { groups: w.groups, writePolicy: currentPolicy },
+        });
         return workspaceOut(await loadWorkspace(w.id));
       },
     }),
@@ -1757,11 +1830,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             );
           }
         }
+        const writes = w.groups.includes('writes') || (w.writePolicy ?? 'off') !== 'off';
+        if (changed.size > 0 && writes) {
+          requireOwnerForWrites(principal, 'change the scopes of a workspace that may write');
+        }
         await st.setWorkspaceScopes(
           w.id,
           ids,
           now,
           audited('workspace.set-scopes', w.id, { workspaceId: w.id }),
+          { expect: { groups: w.groups, writePolicy: w.writePolicy ?? 'off' } },
         );
         return workspaceOut(await loadWorkspace(w.id));
       },
@@ -1867,6 +1945,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (grantHasAdmin(w.groups, body.groups)) {
           requireOwnerForAdminData(principal, 'give a grant the admin group');
         }
+        if (namesWrites(body.groups)) requireOwnerForWrites(principal, 'give a grant the writes group');
         await loadUser(body.userId);
         if (w.mode === 'pass-through' && body.scopes !== null) {
           throw invalid('A pass-through workspace has no stored scopes to narrow.');
@@ -1929,6 +2008,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (grantHasAdmin(w.groups, g.groups) || grantHasAdmin(w.groups, nextGroups)) {
           requireOwnerForAdminData(principal, 'change a grant that gives the admin group');
         }
+        if (namesWrites(g.groups) || namesWrites(nextGroups)) {
+          requireOwnerForWrites(principal, 'change a grant that has the writes group');
+        }
         await checkNarrowing(w, body);
         const patch: Parameters<Storage['updateGrant']>[1] = {
           ...(body.scopes === undefined ? {} : { scopes: body.scopes }),
@@ -1936,7 +2018,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(body.tools === undefined ? {} : { tools: body.tools }),
           ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
         };
-        await st.updateGrant(g.id, patch, audited('grant.update', g.id, { workspaceId: g.workspaceId }));
+        await st.updateGrant(g.id, patch, audited('grant.update', g.id, { workspaceId: g.workspaceId }), {
+          expectGroups: g.groups,
+        });
         return grantView((await st.getGrant(g.id)) as GrantRow);
       },
     }),
@@ -1954,6 +2038,163 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (g === undefined) throw notFound('grant');
         await st.deleteGrant(g.id, audited('grant.delete', g.id, { workspaceId: g.workspaceId }));
         return undefined;
+      },
+    }),
+  );
+
+  // ================= changes (ADR-0021): proposed writes, visible to the people who may decide them
+  const changeAccess = { tools: deps.tools, hardCallBudget: deps.hardCallBudget };
+  const noChange = () => notFound('change');
+  /** The change and the caller's access to it; a change they may not see looks like no change. */
+  async function visibleChange(
+    principal: Principal,
+    id: string,
+    now: number,
+  ): Promise<{ change: ChangeRecord; access: EffectiveAccess }> {
+    const change = await storage.getChange(id);
+    if (change === undefined || change.workspaceId === null) throw noChange();
+    const workspace = await storage.getWorkspace(change.workspaceId);
+    if (workspace === undefined) throw noChange();
+    const rows = await storage.loadAccess(principal.user.id, workspace.name);
+    const access = writerAccess(rows, changeAccess, now);
+    if (access === undefined || !canSee(access, change)) throw noChange();
+    return { change, access };
+  }
+  /** The change as it is now, for the answer of a decision. */
+  async function changeNow(principal: Principal, id: string): Promise<ChangeView> {
+    const now = clock.now();
+    const found = await visibleChange(principal, id, now);
+    return changeViews(storage, changeAccess, principal.user.id, now).view(found.access, found.change);
+  }
+  const sessionOnly = 'any role, with a panel session, and the writes group and the scope of the change';
+
+  routes.push(
+    route({
+      method: 'get',
+      path: '/changes',
+      id: 'listChanges',
+      summary: 'List the proposed changes you may decide on, newest first',
+      description:
+        'Always a page (default 50, at most 100). Only changes of workspaces and scopes where your own access includes the writes group at this moment; for anybody else, administrators too, the page is empty.',
+      access: 'any role; only your own writes access counts',
+      audience: 'any',
+      status: 200,
+      query: S.changeQuery,
+      response: S.listOf(S.changeView),
+      async handle({ principal, query, now, storage: st }) {
+        const accesses = (await st.loadAllAccess(principal.user.id, 50))
+          .map((rows) => writerAccess(rows, changeAccess, now))
+          .filter((a) => a !== undefined)
+          .filter((a) => query.workspaceId === undefined || a.workspace.id === query.workspaceId);
+        const page = pageArgs(query, USER_CURSOR_KEY);
+        const found = await st.listChangesPage(accesses.flatMap(visibilityOf), {
+          ...page,
+          limit: Math.min(100, page.limit ?? 50),
+        });
+        const envelope = pageEnvelope(
+          found,
+          query,
+          (c) => `${c.createdAt}:${c.id}`,
+          (c) => c,
+          USER_CURSOR_KEY,
+        );
+        const views = changeViews(st, changeAccess, principal.user.id, now);
+        const byWorkspace = new Map(accesses.map((a) => [a.workspace.id, a]));
+        const items: ChangeView[] = [];
+        for (const change of envelope.items) {
+          items.push(await views.view(byWorkspace.get(change.workspaceId ?? '') as EffectiveAccess, change));
+        }
+        return { ...envelope, items };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/changes/:id',
+      id: 'getChange',
+      summary: 'Read a proposed change with every difference',
+      access: 'any role with the writes group and the scope; 404 for anybody else',
+      audience: 'any',
+      status: 200,
+      params: S.idParams,
+      response: S.changeView,
+      async handle({ principal, params }) {
+        return changeNow(principal, params.id);
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/changes/:id/approve',
+      id: 'approveChange',
+      summary: 'Approve a proposed change and apply it',
+      description:
+        'Needs a sign-in in the last 10 minutes. The access of the approver and of the requester is checked again. The write is sent once; `status` says what became of it (`applied`, `failed`: nothing changed, `unknown`: not confirmed). 409: the change can no longer be approved; 429: the write or rate limit.',
+      access: sessionOnly,
+      audience: 'me',
+      reauth: true,
+      recentAuth: true,
+      status: 200,
+      params: S.idParams,
+      response: S.changeApproved,
+      async handle({ principal, params, now, requestId, changeRuntime }) {
+        const { change, access } = await visibleChange(principal, params.id, now);
+        if (principal.via !== 'session' || changeRuntime === undefined) {
+          throw forbidden('Approve a change on its page, signed in.');
+        }
+        const blocked = await changeViews(storage, changeAccess, principal.user.id, now).blockedReason(
+          access,
+          change,
+        );
+        if (blocked !== null) throw new AdminError(409, ErrorCode.ApprovalInvalid, BLOCKED_TEXT[blocked]);
+        const approval = await changeRuntime({
+          change,
+          access,
+          sessionId: principal.session.id,
+          requestId,
+        });
+        if (approval.result === undefined && !approval.claimed) {
+          if (!isLbError(approval.error)) throw approval.error;
+          const limited =
+            approval.error.code === ErrorCode.WriteLimit ||
+            approval.error.code === ErrorCode.UpstreamRateLimited;
+          throw new AdminError(limited ? 429 : 409, approval.error.code, approval.error.message);
+        }
+        const view = await changeNow(principal, params.id);
+        // A claimed change is finished even when applying it failed: the answer says how.
+        const status =
+          approval.result?.status ??
+          (view.status === 'applied' || view.status === 'failed' ? view.status : 'unknown');
+        return {
+          change: view,
+          status,
+          outcome: approval.result?.outcome ?? view.outcome ?? ErrorCode.Internal,
+        };
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/changes/:id/reject',
+      id: 'rejectChange',
+      summary: 'Reject a proposed change; nothing is sent',
+      access: sessionOnly,
+      audience: 'me',
+      status: 200,
+      params: S.idParams,
+      response: S.changeView,
+      async handle({ principal, params, now, requestId, storage: st }) {
+        const { change } = await visibleChange(principal, params.id, now);
+        if (principal.via !== 'session') throw forbidden('Reject a change on its page, signed in.');
+        const store = changeStore(st, () => ({
+          requestId,
+          userId: principal.user.id,
+          tokenId: null,
+          connectionId: null,
+          sessionId: principal.session.id,
+        }));
+        const pending = statusAt(change, now) === 'pending';
+        if (!pending || !(await store.reject({ id: change.id, by: principal.user.id, now }))) {
+          throw new AdminError(409, ErrorCode.ApprovalInvalid, BLOCKED_TEXT.status);
+        }
+        return changeNow(principal, params.id);
       },
     }),
   );
@@ -2900,6 +3141,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       c.set('principal', internal.principal);
       c.set('requestId', internal.requestId);
       c.set('clientAddress', internal.clientAddress);
+      if (internal.changeRuntime !== undefined) c.set('changeRuntime', internal.changeRuntime);
     }
     await next();
     c.header('Cache-Control', 'no-store');
@@ -2969,6 +3211,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         params,
         query,
         body,
+        changeRuntime: c.get('changeRuntime'),
         fields,
         audited: (name, target, extra = {}) => ({
           audit: {

@@ -5,6 +5,7 @@
 // `callAdminApi`.
 import { isRecentAuth, loadSession } from '@livesearch-bridge/auth';
 import type { MiddlewareHandler } from 'hono';
+import type { ChangeRuntime } from './approvals.ts';
 import { checkCsrf, isUnsafeMethod } from './csrf.ts';
 import type { AppDeps } from './deps.ts';
 import type { AppEnv, PanelContext } from './env.ts';
@@ -17,7 +18,11 @@ import {
   recordAuth,
 } from './identity.ts';
 
-export function panelSession(deps: AppDeps, rt: IdentityRuntime): MiddlewareHandler<AppEnv> {
+export function panelSession(
+  deps: AppDeps,
+  rt: IdentityRuntime,
+  changes: ChangeRuntime,
+): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     if (!isPanelPath(c.req.path)) return next();
     await rt.loadUi();
@@ -50,6 +55,7 @@ export function panelSession(deps: AppDeps, rt: IdentityRuntime): MiddlewareHand
     };
     c.set('panel', panel);
     if (deps.adminRoutes !== undefined) c.set('adminApp', deps.adminRoutes);
+    c.set('changeRuntime', changes);
 
     if (isUnsafeMethod(c.req.method)) {
       const csrf = await checkCsrf(c, session.csrf, rt.origin);

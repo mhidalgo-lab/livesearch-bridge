@@ -337,7 +337,7 @@ describe('the admin group in the panel forms (ADR-0020)', () => {
     expect(withAdmin).toMatch(hidden);
     expect(withAdmin).toContain('only an owner can change it');
     // A grant of such a workspace says admin is never implied.
-    expect(withAdmin).toContain('except admin, which is never implied');
+    expect(withAdmin).toContain('except admin and writes, which are never implied');
     // A refusal from the API is explained.
     const refused = await w.post(
       `/admin/workspaces/${s.workspaceId}/grants`,

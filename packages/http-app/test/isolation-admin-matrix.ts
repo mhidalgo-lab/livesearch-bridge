@@ -65,6 +65,8 @@ interface Sample {
   readonly params?: (subject: string) => Record<string, string>;
   readonly body?: unknown;
   readonly query?: string;
+  /** The answer to an administrator with a device token, when it is not the success status. */
+  readonly expected?: number;
 }
 const SCOPE_CONFIG = {
   api: 'catalog-service',
@@ -85,6 +87,11 @@ const SAMPLES: Record<string, Sample> = {
   queryAudit: { query: '?limit=5' },
   getUsage: {},
   getToolUsage: {},
+  listChanges: {},
+  // A change is visible only to people with the writes group and its scope, administrators included (ADR-0021).
+  getChange: { params: () => ({ id: 'chg-none' }), expected: 404 },
+  approveChange: { params: () => ({ id: 'chg-none' }) },
+  rejectChange: { params: () => ({ id: 'chg-none' }) },
   listUsers: {},
   createUser: { body: { name: 'New Person', role: 'member' } },
   getUser: { params: (u) => ({ id: u }) },
@@ -511,7 +518,8 @@ export function defineAdminIsolationMatrix(target: Target): void {
           const res = await api(world, who, op, 'memberb');
           // The self-service routes are for panel sessions: a device token gets 403, even an owner's.
           const ownerOnly = op.access === 'owner' && who !== 'owner';
-          expect(res.status, res.text).toBe(categoryOf(op) === 'me' || ownerOnly ? 403 : op.status);
+          const expected = SAMPLES[op.id]?.expected ?? op.status;
+          expect(res.status, res.text).toBe(categoryOf(op) === 'me' || ownerOnly ? 403 : expected);
         } finally {
           if (world !== w) await world.h.close();
         }

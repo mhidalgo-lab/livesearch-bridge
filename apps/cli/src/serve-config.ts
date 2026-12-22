@@ -11,7 +11,7 @@ import {
   MasterKeyError,
   parseMasterKeys,
 } from '@livesearch-bridge/auth';
-import { HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
+import { DEFAULT_WRITES_PER_HOUR, HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
 import { identityFrom } from '@livesearch-bridge/http-app';
 import {
   allowedHostsFrom,
@@ -42,6 +42,7 @@ export const SERVE_ENV_KEYS = [
   'LB_CONCURRENCY',
   'LB_CACHE',
   'LB_CALL_BUDGET',
+  'LB_WRITES_PER_HOUR',
   'LB_LIMITS_DEFAULT_ROWS',
   'LB_LIMITS_MAX_ROWS',
   'LB_LIMITS_RESPONSE_BYTES',
@@ -73,6 +74,8 @@ export interface ServeConfig {
   readonly credentialRateLimitPerMinute: number;
   readonly limits: Limits;
   readonly concurrency: number;
+  /** Writes claimed per hour over the whole deployment (ADR-0021). */
+  readonly writesPerHour: number;
   readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
@@ -227,6 +230,7 @@ export function loadServeConfig(
     ),
     limits: { ...limitsFrom(env), callBudget },
     concurrency: int('LB_CONCURRENCY', env['LB_CONCURRENCY'], 5, 25),
+    writesPerHour: int('LB_WRITES_PER_HOUR', env['LB_WRITES_PER_HOUR'], DEFAULT_WRITES_PER_HOUR, 1_000),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     endpointOverride: endpointOverrideFrom(env),

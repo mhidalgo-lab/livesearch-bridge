@@ -242,10 +242,14 @@ export function defineIsolationMatrix(target: Target): void {
       afterAll(() => w.h.close());
 
       // Admin tools are offered only to a workspace with the admin group and a credential: not part of this matrix.
-      const scoped = CORE_TOOLS.filter((t) => t.group !== 'admin' && 'scope' in t.inputSchema.shape);
+      const scoped = CORE_TOOLS.filter(
+        (t) => t.group !== 'admin' && t.group !== 'writes' && 'scope' in t.inputSchema.shape,
+      );
 
       it('has an argument sample for every tool (add one when a tool is added)', () => {
-        expect(CORE_TOOLS.map((t) => t.name).sort()).toEqual(Object.keys(TOOL_ARGS).sort());
+        // The write tools are offered only to a workspace that may write: writes.test.ts holds their isolation cases.
+        const readers = CORE_TOOLS.filter((t) => t.group !== 'writes');
+        expect(readers.map((t) => t.name).sort()).toEqual(Object.keys(TOOL_ARGS).sort());
         expect(scoped.length).toBeGreaterThan(0);
       });
 

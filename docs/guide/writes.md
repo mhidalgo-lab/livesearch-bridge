@@ -145,7 +145,7 @@ again since. A deleted category rule comes back as a new rule. Changes can be un
 
 ## Rate limit
 
-`LB_WRITES_PER_HOUR` approved changes per hour, default 30 (1 to 1000 on stdio, to 10000 on the team server). It is counted where changes are
+`LB_WRITES_PER_HOUR` approved changes per hour, default 30 (1 to 1000, on stdio and the team server alike). It is counted where changes are
 stored, so processes that share a store share the limit. Over it, the answer is `LB_WRITE_LIMIT` and nothing is sent.
 The change stays waiting until it expires.
 

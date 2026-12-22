@@ -20,6 +20,7 @@ import type {
   UserRow,
   WorkspaceMode,
   WorkspaceRow,
+  WritePolicy,
 } from '@livesearch-bridge/storage';
 import { openAdminKeyPair } from './admin-key.ts';
 import type { KeyRing } from './keyring.ts';
@@ -62,6 +63,13 @@ export interface EffectiveAccess {
   readonly hiddenWithoutAdmin: readonly string[];
   readonly callBudget: number;
   readonly dailyQuota: number | null;
+  /** The workspace's write policy (ADR-0021). */
+  readonly writePolicy: WritePolicy;
+  /**
+   * The workspace allows writes and a scope this caller reaches has an admin credential and "allow writes". Whether
+   * the caller has the `writes` group is `groups`.
+   */
+  readonly writesAvailable: boolean;
   readonly resolvedAt: number;
 }
 
@@ -93,15 +101,21 @@ function registryFor(tools: readonly ToolDefinition[]): ToolRegistry {
 /** The group that decides who may read admin data (ADR-0020). */
 export const ADMIN_GROUP = 'admin';
 
+/** The group that decides who may propose and approve writes (ADR-0021). */
+export const WRITES_GROUP = 'writes';
+
 /**
  * The groups a grant leaves of a workspace's groups. A grant with `groups: null` means "every group of the workspace
- * except `admin`": the admin group (the store's search configuration and analytics, read through a credential that can
- * write) is never implied. It is given only by naming it in the grant, which only the owner may do (ADR-0020). So
- * enabling `admin` on a workspace later never reaches the existing all-groups grants.
+ * except `admin` and `writes`": neither the admin group (the store's search configuration and analytics, read through a
+ * credential that can write) nor the writes group is ever implied. Each is given only by naming it in the grant, which
+ * only the owner may do (ADR-0020, ADR-0021). So enabling one on a workspace later never reaches the existing
+ * all-groups grants.
  */
 export function grantGroups(workspaceGroups: readonly string[], grant: readonly string[] | null): string[] {
   const servable = workspaceGroups.filter((g) => (TOOL_GROUPS as readonly string[]).includes(g));
-  return grant === null ? servable.filter((g) => g !== ADMIN_GROUP) : intersect(servable, grant);
+  return grant === null
+    ? servable.filter((g) => g !== ADMIN_GROUP && g !== WRITES_GROUP)
+    : intersect(servable, grant);
 }
 
 /** True when this grant gives the admin group on this workspace: named in the grant, and the workspace has it. */
@@ -164,7 +178,21 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
         credentialKinds.get(s.adminCredentialId) === 'admin-key-pair' &&
         !isOptimizerConfig(s.config),
     );
-  const selection = { groups, adminAvailable, ...(allowed ? { allowed } : {}) };
+  // Writes (ADR-0021): only a stored workspace whose policy is on, through a reachable scope with an admin credential
+  // that an owner allows writes on. Pass-through and personal scopes never write.
+  const writePolicy = workspace.writePolicy ?? 'off';
+  const writesAvailable =
+    workspace.mode === 'stored' &&
+    writePolicy !== 'off' &&
+    rows.scopes.some(
+      (s) =>
+        (wantedScopes === undefined || wantedScopes.has(s.name)) &&
+        s.adminWrites === true &&
+        s.adminCredentialId != null &&
+        credentialKinds.get(s.adminCredentialId) === 'admin-key-pair' &&
+        !isOptimizerConfig(s.config),
+    );
+  const selection = { groups, adminAvailable, writesAvailable, ...(allowed ? { allowed } : {}) };
   const tools = registry.select({ ...selection, maxCost: budget });
   if (tools.length === 0) return DENIED;
   const hiddenByBudget = registry.hiddenByBudget({ ...selection, maxCost: budget }).map((t) => t.name);
@@ -224,6 +252,8 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
       hiddenWithoutAdmin: Object.freeze(hiddenWithoutAdmin),
       callBudget: budget,
       dailyQuota: workspace.dailyQuota,
+      writePolicy,
+      writesAvailable,
       resolvedAt: deps.now,
     }),
   };
@@ -288,6 +318,7 @@ async function adminFor(
     privateKey: pair.privateKey,
     gateway: credential.gateway,
     id: credential.id,
+    ...(row.adminWrites === true ? { writes: true } : {}),
   };
   if (adminProblems(admin).length > 0) {
     options.onSkippedAdmin?.(row.name, 'invalid');

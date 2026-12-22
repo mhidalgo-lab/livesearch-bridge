@@ -51,8 +51,7 @@ export interface ChangePreview {
  * `applying`: claimed, a mutation may be on its way. `failed`: nothing changed. `unknown`: the outcome could not be
  * confirmed. A pending change past its expiry reads as `expired`.
  */
-export type ChangeStatus =
-  'pending' | 'applying' | 'applied' | 'failed' | 'unknown' | 'rejected' | 'expired';
+export type ChangeStatus = 'pending' | 'applying' | 'applied' | 'failed' | 'unknown' | 'rejected' | 'expired';
 export type ApprovalVia = 'elicitation' | 'page';
 
 export interface ChangeRecord {

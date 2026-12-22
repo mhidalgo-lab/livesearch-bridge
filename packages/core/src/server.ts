@@ -174,7 +174,9 @@ const APPROVAL_KEY = 'approval';
  */
 export function interactionOf(server: McpServer, mcp: ServerContext): Interaction {
   const envelope = mcp.mcpReq.envelope as Record<string, unknown> | undefined;
-  const declared = (envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities()) as { elicitation?: Record<string, unknown> } | undefined;
+  const declared = (envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities()) as
+    | { elicitation?: Record<string, unknown> }
+    | undefined;
   const elicitation = declared?.elicitation;
   const canElicit =
     elicitation !== undefined && (Object.keys(elicitation).length === 0 || elicitation['form'] !== undefined);

@@ -67,7 +67,7 @@ export const createSynonymGroup: ToolDefinition = defineWriteTool({
   name: 'create_synonym_group',
   title: 'Create a synonym group',
   description:
-    'Propose a new Live Search synonym group for a scope, one_way or equivalent. A person must approve the exact change before anything is written; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. Check list_synonyms first: a word that is already in a group belongs in update_synonym_group.',
+    'Propose a new Live Search synonym group for a scope, one_way or equivalent. A person must approve the exact change before anything is written; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. Check list_synonyms first: a word that is already in a group belongs in update_synonym_group. Not paged.',
   kind: 'write',
   planCost: 1,
   input: {
@@ -100,7 +100,7 @@ export const updateSynonymGroup: ToolDefinition = defineWriteTool({
   name: 'update_synonym_group',
   title: 'Update a synonym group',
   description:
-    'Propose a change to one existing synonym group: add or remove terms, or change its anchor or type. A person must approve the exact before and after; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. list_synonyms shows ids and current terms.',
+    'Propose a change to one existing synonym group: add or remove terms, or change its anchor or type. A person must approve the exact before and after; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. list_synonyms shows ids and current terms. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: {
@@ -129,7 +129,11 @@ export const updateSynonymGroup: ToolDefinition = defineWriteTool({
       throw invalid('The same term is in add_terms and remove_terms.');
     const terms = unique([...current.filter((t) => !gone.has(key(t))), ...args.add_terms]);
     const type =
-      args.type === undefined ? (before['type'] as string) : args.type === 'one_way' ? 'ONE_WAY' : 'EQUIVALENT';
+      args.type === undefined
+        ? (before['type'] as string)
+        : args.type === 'one_way'
+          ? 'ONE_WAY'
+          : 'EQUIVALENT';
     const anchor = args.anchor ?? (before['anchor'] as string);
     checkGroup(type, anchor, terms);
     return {
@@ -148,7 +152,7 @@ export const deleteSynonymGroup: ToolDefinition = defineWriteTool({
   name: 'delete_synonym_group',
   title: 'Delete a synonym group',
   description:
-    'Propose deleting one whole synonym group by id. A person must approve it; you cannot, and it is live for shoppers once approved. To take out single words use update_synonym_group. Use dry_run to only preview. undo_change can propose bringing the group back.',
+    'Propose deleting one whole synonym group by id. A person must approve it; you cannot, and it is live for shoppers once approved. To take out single words use update_synonym_group. Use dry_run to only preview. undo_change can propose bringing the group back. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: { id: itemIdArg('synonym group') },

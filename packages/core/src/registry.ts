@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import { isWriteTool } from './writes/define.ts';
 import { TOOL_GROUPS, type ToolDefinition, type ToolGroup } from './tool.ts';
+import { isWriteTool } from './writes/define.ts';
 
 const NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
@@ -89,7 +89,9 @@ export class ToolRegistry {
     }
     if (def.kind !== 'read') {
       if (def.group !== 'writes')
-        throw new RegistryError(`Tool "${def.name}" is "${def.kind}": only the writes group may write (ADR-0021).`);
+        throw new RegistryError(
+          `Tool "${def.name}" is "${def.kind}": only the writes group may write (ADR-0021).`,
+        );
       if (!isWriteTool(def))
         throw new RegistryError(`Tool "${def.name}" must be made with defineWriteTool (ADR-0021).`);
       if (!/a person (must|has to) approve/i.test(def.description))

@@ -2,7 +2,7 @@
 
 # Tool reference
 
-Every tool is read-only. "Cost" is the most Live Search requests one call can make; a call stops when the per-call budget (`LB_CALL_BUDGET`, default 20) runs out.
+Tools are read-only, except those of the opt-in `writes` group, which propose a change that a person must approve (docs/guide/writes.md). "Cost" is the most Live Search requests one call can make; a call stops when the per-call budget (`LB_CALL_BUDGET`, default 20) runs out.
 
 | Tool | Group | Cost |
 |---|---|---|
@@ -25,6 +25,11 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | [`get_merchandising_rule`](#get_merchandising_rule) | admin | 1 |
 | [`explain_query_rules`](#explain_query_rules) | admin | 3 |
 | [`get_facet_config`](#get_facet_config) | admin | 4 |
+| [`create_synonym_group`](#create_synonym_group) | writes | 4 |
+| [`update_synonym_group`](#update_synonym_group) | writes | 4 |
+| [`delete_synonym_group`](#delete_synonym_group) | writes | 4 |
+| [`list_changes`](#list_changes) | writes | 0 |
+| [`undo_change`](#undo_change) | writes | 4 |
 
 ## whoami
 
@@ -270,3 +275,59 @@ Every tool is read-only. "Cost" is the most Live Search requests one call can ma
 | `include_unfaceted` | boolean |  | Also list attributes that are filterable in search but have no facet. Default true. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## create_synonym_group
+
+**Create a synonym group.** Propose a new Live Search synonym group for a scope, one_way or equivalent. A person must approve the exact change before anything is written; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. Check list_synonyms first: a word that is already in a group belongs in update_synonym_group. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `type` | `one_way` \| `equivalent` | yes | one_way: searching the anchor also finds the terms, not the other way round. equivalent: every word finds every other. |
+| `anchor` | string |  | The word people search for (one_way only), e.g. "jacket". |
+| `terms` | array | yes | The synonyms, without the anchor, e.g. ["parka","anorak"]. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## update_synonym_group
+
+**Update a synonym group.** Propose a change to one existing synonym group: add or remove terms, or change its anchor or type. A person must approve the exact before and after; you cannot approve it, and it is live for shoppers once approved. Use dry_run to only preview. list_synonyms shows ids and current terms. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the synonym group, exactly as listed. |
+| `add_terms` | array |  | Terms to add. |
+| `remove_terms` | array |  | Terms to remove, as list_synonyms shows them (upper and lower case do not matter). |
+| `type` | `one_way` \| `equivalent` |  | one_way: searching the anchor also finds the terms, not the other way round. equivalent: every word finds every other. |
+| `anchor` | string |  | The word people search for (one_way only), e.g. "jacket". |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## delete_synonym_group
+
+**Delete a synonym group.** Propose deleting one whole synonym group by id. A person must approve it; you cannot, and it is live for shoppers once approved. To take out single words use update_synonym_group. Use dry_run to only preview. undo_change can propose bringing the group back. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id of the synonym group, exactly as listed. |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |
+
+## list_changes
+
+**List proposed and applied changes.** List recent changes the write tools proposed for synonyms and merchandising rules, newest first: what each one does, its scope and whether it is pending, applied, rejected, expired, failed or unknown. Pass id for one change in full. Use it after a person had time to approve a change, or to find the id for undo_change. Raise limit to see more. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string |  | Change id, as list_changes or a write tool shows it (chg_…). |
+| `limit` | integer |  | Rows per page (1-50). |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## undo_change
+
+**Undo a change.** Propose taking back a change a write tool applied to a synonym group, search rule or category rule: the item goes back to how it was before. Refused when the item was changed again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Change id, as list_changes or a write tool shows it (chg_…). |
+| `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
+| `dry_run` | boolean |  | true: show what would change and stop, without asking anyone to approve. |

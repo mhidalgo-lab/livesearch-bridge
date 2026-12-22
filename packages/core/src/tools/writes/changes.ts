@@ -36,7 +36,7 @@ export const listChanges: ToolDefinition = defineTool({
   name: 'list_changes',
   title: 'List proposed and applied changes',
   description:
-    'List recent changes the write tools proposed for synonyms and merchandising rules, newest first: what each one does, its scope and whether it is pending, applied, rejected, expired, failed or unknown. Pass id for one change in full. Use it after a person had time to approve a change, or to find the id for undo_change. Not paged: raise limit to see more.',
+    'List recent changes the write tools proposed for synonyms and merchandising rules, newest first: what each one does, its scope and whether it is pending, applied, rejected, expired, failed or unknown. Pass id for one change in full. Use it after a person had time to approve a change, or to find the id for undo_change. Raise limit to see more. Not paged.',
   kind: 'read',
   group: 'writes',
   cost: 0,
@@ -86,7 +86,7 @@ export const undoChange: ToolDefinition = defineWriteTool({
   name: 'undo_change',
   title: 'Undo a change',
   description:
-    'Propose taking back a change a write tool applied to a synonym group, search rule or category rule: the item goes back to how it was before. Refused when the item was changed again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id.',
+    'Propose taking back a change a write tool applied to a synonym group, search rule or category rule: the item goes back to how it was before. Refused when the item was changed again since. The undo is a change like any other: a person must approve it before anything is written. Use list_changes to find the id. Not paged.',
   kind: 'destructive',
   planCost: 1,
   input: { id: changeId },

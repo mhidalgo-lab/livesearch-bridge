@@ -162,7 +162,9 @@ export const isDefinedMutation = (doc: unknown): boolean =>
 export const definedMutations = (): readonly MutationDocument<Record<string, unknown>>[] => MUTATIONS;
 
 /** The same rules as `defineDocument`, for exactly one named mutation. */
-export function defineMutation<TVars extends Record<string, unknown>>(query: string): MutationDocument<TVars> {
+export function defineMutation<TVars extends Record<string, unknown>>(
+  query: string,
+): MutationDocument<TVars> {
   const op = OPERATION_RE.exec(query);
   if (!op?.[2] || op[1] !== 'mutation')
     throw new DocumentError('Write documents must start with a named mutation.');

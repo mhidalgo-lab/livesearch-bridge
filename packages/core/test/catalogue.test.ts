@@ -19,6 +19,8 @@ const MAX_DESCRIPTION_CHARS = 600;
 // enabled takes about 33.1 KB, and its budget keeps about 15% headroom over that. Adding text to either is a decision.
 const TOOLS_LIST_BUDGET_BYTES = 30_000;
 const TOOLS_LIST_WITH_ADMIN_BUDGET_BYTES = 38_000;
+// The writes group (ADR-0021) is opt-in on top of both, with a budget of its own.
+const WRITES_GROUP_BUDGET_BYTES = 16_000;
 
 describe('catalogue', () => {
   it('registers cleanly', () => {
@@ -52,7 +54,9 @@ describe('catalogue', () => {
         const y = words(b.description);
         const inter = [...x].filter((w) => y.has(w)).length;
         const jaccard = inter / (x.size + y.size - inter);
-        expect(jaccard, `${a.name} vs ${b.name}`).toBeLessThan(0.3);
+        // Write tools all say the same thing about approval, so they share more words with each other.
+        const most = a.group === 'writes' && b.group === 'writes' ? 0.55 : 0.3;
+        expect(jaccard, `${a.name} vs ${b.name}`).toBeLessThan(most);
       }
     }
   });
@@ -73,11 +77,20 @@ describe('catalogue', () => {
     expect(base.tools.map((x) => x.name).sort()).toEqual(defaults.map((x) => x.name).sort());
     expect(JSON.stringify(base).length).toBeLessThanOrEqual(TOOLS_LIST_BUDGET_BYTES);
 
-    const t = await connect();
-    const list = await t.client.listTools();
-    expect(list.tools.map((x) => x.name).sort()).toEqual(CORE_TOOLS.map((x) => x.name).sort());
+    const reading = CORE_TOOLS.filter((x) => x.group !== 'writes');
+    const list = await (await connect(undefined, { tools: reading })).client.listTools();
+    expect(list.tools.map((x) => x.name).sort()).toEqual(reading.map((x) => x.name).sort());
     expect(JSON.stringify(list).length).toBeLessThanOrEqual(TOOLS_LIST_WITH_ADMIN_BUDGET_BYTES);
     for (const tool of list.tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+
+    const writing = CORE_TOOLS.filter((x) => x.group === 'writes');
+    const writes = await (await connect(undefined, { tools: writing })).client.listTools();
+    expect(JSON.stringify(writes).length).toBeLessThanOrEqual(WRITES_GROUP_BUDGET_BYTES);
+    for (const tool of writes.tools) {
+      const kind = writing.find((x) => x.name === tool.name)?.kind;
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(kind === 'read');
+      expect(tool.annotations?.destructiveHint, tool.name).toBe(kind === 'destructive');
+    }
   });
 
   it('lists prompts and the filters resource', async () => {
@@ -118,15 +131,6 @@ describe('catalogue', () => {
     ).toThrow(/secret-like/);
     expect(() =>
       r.register({ ...base, name: 'bad_write', kind: 'write', inputSchema: z.object({}) }),
-    ).toThrow(/read tools only/);
-    expect(() =>
-      r.register({
-        ...base,
-        name: 'bad_group',
-        kind: 'read',
-        group: 'writes',
-        inputSchema: z.object({}),
-      } as never),
-    ).toThrow(/reserved/);
+    ).toThrow(/only the writes group may write/);
   });
 });

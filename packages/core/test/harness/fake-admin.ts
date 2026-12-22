@@ -90,7 +90,15 @@ export interface FakeAdminOptions {
   readonly environmentId?: string;
   /** Answers by root field, added to the defaults. */
   readonly answers?: Readonly<Record<string, AdminAnswer>>;
+  /**
+   * Accept the four mutations the write pipeline sends and keep their effect, like the service does (write probe,
+   * 2026-12-22): the lists are replaced whole and defaults are filled in. Default false: every mutation is refused.
+   */
+  readonly writable?: boolean;
 }
+
+/** How the next mutation goes wrong. `lost`: it is stored but the answer never comes (a timeout after the write). */
+export type MutationFault = 'reject' | 'unavailable' | 'lost' | 'ignored';
 
 const b64urlToBytes = (text: string): Uint8Array => {
   const b64 = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
@@ -292,6 +300,12 @@ export class FakeAdmin {
   readonly requests: RecordedAdminRequest[] = [];
   /** Mutations the fake was sent and refused (tests assert it stays empty). */
   readonly refusedMutations: string[] = [];
+  /** Mutations that were accepted, in order (`writable` only). */
+  readonly mutations: RecordedAdminRequest[] = [];
+  /** Makes the next mutation go wrong. */
+  nextFault: MutationFault | undefined;
+  /** Runs before each accepted mutation: a test can change the state behind the pipeline's back. */
+  beforeMutation: (() => void) | undefined;
   readonly answers: Record<string, AdminAnswer>;
   readonly #opts: FakeAdminOptions;
   #failures = 0;
@@ -300,6 +314,32 @@ export class FakeAdmin {
   constructor(options: FakeAdminOptions = {}) {
     this.#opts = options;
     this.answers = { ...defaultAnswers(), ...(options.answers ?? {}) };
+    if (options.writable === true) {
+      this.answers['defaultQueryRule'] ??= { defaultQueryRule: null };
+      // One category without a rule beside the default one, and details that follow the list.
+      (this.answers['categoryRules'] as { categoryRules: unknown[] }).categoryRules.push({
+        ruleId: null,
+        rankingType: null,
+        trendingWindow: null,
+        applyToSubcategories: null,
+        parentRuleId: null,
+        ruleUpdated: null,
+        categoryId: '11',
+        categoryName: 'Lighting',
+        level: 3,
+        parentId: 10,
+        children: [],
+        urlPath: 'camping/lighting',
+        path: 'camping/lighting',
+        rankingBoost: null,
+      });
+      this.answers['categoryRuleDetail'] ??= (c: AdminCall) => {
+        const all = (this.answers['categoryRules'] as { categoryRules: Array<Record<string, unknown>> })
+          .categoryRules;
+        const hit = all.find((x) => x['path'] === c.variables['path'] && x['ruleId']);
+        return hit === undefined ? null : { events: [], ...hit };
+      };
+    }
   }
 
   /**
@@ -360,6 +400,7 @@ export class FakeAdmin {
       claims === undefined
     )
       return new Response(null, { status: 403 });
+    if (this.#opts.writable === true && /^\s*mutation\s/.test(query)) return this.#mutate(call);
     if (!/^\s*query\s/.test(query)) {
       this.refusedMutations.push(call.operationName);
       return json({ errors: [{ message: 'The fake admin upstream is read-only.' }] }, 400);
@@ -405,6 +446,63 @@ export class FakeAdmin {
     }
     return json(errors.length > 0 ? { data, errors } : { data });
   };
+
+  #mutate(call: RecordedAdminRequest): Response {
+    const fault = this.nextFault;
+    this.nextFault = undefined;
+    if (fault === 'reject') return json({ errors: [{ message: 'Validation error(s)' }] }, 400);
+    if (fault === 'unavailable') return new Response('unavailable', { status: 503 });
+    this.beforeMutation?.();
+    this.mutations.push(call);
+    const field = call.rootFields[0] as string;
+    const ok = () => json({ data: { [field]: { message: 'OK' } } });
+    if (fault === 'ignored') return ok();
+    const event = (e: Record<string, unknown>, slot: number) => ({
+      ...e,
+      action: { slot, ...(e['action'] as object) },
+      notes: e['notes'] ?? '',
+    });
+    const v = call.variables;
+    if (field === 'synonyms') this.answers['synonyms'] = { synonymsGroups: v['items'] };
+    else if (field === 'queryRules')
+      this.answers['queryRules'] = {
+        queryRules: (v['items'] as Array<Record<string, unknown>>).map((r) => ({
+          description: '',
+          queryConditionGroup: null,
+          timeframe: null,
+          preview: false,
+          rankingType: 'NONE',
+          trendingWindow: 'THREE',
+          ruleType: 'SEARCH_QUERY',
+          rankingBoost: 5,
+          lastUpdatedAt: '2026-12-22T04:00:00.000000Z',
+          ...r,
+          events: ((r['events'] as Array<Record<string, unknown>>) ?? []).map((e) => event(e, -1)),
+        })),
+      };
+    else if (field === 'categoryRule') {
+      const rule = v['rule'] as Record<string, unknown>;
+      const known = this.answers['categoryRules'] as { categoryRules: Array<Record<string, unknown>> };
+      const category = known.categoryRules.find((c) => c['categoryId'] === rule['categoryId']);
+      if (category === undefined) return json({ errors: [{ message: 'Unknown category' }] }, 400);
+      Object.assign(category, {
+        trendingWindow: null,
+        parentRuleId: null,
+        rankingBoost: 5,
+        ruleUpdated: '2026-12-22T04:00:00.000Z',
+        ...rule,
+        ruleId: rule['ruleId'] ?? `crule-new-${this.mutations.length}`,
+        events: ((rule['events'] as Array<Record<string, unknown>>) ?? []).map((e) => event(e, 0)),
+      });
+      delete category['preview'];
+    } else if (field === 'deleteCategoryRule') {
+      const known = this.answers['categoryRules'] as { categoryRules: Array<Record<string, unknown>> };
+      const category = known.categoryRules.find((c) => c['categoryId'] === v['categoryId']);
+      if (category) Object.assign(category, { ruleId: null, rankingType: null, events: null });
+    } else return json({ errors: [{ message: `Cannot query field "${field}"` }] }, 400);
+    if (fault === 'lost') throw new TypeError('connection reset');
+    return ok();
+  }
 
   /** The claims when `x-gw-signature` is a valid RS256 JWT of the test key pair that has not expired. */
   async #verify(headers: Record<string, string>): Promise<Record<string, unknown> | undefined> {

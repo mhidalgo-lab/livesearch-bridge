@@ -4,13 +4,26 @@ import { z } from 'zod';
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
 import { type AdminScope, describeScope, requireWriteScope, writeKey } from '../livesearch/scope.ts';
-import { shapeResult } from '../output/result.ts';
+import { type RowsBlock, shapeResult } from '../output/result.ts';
 import type { InputSchema, ToolDefinition, ToolOutput } from '../tool.ts';
 import { scopeArg } from '../tools/common.ts';
 import { APPLY_COST, type ApplyResult, applyChange } from './apply.ts';
-import { approvalMessage, changeTitle, diffRows, LIVE_TEXT, MAX_ELICITATION_CHARS, NOT_LIVE_TEXT } from './describe.ts';
+import {
+  approvalMessage,
+  changeTitle,
+  diffRows,
+  LIVE_TEXT,
+  MAX_ELICITATION_CHARS,
+  NOT_LIVE_TEXT,
+} from './describe.ts';
 import { sameItem, sha256Hex } from './state.ts';
-import { CHANGE_TTL_MS, type ChangePlan, type ChangeRecord, MAX_PENDING_CHANGES, type WriteHost } from './types.ts';
+import {
+  CHANGE_TTL_MS,
+  type ChangePlan,
+  type ChangeRecord,
+  MAX_PENDING_CHANGES,
+  type WriteHost,
+} from './types.ts';
 
 const writeShape = {
   scope: scopeArg,
@@ -45,7 +58,8 @@ export interface WriteToolSpec<S extends z.ZodRawShape> {
 
 const MADE = new WeakSet<object>();
 /** True only for tools `defineWriteTool` made: the registry accepts no other tool that writes. */
-export const isWriteTool = (def: unknown): boolean => typeof def === 'object' && def !== null && MADE.has(def);
+export const isWriteTool = (def: unknown): boolean =>
+  typeof def === 'object' && def !== null && MADE.has(def);
 
 const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -60,7 +74,9 @@ export function requireWriteHost(ctx: ToolContext): WriteHost {
 const storeViewOf = (scope: AdminScope): string => `${scope.environment}, store view ${scope.storeViewCode}`;
 
 /** The change as rows: the same diff the person sees. */
-export function changeBlocks(change: Pick<ChangeRecord, 'target' | 'before' | 'after' | 'preview'>) {
+export function changeBlocks(
+  change: Pick<ChangeRecord, 'target' | 'before' | 'after' | 'preview'>,
+): RowsBlock[] {
   return [
     {
       source: 'proposed change',
@@ -146,10 +162,7 @@ export function defineWriteTool<S extends z.ZodRawShape>(spec: WriteToolSpec<S>)
     }
 
     const scopeName = await spec.scopeName?.(args, ctx, host);
-    const scope = requireWriteScope(
-      ctx.scopes.get(scopeName ?? scopeInput),
-      spec.name,
-    );
+    const scope = requireWriteScope(ctx.scopes.get(scopeName ?? scopeInput), spec.name);
     const plan = await spec.plan(args, ctx, scope, host);
     const now = ctx.clock.now();
     const nonce = hex(ctx.random.bytes(16));

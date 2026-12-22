@@ -14,7 +14,7 @@ export interface DiffRow {
 // Characters a person cannot see or that reorder what they see. An approval shows them as codes instead of hiding them.
 const HIDDEN_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: showing control characters is the point.
-  /[\u0000-\u001F\u007F-\u00A0\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB]|[\u{E0000}-\u{E0FFF}]/gu;
+  /[\u0000-\u001F\u007F-\u00A0\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\u3164\uFEFF\uFFA0\uFFF0-\uFFFB]|\u034F|[\u180B-\u180D\u180F]|[\uFE00-\uFE0F]|[\u{E0000}-\u{E0FFF}]/gu;
 
 /** Text with invisible and direction characters written as `\u{202E}`. */
 export const visible = (text: string): string =>
@@ -22,8 +22,13 @@ export const visible = (text: string): string =>
 
 /** Quoted, so where a value starts and ends cannot be faked by its content. */
 const q = (value: unknown): string =>
-  `"${visible(String(value ?? '')).replace(/\\(?!u\{)/g, '\\\\').replace(/"/g, '\\"')}"`;
-const words = (value: unknown): string => String(value ?? '').toLowerCase().replace(/_/g, ' ');
+  `"${visible(String(value ?? ''))
+    .replace(/\\(?!u\{)/g, '\\\\')
+    .replace(/"/g, '\\"')}"`;
+const words = (value: unknown): string =>
+  String(value ?? '')
+    .toLowerCase()
+    .replace(/_/g, ' ');
 type Raw = Record<string, unknown>;
 
 function fields(target: ChangeTarget, item: WriteItem | null): Map<string, string> {
@@ -74,9 +79,7 @@ function fields(target: ChangeTarget, item: WriteItem | null): Map<string, strin
 }
 
 /** Every field that differs, and for a new or deleted item every field. */
-export function diffRows(
-  change: Pick<ChangeRecord, 'target' | 'before' | 'after'>,
-): DiffRow[] {
+export function diffRows(change: Pick<ChangeRecord, 'target' | 'before' | 'after'>): DiffRow[] {
   const before = fields(change.target, change.before);
   const after = fields(change.target, change.after);
   return [...new Set([...before.keys(), ...after.keys()])]
@@ -107,7 +110,8 @@ export function itemLabel(change: Pick<ChangeRecord, 'target' | 'before' | 'afte
 }
 
 export const LIVE_TEXT = 'LIVE: shoppers see this as soon as you approve.';
-export const NOT_LIVE_TEXT = 'Not live: shoppers see no difference until the rule is enabled or its schedule starts.';
+export const NOT_LIVE_TEXT =
+  'Not live: shoppers see no difference until the rule is enabled or its schedule starts.';
 
 /** The whole change in plain text, for an elicitation. */
 export function approvalMessage(change: ChangeRecord, storeView: string): string {
@@ -123,7 +127,11 @@ export function approvalMessage(change: ChangeRecord, storeView: string): string
         ? [`  ${r.field}: ${r.after}`]
         : change.after === null
           ? [`  ${r.field}: ${r.before}`]
-          : [`  ${r.field}:`, `    now:   ${r.before || '(not set)'}`, `    after: ${r.after || '(not set)'}`],
+          : [
+              `  ${r.field}:`,
+              `    now:   ${r.before || '(not set)'}`,
+              `    after: ${r.after || '(not set)'}`,
+            ],
     ),
   ].join('\n');
 }

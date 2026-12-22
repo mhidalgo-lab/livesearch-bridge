@@ -6,7 +6,7 @@
 ## Context
 
 ADR-0010 asks for a design before any write code: enablement, preview, diff, approval outside the model, audit and undo.
-A write probe on a testing data space (`spikes/livesearch-admin/write-probe.ts`, `docs/RESEARCH.md` "Admin API") showed
+A write probe on a testing data space (`docs/RESEARCH.md` "Admin API") showed
 what the admin API gives us:
 
 - `synonyms` and `queryRules` **replace the whole list** of a store view. What the list leaves out is deleted. There is

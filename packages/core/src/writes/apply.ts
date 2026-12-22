@@ -83,9 +83,13 @@ export async function applyChange(
         hint: 'It needs its approval page.',
       });
   } else if (host.policy === 'second-person' && approval.by === change.requesterId)
-    throw new LbError(ErrorCode.ApprovalInvalid, 'This workspace needs a second person to approve a change.', {
-      hint: 'Ask someone else with the writes group to open the approval page.',
-    });
+    throw new LbError(
+      ErrorCode.ApprovalInvalid,
+      'This workspace needs a second person to approve a change.',
+      {
+        hint: 'Ask someone else with the writes group to open the approval page.',
+      },
+    );
   const scope = requireWriteScope(ctx.scopes.get(change.scopeName), change.tool);
   if (writeKey(scope) !== change.writeKey)
     throw new LbError(ErrorCode.Conflict, `Scope "${scope.name}" points at another store view now.`, {

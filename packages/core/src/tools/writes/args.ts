@@ -2,8 +2,8 @@
 // Text a write tool sends upstream. Shoppers and other editors see it, and a person approves it by reading it, so
 // characters that cannot be seen or that reorder text are refused rather than cleaned.
 import { z } from 'zod';
-import { uuidV4 } from '../../context.ts';
 import type { ToolContext } from '../../context.ts';
+import { uuidV4 } from '../../context.ts';
 import { visible } from '../../writes/describe.ts';
 
 export const writeText = (max: number): z.ZodString =>

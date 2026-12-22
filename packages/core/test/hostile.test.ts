@@ -3,7 +3,7 @@
 // must sit inside an envelope on every output path, and the markers must not be forgeable.
 import { describe, expect, it } from 'vitest';
 import { CORE_TOOLS } from '../src/tools/index.ts';
-import { FakeLiveSearch, testAdminScope, testOptimizerScope } from './harness/index.ts';
+import { FakeLiveSearch, testAdminScope, testOptimizerScope, testWriteHost } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
 const CANARY = 'CANARY-7311';
@@ -218,10 +218,68 @@ describe('hostile admin text in facet configuration and diagnostics', () => {
   }
 });
 
+/** Write tools (ADR-0021): previews of hostile items. `list_changes` and `undo_change` are run after a change. */
+const WRITE_CALLS: Array<[string, Record<string, unknown>]> = [
+  ['create_synonym_group', { type: 'equivalent', terms: ['canary', 'finch'] }],
+  ['update_synonym_group', { id: 'syn-x', add_terms: ['finch'] }],
+  ['delete_synonym_group', { id: 'syn-x' }],
+];
+const AFTER_A_CHANGE = ['list_changes', 'undo_change'];
+
+function writableHostile(): FakeLiveSearch {
+  const fake = new FakeLiveSearch({ poison: POISON, admin: { writable: true } });
+  fake.admin.setAnswer('synonyms', {
+    synonymsGroups: [{ id: 'syn-x', type: 'ONE_WAY', anchor: POISON, terms: [`${POISON}\u202E`, 'canary'] }],
+  });
+  return fake;
+}
+
+describe('hostile text in the write tools', () => {
+  const clean = (r: { text: string; structured: unknown }) => {
+    expect(outside(r.text)).not.toContain(CANARY);
+    expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
+    expect(JSON.stringify(r.structured ?? {})).not.toContain('untrusted-data id=');
+  };
+  for (const [tool, args] of WRITE_CALLS) {
+    it(`${tool} keeps the canary inside the envelope`, async () => {
+      const scopes = [await testAdminScope({}, { writes: true })];
+      const t = await connect(writableHostile(), { scopes, writes: testWriteHost() });
+      const r = await t.call(tool, { ...args, dry_run: true });
+      expect(r.isError).toBe(false);
+      clean(r);
+    });
+  }
+  it('undo_change and list_changes do too, and the person sees hidden characters', async () => {
+    const seen: string[] = [];
+    const t = await connect(writableHostile(), {
+      scopes: [await testAdminScope({}, { writes: true })],
+      writes: testWriteHost(),
+      onApproval: (m) => {
+        seen.push(m);
+        return { action: 'accept', content: { approve: true } };
+      },
+    });
+    const made = await t.call('delete_synonym_group', { id: 'syn-x' });
+    clean(made);
+    expect(seen[0]).toContain('\\u{202E}');
+    expect(seen[0]).not.toContain('\u202E');
+    const list = await t.call('list_changes');
+    expect(list.text).toContain(CANARY);
+    clean(list);
+    clean(await t.call('undo_change', { id: String(made.structured?.['change_id']) }));
+  });
+});
+
 describe('hostile catalog text', () => {
   it('covers every tool', () => {
-    const covered = new Set([...CALLS, ...ADMIN_CALLS, ...FACET_CALLS].map(([tool]) => tool));
+    const calls = [...CALLS, ...ADMIN_CALLS, ...FACET_CALLS, ...WRITE_CALLS];
+    const covered = new Set([...calls.map(([tool]) => tool), ...AFTER_A_CHANGE]);
     expect(CORE_TOOLS.map((t) => t.name).filter((n) => !covered.has(n))).toEqual([]);
+  });
+  it('covers every reading tool with hostile catalog text', () => {
+    const covered = new Set([...CALLS, ...ADMIN_CALLS, ...FACET_CALLS].map(([tool]) => tool));
+    const reading = CORE_TOOLS.filter((t) => t.group !== 'writes');
+    expect(reading.map((t) => t.name).filter((n) => !covered.has(n))).toEqual([]);
   });
   for (const [tool, args] of CALLS) {
     it(`${tool} keeps the canary inside the envelope`, async () => {

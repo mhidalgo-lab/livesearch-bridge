@@ -197,7 +197,10 @@ export interface DeviceTokenRow {
   readonly expiresAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
-  /** Who issued it; null or absent: before this was recorded. */
+  /**
+   * Whose authority it carries: its user, when they or an owner issued it (decided then, so it survives a later change of
+   * the issuer); otherwise the issuer, and then it never carries `admin` or `writes`. Null or absent: before 0.8.
+   */
   readonly issuedBy?: string | null | undefined;
 }
 
@@ -311,7 +314,14 @@ export interface OAuthCodeRow {
 
 /** Why a connection ended. Our own codes. */
 export type OAuthRevokedReason =
-  'replaced' | 'user' | 'admin' | 'client' | 'code-reuse' | 'refresh-reuse' | 'user-disabled';
+  | 'replaced'
+  | 'user'
+  | 'admin'
+  | 'client'
+  | 'code-reuse'
+  | 'refresh-reuse'
+  | 'user-disabled'
+  | 'privileged-grant';
 
 /** A connected app ("device"): one per (user, client, workspace) while live (ADR-0019). */
 export interface OAuthConnectionRow {

@@ -2922,7 +2922,8 @@
                                   "client",
                                   "code-reuse",
                                   "refresh-reuse",
-                                  "user-disabled"
+                                  "user-disabled",
+                                  "privileged-grant"
                                 ]
                               },
                               {
@@ -5859,7 +5860,7 @@
       "delete": {
         "operationId": "deleteIdentity",
         "summary": "Unbind a sign-in identity from a user",
-        "description": "The person can sign in with that provider again only through an admin pre-created email match or a setup code. Their sessions stay until they end.\n\nAccess: owner or admin (owner for owners and admins). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "description": "The person can sign in with that provider again only through an admin pre-created email match or a setup code. The sessions that sign-in opened end.\n\nAccess: owner or admin (owner for owners and admins). With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
         "parameters": [
           {
             "name": "id",
@@ -6265,7 +6266,8 @@
                                   "client",
                                   "code-reuse",
                                   "refresh-reuse",
-                                  "user-disabled"
+                                  "user-disabled",
+                                  "privileged-grant"
                                 ]
                               },
                               {

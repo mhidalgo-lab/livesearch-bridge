@@ -7,7 +7,7 @@ import type { Principal } from './env.ts';
 
 /** The id of the untrusted issuer behind the request's credential; undefined when there is none. */
 export async function untrustedIssuer(
-  storage: Pick<Storage, 'getToken' | 'getUser'>,
+  storage: Pick<Storage, 'getToken'>,
   principal: Principal,
 ): Promise<string | undefined> {
   if (principal.via === 'token') {
@@ -15,9 +15,6 @@ export async function untrustedIssuer(
   }
   if (principal.via !== 'session' || principal.session.tokenId === null) return undefined;
   const token = await storage.getToken(principal.session.tokenId);
-  const issuedBy = token?.issuedBy;
-  if (token === undefined || issuedBy === undefined || issuedBy === null || issuedBy === token.userId)
-    return undefined;
-  const issuer = await storage.getUser(issuedBy);
-  return issuer?.role === 'owner' && issuer.disabledAt === null ? undefined : issuedBy;
+  const issuedBy = token?.issuedBy ?? undefined;
+  return issuedBy === token?.userId ? undefined : issuedBy;
 }

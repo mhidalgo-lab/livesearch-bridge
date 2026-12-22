@@ -40,8 +40,10 @@ Pass-through workspaces, personal scopes and Commerce Optimizer scopes never wri
 **People who hold `writes` or `admin` are managed by owners only.** An administrator who could mint a token for such a
 person, or change their email or sign-in, could act as them, and even be both people of a `second-person` workspace. So
 those actions are the owner's, checked in the statement that writes. A token issued by somebody who is neither its user nor
-an owner does not carry the two groups, so one made before the grant does not help either. An administrator can still take
-access away. In a workspace that writes, the tool list, the default scope, enabling it again and deleting it are the
+an owner does not carry the two groups. What was prepared before the grant does not help either: a first grant of one of
+the groups ends the person's sessions, connected apps, codes, linked sign-ins and tokens issued by others, and they sign
+in again with the email the owner sees. An administrator can still take
+access away. In a workspace that writes, the tool list, the call budget, the default scope, enabling it again and deleting it are the
 owner's too. An OAuth connection gets `writes` only when the person consented to it with writes on.
 
 ### A write tool only proposes

@@ -497,6 +497,7 @@ export async function exportBundle(
         expiresAt: t.expiresAt,
         lastUsedAt: t.lastUsedAt,
         revokedAt: t.revokedAt,
+        issuedBy: t.issuedBy ?? null,
       })),
     identities: identityLists.flat().map((i) => ({
       id: i.id,

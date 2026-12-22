@@ -371,7 +371,8 @@ describe('giving writes or admin (ADR-0021)', () => {
     const page = await html(await w.get(locationOf(created), w.owner));
     expect(page).toContain('Check who this is');
     expect(page).toContain('adm@example.test');
-    expect(page).toContain('github');
+    expect(page).toContain('for the first time signs');
+    expect(await w.h.storage.listIdentities('adm')).toEqual([]);
     expect(await html(await w.get(locationOf(created).split('?')[0] as string, w.admin))).not.toContain(
       'Check who this is',
     );

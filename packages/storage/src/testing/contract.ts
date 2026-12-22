@@ -647,6 +647,65 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
     });
 
     describe('grants', () => {
+      test('unlinking a sign-in ends the sessions it opened, and no others', async (s) => {
+        await s.createUser(user('u1'), audit('a'));
+        await s.bindIdentity(identity('i1', 'u1'), audit('b'));
+        await s.createSession(session('a1', 'u1'), 5, T0, audit('x'));
+        await s.createSession(session('a2', 'u1', { provider: 'github' }), 5, T0, audit('x'));
+        await s.deleteIdentity('i1', audit('c'), { unmanagedUser: 'u1' });
+        expect((await s.getSession('a1'))?.revokedAt).not.toBeNull();
+        expect((await s.getSession('a2'))?.revokedAt).toBeNull();
+      });
+
+      test('a first privileged grant ends what somebody else may have opened as this person', async (s) => {
+        const live = async (id: string) => (await s.getSession(id))?.revokedAt === null;
+        for (const u of ['owner', 'u1', 'u2']) await s.createUser(user(u), audit('a'));
+        for (const w of ['w1', 'w2']) await s.createWorkspace(workspace(w), [], audit('a'));
+        for (const [id, u] of [
+          ['a1', 'u1'],
+          ['a2', 'u2'],
+          ['a0', 'owner'],
+        ] as const)
+          await s.createSession(session(id, u), 5, T0, audit('x'));
+        await s.createSetupCode(setupCode('c1', { userId: 'u1' }), audit('x'));
+        for (const u of ['u1', 'owner']) await s.bindIdentity(identity(`i-${u}`, u), audit('x'));
+        for (const [id, issuedBy] of [
+          ['own', 'u1'],
+          ['old', null],
+          ['theirs', 'u2'],
+        ] as const)
+          await s.createToken(token(id, 'u1', { issuedBy }), audit('x'));
+        const tokens = async () =>
+          Promise.all(['own', 'old', 'theirs'].map(async (id) => (await s.getToken(id))?.revokedAt === null));
+        // An ordinary grant ends nothing.
+        await s.createGrant(
+          grant('g1', 'w1', 'u1', { groups: ['catalog'] }),
+          audit('a', { userId: 'owner' }),
+        );
+        expect(await live('a1')).toBe(true);
+        expect(await tokens()).toEqual([true, true, true]);
+        expect(await s.listIdentities('u1')).toHaveLength(1);
+        await s.updateGrant('g1', { groups: ['catalog', 'writes'] }, audit('b', { userId: 'owner' }), {
+          expectGroups: ['catalog'],
+        });
+        expect([await live('a1'), await live('a2')]).toEqual([false, true]);
+        expect(await s.findUsableSetupCode(setupCode('c1').hash, T0 + 1)).toBeUndefined();
+        expect(await tokens()).toEqual([true, false, false]);
+        expect(await s.listIdentities('u1')).toEqual([]);
+        // Somebody who already holds one of the groups stays signed in.
+        await s.createSession(session('a3', 'u1'), 5, T0, audit('x'));
+        await s.createGrant(grant('g2', 'w2', 'u1', { groups: ['admin'] }), audit('a', { userId: 'owner' }));
+        expect(await live('a3')).toBe(true);
+        // A new grant counts too, and an owner naming themselves keeps their session.
+        await s.createGrant(grant('g3', 'w1', 'u2', { groups: ['admin'] }), audit('a', { userId: 'owner' }));
+        await s.createGrant(
+          grant('g4', 'w1', 'owner', { groups: ['writes'] }),
+          audit('a', { userId: 'owner' }),
+        );
+        expect([await live('a2'), await live('a0')]).toEqual([false, true]);
+        expect(await s.listIdentities('owner')).toHaveLength(1);
+      });
+
       test('create, get, list with filters, update, delete', async (s) => {
         await s.createUser(user('u1'), audit('a'));
         await s.createUser(user('u2'), audit('a'));
@@ -1049,11 +1108,11 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await s.createUser(user('m1'), audit('a1'));
         await s.createUser(user('boss', { role: 'owner' }), audit('a2'));
         await s.createWorkspace(workspace('w1'), [], audit('a3'));
-        await s.createToken(token('tk1', 'm1', { issuedBy: 'boss' }), audit('a4'), { unmanaged: true });
-        await s.createToken(token('tk2', 'm1', { issuedBy: 'somebody' }), audit('a5'));
-        await s.bindIdentity(identity('i1', 'm1'), audit('a6'));
         expect(await s.holdsManagedGrant('m1')).toBe(false);
         await s.createGrant(grant('g1', 'w1', 'm1', { groups: ['writes'] }), audit('a7'));
+        await s.createToken(token('tk1', 'm1', { issuedBy: 'm1' }), audit('a4'));
+        await s.createToken(token('tk2', 'm1', { issuedBy: 'boss' }), audit('a5'));
+        await s.bindIdentity(identity('i1', 'm1'), audit('a6'));
         expect(await s.holdsManagedGrant('m1')).toBe(true);
 
         const refused = async (p: Promise<unknown>) => expect(p).rejects.toBeInstanceOf(StorageGuardError);

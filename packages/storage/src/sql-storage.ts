@@ -710,6 +710,51 @@ const OWNER_KEPT = `((SELECT COUNT(*) FROM users WHERE role = 'owner' AND disabl
 const UNMANAGED = `NOT EXISTS (SELECT 1 FROM grants g, json_each(g.groups) j
   WHERE g.user_id = ? AND g.groups IS NOT NULL AND j.value IN ('writes', 'admin'))`;
 
+/**
+ * What runs before a grant first gives somebody `writes` or `admin`: their sessions, connected apps, unused codes, linked
+ * sign-ins and tokens issued by others end, because an administrator may have made one of them while they still managed
+ * this person (ADR-0021). They sign in again with the email the owner sees when granting. `user` is an SQL expression for
+ * the person. Someone who already holds one of the groups keeps everything; so do an owner's sign-ins, which only owners
+ * manage.
+ */
+function freshStart(user: { sql: string; params: SqlValue[] }, now: number): SqlStatement[] {
+  const first = { sql: UNMANAGED.replace('?', user.sql), params: user.params };
+  const both = [...user.params, ...first.params];
+  return [
+    {
+      sql: `UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND user_id = ${user.sql} AND ${first.sql}`,
+      params: [now, ...both],
+    },
+    {
+      sql: `UPDATE oauth_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND connection_id IN
+              (SELECT id FROM oauth_connections WHERE user_id = ${user.sql} AND revoked_at IS NULL) AND ${first.sql}`,
+      params: [now, ...both],
+    },
+    {
+      sql: `UPDATE oauth_connections SET revoked_at = ?, revoked_reason = 'privileged-grant'
+              WHERE revoked_at IS NULL AND user_id = ${user.sql} AND ${first.sql}`,
+      params: [now, ...both],
+    },
+    {
+      sql: `UPDATE device_tokens SET revoked_at = ? WHERE revoked_at IS NULL
+              AND (issued_by IS NULL OR issued_by <> user_id) AND user_id = ${user.sql} AND ${first.sql}`,
+      params: [now, ...both],
+    },
+    {
+      sql: `DELETE FROM setup_codes WHERE used_at IS NULL AND user_id = ${user.sql} AND ${first.sql}`,
+      params: both,
+    },
+    { sql: `DELETE FROM oauth_codes WHERE user_id = ${user.sql} AND ${first.sql}`, params: both },
+    {
+      sql: `DELETE FROM identities WHERE user_id IN (SELECT id FROM users WHERE role <> 'owner')
+              AND user_id = ${user.sql} AND ${first.sql}`,
+      params: both,
+    },
+  ];
+}
+const isPrivileged = (groups: readonly string[] | null | undefined): boolean =>
+  groups?.some((g) => g === 'writes' || g === 'admin') ?? false;
+
 /** The guard of a change to a user: keep an owner (`keepOwner`) and/or the role the caller checked (`expectRole`). */
 function userGuard(
   id: string,
@@ -1519,6 +1564,10 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     // ---- grants
     async createGrant(g, a) {
       await create(a, [
+        // An owner who gives it to themselves keeps the session they are using.
+        ...(isPrivileged(g.groups) && a.audit.userId !== g.userId
+          ? freshStart({ sql: '?', params: [g.userId] }, a.audit.at)
+          : []),
         insert('grants', GRANT, [
           g.id,
           g.workspaceId,
@@ -1537,8 +1586,15 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (patch.groups !== undefined) sets.push(['groups', jsonOrNull(patch.groups)]);
       if (patch.tools !== undefined) sets.push(['tools', jsonOrNull(patch.tools)]);
       if (patch.callBudget !== undefined) sets.push(['call_budget', patch.callBudget]);
+      const self = a.audit.userId;
+      const first = isPrivileged(patch.groups)
+        ? freshStart(
+            { sql: '(SELECT user_id FROM grants WHERE id = ? AND user_id IS NOT ?)', params: [id, self] },
+            a.audit.at,
+          )
+        : [];
       if (options?.expectGroups === undefined) {
-        await changeExisting('grants', id, a, [updateStatement('grants', id, sets)]);
+        await changeExisting('grants', id, a, [...first, updateStatement('grants', id, sets)]);
         return;
       }
       const groups = jsonOrNull(options.expectGroups);
@@ -1550,7 +1606,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         'grants',
         id,
         a,
-        [updateStatement('grants', id, sets, 'id = ? AND groups IS ?', [id, groups])],
+        [
+          ...first.map((x) => ({
+            sql: `${x.sql} AND ${guard.sql}`,
+            params: [...(x.params ?? []), ...guard.params],
+          })),
+          updateStatement('grants', id, sets, 'id = ? AND groups IS ?', [id, groups]),
+        ],
         guard,
       );
     },
@@ -1776,9 +1838,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     async findTokenByPrefix(prefix) {
       const r = await one({
         sql: `SELECT ${list(TOKEN, 't', 't_')}, ${list(USER, 'u', 'u_')},
-                     CASE WHEN t.issued_by IS NULL OR t.issued_by = t.user_id OR EXISTS (SELECT 1 FROM users i
-                       WHERE i.id = t.issued_by AND i.role = 'owner' AND i.disabled_at IS NULL) THEN 1 ELSE 0 END
-                       AS issuer_trusted
+                     CASE WHEN t.issued_by IS NULL OR t.issued_by = t.user_id THEN 1 ELSE 0 END AS issuer_trusted
                 FROM device_tokens t JOIN users u ON u.id = t.user_id WHERE t.prefix = ?`,
         params: [prefix],
       });
@@ -1881,8 +1941,15 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
     async deleteIdentity(id, a, options) {
       const user = options?.unmanagedUser;
+      // The sessions that sign-in opened end with it.
+      const endSessions = (and: string, params: SqlValue[]): SqlStatement => ({
+        sql: `UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND EXISTS (SELECT 1 FROM identities i
+                WHERE i.id = ? AND i.user_id = sessions.user_id AND i.provider = sessions.provider)${and}`,
+        params: [a.audit.at, id, ...params],
+      });
       if (user === undefined) {
         await changeExisting('identities', id, a, [
+          endSessions('', []),
           { sql: 'DELETE FROM identities WHERE id = ?', params: [id] },
         ]);
         return;
@@ -1891,7 +1958,10 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         'identities',
         id,
         a,
-        [{ sql: `DELETE FROM identities WHERE id = ? AND ${UNMANAGED}`, params: [id, user] }],
+        [
+          endSessions(` AND ${UNMANAGED}`, [user]),
+          { sql: `DELETE FROM identities WHERE id = ? AND ${UNMANAGED}`, params: [id, user] },
+        ],
         { sql: UNMANAGED, params: [user] },
       );
     },

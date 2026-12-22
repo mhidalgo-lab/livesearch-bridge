@@ -82,11 +82,20 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}, env: Recor
   async function person(id: string, role: Role = 'member'): Promise<void> {
     mcp.set(id, await h.addUser(id, role, 'mcp'));
     if (role !== 'member') bearer.set(id, await h.addUser(id, role, 'admin'));
-    const secret = `${id}-`.padEnd(43, 's');
+    await signIn(id);
+  }
+
+  let signIns = 0;
+  const sessionIds = new Map<string, string>();
+  /** A session from an identity provider; a first `writes` or `admin` grant ends the ones before it. */
+  async function signIn(id: string): Promise<void> {
+    const n = ++signIns;
+    sessionIds.set(id, `ses-${id}-${n}`);
+    const secret = `${id}-${n}-`.padEnd(43, 's');
     const now = h.clock.now();
     await h.storage.createSession(
       {
-        id: `ses-${id}`,
+        id: `ses-${id}-${n}`,
         userId: id,
         hash: await sha256Hex(secret),
         csrf: id.padEnd(43, 'c'),
@@ -263,6 +272,7 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}, env: Recor
     // nina reads the workspace with every group a grant without a list gives: writes is never one of them.
     const nina = await api('olga', 'POST', '/grants', { workspaceId: 'ws_shop', userId: 'nina' });
     expect(nina.status).toBe(201);
+    for (const id of ['wren', 'rory']) await signIn(id);
   }
 
   const toolNames = async (who: string): Promise<string[]> =>
@@ -278,6 +288,8 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}, env: Recor
     enable,
     toolNames,
     secrets,
+    signIn,
+    sessionId: (who: string) => sessionIds.get(who) as string,
     signInWithToken,
     toolsOf,
     mutations: () => fake.admin.mutations.length,
@@ -302,7 +314,9 @@ describe('turning writes on', () => {
     await refused('PATCH', '/grants/gr_shop_wren', { callBudget: 5 });
     await refused('PATCH', '/grants/gr_shop_wren', { groups: ['core'] });
     await refused('PUT', '/workspaces/ws_shop/scopes', { scopes: [] });
-    expect((await w.api('adam', 'PATCH', '/workspaces/ws_shop', { callBudget: 15 })).status).toBe(200);
+    // A higher budget can bring back a write tool that a low one hid.
+    await refused('PATCH', '/workspaces/ws_shop', { callBudget: 15 });
+    expect((await w.api('adam', 'PATCH', '/workspaces/ws_shop', { dailyQuota: 900 })).status).toBe(200);
     expect((await w.api('adam', 'GET', '/workspaces/ws_shop')).body.writePolicy).toBe('requester');
     expect((await w.api('adam', 'GET', '/scopes/sc_shop')).body.adminWrites).toBe(true);
   });
@@ -466,7 +480,7 @@ describe('approval on the page', () => {
     expect(rows.find((a) => a.action === 'tool' && a.target === id)).toMatchObject({
       name: 'create_synonym_group',
       userId: 'wren',
-      sessionId: 'ses-wren',
+      sessionId: w.sessionId('wren'),
       outcome: 'ok',
     });
   });
@@ -553,7 +567,7 @@ describe('approval on the page', () => {
     const { change_id: id } = await w.propose('wren');
     w.h.clock.advance(CHANGE_TTL_MS + 1);
     // A fresh sign-in: the change is what expired.
-    await w.h.storage.touchSession('ses-rory', w.h.clock.now(), 0);
+    await w.h.storage.touchSession(w.sessionId('rory'), w.h.clock.now(), 0);
     expect((await w.session('rory', 'GET', `/changes/${id}`)).body).toMatchObject({
       status: 'expired',
       canApprove: false,
@@ -586,22 +600,28 @@ describe('a person with writes or admin in a grant is managed by owners only', (
       body: { id: string; token: string };
     };
 
-  it('gives a token an administrator made before the grant neither writes nor admin', async () => {
+  it('ends a token an administrator made before the grant, and keeps the one an owner made', async () => {
     const w = await world();
     const planted = await minted(w, 'adam', 'wren');
     expect(planted.status).toBe(201);
     const owners = await minted(w, 'olga', 'wren');
     await w.enable();
-    expect(await w.toolsOf(planted.body.token)).not.toContain('create_synonym_group');
-    expect(await w.toolsOf(planted.body.token)).toContain('search_products');
+    expect((await w.h.storage.getToken(planted.body.id))?.revokedAt).not.toBeNull();
+    // The owner who issued the other one may leave: it was theirs to give.
+    await w.h.storage.updateUser('olga', { role: 'member' }, noAudit());
     expect(await w.toolsOf(owners.body.token)).toContain('create_synonym_group');
     expect(await w.toolNames('wren')).toContain('create_synonym_group');
   });
 
   it('nor lets a session of that token launder it into one of their own', async () => {
     const w = await world();
-    const planted = await minted(w, 'adam', 'wren');
     await w.enable();
+    const planted = await minted(w, 'olga', 'wren');
+    // As if an administrator had issued it: the guards refuse that today, a restored database may hold one.
+    await w.h.sql({
+      sql: 'UPDATE device_tokens SET issued_by = ? WHERE id = ?',
+      params: ['adam', planted.body.id],
+    });
     // Only an owner or administrator can hold a session made from a token.
     await w.h.storage.updateUser('wren', { role: 'admin' }, noAudit());
     await w.signInWithToken('wren', planted.body.id);
@@ -612,12 +632,12 @@ describe('a person with writes or admin in a grant is managed by owners only', (
 
   it('refuses an administrator every way to get at the person, and keeps the ways to take away', async () => {
     const w = await world();
-    const before = await minted(w, 'adam', 'wren');
+    await w.enable();
+    const before = await minted(w, 'olga', 'wren');
     await w.h.storage.bindIdentity(
       { id: 'idn-wren', userId: 'wren', provider: 'github', subject: '1', createdAt: 1 },
       noAudit(),
     );
-    await w.enable();
     const statuses = [
       (await minted(w, 'adam', 'wren')).status,
       (await w.api('adam', 'PATCH', '/users/wren', { email: 'adam@example.test' })).status,
@@ -755,9 +775,18 @@ describe('what a connected app consented to', () => {
 
   it('gets no writes until the person consents to them', async () => {
     const { w, connect } = await oauth();
+    const old = await connect('wren');
+    await w.enable();
+    // Whoever connected it before the person had `writes` may not have been them.
+    expect((await w.h.request('/mcp/shop', { method: 'POST', token: old.token, body: '{}' })).status).toBe(
+      401,
+    );
+    const policy = async (writePolicy: string) =>
+      expect((await w.api('olga', 'PATCH', '/workspaces/ws_shop', { writePolicy })).status).toBe(200);
+    await policy('off');
     const before = await connect('wren');
     expect(before.html).toContain('It cannot change anything');
-    await w.enable();
+    await policy('requester');
     expect(await w.toolsOf(before.token)).not.toContain('create_synonym_group');
     const after = await connect('wren');
     expect(after.html).toContain('Nothing is sent until the change is approved');

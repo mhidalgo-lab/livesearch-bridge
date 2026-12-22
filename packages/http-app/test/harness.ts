@@ -86,6 +86,8 @@ export interface HarnessOptions {
 export interface Harness extends Seeders {
   readonly app: Hono<AppEnv>;
   readonly storage: Storage;
+  /** One raw statement, for a state the storage itself refuses to write. */
+  sql(statement: SqlStatement): Promise<unknown>;
   readonly ring: KeyRing;
   readonly fake: FakeLiveSearch;
   /** Every upstream request's `X-Api-Key` header, in order. */
@@ -206,6 +208,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   };
 
   return {
+    sql: (statement) => driver.run(statement),
     app,
     storage,
     ring,

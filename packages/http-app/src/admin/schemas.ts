@@ -618,6 +618,7 @@ const OAUTH_REASONS = [
   'code-reuse',
   'refresh-reuse',
   'user-disabled',
+  'privileged-grant',
 ] as const;
 export const connectionView = z.object({
   id: z.string(),

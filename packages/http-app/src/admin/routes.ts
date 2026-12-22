@@ -873,7 +873,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const unmanaged = principal.user.role !== 'owner' && target.id !== principal.user.id;
         if (unmanaged && (await st.holdsManagedGrant(target.id))) throw forbidden(managedByOwnersText);
         // Recorded so that a token made before the person gets `writes` or `admin` never carries them (ADR-0021).
-        const issuedBy = (await untrustedIssuer(st, principal)) ?? principal.user.id;
+        // What an owner issues is as good as the person's own, and stays so when that owner leaves.
+        const issuedBy =
+          (await untrustedIssuer(st, principal)) ??
+          (principal.user.role === 'owner' ? target.id : principal.user.id);
         if (body.scope === 'admin' && !isAdmin(target.role)) {
           throw invalid('An admin token can only be created for an owner or admin.');
         }
@@ -1835,10 +1838,11 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const tools = body.tools !== undefined && !sameList(body.tools, w.tools) ? body.tools : undefined;
         const enables = body.disabled === false && w.disabledAt !== null;
         const repoints = body.defaultScope !== undefined && body.defaultScope !== w.defaultScope;
-        if (mayWrite && (tools !== undefined || enables || repoints)) {
+        const budget = body.callBudget !== undefined && body.callBudget !== w.callBudget;
+        if (mayWrite && (tools !== undefined || enables || repoints || budget)) {
           requireOwnerForWrites(
             principal,
-            'change the tools or the default scope of a workspace that may write, or enable it again',
+            'change the tools, the call budget or the default scope of a workspace that may write, or enable it again',
           );
         }
         const patch: Parameters<Storage['updateWorkspace']>[1] = {
@@ -1848,7 +1852,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           ...(body.tools === undefined || (!owner && tools === undefined)
             ? {}
             : { tools: body.tools === null ? null : [...new Set(body.tools)] }),
-          ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
+          ...(body.callBudget === undefined || (!owner && !budget) ? {} : { callBudget: body.callBudget }),
           ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
           ...(body.defaultScope === undefined || (!owner && !repoints)
             ? {}
@@ -2477,7 +2481,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       id: 'deleteIdentity',
       summary: 'Unbind a sign-in identity from a user',
       description:
-        'The person can sign in with that provider again only through an admin pre-created email match or a setup code. Their sessions stay until they end.',
+        'The person can sign in with that provider again only through an admin pre-created email match or a setup code. The sessions that sign-in opened end.',
       access: 'owner or admin (owner for owners and admins)',
       reauth: true,
       recentAuth: true,

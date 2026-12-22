@@ -719,8 +719,10 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         {person === undefined || person === null ? null : (
           <Card id="person" title="Check who this is">
             <p>
-              Before this person gets the writes or admin group, check that the email and the sign-ins are
-              theirs: an administrator may have set them earlier.
+              Check that the email is theirs: an administrator may have set it earlier, and whoever signs in
+              with it acts as this person. Giving somebody the writes or admin group for the first time signs
+              them out, unlinks their sign-ins, disconnects their apps and ends the tokens that others issued.
+              They sign in again with this email.
             </p>
             <Facts
               items={[

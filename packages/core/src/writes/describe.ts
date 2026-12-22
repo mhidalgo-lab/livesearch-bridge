@@ -65,7 +65,7 @@ function fields(target: ChangeTarget, item: WriteItem | null): Map<string, strin
       .map((e) => {
         const action = (e['action'] ?? {}) as Raw;
         const slot = action['slot'];
-        return `${words(action['type'])} ${q(e['targetValue'])}${typeof slot === 'number' && slot > 0 ? ` at position ${slot}` : ''}${e['notes'] ? ` (note ${q(e['notes'])})` : ''}`;
+        return `${words(action['type'])} ${q(e['targetValue'])}${typeof slot === 'number' && (slot > 0 || action['type'] === 'PIN') ? ` at position ${slot}` : ''}${e['notes'] ? ` (note ${q(e['notes'])})` : ''}`;
       })
       .join('; '),
   );

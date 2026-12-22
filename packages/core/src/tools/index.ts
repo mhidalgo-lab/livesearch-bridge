@@ -18,6 +18,8 @@ import { checkSearchQueries } from './search/check-search-queries.ts';
 import { getFacets } from './search/get-facets.ts';
 import { getSearchSuggestions } from './search/get-search-suggestions.ts';
 import { searchProducts } from './search/search-products.ts';
+import { listChanges, undoChange } from './writes/changes.ts';
+import { createSynonymGroup, deleteSynonymGroup, updateSynonymGroup } from './writes/synonyms.ts';
 
 /** Every tool this release ships, in catalogue order. */
 export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
@@ -40,4 +42,9 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   getMerchandisingRule,
   explainQueryRules,
   getFacetConfig,
+  createSynonymGroup,
+  updateSynonymGroup,
+  deleteSynonymGroup,
+  listChanges,
+  undoChange,
 ] as unknown as ToolDefinition[]);

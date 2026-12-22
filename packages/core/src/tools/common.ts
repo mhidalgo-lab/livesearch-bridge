@@ -135,6 +135,11 @@ export const ARGUMENT_VOCABULARY: readonly string[] = Object.freeze([
   'from',
   'to',
   'include_unfaceted',
+  'dry_run',
+  'anchor',
+  'terms',
+  'add_terms',
+  'remove_terms',
 ]);
 
 /** The scope a call runs in: the named (or default) scope with an optional customer group override. */

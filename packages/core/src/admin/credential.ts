@@ -14,6 +14,11 @@ export interface AdminCredential {
   readonly gateway: EnvironmentType;
   /** A stable id for limiter and token scoping (never the key); default `{scope credentialId}:admin`. */
   readonly id?: string;
+  /**
+   * Writes are allowed on this scope (ADR-0021). The key pair can always write; the bridge only does when this is
+   * true. Default false.
+   */
+  readonly writes?: boolean;
 }
 
 /** Marker lines are built, not written out, so no source file holds something that looks like a committed key. */

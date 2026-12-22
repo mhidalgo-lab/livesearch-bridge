@@ -83,6 +83,8 @@ export function writeHost(
   deps: AppDeps,
   access: EffectiveAccess,
   audit: ChangeAuditContext,
+  /** False: this credential was not allowed to approve in the client (an OAuth connection that consented to less). */
+  mayPrompt = true,
 ): WriteHost | undefined {
   if (access.writePolicy === 'off') return undefined;
   const pageUrl = changePageUrl(deps);
@@ -90,7 +92,9 @@ export function writeHost(
     store: changeStore(deps.storage, () => audit),
     actor: access.user.id,
     workspaceId: access.workspace.id,
-    policy: access.writePolicy,
+    // The client's prompt counts only under `requester-prompt`: the server cannot tell it from a person (ADR-0021).
+    policy: access.writePolicy === 'second-person' ? 'second-person' : 'requester',
+    prompts: mayPrompt && access.writePolicy === 'requester-prompt',
     perHour: deps.writesPerHour ?? DEFAULT_WRITES_PER_HOUR,
     ...(pageUrl === undefined ? {} : { pageUrl }),
   };

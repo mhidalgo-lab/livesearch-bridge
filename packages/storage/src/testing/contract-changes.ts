@@ -212,8 +212,34 @@ export function changesContract(withStorage: WithStorage): void {
         expect(await store.claim(claim('c2'))).toBe('ok');
         expect(await s.purgeChanges(T0)).toBe(0);
         // Past the retention the claim is long dead: it reads as unknown and goes like any other.
-        expect(await s.purgeChanges(T0 + CHANGE_RETENTION_MS)).toBe(2);
+        expect(await s.purgeChanges(T0 + CHANGE_RETENTION_MS + 3_600_000)).toBe(2);
         expect(await store.get('c1')).toBeUndefined();
+      }));
+
+    it('drops after a week a change nobody claimed, and keeps a claimed one for the full retention', () =>
+      withStorage(async (s) => {
+        const store = changeStore(s, context);
+        await store.create(change('c1'), 20);
+        await store.create(change('c2', { writeKey: 'key-2' }), 20);
+        expect(await store.claim(claim('c2'))).toBe('ok');
+        const week = T0 + 8 * 86_400_000;
+        expect(await s.purgeChanges(week)).toBe(1);
+        expect(await store.get('c1')).toBeUndefined();
+        expect(await store.get('c2')).toBeDefined();
+      }));
+
+    it('lets one person create 60 changes an hour, whatever became of them', () =>
+      withStorage(async (s) => {
+        const store = changeStore(s, context);
+        for (let i = 0; i < 60; i++) {
+          expect(await store.create(change(`c${i}`), 20)).toBe('ok');
+          await store.reject({ id: `c${i}`, by: change(`c${i}`).requesterId, now: T0 });
+        }
+        expect(await store.create(change('over'), 20)).toBe('too_many');
+        const later = T0 + 3_600_000;
+        expect(await store.create(change('next', { createdAt: later, expiresAt: later + 600_000 }), 20)).toBe(
+          'ok',
+        );
       }));
   });
 }

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CHANGE_RETENTION_MS } from '@livesearch-bridge/core';
 import type { OAuthPurgeCounts, Storage } from '@livesearch-bridge/storage';
 
 const DAY_MS = 86_400_000;
@@ -67,8 +66,7 @@ export async function purgeStaleState(
   }
   // Changes keep their own retention (ADR-0021: how long one can be undone), whatever the audit retention is.
   let changes = 0;
-  for (let n = CHUNK; n >= CHUNK; )
-    changes += n = await storage.purgeChanges(now - CHANGE_RETENTION_MS, CHUNK);
+  for (let n = CHUNK; n >= CHUNK; ) changes += n = await storage.purgeChanges(now, CHUNK);
   return { usage, toolUsage, sessions, loginTransactions, setupCodes, oauth, changes };
 }
 

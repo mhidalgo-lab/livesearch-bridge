@@ -11,6 +11,17 @@ import { FakeGitHub } from '../../auth/test/helpers/fake-idp.ts';
 import { adminTestKeys, FAKE_ADMIN_API_KEY, FakeLiveSearch } from '../../core/test/harness/index.ts';
 import { type AppEnv, callAdminApi } from '../src/index.ts';
 import { type Harness, HOST, makeHarness, noAudit } from './harness.ts';
+import {
+  authorizeQuery,
+  Browser,
+  CLIENT_ID,
+  FakeClientHost,
+  formFields,
+  pkce,
+  REDIRECT,
+  RESOURCE,
+  tokenRequest,
+} from './oauth-helpers.ts';
 
 const ORIGIN = `http://${HOST}`;
 const GROUPS = ['core', 'search', 'writes'];
@@ -44,7 +55,7 @@ interface Answer {
   body: any;
 }
 
-async function world(options: Parameters<typeof makeHarness>[0] = {}) {
+async function world(options: Parameters<typeof makeHarness>[0] = {}, env: Record<string, string> = {}) {
   const gh = new FakeGitHub();
   const fake = new FakeLiveSearch({ admin: { writable: true } });
   const h = await makeHarness({
@@ -54,6 +65,8 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}) {
       LB_PUBLIC_URL: ORIGIN,
       LB_GITHUB_CLIENT_ID: 'gh-client-id',
       LB_GITHUB_CLIENT_SECRET: gh.clientSecret,
+      LB_PANEL_TOKEN_SIGNIN: 'on',
+      ...env,
     },
     identityFetch: gh.fetch,
     panel: stubPanel(),
@@ -166,6 +179,48 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}) {
     return { client: c, prompts };
   }
 
+  /** The tool names a given device token reaches. */
+  async function toolsOf(token: string): Promise<string[]> {
+    const res = await h.request('/mcp/shop', {
+      method: 'POST',
+      token,
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-06-18',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    const text = await res.text();
+    const json = JSON.parse(text.slice(text.indexOf('{'))) as { result: { tools: { name: string }[] } };
+    return json.result.tools.map((t) => t.name);
+  }
+
+  /** Replaces `who`'s panel session with one that came from a token sign-in. */
+  async function signInWithToken(who: string, tokenId: string): Promise<void> {
+    const secret = `${who}-token-`.padEnd(43, 's');
+    const now = h.clock.now();
+    await h.storage.createSession(
+      {
+        id: `tok-ses-${who}`,
+        userId: who,
+        hash: await sha256Hex(secret),
+        csrf: who.padEnd(43, 'c'),
+        provider: 'token',
+        createdAt: now,
+        lastSeenAt: now,
+        authAt: now,
+        expiresAt: now + 8 * 3_600_000,
+        revokedAt: null,
+        tokenId,
+      },
+      5,
+      now,
+      noAudit(),
+    );
+    secrets.set(who, secret);
+  }
+
   const propose = async (who: string, args: Record<string, unknown> = NEW) => {
     const { client: c } = await client(who);
     const r = await c.callTool({ name: 'create_synonym_group', arguments: args });
@@ -192,7 +247,9 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}) {
   expect(attached.status).toBe(200);
 
   /** Turns writes on as the owner would, for `wren` and `rory`. */
-  async function enable(writePolicy: 'requester' | 'second-person' = 'requester'): Promise<void> {
+  async function enable(
+    writePolicy: 'requester' | 'requester-prompt' | 'second-person' = 'requester',
+  ): Promise<void> {
     expect((await api('olga', 'PATCH', '/scopes/sc_shop', { adminWrites: true })).status).toBe(200);
     const patched = await api('olga', 'PATCH', '/workspaces/ws_shop', { groups: GROUPS, writePolicy });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
@@ -220,6 +277,9 @@ async function world(options: Parameters<typeof makeHarness>[0] = {}) {
     propose,
     enable,
     toolNames,
+    secrets,
+    signInWithToken,
+    toolsOf,
     mutations: () => fake.admin.mutations.length,
   };
 }
@@ -284,7 +344,7 @@ describe('turning writes on', () => {
 describe('approval through elicitation over stateless HTTP', () => {
   it('applies once, with the audit rows of both steps and no item text in them', async () => {
     const w = await world();
-    await w.enable();
+    await w.enable('requester-prompt');
     const { client, prompts } = await w.client('wren', { action: 'accept', content: { approve: true } });
     const r = await client.callTool({ name: 'create_synonym_group', arguments: NEW });
     expect(r.structuredContent).toMatchObject({ status: 'applied' });
@@ -300,9 +360,18 @@ describe('approval through elicitation over stateless HTTP', () => {
     expect(JSON.stringify(audit)).not.toContain('burner');
   });
 
-  it('writes nothing when declined', async () => {
+  it('is not asked in the client under `requester`: the page decides', async () => {
     const w = await world();
     await w.enable();
+    const { client, prompts } = await w.client('wren', { action: 'accept', content: { approve: true } });
+    const r = await client.callTool({ name: 'create_synonym_group', arguments: NEW });
+    expect(r.structuredContent).toMatchObject({ status: 'pending' });
+    expect([prompts.length, w.mutations()]).toEqual([0, 0]);
+  });
+
+  it('writes nothing when declined', async () => {
+    const w = await world();
+    await w.enable('requester-prompt');
     const { client } = await w.client('wren', { action: 'decline' });
     const r = await client.callTool({ name: 'create_synonym_group', arguments: NEW });
     expect(r.structuredContent).toMatchObject({ status: 'rejected' });
@@ -507,5 +576,233 @@ describe('approval on the page', () => {
     const limited = await w.session('wren', 'POST', `/changes/${second.change_id}/approve`);
     expect([limited.status, limited.body.error.code]).toEqual([429, 'LB_WRITE_LIMIT']);
     expect((await w.h.storage.getChange(second.change_id))?.status).toBe('pending');
+  });
+});
+
+describe('a person with writes or admin in a grant is managed by owners only', () => {
+  const minted = async (w: Awaited<ReturnType<typeof world>>, who: string, userId: string) =>
+    (await w.api(who, 'POST', `/users/${userId}/tokens`, { name: 'x' })) as {
+      status: number;
+      body: { id: string; token: string };
+    };
+
+  it('gives a token an administrator made before the grant neither writes nor admin', async () => {
+    const w = await world();
+    const planted = await minted(w, 'adam', 'wren');
+    expect(planted.status).toBe(201);
+    const owners = await minted(w, 'olga', 'wren');
+    await w.enable();
+    expect(await w.toolsOf(planted.body.token)).not.toContain('create_synonym_group');
+    expect(await w.toolsOf(planted.body.token)).toContain('search_products');
+    expect(await w.toolsOf(owners.body.token)).toContain('create_synonym_group');
+    expect(await w.toolNames('wren')).toContain('create_synonym_group');
+  });
+
+  it('nor lets a session of that token launder it into one of their own', async () => {
+    const w = await world();
+    const planted = await minted(w, 'adam', 'wren');
+    await w.enable();
+    // Only an owner or administrator can hold a session made from a token.
+    await w.h.storage.updateUser('wren', { role: 'admin' }, noAudit());
+    await w.signInWithToken('wren', planted.body.id);
+    const own = await w.session('wren', 'POST', '/me/tokens', { name: 'mine' });
+    expect(own.status).toBe(201);
+    expect(await w.toolsOf(own.body.token)).not.toContain('create_synonym_group');
+  });
+
+  it('refuses an administrator every way to get at the person, and keeps the ways to take away', async () => {
+    const w = await world();
+    const before = await minted(w, 'adam', 'wren');
+    await w.h.storage.bindIdentity(
+      { id: 'idn-wren', userId: 'wren', provider: 'github', subject: '1', createdAt: 1 },
+      noAudit(),
+    );
+    await w.enable();
+    const statuses = [
+      (await minted(w, 'adam', 'wren')).status,
+      (await w.api('adam', 'PATCH', '/users/wren', { email: 'adam@example.test' })).status,
+      (await w.api('adam', 'PATCH', '/users/wren', { role: 'admin' })).status,
+      (await w.api('adam', 'DELETE', '/identities/idn-wren')).status,
+    ];
+    expect(statuses).toEqual([403, 403, 403, 403]);
+    expect((await w.api('adam', 'PATCH', '/users/wren', { name: 'Wren W' })).status).toBe(200);
+    expect((await w.api('adam', 'DELETE', `/tokens/${before.body.id}`)).status).toBe(204);
+    expect((await w.api('adam', 'PATCH', '/users/wren', { disabled: true })).status).toBe(200);
+    expect((await w.api('adam', 'PATCH', '/users/wren', { disabled: false })).status).toBe(403);
+    expect((await w.api('olga', 'PATCH', '/users/wren', { disabled: false })).status).toBe(200);
+    expect((await w.api('olga', 'DELETE', '/identities/idn-wren')).status).toBe(204);
+  });
+
+  it('holds in the write itself, for a grant given meanwhile', async () => {
+    const w = await world();
+    await w.enable();
+    const row = {
+      id: 'late',
+      userId: 'wren',
+      name: 'late',
+      scope: 'mcp' as const,
+      prefix: 'zzzzzzzz',
+      hash: '0'.repeat(64),
+      createdAt: 1,
+      expiresAt: 9e15,
+      lastUsedAt: null,
+      revokedAt: null,
+      issuedBy: 'adam',
+    };
+    await expect(w.h.storage.createToken(row, noAudit(), { unmanaged: true })).rejects.toThrow();
+    await expect(
+      w.h.storage.updateUser('wren', { email: 'x@example.test' }, noAudit(), { unmanaged: true }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('who is a person at the panel', () => {
+  it('refuses approval from a session that came from a token, and lets it reject', async () => {
+    const w = await world();
+    await w.enable();
+    const { change_id: id } = await w.propose('wren');
+    await w.h.storage.updateUser('wren', { role: 'admin' }, noAudit());
+    const [token] = await w.h.storage.listTokens('wren');
+    await w.signInWithToken('wren', token?.id as string);
+    const seen = await w.session('wren', 'GET', `/changes/${id}`);
+    expect(seen.body).toMatchObject({ canApprove: false, canReject: true, blockedReason: 'session' });
+    const approved = await w.session('wren', 'POST', `/changes/${id}/approve`);
+    expect([approved.status, w.mutations()]).toEqual([403, 0]);
+    expect((await w.session('wren', 'POST', `/changes/${id}/reject`)).body.status).toBe('rejected');
+  });
+
+  it('needs the approver to have the tool of the change', async () => {
+    const w = await world();
+    await w.enable();
+    const { change_id: id } = await w.propose('wren');
+    await w.api('olga', 'PATCH', '/grants/gr_shop_wren', { tools: ['search_products'] });
+    const seen = await w.session('wren', 'GET', `/changes/${id}`);
+    expect(seen.body.blockedReason).toBe('access');
+    expect((await w.session('wren', 'POST', `/changes/${id}/approve`)).status).toBe(409);
+  });
+
+  it('records the change id on the proposal, and blocks a change whose scope moved', async () => {
+    const w = await world();
+    await w.enable();
+    const { change_id: id } = await w.propose('wren');
+    const audit = await w.h.storage.queryAudit({ limit: 200 });
+    expect(audit.find((a) => a.action === 'tool' && a.name === 'create_synonym_group')?.target).toBe(id);
+    const before = (await w.session('wren', 'GET', `/changes/${id}`)).body;
+    expect(before.storeView).toContain('data space ');
+    const scope = (await w.api('olga', 'GET', '/scopes/sc_shop')).body;
+    const moved = await w.api('olga', 'PATCH', '/scopes/sc_shop', {
+      config: { ...scope.config, storeViewCode: 'other' },
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const after = (await w.session('wren', 'GET', `/changes/${id}`)).body;
+    expect(after).toMatchObject({ canApprove: false, blockedReason: 'scope-moved' });
+    expect(after.storeView).not.toContain('other');
+    expect((await w.session('wren', 'POST', `/changes/${id}/approve`)).status).toBe(409);
+    expect((await w.session('wren', 'GET', '/changes')).body.items).toHaveLength(1);
+  });
+
+  it('keeps the offer and the target of a writing workspace with the owner, with a recent sign-in', async () => {
+    const w = await world();
+    await w.enable();
+    for (const body of [{ tools: ['search_products'] }, { defaultScope: null }]) {
+      const r = await w.api('adam', 'PATCH', '/workspaces/ws_shop', body);
+      const unchanged = 'defaultScope' in body && r.status === 200;
+      if (!unchanged) expect(r.status, JSON.stringify(r.body)).toBe(403);
+    }
+    expect((await w.api('adam', 'PATCH', '/workspaces/ws_shop', { disabled: true })).status).toBe(200);
+    expect((await w.api('adam', 'PATCH', '/workspaces/ws_shop', { disabled: false })).status).toBe(403);
+    expect((await w.api('adam', 'DELETE', '/workspaces/ws_shop')).status).toBe(403);
+    w.h.clock.advance(11 * 60_000);
+    const scope = (await w.api('olga', 'GET', '/scopes/sc_shop')).body;
+    const r = await w.session('olga', 'PATCH', '/scopes/sc_shop', {
+      config: { ...scope.config, storeViewCode: 'other' },
+    });
+    expect(r.body.error.code).toBe('LB_ADMIN_REAUTH_REQUIRED');
+  });
+});
+
+describe('what a connected app consented to', () => {
+  async function oauth() {
+    const client = new FakeClientHost();
+    const w = await world(
+      { oauthFetch: client.fetch },
+      { LB_OAUTH: 'on', LB_OAUTH_CLIENT_METADATA_HOSTS: 'client.example.test' },
+    );
+    /** Consents with `who`'s panel session; returns the page shown and the access token. */
+    const connect = async (who: string) => {
+      const b = new Browser(w.h);
+      b.jar.set('lb_session', w.secrets.get(who) as string);
+      const p = await pkce();
+      const page = await b.go(authorizeQuery(p));
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      const answer = await b.post('/oauth/authorize', { ...formFields(html), decision: 'allow' });
+      expect(answer.status).toBe(303);
+      const code = new URL(answer.headers.get('location') as string).searchParams.get('code') as string;
+      const res = await tokenRequest(w.h, {
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: REDIRECT,
+        code_verifier: p.verifier,
+        client_id: CLIENT_ID,
+        resource: RESOURCE,
+      });
+      expect(res.status).toBe(200);
+      return { html, token: ((await res.json()) as { access_token: string }).access_token };
+    };
+    return { w, connect };
+  }
+
+  it('gets no writes until the person consents to them', async () => {
+    const { w, connect } = await oauth();
+    const before = await connect('wren');
+    expect(before.html).toContain('It cannot change anything');
+    await w.enable();
+    expect(await w.toolsOf(before.token)).not.toContain('create_synonym_group');
+    const after = await connect('wren');
+    expect(after.html).toContain('Nothing is sent until the change is approved');
+    expect(await w.toolsOf(after.token)).toContain('create_synonym_group');
+  });
+
+  it('says that the app can approve under requester-prompt', async () => {
+    const { w, connect } = await oauth();
+    await w.enable('requester-prompt');
+    expect((await connect('wren')).html).toContain('can approve them itself');
+  });
+
+  it('gets no writes from a session that came from a token', async () => {
+    const { w, connect } = await oauth();
+    await w.enable();
+    await w.h.storage.updateUser('wren', { role: 'admin' }, noAudit());
+    const [token] = await w.h.storage.listTokens('wren');
+    await w.signInWithToken('wren', token?.id as string);
+    const out = await connect('wren');
+    expect(out.html).toContain('It cannot change anything');
+    expect(await w.toolsOf(out.token)).not.toContain('create_synonym_group');
+  });
+});
+
+describe('the list of changes', () => {
+  it('reads an application that never finished as unknown, in the list and on its own', async () => {
+    const w = await world();
+    await w.enable();
+    const { change_id: id } = await w.propose('wren');
+    await w.propose('wren', { type: 'one_way', anchor: 'lamp', terms: ['lantern'] });
+    const { changeStore } = await import('@livesearch-bridge/storage');
+    const store = changeStore(w.h.storage, () => ({ requestId: 'r', userId: 'wren', tokenId: null }));
+    const claimed = await store.claim({
+      id,
+      by: 'wren',
+      via: 'page',
+      now: w.h.clock.now(),
+      perHour: 10,
+    });
+    expect(claimed).toBe('ok');
+    w.h.clock.advance(20 * 60_000);
+    const list = await w.session('rory', 'GET', '/changes');
+    const items = list.body.items as { id: string; status: string; requesterName: string }[];
+    expect(items.map((c) => c.requesterName)).toEqual(['wren', 'wren']);
+    expect(items.find((c) => c.id === id)?.status).toBe('unknown');
+    expect((await w.session('rory', 'GET', `/changes/${id}`)).body.status).toBe('unknown');
   });
 });

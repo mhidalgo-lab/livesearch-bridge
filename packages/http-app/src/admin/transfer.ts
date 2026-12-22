@@ -145,6 +145,8 @@ const tokenRow = z.strictObject({
   expiresAt: ms,
   lastUsedAt: msOrNull,
   revokedAt: msOrNull,
+  /** Who issued it; null or absent: before this was recorded. */
+  issuedBy: ID.nullable().optional(),
 });
 
 /** A sign-in identity (ADR-0017): which provider account is bound to a user. Never a session or a login in flight. */

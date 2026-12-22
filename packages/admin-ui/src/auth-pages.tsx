@@ -234,6 +234,14 @@ function ErrorPage(p: Parameters<AuthPageRenderer['error']>[0]): JSX.Element {
   );
 }
 
+/** The same sentences as the built-in consent page of the server. */
+const CONSENT_WRITES_TEXT: Readonly<Record<ConsentPageInput['writes'], string>> = {
+  none: 'It cannot change anything on this server.',
+  propose: 'It can propose changes to the store. Nothing is sent until the change is approved.',
+  approve:
+    'It can propose changes to the store and can approve them itself: the server cannot tell your answer from the answer of an app. Allow only an app you would trust to change the store as you.',
+};
+
 function ConsentPage(p: ConsentPageInput): JSX.Element {
   const name = p.clientName ?? 'An application';
   const hidden = (
@@ -284,7 +292,7 @@ function ConsentPage(p: ConsentPageInput): JSX.Element {
           </ul>
         )}
         <p class="muted">
-          It cannot change anything on this server. You can disconnect it at any time in{' '}
+          {CONSENT_WRITES_TEXT[p.writes]} You can disconnect it at any time in{' '}
           <a href={localHref(p.connectionsHref)}>Connected apps</a>.
         </p>
       </section>

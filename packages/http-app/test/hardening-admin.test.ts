@@ -262,6 +262,7 @@ describe('finding: token prefix collision', () => {
         user: (await storage.getUser('u1')) as never,
         via: 'token',
         token: { id: 't', scope: 'admin' } as never,
+        issuerTrusted: true,
       });
       await next();
     });

@@ -348,6 +348,36 @@ describe('the admin group in the panel forms (ADR-0020)', () => {
   });
 });
 
+describe('giving writes or admin (ADR-0021)', () => {
+  it('shows the owner who the person is, on the grant screen they land on', async () => {
+    const w = await world();
+    const s = await seedStore(w);
+    await w.h.storage.updateWorkspace(
+      s.workspaceId,
+      { groups: ['core', 'search', 'writes'] },
+      w.h.clock.now(),
+      noAudit(),
+    );
+    await w.h.storage.bindIdentity(
+      { id: 'idn-adm', userId: 'adm', provider: 'github', subject: '7', createdAt: 1 },
+      noAudit(),
+    );
+    const created = await w.post(
+      `/admin/workspaces/${s.workspaceId}/grants`,
+      { userId: 'adm', groups: ['core', 'writes'] },
+      w.owner,
+    );
+    expect(locationOf(created)).toMatch(/^\/admin\/grants\//);
+    const page = await html(await w.get(locationOf(created), w.owner));
+    expect(page).toContain('Check who this is');
+    expect(page).toContain('adm@example.test');
+    expect(page).toContain('github');
+    expect(await html(await w.get(locationOf(created).split('?')[0] as string, w.admin))).not.toContain(
+      'Check who this is',
+    );
+  });
+});
+
 describe('re-authentication', () => {
   it('sends a stale session to /auth/reauth and back to the page', async () => {
     const w = await world();

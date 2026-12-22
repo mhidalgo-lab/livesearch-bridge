@@ -256,7 +256,7 @@ export const adminCredentialTestBody = adminProbeTarget.optional();
 export const scopeAdminBody = z.strictObject({ credentialId: idParam });
 
 // ---- workspaces
-export const writePolicy = z.enum(['off', 'requester', 'second-person']);
+export const writePolicy = z.enum(['off', 'requester', 'requester-prompt', 'second-person']);
 export const workspaceView = z.object({
   id: z.string(),
   name: z.string(),
@@ -449,7 +449,9 @@ export const changeView = z.object({
   undoOf: z.string().nullable(),
   canApprove: z.boolean(),
   canReject: z.boolean(),
-  blockedReason: z.enum(['status', 'expired', 'second-person', 'access']).nullable(),
+  blockedReason: z
+    .enum(['status', 'expired', 'session', 'scope-moved', 'second-person', 'access'])
+    .nullable(),
 });
 export const changeQuery = z.strictObject({ workspaceId: idParam.optional(), ...pageQueryFields });
 export const changeApproved = z.object({

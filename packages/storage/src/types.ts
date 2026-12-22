@@ -100,8 +100,13 @@ export interface ScopeRow {
 export type WorkspaceMode = 'stored' | 'pass-through';
 
 /** `off`: nothing is written; `requester`: the person who asked may approve; `second-person`: somebody else must. */
-export type WritePolicy = 'off' | 'requester' | 'second-person';
-export const WRITE_POLICIES: readonly WritePolicy[] = Object.freeze(['off', 'requester', 'second-person']);
+export type WritePolicy = 'off' | 'requester' | 'requester-prompt' | 'second-person';
+export const WRITE_POLICIES: readonly WritePolicy[] = Object.freeze([
+  'off',
+  'requester',
+  'requester-prompt',
+  'second-person',
+]);
 
 /**
  * What a caller checked before a change, repeated in SQL so a concurrent change of an owner-only setting cannot slip
@@ -192,6 +197,8 @@ export interface DeviceTokenRow {
   readonly expiresAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who issued it; null or absent: before this was recorded. */
+  readonly issuedBy?: string | null | undefined;
 }
 
 /** A browser session (ADR-0017). The cookie secret is never stored: only its SHA-256, lower-case hex. */
@@ -281,6 +288,9 @@ export interface OAuthClientRow {
 export type OAuthGrantTypeName = 'authorization_code' | 'refresh_token';
 
 /** An authorization code (ADR-0019): only its SHA-256 is stored; consumed once. */
+/** 0: no writes. 1: the app may propose changes. 2: it may also approve them (`requester-prompt`). */
+export type WritesConsent = 0 | 1 | 2;
+
 export interface OAuthCodeRow {
   /** SHA-256 of the code, lower-case hex. */
   readonly hash: string;
@@ -295,6 +305,8 @@ export interface OAuthCodeRow {
   readonly challenge: string;
   readonly createdAt: number;
   readonly expiresAt: number;
+  readonly writesConsent?: WritesConsent;
+  readonly adminWithheld?: boolean;
 }
 
 /** Why a connection ended. Our own codes. */
@@ -317,6 +329,10 @@ export interface OAuthConnectionRow {
   readonly revokedReason: OAuthRevokedReason | null;
   /** SHA-256 of the code it was issued from, to revoke it when that code is presented again. */
   readonly codeHash: string | null;
+  /** The writes the person consented to (ADR-0021); absent: none. */
+  readonly writesConsent?: WritesConsent;
+  /** The admin group is left out of this connection. */
+  readonly adminWithheld?: boolean;
 }
 
 export type OAuthTokenKind = 'access' | 'refresh';
@@ -629,10 +645,19 @@ export interface Storage {
     id: string,
     patch: Partial<Pick<UserRow, 'name' | 'email' | 'role' | 'disabledAt'>>,
     a: Audited,
-    options?: KeepOwner,
+    /** `unmanaged`: only while no grant of the user names `writes` or `admin` (ADR-0021). */
+    options?: KeepOwner & { readonly unmanaged?: boolean },
   ): Promise<void>;
   deleteUser(id: string, a: Audited, options?: KeepOwner): Promise<void>;
   getUser(id: string): Promise<UserRow | undefined>;
+  /** The users among these ids, in one query. */
+  getUsers(ids: readonly string[]): Promise<UserRow[]>;
+  /** True when a grant of the user names `writes` or `admin`: only an owner manages them (ADR-0021). */
+  holdsManagedGrant(userId: string): Promise<boolean>;
+  /** `loadAccess` of many (user, workspace) pairs in one query. */
+  loadAccessPairs(
+    pairs: readonly { readonly userId: string; readonly workspaceId: string }[],
+  ): Promise<AccessRows[]>;
   listUsers(): Promise<UserRow[]>;
   /** A page of users ordered by id. */
   listUsersPage(page?: KeysetPage): Promise<PageResult<UserRow>>;
@@ -691,6 +716,14 @@ export interface Storage {
     patch: Partial<Pick<ScopeRow, 'config' | 'credentialId' | 'adminCredentialId' | 'adminWrites'>>,
     now: number,
     a: Audited,
+    /** Only while the scope still has these: what the caller read when it decided who may change it. */
+    options?: {
+      readonly expect?: {
+        readonly credentialId: string | null;
+        readonly adminCredentialId: string | null;
+        readonly adminWrites: boolean;
+      };
+    },
   ): Promise<void>;
   /** Also clears `defaultScope` of every workspace that names the scope, in the same batch. */
   deleteScope(id: string, a: Audited): Promise<void>;
@@ -763,7 +796,11 @@ export interface Storage {
     options?: { readonly expect?: WorkspaceExpectation },
   ): Promise<void>;
   /** Deletes the workspace with its grants and its changes. */
-  deleteWorkspace(id: string, a: Audited): Promise<void>;
+  deleteWorkspace(
+    id: string,
+    a: Audited,
+    options?: { readonly expect?: WorkspaceExpectation },
+  ): Promise<void>;
   getWorkspace(id: string): Promise<WorkspaceRow | undefined>;
   getWorkspaceByName(name: string): Promise<WorkspaceRow | undefined>;
   listWorkspaces(): Promise<WorkspaceRow[]>;
@@ -815,11 +852,13 @@ export interface Storage {
   createToken(
     row: DeviceTokenRow,
     a: Audited,
-    options?: { readonly userRole?: Role; readonly cap?: number },
+    options?: { readonly userRole?: Role; readonly cap?: number; readonly unmanaged?: boolean },
   ): Promise<void>;
   getToken(id: string): Promise<DeviceTokenRow | undefined>;
   /** The token and its user in one query; undefined if the prefix is unknown. */
-  findTokenByPrefix(prefix: string): Promise<{ token: DeviceTokenRow; user: UserRow } | undefined>;
+  findTokenByPrefix(
+    prefix: string,
+  ): Promise<{ token: DeviceTokenRow; user: UserRow; issuerTrusted: boolean } | undefined>;
   /** Sets last-used only if it is older than `minIntervalMs` (at most one write a minute per token). */
   touchToken(id: string, now: number, minIntervalMs: number): Promise<void>;
   revokeToken(id: string, now: number, a: Audited): Promise<void>;
@@ -852,7 +891,7 @@ export interface Storage {
   bindIdentity(row: IdentityRow, a: Audited): Promise<void>;
   /** Creates a user and binds their first identity, with the audit row, in one batch (auto-provisioning). */
   provisionUser(user: UserRow, identity: IdentityRow, a: Audited): Promise<void>;
-  deleteIdentity(id: string, a: Audited): Promise<void>;
+  deleteIdentity(id: string, a: Audited, options?: { readonly unmanagedUser?: string }): Promise<void>;
 
   // setup codes (ADR-0017)
   /** Stores a new code (the audit row first) and drops codes that expired more than a day ago. */
@@ -1040,8 +1079,11 @@ export interface Storage {
     input: { readonly id: string; readonly by: string; readonly now: number },
     audit: NewAuditRow,
   ): Promise<boolean>;
-  /** Deletes at most `limit` changes last touched before `before`; returns how many. */
-  purgeChanges(before: number, limit?: number): Promise<number>;
+  /**
+   * Deletes at most `limit` changes past their retention at `now`: 90 days after they were last touched, 7 days for
+   * one nobody ever claimed. Returns how many.
+   */
+  purgeChanges(now: number, limit?: number): Promise<number>;
 
   // audit
   appendAudit(row: NewAuditRow): Promise<void>;

@@ -1663,6 +1663,8 @@
                                 "enum": [
                                   "status",
                                   "expired",
+                                  "session",
+                                  "scope-moved",
                                   "second-person",
                                   "access"
                                 ]
@@ -2010,6 +2012,8 @@
                           "enum": [
                             "status",
                             "expired",
+                            "session",
+                            "scope-moved",
                             "second-person",
                             "access"
                           ]
@@ -2339,6 +2343,8 @@
                               "enum": [
                                 "status",
                                 "expired",
+                                "session",
+                                "scope-moved",
                                 "second-person",
                                 "access"
                               ]
@@ -2684,6 +2690,8 @@
                           "enum": [
                             "status",
                             "expired",
+                            "session",
+                            "scope-moved",
                             "second-person",
                             "access"
                           ]
@@ -13315,6 +13323,7 @@
                             "enum": [
                               "off",
                               "requester",
+                              "requester-prompt",
                               "second-person"
                             ],
                             "description": "Who approves writes (ADR-0021); `off` writes nothing."
@@ -13621,6 +13630,7 @@
                       "enum": [
                         "off",
                         "requester",
+                        "requester-prompt",
                         "second-person"
                       ],
                       "description": "Who approves writes (ADR-0021); `off` writes nothing."
@@ -13802,6 +13812,7 @@
                       "enum": [
                         "off",
                         "requester",
+                        "requester-prompt",
                         "second-person"
                       ],
                       "description": "Who approves writes (ADR-0021); `off` writes nothing."
@@ -14004,6 +14015,7 @@
                     "enum": [
                       "off",
                       "requester",
+                      "requester-prompt",
                       "second-person"
                     ]
                   },
@@ -14080,6 +14092,7 @@
                       "enum": [
                         "off",
                         "requester",
+                        "requester-prompt",
                         "second-person"
                       ],
                       "description": "Who approves writes (ADR-0021); `off` writes nothing."
@@ -14357,6 +14370,7 @@
                       "enum": [
                         "off",
                         "requester",
+                        "requester-prompt",
                         "second-person"
                       ],
                       "description": "Who approves writes (ADR-0021); `off` writes nothing."

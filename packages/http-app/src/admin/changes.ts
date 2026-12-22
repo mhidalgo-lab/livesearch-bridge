@@ -2,7 +2,7 @@
 // Who may see, approve and reject a proposed change (ADR-0021), and how one reads in the admin API. Everything here is
 // decided from the access a person has at this moment: a change is visible only to people whose effective access to its
 // workspace includes the writes group and its scope. Administrators are people like any other here.
-import { type EffectiveAccess, resolveAccess, WRITES_GROUP } from '@livesearch-bridge/auth';
+import { type EffectiveAccess, resolveAccess, storedWriteKey, WRITES_GROUP } from '@livesearch-bridge/auth';
 import {
   APPLY_COST,
   type ChangeRecord,
@@ -64,22 +64,42 @@ function canApply(access: EffectiveAccess, change: ChangeRecord): boolean {
   );
 }
 
-export type BlockedReason = 'status' | 'expired' | 'second-person' | 'access';
+export type BlockedReason = 'status' | 'expired' | 'session' | 'scope-moved' | 'second-person' | 'access';
 export type ChangeView = z.infer<typeof S.changeView>;
 
-function storeViewOf(access: EffectiveAccess, scopeName: string): string {
-  const config = access.scopes.find((s) => s.scope.name === scopeName)?.scope.config;
-  let parsed: { environment?: unknown; storeViewCode?: unknown } = {};
+/** The scope does not point where the change was proposed for any more (another data space or store view). */
+function scopeMoved(access: EffectiveAccess, change: ChangeRecord): boolean {
+  const granted = access.scopes.find((s) => s.scope.name === change.scopeName);
+  if (granted === undefined) return false;
+  return storedWriteKey(granted, change.writeKey.split('|')[0] ?? '') !== change.writeKey;
+}
+
+function storeViewOf(access: EffectiveAccess, change: ChangeRecord): string {
+  // What the scope points at now says nothing about a change proposed for somewhere else.
+  if (scopeMoved(access, change)) return `not where the scope "${change.scopeName}" points now`;
+  const config = access.scopes.find((s) => s.scope.name === change.scopeName)?.scope.config;
+  let parsed: { environment?: unknown; environmentId?: unknown; storeViewCode?: unknown } = {};
   try {
     parsed = JSON.parse(config ?? '{}') as typeof parsed;
   } catch {
     // A damaged configuration shows the defaults; the change cannot be applied anyway.
   }
-  return `${String(parsed.environment ?? 'production')}, store view ${String(parsed.storeViewCode ?? 'default')}`;
+  return `${String(parsed.environment ?? 'production')} data space ${String(parsed.environmentId ?? '?')}, store view ${String(parsed.storeViewCode ?? 'default')}`;
 }
 
+/** A session that came from a token sign-in is not a person at the panel: it may reject, never approve. */
+export const isTokenSession = (session: { provider: string; tokenId: string | null }): boolean =>
+  session.provider === 'token' || session.tokenId !== null;
+
 /** Builds views for one viewer; users and requesters' access are read once per request. */
-export function changeViews(storage: Storage, deps: AccessQuery, viewerId: string, now: number) {
+export function changeViews(
+  storage: Storage,
+  deps: AccessQuery,
+  viewerId: string,
+  now: number,
+  /** The viewer signed in with a token (`isTokenSession`). */
+  tokenSession: boolean,
+) {
   const users = new Map<string, Promise<UserRow | undefined>>();
   const user = (id: string): Promise<UserRow | undefined> => {
     let found = users.get(id);
@@ -100,14 +120,44 @@ export function changeViews(storage: Storage, deps: AccessQuery, viewerId: strin
     return found;
   };
 
+  /** Reads the users and the requesters' access of a page in two queries, whatever its size. */
+  async function prime(
+    changes: readonly ChangeRecord[],
+    workspaces: ReadonlyMap<string, WorkspaceRow>,
+  ): Promise<void> {
+    const pairs = new Map<string, { userId: string; workspaceId: string }>();
+    const ids = new Set<string>();
+    for (const c of changes) {
+      ids.add(c.requesterId);
+      if (c.decidedBy !== null) ids.add(c.decidedBy);
+      if (c.workspaceId !== null && workspaces.has(c.workspaceId))
+        pairs.set(`${c.workspaceId}/${c.requesterId}`, {
+          userId: c.requesterId,
+          workspaceId: c.workspaceId,
+        });
+    }
+    const [found, rows] = await Promise.all([
+      storage.getUsers([...ids]),
+      storage.loadAccessPairs([...pairs.values()]),
+    ]);
+    const byId = new Map(found.map((u) => [u.id, u]));
+    for (const id of ids) users.set(id, Promise.resolve(byId.get(id)));
+    const access = new Map(rows.map((r) => [`${r.workspace.id}/${r.user.id}`, r]));
+    for (const key of pairs.keys())
+      requesters.set(key, Promise.resolve(writerAccess(access.get(key), deps, now)));
+  }
+
   /** Why this person cannot approve the change now; null when they can. */
   async function blockedReason(access: EffectiveAccess, change: ChangeRecord): Promise<BlockedReason | null> {
     const status = statusAt(change, now);
     if (status === 'expired') return 'expired';
     if (status !== 'pending') return 'status';
+    if (tokenSession) return 'session';
+    if (scopeMoved(access, change)) return 'scope-moved';
     const requester = await requesterAccess(change.requesterId, access.workspace);
     if (
       !canApply(access, change) ||
+      !access.toolNames.includes(change.tool) ||
       requester === undefined ||
       !canApply(requester, change) ||
       !requester.toolNames.includes(change.tool)
@@ -127,7 +177,7 @@ export function changeViews(storage: Storage, deps: AccessQuery, viewerId: strin
       workspaceId: access.workspace.id,
       workspaceName: access.workspace.name,
       scopeName: change.scopeName,
-      storeView: storeViewOf(access, change.scopeName),
+      storeView: storeViewOf(access, change),
       tool: change.tool,
       title: changeTitle(change),
       item: itemLabel(change),
@@ -163,5 +213,5 @@ export function changeViews(storage: Storage, deps: AccessQuery, viewerId: strin
       blockedReason: blocked,
     };
   }
-  return { view, blockedReason };
+  return { view, blockedReason, prime };
 }

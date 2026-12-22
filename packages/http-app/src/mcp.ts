@@ -2,7 +2,13 @@
 // `POST /mcp/{workspace}` (P3-06): stateless Streamable HTTP over the SDK's `createMcpHandler`, both protocol eras.
 // The per-request state (who, which workspace, which scopes) travels to the server factory inside `authInfo.extra`,
 // so nothing about a request lives at module level (hard rule 3).
-import { buildScopes, type EffectiveAccess, resolveAccess, ScopeBuildError } from '@livesearch-bridge/auth';
+import {
+  buildScopes,
+  type EffectiveAccess,
+  resolveAccess,
+  ScopeBuildError,
+  UNTRUSTED_ISSUER_WITHHOLDS,
+} from '@livesearch-bridge/auth';
 import {
   buildMcpServer,
   isScopeName,
@@ -17,7 +23,7 @@ import { utcDay } from './audit.ts';
 import { type SharedMcpServices, toolContext, writeHost } from './call-context.ts';
 import type { AppDeps } from './deps.ts';
 import { MAX_BODY_BYTES } from './deps.ts';
-import type { AppEnv } from './env.ts';
+import type { AppEnv, Principal } from './env.ts';
 import { httpError } from './http.ts';
 import { parsePassThrough } from './passthrough.ts';
 import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from './tenant.ts';
@@ -40,6 +46,8 @@ interface RequestState {
   readonly hiddenWithoutAdmin: readonly string[];
   /** Set when the caller may write (ADR-0021). */
   readonly writes: WriteHost | undefined;
+  /** The change this request stored, for the audit row of the proposal (one proposing call per request). */
+  readonly proposed: { changeId: string | null };
   /** Scope names the call could touch (our own labels). */
   readonly scopeNames: readonly string[];
   readonly keyFingerprint: string | null;
@@ -94,6 +102,13 @@ function asksForCompletion(body: unknown): boolean {
   );
 }
 
+/** The groups this credential never carries, whatever the grant says (ADR-0021). */
+function withheldGroups(principal: Exclude<Principal, { via: 'session' }>): readonly string[] {
+  if (principal.via === 'token') return principal.issuerTrusted ? [] : UNTRUSTED_ISSUER_WITHHOLDS;
+  const { writesConsent, adminWithheld } = principal.connection;
+  return [...((writesConsent ?? 0) === 0 ? ['writes'] : []), ...(adminWithheld === true ? ['admin'] : [])];
+}
+
 /** Only names the tool declares are recorded: the audit log never holds a caller-chosen string. */
 function declaredNames(tool: ToolDefinition | undefined, names: readonly string[]): string[] {
   if (tool === undefined) return [];
@@ -128,7 +143,7 @@ export function mcpRoutes(
             scopes: state.scopeNames,
             action: 'tool',
             name: event.tool,
-            target: null,
+            target: tool !== undefined && tool.kind !== 'read' ? state.proposed.changeId : null,
             argNames: declaredNames(tool, state.argNames.get(event.tool) ?? []),
             upstreamRequests: event.upstreamRequests,
             durationMs: event.durationMs,
@@ -227,6 +242,7 @@ export function mcpRoutes(
       ? resolveAccess(await deps.storage.loadAccess(user.id, name), {
           now,
           tools: deps.tools,
+          withhold: withheldGroups(principal),
           // Tools whose declared cost is above what one HTTP request may spend could never finish: hidden, not offered.
           hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
         })
@@ -318,16 +334,34 @@ export function mcpRoutes(
         'A batch may hold at most one call that changes something; send the others in separate requests.',
       );
     }
-    const writes =
+    const host =
       withWrites && access.groups.includes('writes')
-        ? writeHost(deps, access, {
-            requestId,
-            userId: user.id,
-            tokenId,
-            connectionId: connection?.id ?? null,
-            sessionId: null,
-          })
+        ? writeHost(
+            deps,
+            access,
+            {
+              requestId,
+              userId: user.id,
+              tokenId,
+              connectionId: connection?.id ?? null,
+              sessionId: null,
+            },
+            // A connected app approves by itself only when the person consented to that.
+            connection === null || connection.writesConsent === 2,
+          )
         : undefined;
+    const proposed: RequestState['proposed'] = { changeId: null };
+    const writes: WriteHost | undefined = host && {
+      ...host,
+      store: {
+        ...host.store,
+        create: async (change, maxPending) => {
+          const outcome = await host.store.create(change, maxPending);
+          if (outcome === 'ok') proposed.changeId = change.id;
+          return outcome;
+        },
+      },
+    };
     const hiddenWithoutAdmin = withAdmin
       ? access.hiddenWithoutAdmin
       : [
@@ -347,6 +381,7 @@ export function mcpRoutes(
       tools,
       hiddenWithoutAdmin,
       writes,
+      proposed,
       scopeNames,
       keyFingerprint,
       limiters: tenantLimiters({

@@ -4,7 +4,6 @@
 // writes ONE audit row (action `admin`, no user) with its outcome. A run that did nothing writes nothing, so an idle
 // server's audit log does not fill with job rows.
 import { type KeyRing, rotate } from '@livesearch-bridge/auth';
-import { CHANGE_RETENTION_MS } from '@livesearch-bridge/core';
 import type { NewAuditRow, Storage } from '@livesearch-bridge/storage';
 import { oauthPurged, utcDay } from './audit.ts';
 
@@ -122,7 +121,7 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
     const toolRows = await deps.storage.purgeToolUsage(utcDay(before), PURGE_CHUNK_ROWS);
     const usageRows = await deps.storage.purgeUsage(utcDay(before), PURGE_CHUNK_ROWS);
     // Changes have their own retention (ADR-0021: how long one can be undone).
-    const changeRows = await deps.storage.purgeChanges(startedAt - CHANGE_RETENTION_MS, PURGE_CHUNK_ROWS);
+    const changeRows = await deps.storage.purgeChanges(startedAt, PURGE_CHUNK_ROWS);
     // Sessions, login transactions, setup codes and OAuth state that can no longer be used: batches of bounded
     // deletes, again while a chunk came back full and the run's budget (shared with the audit loop) lasts. OAuth state
     // can grow quickly (codes, rotated tokens, registrations), so one chunk a run could fall behind.

@@ -53,6 +53,7 @@ import type {
   UserRow,
   WorkspaceExpectation,
   WorkspaceRow,
+  WritesConsent,
 } from './types.ts';
 import {
   PAGE_DEFAULT,
@@ -137,6 +138,7 @@ const TOKEN = [
   'expires_at',
   'last_used_at',
   'revoked_at',
+  'issued_by',
 ] as const;
 const AUDIT = [
   'id',
@@ -207,6 +209,8 @@ const OAUTH_CODE = [
   'challenge',
   'created_at',
   'expires_at',
+  'writes_consent',
+  'admin_withheld',
 ] as const;
 const OAUTH_CONNECTION = [
   'id',
@@ -220,6 +224,8 @@ const OAUTH_CONNECTION = [
   'revoked_at',
   'revoked_reason',
   'code_hash',
+  'writes_consent',
+  'admin_withheld',
 ] as const;
 const OAUTH_TOKEN = [
   'id',
@@ -265,6 +271,10 @@ const CHANGE = [
 /** Changes dropped by one `createChange`, and by default by one `purgeChanges`. */
 const CHANGE_PURGE_ON_CREATE = 50;
 const HOUR_MS = 3_600_000;
+/** Changes one person may create in an hour, whatever became of them (storage growth). */
+export const MAX_CHANGES_PER_HOUR = 60;
+/** A change nobody claimed (rejected or expired) can never be undone: it is kept this long only. */
+export const UNCLAIMED_RETENTION_MS: number = 7 * 86_400_000;
 /** When a change was last touched: what the retention counts from. */
 const CHANGE_TOUCHED = 'COALESCE(finished_at, decided_at, expires_at)';
 
@@ -434,6 +444,7 @@ const tokenFrom = (r: Row, p = ''): DeviceTokenRow => ({
   expiresAt: num(r[`${p}expires_at`]),
   lastUsedAt: numOrNull(r[`${p}last_used_at`]),
   revokedAt: numOrNull(r[`${p}revoked_at`]),
+  issuedBy: strOrNull(r[`${p}issued_by`]),
 });
 
 const identityFrom = (r: Row, p = ''): IdentityRow => ({
@@ -537,6 +548,8 @@ const oauthCodeFrom = (r: Row): OAuthCodeRow => ({
   challenge: str(r['challenge']),
   createdAt: num(r['created_at']),
   expiresAt: num(r['expires_at']),
+  writesConsent: num(r['writes_consent']) as WritesConsent,
+  adminWithheld: num(r['admin_withheld']) === 1,
 });
 
 const oauthConnectionFrom = (r: Row, p = ''): OAuthConnectionRow => ({
@@ -551,6 +564,8 @@ const oauthConnectionFrom = (r: Row, p = ''): OAuthConnectionRow => ({
   revokedAt: numOrNull(r[`${p}revoked_at`]),
   revokedReason: strOrNull(r[`${p}revoked_reason`]) as OAuthConnectionRow['revokedReason'],
   codeHash: strOrNull(r[`${p}code_hash`]),
+  writesConsent: num(r[`${p}writes_consent`]) as WritesConsent,
+  adminWithheld: num(r[`${p}admin_withheld`]) === 1,
 });
 const oauthConnectionParams = (c: OAuthConnectionRow): SqlValue[] => [
   c.id,
@@ -564,6 +579,8 @@ const oauthConnectionParams = (c: OAuthConnectionRow): SqlValue[] => [
   c.revokedAt,
   c.revokedReason,
   c.codeHash,
+  c.writesConsent ?? 0,
+  c.adminWithheld === true ? 1 : 0,
 ];
 
 const oauthTokenFrom = (r: Row, p = ''): OAuthTokenRow => ({
@@ -650,10 +667,12 @@ const changeParams = (c: ChangeRecord): SqlValue[] => [
   c.finishedAt,
   c.outcome,
 ];
-const changePurge = (before: number, limit: number): SqlStatement => ({
+/** Claimed changes go when last touched before `before`, the others already before `unclaimedBefore`. */
+const changePurge = (before: number, unclaimedBefore: number, limit: number): SqlStatement => ({
   sql: `DELETE FROM changes WHERE id IN (SELECT id FROM changes
-          WHERE created_at < ? AND ${CHANGE_TOUCHED} < ? ORDER BY created_at LIMIT ?)`,
-  params: [before, before, limit],
+          WHERE created_at < ? AND ${CHANGE_TOUCHED} < CASE WHEN via IS NULL THEN ? ELSE ? END
+          ORDER BY created_at LIMIT ?)`,
+  params: [Math.max(before, unclaimedBefore), unclaimedBefore, before, limit],
 });
 
 const auditParams = (a: NewAuditRow): SqlValue[] => [
@@ -684,13 +703,24 @@ const auditParams = (a: NewAuditRow): SqlValue[] => [
 const OWNER_KEPT = `((SELECT COUNT(*) FROM users WHERE role = 'owner' AND disabled_at IS NULL AND id <> ?) >= 1
   OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'owner' AND disabled_at IS NULL))`;
 
+/**
+ * True when no grant of the user names `writes` or `admin`: whoever has one is managed by owners only (ADR-0021). In SQL,
+ * so a grant given while somebody else changes the user cannot slip past.
+ */
+const UNMANAGED = `NOT EXISTS (SELECT 1 FROM grants g, json_each(g.groups) j
+  WHERE g.user_id = ? AND g.groups IS NOT NULL AND j.value IN ('writes', 'admin'))`;
+
 /** The guard of a change to a user: keep an owner (`keepOwner`) and/or the role the caller checked (`expectRole`). */
 function userGuard(
   id: string,
-  options?: { readonly keepOwner?: boolean; readonly expectRole?: string },
+  options?: { readonly keepOwner?: boolean; readonly expectRole?: string; readonly unmanaged?: boolean },
 ): { sql: string; params: SqlValue[] } | undefined {
   const parts: string[] = [];
   const params: SqlValue[] = [];
+  if (options?.unmanaged) {
+    parts.push(UNMANAGED);
+    params.push(id);
+  }
   if (options?.keepOwner) {
     parts.push(OWNER_KEPT);
     params.push(id, id);
@@ -1254,7 +1284,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     async createScope(s, a) {
       await create(a, [insert('scopes', SCOPE, scopeParams(s))]);
     },
-    async updateScope(id, patch, now, a) {
+    async updateScope(id, patch, now, a, options) {
       const sets: Array<[string, SqlValue]> = [];
       if (patch.config !== undefined) sets.push(['config', patch.config]);
       if (patch.credentialId !== undefined) sets.push(['credential_id', patch.credentialId]);
@@ -1267,21 +1297,24 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       sets.push(['updated_at', now]);
       // Writes are allowed only on a scope that has an admin credential at this moment.
       const has = 'admin_credential_id IS NOT NULL';
-      const guard =
-        allow && patch.adminCredentialId === undefined
-          ? { sql: `EXISTS (SELECT 1 FROM scopes WHERE id = ? AND ${has})`, params: [id] }
-          : undefined;
-      await changeExisting(
-        'scopes',
-        id,
-        a,
-        [
-          guard === undefined
-            ? updateStatement('scopes', id, sets)
-            : updateStatement('scopes', id, sets, `id = ? AND ${has}`, [id]),
-        ],
-        guard,
-      );
+      const parts: string[] = [];
+      const params: SqlValue[] = [];
+      if (allow && patch.adminCredentialId === undefined) parts.push(has);
+      // What the caller read when it decided who may make this change.
+      const expect = options?.expect;
+      if (expect !== undefined) {
+        parts.push('credential_id IS ?', 'admin_credential_id IS ?', 'admin_writes = ?');
+        params.push(expect.credentialId, expect.adminCredentialId, expect.adminWrites ? 1 : 0);
+      }
+      if (parts.length === 0) {
+        await changeExisting('scopes', id, a, [updateStatement('scopes', id, sets)]);
+        return;
+      }
+      const where = ['id = ?', ...parts].join(' AND ');
+      await changeExisting('scopes', id, a, [updateStatement('scopes', id, sets, where, [id, ...params])], {
+        sql: `EXISTS (SELECT 1 FROM scopes WHERE ${where})`,
+        params: [id, ...params],
+      });
     },
     async deleteScope(id, a) {
       await changeExisting('scopes', id, a, [
@@ -1434,11 +1467,28 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       ];
       await changeExisting('workspaces', id, a, statements, guard);
     },
-    async deleteWorkspace(id, a) {
-      await changeExisting('workspaces', id, a, [
-        { sql: 'DELETE FROM changes WHERE workspace_id = ?', params: [id] },
-        { sql: 'DELETE FROM workspaces WHERE id = ?', params: [id] },
-      ]);
+    async deleteWorkspace(id, a, options) {
+      const guard = workspaceGuard(id, options?.expect);
+      if (guard === undefined) {
+        await changeExisting('workspaces', id, a, [
+          { sql: 'DELETE FROM changes WHERE workspace_id = ?', params: [id] },
+          { sql: 'DELETE FROM workspaces WHERE id = ?', params: [id] },
+        ]);
+        return;
+      }
+      await changeExisting(
+        'workspaces',
+        id,
+        a,
+        [
+          {
+            sql: `DELETE FROM changes WHERE workspace_id = ? AND ${guard.sql}`,
+            params: [id, ...guard.params],
+          },
+          { sql: `DELETE FROM workspaces WHERE id = ? AND ${guard.sql}`, params: [id, ...guard.params] },
+        ],
+        guard,
+      );
     },
     async getWorkspace(id) {
       const r = await one({
@@ -1582,6 +1632,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             t.expiresAt,
             t.lastUsedAt,
             t.revokedAt,
+            t.issuedBy ?? null,
           ]),
         ),
         { sql: `DELETE FROM settings WHERE key = 'bootstrap' AND value = ?`, params: [u.id] },
@@ -1656,6 +1707,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             t.expiresAt,
             t.lastUsedAt,
             t.revokedAt,
+            t.issuedBy ?? null,
           ]),
         ),
         ...input.identities.map((i) =>
@@ -1681,6 +1733,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         t.expiresAt,
         t.lastUsedAt,
         t.revokedAt,
+        t.issuedBy ?? null,
       ];
       const conditions: string[] = [];
       const params: SqlValue[] = [];
@@ -1688,6 +1741,10 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (options?.userRole !== undefined) {
         conditions.push('EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ?)');
         params.push(t.userId, options.userRole);
+      }
+      if (options?.unmanaged) {
+        conditions.push(UNMANAGED);
+        params.push(t.userId);
       }
       // The live-token cap, checked inside the insert so parallel creates cannot pass the count together.
       if (options?.cap !== undefined) {
@@ -1718,11 +1775,20 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     },
     async findTokenByPrefix(prefix) {
       const r = await one({
-        sql: `SELECT ${list(TOKEN, 't', 't_')}, ${list(USER, 'u', 'u_')}
+        sql: `SELECT ${list(TOKEN, 't', 't_')}, ${list(USER, 'u', 'u_')},
+                     CASE WHEN t.issued_by IS NULL OR t.issued_by = t.user_id OR EXISTS (SELECT 1 FROM users i
+                       WHERE i.id = t.issued_by AND i.role = 'owner' AND i.disabled_at IS NULL) THEN 1 ELSE 0 END
+                       AS issuer_trusted
                 FROM device_tokens t JOIN users u ON u.id = t.user_id WHERE t.prefix = ?`,
         params: [prefix],
       });
-      return r && { token: tokenFrom(r, 't_'), user: userFrom(r, 'u_') };
+      return (
+        r && {
+          token: tokenFrom(r, 't_'),
+          user: userFrom(r, 'u_'),
+          issuerTrusted: num(r['issuer_trusted']) === 1,
+        }
+      );
     },
     async touchToken(id, now, minIntervalMs) {
       await run({
@@ -1813,10 +1879,42 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         insert('identities', IDENTITY, [row.id, row.userId, row.provider, row.subject, row.createdAt]),
       ]);
     },
-    async deleteIdentity(id, a) {
-      await changeExisting('identities', id, a, [
-        { sql: 'DELETE FROM identities WHERE id = ?', params: [id] },
-      ]);
+    async deleteIdentity(id, a, options) {
+      const user = options?.unmanagedUser;
+      if (user === undefined) {
+        await changeExisting('identities', id, a, [
+          { sql: 'DELETE FROM identities WHERE id = ?', params: [id] },
+        ]);
+        return;
+      }
+      await changeExisting(
+        'identities',
+        id,
+        a,
+        [{ sql: `DELETE FROM identities WHERE id = ? AND ${UNMANAGED}`, params: [id, user] }],
+        { sql: UNMANAGED, params: [user] },
+      );
+    },
+    async holdsManagedGrant(userId) {
+      const r = await one({ sql: `SELECT ${UNMANAGED} AS free`, params: [userId] });
+      return num(r?.['free']) !== 1;
+    },
+    async getUsers(ids) {
+      if (ids.length === 0) return [];
+      const rows = await all({
+        sql: `SELECT ${USER.join(', ')} FROM users WHERE id IN (SELECT value FROM json_each(?))`,
+        params: [JSON.stringify(ids)],
+      });
+      return rows.map((r) => userFrom(r));
+    },
+    async loadAccessPairs(pairs) {
+      if (pairs.length === 0) return [];
+      // One bound parameter however many pairs (D1 binds at most 100).
+      return accessQuery(
+        `(u.id, w.id) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))`,
+        [JSON.stringify(pairs.map((p) => [p.userId, p.workspaceId]))],
+        pairs.length,
+      );
     },
 
     // ---- setup codes
@@ -2192,6 +2290,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           row.challenge,
           row.createdAt,
           row.expiresAt,
+          row.writesConsent ?? 0,
+          row.adminWithheld === true ? 1 : 0,
         ]),
       );
       await batch(statements);
@@ -2426,11 +2526,24 @@ export function createSqlStorage(driver: SqlDriver): Storage {
     async createChange(c, maxPending) {
       const under = {
         sql: `(SELECT COUNT(*) FROM changes WHERE requester_id = ? AND workspace_id IS ? AND status = 'pending'
-                 AND expires_at > ?) < ?`,
-        params: [c.requesterId, c.workspaceId, c.createdAt, maxPending] as SqlValue[],
+                 AND expires_at > ?) < ?
+              AND (SELECT COUNT(*) FROM changes WHERE requester_id = ? AND created_at > ?) < ?`,
+        params: [
+          c.requesterId,
+          c.workspaceId,
+          c.createdAt,
+          maxPending,
+          c.requesterId,
+          c.createdAt - HOUR_MS,
+          MAX_CHANGES_PER_HOUR,
+        ] as SqlValue[],
       };
       const results = await batch([
-        changePurge(c.createdAt - CHANGE_RETENTION_MS, CHANGE_PURGE_ON_CREATE),
+        changePurge(
+          c.createdAt - CHANGE_RETENTION_MS,
+          c.createdAt - UNCLAIMED_RETENTION_MS,
+          CHANGE_PURGE_ON_CREATE,
+        ),
         conditionalInsert('changes', CHANGE, changeParams(c), under),
       ]);
       return (results[1]?.changes ?? 0) > 0 ? 'ok' : 'too_many';
@@ -2532,8 +2645,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       ]);
       return (results[1]?.changes ?? 0) > 0;
     },
-    async purgeChanges(before, limit = PURGE_CHUNK) {
-      return (await run(changePurge(before, Math.max(1, Math.floor(limit))))).changes;
+    async purgeChanges(now, limit = PURGE_CHUNK) {
+      const statement = changePurge(
+        now - CHANGE_RETENTION_MS,
+        now - UNCLAIMED_RETENTION_MS,
+        Math.max(1, Math.floor(limit)),
+      );
+      return (await run(statement)).changes;
     },
 
     async appendAudit(row) {

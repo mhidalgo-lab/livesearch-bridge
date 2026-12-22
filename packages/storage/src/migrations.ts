@@ -387,7 +387,16 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       // ADR-0021: both switches are off until an owner turns them on.
       `ALTER TABLE scopes ADD COLUMN admin_writes INTEGER NOT NULL DEFAULT 0 CHECK (admin_writes IN (0, 1))`,
       `ALTER TABLE workspaces ADD COLUMN write_policy TEXT NOT NULL DEFAULT 'off'
-        CHECK (write_policy IN ('off', 'requester', 'second-person'))`,
+        CHECK (write_policy IN ('off', 'requester', 'requester-prompt', 'second-person'))`,
+      // Who issued a device token; NULL: issued before this version. A token somebody else than its user or an owner
+      // issued never carries the admin or writes group.
+      `ALTER TABLE device_tokens ADD COLUMN issued_by TEXT`,
+      // What the person consented to for a connected app: 0 no writes, 1 propose, 2 propose and approve in the app.
+      // Existing connections never consented to writes.
+      `ALTER TABLE oauth_codes ADD COLUMN writes_consent INTEGER NOT NULL DEFAULT 0 CHECK (writes_consent IN (0, 1, 2))`,
+      `ALTER TABLE oauth_codes ADD COLUMN admin_withheld INTEGER NOT NULL DEFAULT 0 CHECK (admin_withheld IN (0, 1))`,
+      `ALTER TABLE oauth_connections ADD COLUMN writes_consent INTEGER NOT NULL DEFAULT 0 CHECK (writes_consent IN (0, 1, 2))`,
+      `ALTER TABLE oauth_connections ADD COLUMN admin_withheld INTEGER NOT NULL DEFAULT 0 CHECK (admin_withheld IN (0, 1))`,
       // No foreign keys: stdio uses the same table with workspace NULL and requester 'local'. A workspace's changes are
       // deleted with it in code.
       `CREATE TABLE changes (
@@ -426,6 +435,8 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX changes_pending ON changes (requester_id, workspace_id) WHERE status = 'pending'`,
       // The hourly limit counts claims of the whole table.
       `CREATE INDEX changes_claimed ON changes (decided_at) WHERE via IS NOT NULL`,
+      // The hourly creation limit of a person.
+      `CREATE INDEX changes_by_requester ON changes (requester_id, created_at)`,
       // The retention purge walks by creation time.
       `CREATE INDEX changes_created ON changes (created_at)`,
     ],

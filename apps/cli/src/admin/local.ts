@@ -120,6 +120,7 @@ export function localApp(options: {
         lastUsedAt: null,
         revokedAt: null,
       },
+      issuerTrusted: true,
     });
     await next();
   });

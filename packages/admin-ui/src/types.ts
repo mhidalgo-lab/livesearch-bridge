@@ -103,6 +103,8 @@ export interface ConsentPageInput {
   readonly redirectHost: string;
   readonly workspace: string;
   readonly tools: readonly string[];
+  /** What the app could do about changes to the store: nothing, propose them, or also approve them. */
+  readonly writes: 'none' | 'propose' | 'approve';
   readonly replaces: boolean;
   readonly atCap: boolean;
   readonly maxConnections: number;

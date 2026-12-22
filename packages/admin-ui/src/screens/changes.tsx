@@ -180,6 +180,10 @@ function blockedText(c: ApiChange): string {
     return 'This change has expired, so it can no longer be approved. Ask for a new proposal.';
   if (c.status !== 'pending' || c.blockedReason === 'status')
     return 'This change was already decided, so there is nothing left to approve.';
+  if (c.blockedReason === 'session')
+    return 'You signed in with a token, and a token is not proof that a person is here. Sign in another way to approve it; you can still reject it.';
+  if (c.blockedReason === 'scope-moved')
+    return 'The scope of this change points somewhere else now than when it was proposed. Reject it and ask for a new proposal.';
   if (c.blockedReason === 'second-person')
     return 'This workspace needs a second person: somebody other than the one who asked must approve it.';
   if (c.blockedReason === 'access')

@@ -30,6 +30,7 @@ import {
 import type { PanelContext } from '../types.ts';
 import {
   type ApiGrant,
+  type ApiIdentity,
   type ApiUser,
   type ApiWorkspace,
   bodyOf,
@@ -115,7 +116,8 @@ function GroupBoxes(props: {
 
 const WRITE_POLICIES: readonly { value: WritePolicy; label: string }[] = [
   { value: 'off', label: 'Off: nothing can be changed' },
-  { value: 'requester', label: 'The person who asked approves' },
+  { value: 'requester', label: 'The person who asked approves, on the panel page' },
+  { value: 'requester-prompt', label: "The person who asked approves, on the page or in their app's prompt" },
   { value: 'second-person', label: 'A second person approves' },
 ];
 const policyText = (policy: WritePolicy | undefined): string =>
@@ -425,7 +427,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
                 value={typed('settings', 'writePolicy') ?? ws.writePolicy ?? 'off'}
                 options={WRITE_POLICIES}
                 error={e('writePolicy')}
-                hint="Whether assistants may propose changes to the store, and who approves each one before it is sent. It also needs the writes group and a scope that allows writes."
+                hint="Whether assistants may propose changes to the store, and who approves each one before it is sent. It also needs the writes group and a scope that allows writes. Warning about the app's prompt: the server cannot tell a person from a client that answers by itself, so with it every access token and connected app of a person who can write is as good as write access."
               />
             ) : null}
             {ws.mode === 'stored' ? (
@@ -673,7 +675,13 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
         form,
       );
       if (result.status !== 201) return failDetail(c, form, id, result, 'grants');
-      return kit.redirect(wsHref(id), 'created');
+      // A grant with an owner-only group goes to its own page, which shows who the person really is (ADR-0021).
+      const grant = result.body as ApiGrant;
+      const privileged = grant.groups?.some((g) => g === 'writes' || g === 'admin') === true;
+      return kit.redirect(
+        privileged ? `/admin/grants/${encodeURIComponent(grant.id)}` : wsHref(id),
+        'created',
+      );
     }),
   );
 
@@ -683,6 +691,8 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
     ws: ApiWorkspace,
     flash: Parameters<typeof Screen>[0]['flash'],
     errors?: FormErrorSummary | null,
+    /** Shown to an owner: an administrator may have set the email or linked a sign-in before this grant. */
+    person?: { readonly email: string | null; readonly identities: readonly ApiIdentity[] } | null,
   ) => {
     const here = `/admin/grants/${encodeURIComponent(grant.id)}`;
     return (
@@ -706,6 +716,26 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
             ]}
           />
         </Card>
+        {person === undefined || person === null ? null : (
+          <Card id="person" title="Check who this is">
+            <p>
+              Before this person gets the writes or admin group, check that the email and the sign-ins are
+              theirs: an administrator may have set them earlier.
+            </p>
+            <Facts
+              items={[
+                ['Email', person.email ?? 'not set'],
+                [
+                  'Linked sign-ins',
+                  listText(
+                    person.identities.map((i) => i.provider),
+                    'none',
+                  ),
+                ],
+              ]}
+            />
+          </Card>
+        )}
         <Card id="narrow" title="Narrowing">
           <p>A grant can only narrow what the workspace offers. Empty fields use the workspace.</p>
           <Form action={here} csrf={panel.csrfToken} label="Narrow the access">
@@ -758,12 +788,28 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
       );
       if (ws instanceof Response) return ws;
       const user = await readOne<ApiUser>(kit, c, adminPath`/admin/v1/users/${grant.userId}`, BASE);
+      let person = null;
+      if (
+        page.panel.viewer.role === 'owner' &&
+        !(user instanceof Response) &&
+        ws.groups.some((g) => g === 'writes' || g === 'admin')
+      ) {
+        const identities = await kit.api(c, 'GET', adminPath`/admin/v1/users/${grant.userId}/identities`);
+        if (identities.status === 200) {
+          person = {
+            email: user.email,
+            identities: (identities.body as { items?: ApiIdentity[] }).items ?? [],
+          };
+        }
+      }
       return page.html(
         grantScreen(
           page.panel,
           user instanceof Response ? grant : { ...grant, userName: user.name },
           ws,
           page.flash,
+          null,
+          person,
         ),
       );
     }),

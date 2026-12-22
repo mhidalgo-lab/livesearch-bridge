@@ -68,6 +68,7 @@ import { z } from 'zod';
 import type { ChangeRuntime } from '../approvals.ts';
 import type { AppEnv, Principal } from '../env.ts';
 import { internalCalls } from '../internal-calls.ts';
+import { untrustedIssuer } from '../issuer.ts';
 import type { RateLimiter } from '../ratelimit.ts';
 import { BOOTSTRAP_ROUTE_DOC } from './bootstrap.ts';
 import {
@@ -75,6 +76,7 @@ import {
   type ChangeView,
   canSee,
   changeViews,
+  isTokenSession,
   visibilityOf,
   writerAccess,
 } from './changes.ts';
@@ -304,6 +306,16 @@ function requireOwnerForWrites(p: Principal, action: string): void {
     throw forbidden(`This needs the owner role: ${action}. It decides who may change the store (ADR-0021).`);
   }
 }
+/**
+ * Whoever has `writes` or `admin` named in a grant is managed by owners only (ADR-0021): an administrator who could give
+ * them a credential would have what they have. The storage write repeats the condition, so a grant given meanwhile
+ * cannot slip past; this answers with the reason.
+ */
+const managedByOwnersText =
+  'This person has the writes or admin group in a grant: only an owner creates tokens for them, changes their email or role, unbinds their sign-ins or enables them again (ADR-0021).';
+/** The same tool list, order and repeats aside. */
+const sameList = (a: readonly string[] | null, b: readonly string[] | null): boolean =>
+  a === null || b === null ? a === b : new Set(a).size === new Set(b).size && a.every((x) => b.includes(x));
 /** A grant that names the writes group, whether or not the workspace has it now. */
 const namesWrites = (groups: readonly string[] | null): boolean => groups?.includes(WRITES_GROUP) === true;
 const sameAdminKeyText =
@@ -340,6 +352,10 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'second-person': 'This workspace needs a second person to approve a change.',
   access:
     'This change cannot be applied: you or the person who asked no longer have the access it needs. It can only be rejected.',
+  session:
+    'You signed in with a token, and a token is not proof that a person is here. Sign in another way to approve, or reject it.',
+  'scope-moved':
+    'The scope of this change points somewhere else now than when it was proposed. Reject it and propose it again.',
 };
 
 // ---- the route table
@@ -759,23 +775,36 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const target = await loadUser(params.id);
         const privileged = target.role !== 'member' || (body.role !== undefined && body.role !== 'member');
         if (privileged) requireOwner(principal);
+        const owner = principal.user.role === 'owner';
+        const email = body.email !== undefined && body.email !== target.email ? body.email : undefined;
+        const role = body.role !== undefined && body.role !== target.role ? body.role : undefined;
+        const enables = body.disabled === false && target.disabledAt !== null;
+        const unmanaged = !owner && (email !== undefined || role !== undefined || enables);
+        if (unmanaged && (await st.holdsManagedGrant(target.id))) throw forbidden(managedByOwnersText);
         if (body.email !== undefined && body.email !== target.email) requireRecentSession(principal, now);
         const removesOwner = (body.role !== undefined && body.role !== 'owner') || body.disabled === true;
         const patch: Parameters<Storage['updateUser']>[1] = {
           ...(body.name === undefined ? {} : { name: body.name }),
-          ...(body.email === undefined ? {} : { email: body.email }),
-          ...(body.role === undefined ? {} : { role: body.role }),
-          ...(body.disabled === undefined
+          // Only an owner resends unchanged values: what is not written cannot undo a concurrent change.
+          ...(body.email === undefined || (!owner && email === undefined) ? {} : { email: body.email }),
+          ...(body.role === undefined || (!owner && role === undefined) ? {} : { role: body.role }),
+          ...(body.disabled === undefined || (!owner && body.disabled === false && !enables)
             ? {}
             : { disabledAt: body.disabled ? (target.disabledAt ?? now) : null }),
         };
-        await keepingOwner(() =>
-          st.updateUser(target.id, patch, audited('user.update', target.id), {
-            keepOwner: removesOwner,
-            // The authorization above looked at this role: a concurrent promotion must not slip past it.
-            expectRole: target.role,
-          }),
-        );
+        try {
+          await keepingOwner(() =>
+            st.updateUser(target.id, patch, audited('user.update', target.id), {
+              keepOwner: removesOwner,
+              // The authorization above looked at this role: a concurrent promotion must not slip past it.
+              expectRole: target.role,
+              unmanaged,
+            }),
+          );
+        } catch (error) {
+          if (unmanaged && (await st.holdsManagedGrant(target.id))) throw forbidden(managedByOwnersText);
+          throw error;
+        }
         return userView(await loadUser(target.id));
       },
     }),
@@ -841,6 +870,10 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       async handle({ principal, params, body, now, audited, storage: st }) {
         const target = await tokenTarget(principal, params.id);
         if (target.disabledAt !== null) throw conflict('A disabled user cannot hold new tokens.');
+        const unmanaged = principal.user.role !== 'owner' && target.id !== principal.user.id;
+        if (unmanaged && (await st.holdsManagedGrant(target.id))) throw forbidden(managedByOwnersText);
+        // Recorded so that a token made before the person gets `writes` or `admin` never carries them (ADR-0021).
+        const issuedBy = (await untrustedIssuer(st, principal)) ?? principal.user.id;
         if (body.scope === 'admin' && !isAdmin(target.role)) {
           throw invalid('An admin token can only be created for an owner or admin.');
         }
@@ -861,15 +894,18 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             expiresAt: tokenExpiry(now, body.expiresInDays),
             lastUsedAt: null,
             revokedAt: null,
+            issuedBy,
           };
           try {
             // The role and the cap are checked again inside the insert (no race with a promotion or a parallel create).
             await st.createToken(row, audited('token.create', row.id), {
               userRole: target.role,
               cap: MAX_LIVE_TOKENS_PER_USER,
+              unmanaged,
             });
           } catch (error) {
             if (error instanceof StorageGuardError) {
+              if (unmanaged && (await st.holdsManagedGrant(target.id))) throw forbidden(managedByOwnersText);
               throw conflict(
                 'The token was not created: the live token limit was reached, or the role of this user changed meanwhile. Reload and try again.',
               );
@@ -1466,6 +1502,14 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           }
         }
         const credentialId = body.credentialId === undefined ? current.credentialId : body.credentialId;
+        // A scope that allows writes is where approved changes go: repointing it needs a recent sign-in.
+        if (
+          current.adminWrites === true &&
+          ((body.config !== undefined && configJson(raw) !== current.config) ||
+            credentialId !== current.credentialId)
+        ) {
+          requireRecentSession(principal, now);
+        }
         await checkCredentialRef(raw, credentialId);
         if (
           body.credentialId != null &&
@@ -1483,7 +1527,21 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           // Only a real change is written, so a form that resends the value cannot undo a concurrent one.
           ...(changesWrites ? { adminWrites: body.adminWrites === true } : {}),
         };
-        await st.updateScope(current.id, patch, now, audited('scope.update', current.id));
+        try {
+          await st.updateScope(current.id, patch, now, audited('scope.update', current.id), {
+            // Who may make this change was decided on these.
+            expect: {
+              credentialId: current.credentialId,
+              adminCredentialId: current.adminCredentialId ?? null,
+              adminWrites: current.adminWrites === true,
+            },
+          });
+        } catch (error) {
+          if (error instanceof StorageGuardError) {
+            throw conflict('This scope changed meanwhile. Reload and try again.');
+          }
+          throw error;
+        }
         const next = (await st.getScope(current.id)) as ScopeRow;
         const touchesKey = body.config !== undefined || body.credentialId !== undefined;
         return { ...scopeView(next), check: touchesKey ? await checkAfterSave(next, raw, audited) : null };
@@ -1675,6 +1733,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         }
         if (body.groups.includes('writes')) {
           requireOwnerForWrites(principal, 'create a workspace with the writes group');
+          requireRecentSession(principal, now);
           if (body.mode === 'pass-through') throw invalid(passThroughWritesText);
         }
         if (body.mode === 'pass-through' && (body.scopes.length > 0 || body.defaultScope !== null)) {
@@ -1747,6 +1806,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const writePolicy = body.writePolicy ?? currentPolicy;
         if (groups.includes('writes') && !w.groups.includes('writes')) {
           requireOwnerForWrites(principal, 'add the writes group to a workspace');
+          requireRecentSession(principal, now);
         }
         if (body.writePolicy !== undefined) {
           requireOwnerForWrites(principal, 'set the write policy of a workspace');
@@ -1769,18 +1829,33 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             'A pass-through workspace takes the key from each request, so it has no personal scopes. Turn memberScopes off first.',
           );
         }
+        // On a workspace that may write, what is offered, whether it is served and where a call goes are the owner's.
+        const mayWrite = w.groups.includes('writes') || currentPolicy !== 'off';
+        const owner = principal.user.role === 'owner';
+        const tools = body.tools !== undefined && !sameList(body.tools, w.tools) ? body.tools : undefined;
+        const enables = body.disabled === false && w.disabledAt !== null;
+        const repoints = body.defaultScope !== undefined && body.defaultScope !== w.defaultScope;
+        if (mayWrite && (tools !== undefined || enables || repoints)) {
+          requireOwnerForWrites(
+            principal,
+            'change the tools or the default scope of a workspace that may write, or enable it again',
+          );
+        }
         const patch: Parameters<Storage['updateWorkspace']>[1] = {
           ...(body.mode === undefined ? {} : { mode: body.mode }),
           ...(body.groups === undefined ? {} : { groups: [...new Set(body.groups)] }),
-          ...(body.tools === undefined
+          // Only an owner resends unchanged values: what is not written cannot undo a concurrent change.
+          ...(body.tools === undefined || (!owner && tools === undefined)
             ? {}
             : { tools: body.tools === null ? null : [...new Set(body.tools)] }),
           ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
           ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
-          ...(body.defaultScope === undefined ? {} : { defaultScope: body.defaultScope }),
+          ...(body.defaultScope === undefined || (!owner && !repoints)
+            ? {}
+            : { defaultScope: body.defaultScope }),
           ...(body.memberScopes === undefined ? {} : { memberScopes: body.memberScopes }),
           ...(writePolicy === currentPolicy ? {} : { writePolicy }),
-          ...(body.disabled === undefined
+          ...(body.disabled === undefined || (!owner && !body.disabled && !enables)
             ? {}
             : { disabledAt: body.disabled ? (w.disabledAt ?? now) : null }),
         };
@@ -1833,6 +1908,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const writes = w.groups.includes('writes') || (w.writePolicy ?? 'off') !== 'off';
         if (changed.size > 0 && writes) {
           requireOwnerForWrites(principal, 'change the scopes of a workspace that may write');
+          if ([...after].some((id) => !before.has(id))) requireRecentSession(principal, now);
         }
         await st.setWorkspaceScopes(
           w.id,
@@ -1856,9 +1932,15 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
       params: S.idParams,
       async handle({ principal, params, audited, storage: st }) {
         requireAdmin(principal);
+        const w = await loadWorkspace(params.id);
+        const writePolicy = w.writePolicy ?? 'off';
+        if (w.groups.includes('writes') || writePolicy !== 'off') {
+          requireOwnerForWrites(principal, 'delete a workspace that may write');
+        }
         await st.deleteWorkspace(
           params.id,
           audited('workspace.delete', params.id, { workspaceId: params.id }),
+          { expect: { groups: w.groups, writePolicy } },
         );
         return undefined;
       },
@@ -2064,8 +2146,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
   async function changeNow(principal: Principal, id: string): Promise<ChangeView> {
     const now = clock.now();
     const found = await visibleChange(principal, id, now);
-    return changeViews(storage, changeAccess, principal.user.id, now).view(found.access, found.change);
+    return viewsFor(storage, principal, now).view(found.access, found.change);
   }
+  const viewsFor = (st: Storage, principal: Principal, now: number) =>
+    changeViews(
+      st,
+      changeAccess,
+      principal.user.id,
+      now,
+      principal.via === 'session' && isTokenSession(principal.session),
+    );
   const sessionOnly = 'any role, with a panel session, and the writes group and the scope of the change';
 
   routes.push(
@@ -2098,8 +2188,9 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           (c) => c,
           USER_CURSOR_KEY,
         );
-        const views = changeViews(st, changeAccess, principal.user.id, now);
+        const views = viewsFor(st, principal, now);
         const byWorkspace = new Map(accesses.map((a) => [a.workspace.id, a]));
+        await views.prime(envelope.items, new Map(accesses.map((a) => [a.workspace.id, a.workspace])));
         const items: ChangeView[] = [];
         for (const change of envelope.items) {
           items.push(await views.view(byWorkspace.get(change.workspaceId ?? '') as EffectiveAccess, change));
@@ -2140,11 +2231,14 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (principal.via !== 'session' || changeRuntime === undefined) {
           throw forbidden('Approve a change on its page, signed in.');
         }
-        const blocked = await changeViews(storage, changeAccess, principal.user.id, now).blockedReason(
-          access,
-          change,
-        );
-        if (blocked !== null) throw new AdminError(409, ErrorCode.ApprovalInvalid, BLOCKED_TEXT[blocked]);
+        const blocked = await viewsFor(storage, principal, now).blockedReason(access, change);
+        if (blocked !== null) {
+          throw new AdminError(
+            blocked === 'session' ? 403 : 409,
+            ErrorCode.ApprovalInvalid,
+            BLOCKED_TEXT[blocked],
+          );
+        }
         const approval = await changeRuntime({
           change,
           access,
@@ -2394,7 +2488,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         const identity = await st.getIdentity(params.id);
         if (identity === undefined) throw notFound('identity');
         await manageable(principal, identity.userId);
-        await st.deleteIdentity(identity.id, audited('identity.delete', identity.id));
+        const unmanaged = principal.user.role !== 'owner';
+        if (unmanaged && (await st.holdsManagedGrant(identity.userId))) throw forbidden(managedByOwnersText);
+        try {
+          await st.deleteIdentity(identity.id, audited('identity.delete', identity.id), {
+            ...(unmanaged ? { unmanagedUser: identity.userId } : {}),
+          });
+        } catch (error) {
+          if (error instanceof StorageGuardError) throw forbidden(managedByOwnersText);
+          throw error;
+        }
         return undefined;
       },
     }),
@@ -2639,6 +2742,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             expiresAt: tokenExpiry(now, body.expiresInDays),
             lastUsedAt: null,
             revokedAt: null,
+            // A token made with a credential somebody else issued is theirs, not the person's own (ADR-0021).
+            issuedBy: (await untrustedIssuer(st, principal)) ?? principal.user.id,
           };
           try {
             // The cap is checked again inside the insert, so parallel creates cannot pass the count above together.

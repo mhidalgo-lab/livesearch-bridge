@@ -24,7 +24,11 @@ const user = (over: Partial<UserRow> = {}): UserRow => ({
   ...over,
 });
 
-async function setup(tokenOver: Partial<DeviceTokenRow> = {}, userOver: Partial<UserRow> = {}) {
+async function setup(
+  tokenOver: Partial<DeviceTokenRow> = {},
+  userOver: Partial<UserRow> = {},
+  issuerTrusted = true,
+) {
   const gen = await generateToken();
   const row: DeviceTokenRow = {
     id: 't1',
@@ -42,7 +46,7 @@ async function setup(tokenOver: Partial<DeviceTokenRow> = {}, userOver: Partial<
   const touches: Array<[string, number, number]> = [];
   const storage: Pick<Storage, 'findTokenByPrefix' | 'touchToken'> = {
     async findTokenByPrefix(prefix) {
-      return prefix === row.prefix ? { token: row, user: user(userOver) } : undefined;
+      return prefix === row.prefix ? { token: row, user: user(userOver), issuerTrusted } : undefined;
     },
     async touchToken(id, now, interval) {
       touches.push([id, now, interval]);
@@ -99,6 +103,19 @@ describe('token format', () => {
 });
 
 describe('authenticate', () => {
+  it('reports a token somebody else issued, and never lets one reach an owner', async () => {
+    const member = await setup({}, {}, false);
+    expect(await authenticate(member.storage, `Bearer ${member.gen.token}`, NOW)).toMatchObject({
+      ok: true,
+      issuerTrusted: false,
+    });
+    const owner = await setup({}, { role: 'owner' }, false);
+    expect(await authenticate(owner.storage, `Bearer ${owner.gen.token}`, NOW)).toEqual({
+      ok: false,
+      reason: 'revoked',
+    });
+  });
+
   it('accepts a valid token and touches it', async () => {
     const { gen, storage, touches, row } = await setup();
     const r = await authenticate(storage, `Bearer ${gen.token}`, NOW);

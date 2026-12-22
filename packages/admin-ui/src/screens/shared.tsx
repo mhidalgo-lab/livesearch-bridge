@@ -70,7 +70,7 @@ export interface ApiWorkspace {
   /** Who approves a proposed change (ADR-0021): owners only. */
   readonly writePolicy?: WritePolicy;
 }
-export type WritePolicy = 'off' | 'requester' | 'second-person';
+export type WritePolicy = 'off' | 'requester' | 'requester-prompt' | 'second-person';
 export type ChangeStatus = 'pending' | 'applying' | 'applied' | 'failed' | 'unknown' | 'rejected' | 'expired';
 /** A proposed change (ADR-0021). `item`, `diff` values and preview rows are upstream text: untrusted. */
 export interface ApiChange {
@@ -104,7 +104,14 @@ export interface ApiChange {
   readonly undoOf: string | null;
   readonly canApprove: boolean;
   readonly canReject: boolean;
-  readonly blockedReason: 'status' | 'expired' | 'second-person' | 'access' | null;
+  readonly blockedReason:
+    | 'status'
+    | 'expired'
+    | 'session'
+    | 'scope-moved'
+    | 'second-person'
+    | 'access'
+    | null;
 }
 export interface ApiGrant {
   readonly id: string;

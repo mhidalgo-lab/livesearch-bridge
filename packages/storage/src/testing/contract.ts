@@ -155,6 +155,7 @@ const token = (id: string, userId: string, over: Partial<DeviceTokenRow> = {}): 
   expiresAt: T0 + 90 * 86_400_000,
   lastUsedAt: null,
   revokedAt: null,
+  issuedBy: null,
   ...over,
 });
 
@@ -1040,6 +1041,37 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.getGrant('g1')).toBeUndefined();
         expect(await s.getUsage('w1', '2026-01-01')).toMatchObject({ calls: 0, upstreamRequests: 0 });
         expect(await s.getUser('u1')).toBeDefined();
+      });
+    });
+
+    describe('people who only owners manage (ADR-0021)', () => {
+      test('guards writes about a person with writes or admin in a grant, and reads pages in one go', async (s) => {
+        await s.createUser(user('m1'), audit('a1'));
+        await s.createUser(user('boss', { role: 'owner' }), audit('a2'));
+        await s.createWorkspace(workspace('w1'), [], audit('a3'));
+        await s.createToken(token('tk1', 'm1', { issuedBy: 'boss' }), audit('a4'), { unmanaged: true });
+        await s.createToken(token('tk2', 'm1', { issuedBy: 'somebody' }), audit('a5'));
+        await s.bindIdentity(identity('i1', 'm1'), audit('a6'));
+        expect(await s.holdsManagedGrant('m1')).toBe(false);
+        await s.createGrant(grant('g1', 'w1', 'm1', { groups: ['writes'] }), audit('a7'));
+        expect(await s.holdsManagedGrant('m1')).toBe(true);
+
+        const refused = async (p: Promise<unknown>) => expect(p).rejects.toBeInstanceOf(StorageGuardError);
+        await refused(s.createToken(token('tk3', 'm1'), audit('a8'), { unmanaged: true }));
+        await refused(s.updateUser('m1', { email: 'x@example.test' }, audit('a9'), { unmanaged: true }));
+        await refused(s.deleteIdentity('i1', audit('a10'), { unmanagedUser: 'm1' }));
+        expect(await s.getToken('tk3')).toBeUndefined();
+        expect(await s.listIdentities('m1')).toHaveLength(1);
+
+        const trusted = async (id: string) =>
+          (await s.findTokenByPrefix(token(id, 'm1').prefix))?.issuerTrusted;
+        expect([await trusted('tk1'), await trusted('tk2')]).toEqual([true, false]);
+        expect((await s.getUsers(['m1', 'boss', 'gone'])).map((u) => u.id).sort()).toEqual(['boss', 'm1']);
+        const pairs = await s.loadAccessPairs([
+          { userId: 'm1', workspaceId: 'w1' },
+          { userId: 'boss', workspaceId: 'w1' },
+        ]);
+        expect(pairs.map((r) => [r.user.id, r.workspace.id])).toEqual([['m1', 'w1']]);
       });
     });
 

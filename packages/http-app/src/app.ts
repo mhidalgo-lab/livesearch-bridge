@@ -318,7 +318,12 @@ function bearerAuth(
     } else {
       const result = await authenticate(deps.storage, header, now, { requiredScope });
       if (result.ok) {
-        c.set('principal', { user: result.user, via: 'token', token: result.token });
+        c.set('principal', {
+          user: result.user,
+          via: 'token',
+          token: result.token,
+          issuerTrusted: result.issuerTrusted,
+        });
         return next();
       }
       reason = result.reason;

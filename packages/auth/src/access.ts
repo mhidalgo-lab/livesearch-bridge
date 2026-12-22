@@ -2,6 +2,7 @@
 // The access resolver (ADR-0014): a pure function of the rows one storage round trip returned.
 import {
   type AdminCredential,
+  type AdminScope,
   adminProblems,
   type CommerceScope,
   type RawScope,
@@ -11,6 +12,7 @@ import {
   TOOL_GROUPS,
   type ToolDefinition,
   ToolRegistry,
+  writeKey,
 } from '@livesearch-bridge/core';
 import type {
   AccessRows,
@@ -83,7 +85,12 @@ export interface AccessDeps {
    * ADR-0016) passes the smaller of the two, so tools that could never finish are hidden, not offered.
    */
   readonly hardCallBudget: number;
+  /** Groups this credential never carries, whatever the grant says (`withheldGroups`, ADR-0021). */
+  readonly withhold?: readonly string[] | undefined;
 }
+
+/** What a token issued by somebody else than its user or an owner, and any session made from it, goes without. */
+export const UNTRUSTED_ISSUER_WITHHOLDS: readonly string[] = Object.freeze(['admin', 'writes']);
 
 const DENIED: AccessResult = Object.freeze({ ok: false as const });
 const registries = new WeakMap<readonly ToolDefinition[], ToolRegistry>();
@@ -151,7 +158,9 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
   if (user.disabledAt !== null || workspace.disabledAt !== null) return DENIED;
   if (grant.userId !== user.id || grant.workspaceId !== workspace.id) return DENIED;
 
-  const groups = grantGroups(workspace.groups, grant.groups);
+  const groups = grantGroups(workspace.groups, grant.groups).filter(
+    (g) => !(deps.withhold?.includes(g) ?? false),
+  );
   if (groups.length === 0) return DENIED;
 
   const budget = Math.min(
@@ -290,6 +299,22 @@ function rawFromConfig(name: string, stored: string): RawScope {
     throw new ScopeBuildError(name, `Scope "${name}" is invalid: ${problems.join('; ')}.`);
   }
   return raw;
+}
+
+/**
+ * Where a write through this granted scope would land now (`writeKey`), without opening any key. `fallbackGateway` is
+ * used when the scope has no admin key pair to take it from. Undefined when the stored configuration cannot be read.
+ */
+export function storedWriteKey(granted: GrantedScope, fallbackGateway: string): string | undefined {
+  try {
+    const raw = rawFromConfig(granted.scope.name, granted.scope.config);
+    if (raw.api === 'optimizer') return undefined;
+    const gateway = granted.adminCredential?.gateway ?? fallbackGateway;
+    return writeKey({ ...raw, admin: { gateway } } as unknown as AdminScope);
+  } catch (error) {
+    if (error instanceof ScopeBuildError) return undefined;
+    throw error;
+  }
 }
 
 /** The admin credential of a stored scope, validated; undefined (and reported) when it cannot be used. */

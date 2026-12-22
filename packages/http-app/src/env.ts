@@ -18,7 +18,12 @@ import type { ChangeRuntime } from './approvals.ts';
  * workspace of its connection.
  */
 export type Principal =
-  | { readonly user: UserRow; readonly via: 'token'; readonly token: DeviceTokenRow }
+  | {
+      readonly user: UserRow;
+      readonly via: 'token';
+      readonly token: DeviceTokenRow;
+      readonly issuerTrusted: boolean;
+    }
   | { readonly user: UserRow; readonly via: 'session'; readonly session: SessionRow }
   | { readonly user: UserRow; readonly via: 'oauth'; readonly connection: OAuthConnectionRow };
 

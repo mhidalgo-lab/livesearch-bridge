@@ -530,7 +530,7 @@ const COMMANDS: Record<string, Command> = {
       'write-policy',
     ],
     usage:
-      'workspaces update <name|id> [--mode m] [--groups a,b] [--tools a,b|all] [--call-budget N] [--daily-quota N|none] [--default-scope S|none] [--disable|--enable] [--write-policy off|requester|second-person]',
+      'workspaces update <name|id> [--mode m] [--groups a,b] [--tools a,b|all] [--call-budget N] [--daily-quota N|none] [--default-scope S|none] [--disable|--enable] [--write-policy off|requester|requester-prompt|second-person]',
     async run(p, ctx) {
       const ws = await findWorkspace(ctx, oneArg(p, 'workspace'));
       if (bool(p, 'disable') && bool(p, 'enable')) throw new UsageError('Choose --disable or --enable.');

@@ -8,6 +8,7 @@ import { FailureThrottle, KeyRing, unknownKids } from '@livesearch-bridge/auth';
 import {
   CORE_TOOLS,
   createLogger,
+  createOtlpTelemetry,
   type FetchLike,
   type Logger,
   outboundFetch,
@@ -55,6 +56,19 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
   const storage = createSqlStorage(driver);
   let server: Server | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  const telemetry =
+    config.otlp === undefined
+      ? undefined
+      : createOtlpTelemetry({
+          settings: config.otlp,
+          host: 'serve',
+          version: VERSION,
+          clock: systemClock,
+          random: webCryptoRandom,
+          logger,
+          fetch: outboundFetch,
+          background: true,
+        });
   const closeAll = async (): Promise<void> => {
     if (timer !== undefined) clearInterval(timer);
     const s = server;
@@ -69,6 +83,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         s.closeIdleConnections();
       });
     }
+    await telemetry?.shutdown();
     await storage.close();
   };
   try {
@@ -102,6 +117,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         tools: CORE_TOOLS,
         rateLimiter,
         hardCallBudget: config.limits.callBudget,
+        ...(telemetry === undefined ? {} : { telemetry }),
         ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
         ...(config.identity === undefined
           ? {}
@@ -132,6 +148,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       throttle: memoryFailureThrottle(new FailureThrottle()),
       version: VERSION,
       adminRoutes: admin,
+      ...(telemetry === undefined ? {} : { telemetry }),
       ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
       // Client metadata documents (ADR-0019, T51): every address of the host is vetted (public only) and the

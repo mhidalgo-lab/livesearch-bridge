@@ -39,6 +39,7 @@ import {
   Secret,
   scopeProblems,
   statusAt,
+  type Telemetry,
   type ToolDefinition,
   uuidV4,
 } from '@livesearch-bridge/core';
@@ -111,6 +112,8 @@ export interface AdminDeps {
   readonly clock: Clock;
   readonly random: Random;
   readonly logger: Logger;
+  /** Records the upstream requests of credential checks (ADR-0023). */
+  readonly telemetry?: Telemetry;
   /** The tools the server offers: workspace and grant tool lists are validated against these names. */
   readonly tools: readonly ToolDefinition[];
   /** Replaces the Live Search probe of credential checks. */
@@ -565,6 +568,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     clock,
     random,
     logger: deps.logger,
+    ...(deps.telemetry === undefined ? {} : { telemetry: deps.telemetry }),
     ...(deps.probe === undefined ? {} : { probe: deps.probe }),
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   };

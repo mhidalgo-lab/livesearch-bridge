@@ -7,6 +7,7 @@ import {
   CORE_TOOLS,
   createBudget,
   createLogger,
+  createOtlpTelemetry,
   defineTool,
   ErrorCode,
   type FetchLike,
@@ -14,13 +15,16 @@ import {
   LimiterPool,
   type Logger,
   newRequestId,
+  type OtlpTelemetry,
   outboundFetch,
   ResponseCache,
   ScopeSet,
   systemClock,
+  type Telemetry,
   type ToolContext,
   type ToolDefinition,
   ToolRegistry,
+  VERSION,
   type WriteHost,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
@@ -104,6 +108,7 @@ export interface Services {
   readonly logger: Logger;
   /** The process's writes; built from the configuration when the caller does not hand one in. */
   readonly writes?: LocalWrites | undefined;
+  readonly telemetry?: Telemetry | undefined;
 }
 
 /** Undefined when writes are off. Building it opens nothing. */
@@ -137,6 +142,7 @@ export function contextFactory(config: ServerConfig, services: Services): () => 
       : {}),
     // One per process: imported admin keys and signed tokens (ADR-0020). Holds no request data.
     adminTokens: new AdminTokenCache(),
+    ...(services.telemetry === undefined ? {} : { telemetry: services.telemetry }),
   };
   const writes = services.writes ?? localWrites(config, services.logger);
   const hostFor = (requestId: string): { writes?: WriteHost } =>
@@ -219,7 +225,25 @@ export function startStdio(
   const warning = writeSwitchWarning(config);
   if (warning !== undefined) logger.warn(warning);
   const writes = localWrites(config, logger);
-  const contextFor = contextFactory(config, { fetch: options.fetch ?? outboundFetch, logger, writes });
+  const telemetry =
+    config.otlp === undefined
+      ? undefined
+      : createOtlpTelemetry({
+          settings: config.otlp,
+          host: 'stdio',
+          version: VERSION,
+          clock: systemClock,
+          random: webCryptoRandom,
+          logger,
+          fetch: outboundFetch,
+          background: true,
+        });
+  const contextFor = contextFactory(config, {
+    fetch: options.fetch ?? outboundFetch,
+    logger,
+    writes,
+    telemetry,
+  });
   const handle = serveStdio(() =>
     buildMcpServer({
       tools,
@@ -227,11 +251,35 @@ export function startStdio(
       onToolCall: (e) => logger.info('tool call', { ...e }),
     }),
   );
-  if (writes === undefined) return handle;
+  const stopFlushing = telemetry === undefined ? undefined : flushOnExit(telemetry);
+  if (writes === undefined && telemetry === undefined) return handle;
   return {
     async close() {
+      stopFlushing?.();
       await handle.close();
-      await writes.close();
+      await telemetry?.shutdown();
+      await writes?.close();
     },
   };
+}
+
+/**
+ * Sends what telemetry still holds when the process ends: stdin closed (nothing else keeps the process alive) or a
+ * signal. Bounded by the exporter; the signal is then raised again, so the process ends as it would have.
+ */
+function flushOnExit(telemetry: OtlpTelemetry): () => void {
+  const drained = (): void => void telemetry.shutdown();
+  const signalled = (signal: NodeJS.Signals): void => {
+    stop();
+    void telemetry.shutdown().then(() => process.kill(process.pid, signal));
+  };
+  const stop = (): void => {
+    process.off('beforeExit', drained);
+    process.off('SIGINT', signalled);
+    process.off('SIGTERM', signalled);
+  };
+  process.once('beforeExit', drained);
+  process.once('SIGINT', signalled);
+  process.once('SIGTERM', signalled);
+  return stop;
 }

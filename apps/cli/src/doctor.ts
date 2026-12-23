@@ -40,6 +40,12 @@ export async function doctor(
       failures++;
     }
   }
+  // The endpoint is the operator's own setting and holds no credentials; header values are never shown.
+  if (config.otlp !== undefined) {
+    out(
+      `Telemetry: on, sent to ${config.otlp.endpoint} (${config.otlp.headers === undefined ? 'no headers' : 'headers set'}). doctor itself sends none.`,
+    );
+  }
   for (const scope of config.scopes) {
     // Presence and gateway only: never a key, not even a hint.
     const gateway = scope.api === 'optimizer' ? undefined : scope.admin?.gateway;

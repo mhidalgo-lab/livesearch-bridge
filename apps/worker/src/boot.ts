@@ -7,8 +7,10 @@ import {
   type Clock,
   CORE_TOOLS,
   createLogger,
+  createOtlpTelemetry,
   type FetchLike,
   type Logger,
+  type OtlpTelemetry,
   outboundFetch,
   systemClock,
   VERSION,
@@ -33,6 +35,8 @@ export interface Booted {
   readonly ring: KeyRing;
   readonly config: WorkerConfig;
   readonly logger: Logger;
+  /** Absent: telemetry is off. The fetch handler flushes it after each request (ADR-0023). */
+  readonly telemetry?: OtlpTelemetry | undefined;
 }
 
 export interface BootOptions {
@@ -72,7 +76,22 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   const fetch = options.fetch ?? outboundFetch;
   const clock = options.clock ?? systemClock;
   const { rateLimiter, throttle } = createLimiters(config, env, logger);
+  // No timers: what a request records is sent by its `waitUntil`.
+  const telemetry =
+    config.otlp === undefined
+      ? undefined
+      : createOtlpTelemetry({
+          settings: config.otlp,
+          host: 'worker',
+          version: VERSION,
+          clock,
+          random: webCryptoRandom,
+          logger,
+          fetch: outboundFetch,
+          background: false,
+        });
   const app = createApp({
+    ...(telemetry === undefined ? {} : { telemetry }),
     storage,
     ring,
     fetch,
@@ -104,6 +123,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
       logger,
       tools: CORE_TOOLS,
       rateLimiter,
+      ...(telemetry === undefined ? {} : { telemetry }),
       hardCallBudget: Math.min(config.limits.callBudget, config.plan.upstreamRequestsPerHttpRequest),
       ...(config.identity === undefined
         ? {}
@@ -119,7 +139,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   });
   for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
-  return { app, storage, ring, config, logger };
+  return { app, storage, ring, config, logger, telemetry };
 }
 
 export const BACKOFF_START_MS = 1_000;

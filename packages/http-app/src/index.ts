@@ -15,6 +15,7 @@ export {
   limitsFrom,
   list,
   oneOf,
+  otlpFrom,
 } from './config.ts';
 export { CSRF_FIELD } from './csrf.ts';
 export { type AppDeps, DEFAULT_CACHE_MAX_BYTES, MAX_BODY_BYTES } from './deps.ts';

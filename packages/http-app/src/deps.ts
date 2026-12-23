@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { IdentitySettings, KeyRing, ResolveHost } from '@livesearch-bridge/auth';
-import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
+import type {
+  Clock,
+  FetchLike,
+  Limits,
+  Logger,
+  Random,
+  Telemetry,
+  ToolDefinition,
+} from '@livesearch-bridge/core';
 import type { Storage } from '@livesearch-bridge/storage';
 import type { Context, Hono } from 'hono';
 import type { AppEnv } from './env.ts';
@@ -87,6 +95,8 @@ export interface AppDeps {
   readonly panel?: Hono<AppEnv>;
   /** Renders the sign-in pages; default: the minimal built-in pages. */
   readonly authPages?: AuthPageRenderer;
+  /** Records tool calls and upstream requests (ADR-0023); the host owns the exporter and flushes it. */
+  readonly telemetry?: Telemetry;
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }

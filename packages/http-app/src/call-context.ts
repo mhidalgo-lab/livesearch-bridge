@@ -30,6 +30,8 @@ export interface CallState {
   readonly access: EffectiveAccess;
   readonly scopes: ScopeSet;
   readonly limiters: CountingLimiterSource;
+  /** The caller's own upstream requests today, for `whoami`. */
+  readonly grantUsedToday?: number;
   readonly hiddenWithoutAdmin: readonly string[];
   readonly usedToday: number;
   /** Set when the caller may write (ADR-0021). */
@@ -65,6 +67,8 @@ export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: Cal
       callBudget: state.access.callBudget,
       dailyQuota: state.access.dailyQuota,
       usedToday: state.usedToday,
+      grantDailyQuota: state.access.grantDailyQuota,
+      grantUsedToday: state.grantUsedToday ?? 0,
     },
     ...(state.writes === undefined ? {} : { writes: state.writes }),
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),

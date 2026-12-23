@@ -151,6 +151,10 @@ export interface TenantInfo {
   readonly dailyQuota: number | null;
   /** Upstream requests the workspace used so far today (UTC), when the call started. */
   readonly usedToday: number;
+  /** Upstream requests per UTC day for the caller's own grant; null = no quota. */
+  readonly grantDailyQuota?: number | null;
+  /** Upstream requests the caller used in this workspace so far today (UTC), when the call started. */
+  readonly grantUsedToday?: number;
 }
 
 /** The client side of an approval through elicitation (ADR-0021). */

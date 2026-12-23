@@ -53,12 +53,28 @@ const STRING_FLAGS = [
   'minutes',
   'write-policy',
   'admin-writes',
+  'format',
+  'in',
+  'passphrase-file',
+  'passphrase-env',
 ] as const;
-const BOOLEAN_FLAGS = ['json', 'key-stdin', 'disable', 'enable', 'no-credential', 'local', 'help'] as const;
+const BOOLEAN_FLAGS = [
+  'json',
+  'key-stdin',
+  'disable',
+  'enable',
+  'no-credential',
+  'local',
+  'help',
+  'replace',
+  'with-keys',
+  'with-admin-keys',
+] as const;
 const ALWAYS = ['json', 'server', 'as', 'help'];
 
 /** Flags that look like a secret. A secret on the command line lands in shell history and the process list. */
-const SECRET_FLAG = /^--(key|token|api-?key|password|passwd|secret|master-?key|admin-?token)(=|$)/i;
+const SECRET_FLAG =
+  /^--(key|token|api-?key|password|passwd|passphrase|secret|master-?key|admin-?token)(=|$)/i;
 
 export function refuseSecretFlags(argv: readonly string[]): void {
   for (const arg of argv) {

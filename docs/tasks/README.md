@@ -103,8 +103,8 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | todo |
 | [P9-04: Self-monitoring with OpenTelemetry](phase-9/P9-04-self-monitoring-with-opentelemetry.md) | done |
 | [P9-05: OS keychain for local credentials](phase-9/P9-05-os-keychain-for-local-credentials.md) | done |
-| [P9-06: Config import and export](phase-9/P9-06-config-import-and-export.md) | todo |
-| [P9-07: Per-grant quotas and usage dashboard](phase-9/P9-07-per-grant-quotas-and-usage-dashboard.md) | todo |
+| [P9-06: Config import and export](phase-9/P9-06-config-import-and-export.md) | done |
+| [P9-07: Per-grant quotas and usage dashboard](phase-9/P9-07-per-grant-quotas-and-usage-dashboard.md) | done |
 | [P9-08: Tool discovery without credentials](phase-9/P9-08-tool-discovery-without-credentials.md) | done |
 | [P9-09: Upstream schema drift watch](phase-9/P9-09-upstream-schema-drift-watch.md) | done |
 | [P9-10: doctor for remote servers](phase-9/P9-10-doctor-for-remote-servers.md) | done |

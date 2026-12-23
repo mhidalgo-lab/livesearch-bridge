@@ -351,6 +351,12 @@ counted in the database, and enforced atomically). When the quota is used up a t
 `whoami` shows the workspace, the effective call budget, the quota and today's use, the environment id and store codes,
 but not the storefront key's hint.
 
+**Grant quotas.** A grant can carry its own daily quota (`--daily-quota N`, or the grant's page), counted next to the
+workspace's: a request must fit both, and a request one of them refuses counts against neither. Without a grant quota the
+use is still counted, so one set in the afternoon includes the morning. The count belongs to the person in that
+workspace, not to the grant: removing a grant and giving it again does not restart the day. `whoami` shows the grant
+quota and your use today next to the workspace's.
+
 **Tools the budget hides.** A tool whose declared cost (the most upstream requests one call can make) is above the
 effective call budget is not offered. `whoami` lists those tools by name (`hiddenByBudget`, and a note), on stdio and on
 the team server alike, so a missing tool has a stated reason. The effective budget is the smallest of the workspace

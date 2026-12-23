@@ -27,3 +27,4 @@ See ADR-0001 for when an ADR is needed.
 | [0021](0021-write-pipeline.md) | Write pipeline |
 | [0023](0023-telemetry.md) | Telemetry over OTLP |
 | [0024](0024-discovery-without-credentials-and-os-keychain.md) | Discovery without credentials, and the OS keychain |
+| [0026](0026-grant-quotas-and-config-bundle.md) | Per-grant quotas and the encrypted config bundle |

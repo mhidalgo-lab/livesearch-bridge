@@ -178,6 +178,8 @@ export interface GrantRow {
   readonly tools: readonly string[] | null;
   readonly callBudget: number | null;
   readonly createdAt: number;
+  /** Upstream requests per UTC day for this grant (ADR-0026); absent or null = none. */
+  readonly dailyQuota?: number | null;
 }
 
 /** What a device token may reach: `/mcp/*` (`mcp`) or `/admin/*` (`admin`, owners and admins only). ADR-0014. */
@@ -494,6 +496,22 @@ export interface ToolCallUsage {
   readonly day: string;
   readonly calls: number;
   readonly upstreamRequests: number;
+  /**
+   * The same call in the caller's own counters (ADR-0026). `upstreamRequests` is 0 when the attempts were already
+   * counted one by one by `takeQuotas`.
+   */
+  readonly grant?: { readonly userId: string; readonly upstreamRequests: number };
+}
+
+/** One user's calls and upstream requests in one workspace on one day. */
+export interface GrantUsageRow {
+  readonly workspaceId: string;
+  readonly userId: string;
+  readonly userName: string;
+  /** `YYYY-MM-DD`, UTC. */
+  readonly day: string;
+  readonly calls: number;
+  readonly upstreamRequests: number;
 }
 
 export interface DailyUsage {
@@ -548,6 +566,20 @@ export interface BootstrapInput {
   readonly workspace: WorkspaceRow;
   readonly grant: GrantRow;
   readonly tokens: readonly DeviceTokenRow[];
+  readonly audits: readonly NewAuditRow[];
+}
+
+/**
+ * Scopes and credentials of one config import (ADR-0026), written in one batch with their audit rows: all or nothing.
+ * A name that appeared meanwhile rolls the batch back (`StorageConflictError`).
+ */
+export interface ScopeImportInput {
+  readonly newCredentials: readonly CredentialRow[];
+  /** Replaced keys: `sealed`, `hint`, `gateway` and `updatedAt` are written and the check status is reset. */
+  readonly changedCredentials: readonly CredentialRow[];
+  readonly newScopes: readonly ScopeRow[];
+  /** Replaced scopes: everything but the id, the name and `createdAt` is written. */
+  readonly changedScopes: readonly ScopeRow[];
   readonly audits: readonly NewAuditRow[];
 }
 
@@ -827,7 +859,7 @@ export interface Storage {
   createGrant(row: GrantRow, a: Audited): Promise<void>;
   updateGrant(
     id: string,
-    patch: Partial<Pick<GrantRow, 'scopes' | 'groups' | 'tools' | 'callBudget'>>,
+    patch: Partial<Pick<GrantRow, 'scopes' | 'groups' | 'tools' | 'callBudget' | 'dailyQuota'>>,
     a: Audited,
     options?: { readonly expectGroups?: readonly string[] | null },
   ): Promise<void>;
@@ -853,6 +885,8 @@ export interface Storage {
    * `StorageConflictError` if any user exists or a unique value repeats.
    */
   importAll(input: ImportInput): Promise<void>;
+  /** Writes a config import in one batch (ADR-0026). */
+  applyScopeImport(input: ScopeImportInput): Promise<void>;
 
   // device tokens
   /**
@@ -1124,7 +1158,27 @@ export interface Storage {
   listUsage(range: UsageRange): Promise<DailyUsage[]>;
   /** Per-tool totals of a range of days, oldest day first. At most 10 000 rows. The same batch as `recordToolCall` writes them. */
   listToolUsage(range: UsageRange): Promise<ToolUsageRow[]>;
-  /** Deletes daily totals (`usage`) of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
+  /**
+   * Counts `n` upstream requests in the workspace's and the user's counters of `day` if both stay at or below their
+   * quota (null: no limit), and says whether it did. One batch (one D1 query): a refusal by either limit changes
+   * neither counter, and concurrent takes never overshoot.
+   */
+  takeQuotas(
+    workspaceId: string,
+    userId: string,
+    day: string,
+    n: number,
+    quotas: { readonly workspace: number | null; readonly grant: number | null },
+  ): Promise<boolean>;
+  /** Upstream requests of the workspace and of this user in it on `day`, in one query. */
+  getUsageToday(
+    workspaceId: string,
+    userId: string,
+    day: string,
+  ): Promise<{ workspace: number; grant: number }>;
+  /** Per-user totals of a range of days, oldest day first. At most 10 000 rows. */
+  listGrantUsage(range: UsageRange & { readonly userId?: string }): Promise<GrantUsageRow[]>;
+  /** Deletes daily totals (`usage` and per-user) of days before `beforeDay` (`YYYY-MM-DD`), at most `limit` (default 1000); returns how many. */
   purgeUsage(beforeDay: string, limit?: number): Promise<number>;
   /**
    * Deletes sign-in state that can no longer be used: sessions expired or revoked before `now - graceMs`, login

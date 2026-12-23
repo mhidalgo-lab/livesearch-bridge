@@ -334,6 +334,7 @@ livesearch-bridge admin workspaces create --name team --groups core,search,catal
 livesearch-bridge admin workspaces update team --tools whoami,search_products     # allow-list; --tools all clears it
 livesearch-bridge admin grants create --workspace team --user bo@example.com --scopes shop --call-budget 10
 livesearch-bridge admin grants update <grant id> --reset scopes
+livesearch-bridge admin grants update <grant id> --daily-quota 500                # this person's share; none clears it
 ```
 
 Groups are `core`, `search`, `catalog`, `diagnostics` and `admin` (`writes` is reserved). `admin` is opt-in, owner only, and not for pass-through workspaces (see Admin key pairs). A grant with no groups gets every group of its workspace except `admin`: name `admin` in the grant to give it (owner only). Tool names must exist, the
@@ -371,6 +372,13 @@ workspace per day next to its daily quota (a bar and the percentage), today's us
 day). Choose one workspace or all of them. The numbers come from `GET /admin/v1/usage` and `GET /admin/v1/usage/tools`
 (`workspace`, `from`, `to`; at most 90 days). Per-tool counts start from the day the server was upgraded to this version;
 earlier days only have the totals. Per-tool rows are purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`).
+
+**Per person.** The same screen lists each person's calls and upstream requests per workspace and day next to the quota
+of their grant (`GET /admin/v1/usage/users`, or `livesearch-bridge admin usage users [--workspace w] [--from d] [--to d]`).
+Everybody, members included, sees their own under **My access** (`/admin/me`): today's use against their quota and the
+last 30 days, and nobody else's (`GET /admin/v1/me/usage`, `admin usage me`). Per-person rows are purged with the audit
+retention and counted from the day of the upgrade. Changing the daily quota of somebody who holds `writes` or `admin` in
+a grant is the owner's, as their other access is.
 
 ![Usage per workspace, day and tool](img/admin/usage.png)
 
@@ -414,6 +422,44 @@ hidden prompt; the transfer key from `--key-file` or a hidden prompt. Neither is
 `--key` and the like are refused). An import works only on an empty database, re-seals every credential under the
 target's first master key and keeps device tokens working. The whole procedure is in the
 [Cloudflare guide](cloudflare.md#moving-a-serve-database-to-a-worker).
+
+## Moving scopes: YAML, `serve` and a Worker
+
+`admin scopes export` and `admin scopes import` move scopes and their credentials into a server that is already in use,
+and back to a configuration file. They do not move users, workspaces or grants (that is `admin export`, above, into an
+empty database). Both work on the local database and with `--server`, and are the owner's.
+
+```sh
+# Without a passphrase: no key at all. The command names the credentials to supply on the other side.
+livesearch-bridge admin scopes export --out scopes.json [--scopes shop,outlet]
+livesearch-bridge admin scopes export --out livesearch.yaml --format yaml      # keys as ${VARIABLE} references
+
+# With the keys, encrypted. Only where the database is: a server never hands out a key.
+livesearch-bridge admin scopes export --out scopes.bundle --with-keys          # asks for the passphrase twice
+livesearch-bridge admin scopes export --out scopes.bundle --passphrase-file words.txt
+
+# Import a bundle, a document or a YAML file.
+livesearch-bridge admin --server https://livesearch.example.com scopes import --in scopes.bundle
+NORTH_KEY=... livesearch-bridge admin scopes import --in livesearch.yaml
+```
+
+- **Keys.** They leave only inside a bundle encrypted with your passphrase (at least 12 characters; scrypt, then
+  AES-256-GCM). The passphrase comes from a hidden prompt, `--passphrase-file` or `--passphrase-env <NAME>`, never from an
+  argument. The command line derives the key; no server does.
+- **A document without keys** is imported after you create the credentials it names, under the same names
+  (`admin credentials create --name <name>`). They are used as they are.
+- **YAML.** Export writes `${LIVESEARCH_KEY_...}` references, never a key. Import reads the file as the stdio server does
+  (a literal key is refused) and resolves each reference **now**, from the environment of the command: the server stores
+  the key sealed, and changing the variable later changes nothing there. `tools`, `groups` and `callBudget` of the file
+  belong to a workspace and are not imported.
+- **All or nothing.** Everything is checked first and written in one transaction. A scope or credential name that exists
+  is refused; `--replace` overwrites it, and is refused when a key to be replaced is also used by a scope outside the
+  file.
+- **Privileged settings.** Admin key pairs are exported and attached only with `--with-admin-keys`. An import never
+  allows writes; a replaced scope whose configuration, credential or admin key changed stops allowing them, and one
+  whose configuration or credential changed loses its admin key pair unless the file attaches one.
+- Files are written with mode 0600 and never overwritten. Attach imported scopes to a workspace with
+  `admin workspaces set-scopes`.
 
 ## Remote use
 

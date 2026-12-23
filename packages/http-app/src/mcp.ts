@@ -26,7 +26,7 @@ import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv, Principal } from './env.ts';
 import { httpError } from './http.ts';
 import { parsePassThrough } from './passthrough.ts';
-import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from './tenant.ts';
+import { type CountingLimiterSource, createRequestBudget, tenantLimiters, usageCounts } from './tenant.ts';
 
 export type { SharedMcpServices } from './call-context.ts';
 
@@ -55,6 +55,7 @@ interface RequestState {
   /** Tool name to the declared argument names the caller sent (values are never read here). */
   readonly argNames: ReadonlyMap<string, readonly string[]>;
   readonly usedToday: number;
+  readonly grantUsedToday: number;
   readonly pending: Promise<void>[];
   /** The tools this request calls when it holds nothing but `tools/call` messages: only those are registered. */
   readonly callOnly: ReadonlySet<string> | undefined;
@@ -154,7 +155,7 @@ export function mcpRoutes(
             workspaceId: state.access.workspace.id,
             day: utcDay(at),
             calls: 1,
-            upstreamRequests: state.access.dailyQuota === null ? event.upstreamRequests : 0,
+            ...usageCounts(state.access, event.upstreamRequests),
           },
         );
       } catch (error) {
@@ -312,9 +313,9 @@ export function mcpRoutes(
     const argNames = new Map<string, string[]>();
     for (const call of calls) argNames.set(call.tool, [...(argNames.get(call.tool) ?? []), ...call.names]);
     // `whoami` reports today's use; every other tool ignores it, so the query is made only when it is asked for.
-    const usedToday = calls.some((x) => x.tool === 'whoami')
-      ? (await deps.storage.getUsage(access.workspace.id, utcDay(now))).upstreamRequests
-      : 0;
+    const today = calls.some((x) => x.tool === 'whoami')
+      ? await deps.storage.getUsageToday(access.workspace.id, user.id, utcDay(now))
+      : { workspace: 0, grant: 0 };
 
     // Admin tools need a built scope with a usable admin credential (the resolver judged the stored rows only), and
     // write tools one that also allows writes.
@@ -390,13 +391,15 @@ export function mcpRoutes(
         storage: deps.storage,
         clock: deps.clock,
         workspace: access.workspace,
+        grant: { userId: user.id, dailyQuota: access.grantDailyQuota },
         ...(deps.requestBudget === undefined
           ? {}
           : { requestBudget: createRequestBudget(deps.requestBudget) }),
         ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : { memberUserId: user.id }),
       }),
       argNames,
-      usedToday,
+      usedToday: today.workspace,
+      grantUsedToday: today.grant,
       pending: [],
       // An unreadable body is built in full; the SDK then answers the parse error as before.
       completion: !parsedOk || asksForCompletion(body),

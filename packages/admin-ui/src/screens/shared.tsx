@@ -121,6 +121,7 @@ export interface ApiGrant {
   readonly groups: readonly string[] | null;
   readonly tools: readonly string[] | null;
   readonly callBudget: number | null;
+  readonly dailyQuota: number | null;
   readonly userName?: string;
   readonly workspaceName?: string;
 }

@@ -31,13 +31,10 @@ import {
   isLbError,
   type Logger,
   PEM_PROBLEM_TEXT,
-  parseAdminUrl,
   parsePkcs8Pem,
-  parseStorefrontUrl,
   type Random,
   type RawScope,
   Secret,
-  scopeProblems,
   statusAt,
   type Telemetry,
   type ToolDefinition,
@@ -96,6 +93,15 @@ import { dcrEnabled, OAUTH_DCR_SETTING } from './oauth-settings.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
 import { CLIENT_CURSOR_KEY, isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
 import * as S from './schemas.ts';
+import { checkedScope, configJson } from './scope-config.ts';
+import {
+  configExportBody,
+  configImportBody,
+  configImportResult,
+  exportScopes,
+  importScopes,
+  scopesDocument,
+} from './scope-transfer.ts';
 import {
   type CheckResult,
   checkKey,
@@ -242,6 +248,7 @@ const grantView = (g: GrantRow): z.infer<typeof S.grantView> => ({
   groups: g.groups === null ? null : [...g.groups],
   tools: g.tools === null ? null : [...g.tools],
   callBudget: g.callBudget,
+  dailyQuota: g.dailyQuota ?? null,
   createdAt: g.createdAt,
 });
 
@@ -420,28 +427,6 @@ const fieldNames = (body: unknown): string[] =>
     : [];
 
 // ---- scope helpers
-function rawScope(name: string, config: S.ScopeConfig): RawScope {
-  let c = config;
-  if (c.storefront !== undefined) {
-    const parsed = parseStorefrontUrl(c.storefront.url);
-    if ('url' in parsed) c = { ...c, storefront: { ...c.storefront, url: parsed.url } };
-  }
-  if (c.api !== 'optimizer' && c.adminUrl !== undefined) {
-    const parsed = parseAdminUrl(c.adminUrl);
-    if ('url' in parsed) c = { ...c, adminUrl: parsed.url };
-  }
-  return { name, ...c } as unknown as RawScope;
-}
-function checkedScope(name: string, config: S.ScopeConfig): RawScope {
-  const raw = rawScope(name, config);
-  const problems = scopeProblems(raw);
-  if (problems.length > 0) throw invalid(`The scope configuration is not valid: ${problems.join('; ')}.`);
-  return raw;
-}
-const configJson = (raw: RawScope): string => {
-  const { name: _n, ...rest } = raw as unknown as Record<string, unknown>;
-  return JSON.stringify(rest);
-};
 function scopeFromRow(row: ScopeRow): RawScope {
   const parsed = S.scopeConfig.safeParse(storedConfig(row));
   if (!parsed.success) throw conflict(`The stored configuration of scope "${row.name}" is not valid.`);
@@ -1678,6 +1663,49 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     }),
   );
 
+  // ================= config import and export (ADR-0026)
+  routes.push(
+    route({
+      method: 'post',
+      path: '/config/export',
+      id: 'exportConfig',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Scopes and the names of their credentials, without any key',
+      description:
+        'The answer is a `livesearch-bridge-scopes` document. It never holds a key: keys leave only through the command line on the machine of the database, in an encrypted bundle (ADR-0026).',
+      access: 'owner',
+      status: 200,
+      body: configExportBody,
+      bodyOptional: true,
+      response: scopesDocument,
+      async handle({ principal, body, audited, storage: st }) {
+        requireOwner(principal);
+        const document = await exportScopes(st, body?.scopes === undefined ? {} : { names: body.scopes });
+        await st.appendAudit(audited('config.export', null).audit);
+        return document;
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/config/import',
+      id: 'importConfig',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Create or replace scopes and their credentials from a document',
+      description:
+        'Everything is checked first and written in one batch, or nothing is. A scope or credential that already exists is refused unless `replace` is true. Admin key pairs are attached only with `withAdminKeys`, and an import never allows writes.',
+      access: 'owner',
+      status: 200,
+      body: configImportBody,
+      response: configImportResult,
+      async handle({ principal, body, audited, storage: st }) {
+        requireOwner(principal);
+        return importScopes({ storage: st, ring: deps.ring, clock, random, audited }, body);
+      },
+    }),
+  );
+
   // ================= workspaces
   routes.push(
     route({
@@ -2052,6 +2080,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           groups: body.groups === null ? null : [...new Set(body.groups)],
           tools: body.tools === null ? null : [...new Set(body.tools)],
           callBudget: body.callBudget,
+          dailyQuota: body.dailyQuota,
           createdAt: now,
         };
         await st.createGrant(row, audited('grant.create', row.id, { workspaceId: w.id }));
@@ -2101,12 +2130,24 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (namesWrites(g.groups) || namesWrites(nextGroups)) {
           requireOwnerForWrites(principal, 'change a grant that has the writes group');
         }
+        // The quota of somebody who holds writes or admin anywhere is the owner's too (ADR-0021, ADR-0026).
+        if (
+          body.dailyQuota !== undefined &&
+          body.dailyQuota !== (g.dailyQuota ?? null) &&
+          principal.user.role !== 'owner' &&
+          (await st.holdsManagedGrant(g.userId))
+        ) {
+          throw forbidden(
+            'This person has the writes or admin group in a grant: only an owner changes their daily quota (ADR-0021).',
+          );
+        }
         await checkNarrowing(w, body);
         const patch: Parameters<Storage['updateGrant']>[1] = {
           ...(body.scopes === undefined ? {} : { scopes: body.scopes }),
           ...(body.groups === undefined ? {} : { groups: body.groups }),
           ...(body.tools === undefined ? {} : { tools: body.tools }),
           ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
+          ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
         };
         await st.updateGrant(g.id, patch, audited('grant.update', g.id, { workspaceId: g.workspaceId }), {
           expectGroups: g.groups,
@@ -2397,6 +2438,60 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireAdmin(principal);
         const range = usageRange(query, now);
         return { from: range.fromDay, to: range.toDay, items: await st.listToolUsage(range) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/usage/users',
+      id: 'getUserUsage',
+      summary: 'Calls and upstream requests per workspace, user and day',
+      description:
+        'Same range rules as `/usage`. Compare `upstreamRequests` with the `dailyQuota` of the grant. Counts started when per-grant counting was introduced.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.usageQuery,
+      response: S.userUsagePage,
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const range = usageRange(query, now);
+        return { from: range.fromDay, to: range.toDay, items: await st.listGrantUsage(range) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/usage',
+      id: 'getMyUsage',
+      summary: 'Your own usage and quota per workspace',
+      description:
+        'Your calls of the last 30 days (UTC) in every workspace you have a grant on, with the quota of your grant and of the workspace. Never anybody else.',
+      audience: 'any',
+      access: 'any role; only your own usage',
+      status: 200,
+      response: S.myUsagePage,
+      async handle({ principal, now, storage: st }) {
+        const range = usageRange({}, now);
+        const userId = principal.user.id;
+        // Two queries whatever the number of grants (ADR-0016).
+        const accesses = await st.loadAllAccess(userId, 50);
+        const rows = await st.listGrantUsage({ ...range, userId });
+        const names = new Map(accesses.map((a) => [a.workspace.id, a.workspace.name]));
+        const today = new Map(rows.filter((r) => r.day === range.toDay).map((r) => [r.workspaceId, r]));
+        return {
+          from: range.fromDay,
+          to: range.toDay,
+          workspaces: accesses.map((a) => ({
+            workspace: a.workspace.name,
+            dailyQuota: a.grant.dailyQuota ?? null,
+            workspaceDailyQuota: a.workspace.dailyQuota,
+            usedToday: today.get(a.workspace.id)?.upstreamRequests ?? 0,
+          })),
+          items: rows.flatMap((r) => {
+            const workspace = names.get(r.workspaceId);
+            return workspace === undefined
+              ? []
+              : [{ workspace, day: r.day, calls: r.calls, upstreamRequests: r.upstreamRequests }];
+          }),
+        };
       },
     }),
   );

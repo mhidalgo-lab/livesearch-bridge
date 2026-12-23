@@ -10,7 +10,12 @@ import {
   resolveInTree,
 } from '../../livesearch/categories.ts';
 import { CHECK_SEARCH_QUERY } from '../../livesearch/documents.ts';
-import { customerGroupHash, describeScope, type StoreScope } from '../../livesearch/scope.ts';
+import {
+  type CommerceScope,
+  customerGroupHash,
+  describeScope,
+  type StoreScope,
+} from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
@@ -67,9 +72,8 @@ const input = z.object({
   format: formatArg,
 });
 
-type QueryInput = z.infer<typeof queryItem>;
-
-interface Outcome {
+/** What one query of a check came to. Holds catalog text (`topSkus`, `suggestions`, `categoryPath`). */
+export interface QueryOutcome {
   index: number;
   status: 'pass' | 'fail' | 'error' | 'not_run';
   total?: number;
@@ -81,6 +85,36 @@ interface Outcome {
   error?: string;
   upstream?: boolean;
   categoryPath?: string;
+  /** The code that stopped a query before it ran: the call budget, or the workspace's daily quota. */
+  refused?: string;
+  /** The answer may lack products (no result, or field errors beside it): a missing SKU proves nothing. */
+  incomplete?: boolean;
+}
+
+/** One query of a check, as the input schema accepts it (defaults filled in). */
+export interface CheckQuery {
+  readonly phrase: string;
+  readonly category_path?: string | undefined;
+  readonly expect_skus: readonly string[];
+  readonly max_rank?: number | undefined;
+  readonly min_results?: number | undefined;
+}
+
+/** What a saved check holds (a search quality monitor, ADR-0022): the tool's queries and customer group. */
+export const savedCheckSchema: z.ZodType<{ queries: CheckQuery[]; customer_group?: string | undefined }> = z
+  .object({ queries: input.shape.queries, customer_group: customerGroupArg })
+  .strict();
+
+export interface CheckRun {
+  readonly outcomes: readonly QueryOutcome[];
+  readonly categoryRows: Array<Record<string, unknown>>;
+  /** Upstream requests this check was limited to. */
+  readonly cap: number;
+  /** The largest window read. */
+  readonly maxWindow: number;
+  readonly windowCut: boolean;
+  /** Upstream requests the check spent. */
+  readonly requests: number;
 }
 
 /** Reads the category tree once for the whole call (it counts against the ceiling), and resolves names with it. */
@@ -126,6 +160,127 @@ function categoryResolver(ctx: ToolContext, scope: StoreScope) {
   return { resolve: resolveOnce, preload };
 }
 
+/** Runs the queries of a check in one scope, inside the call budget. The tool and the monitors share it. */
+export async function runQueryChecks(
+  ctx: ToolContext,
+  scope: CommerceScope,
+  queries: readonly CheckQuery[],
+): Promise<CheckRun> {
+  const startUsed = ctx.budget.used;
+  const cap = Math.min(MAX_REQUESTS, ctx.budget.remaining);
+  const customerGroup = await customerGroupHash(scope.customerGroup);
+  const categories = categoryResolver(ctx, scope);
+  const maxWindow = Math.min(HARD_WINDOW, ctx.limits.maxRows);
+  const outcomes: QueryOutcome[] = queries.map((_, index) => ({
+    index,
+    status: 'not_run',
+    topSkus: [],
+    expected: [],
+    suggestions: [],
+    failed: [],
+  }));
+  const categoryRows: Array<Record<string, unknown>> = [];
+  let inflight = 0;
+  let next = 0;
+  let windowCut = false;
+
+  const runOne = async (index: number): Promise<void> => {
+    const q = queries[index] as CheckQuery;
+    const out = outcomes[index] as QueryOutcome;
+    const wanted = Math.max(q.max_rank ?? DEFAULT_WINDOW, TOP_N);
+    const window = Math.min(wanted, maxWindow);
+    if (window < (q.max_rank ?? 0)) windowCut = true;
+    let upstreamStep = false;
+    try {
+      const filter: Array<{ attribute: string; eq: string }> = [];
+      if (q.category_path !== undefined) {
+        const c = await categories.resolve(q.category_path);
+        out.categoryPath = c.path;
+        filter.push({ attribute: 'categoryPath', eq: c.path });
+        if (c.path !== q.category_path)
+          categoryRows.push({ query: index, input: q.category_path, path: c.path, name: c.name ?? '' });
+      }
+      if (!ctx.budget.canSpend()) {
+        out.status = 'not_run';
+        out.refused = ErrorCode.BudgetExhausted;
+        return;
+      }
+      upstreamStep = true;
+      const { data, warnings } = await queryLiveSearch(ctx, scope, CHECK_SEARCH_QUERY, {
+        phrase: q.phrase,
+        filter,
+        current_page: 1,
+        page_size: window,
+        context: { customerGroup },
+      });
+      const result = data.productSearch;
+      const skus = (result?.items ?? [])
+        .map((i) => i?.product?.sku)
+        .filter((s): s is string => typeof s === 'string');
+      const total = typeof result?.total_count === 'number' ? result.total_count : skus.length;
+      // Field errors can null an item or the whole result: then an absent SKU or a zero proves nothing.
+      if (
+        !result ||
+        typeof result.total_count !== 'number' ||
+        (warnings.length > 0 && (total === 0 || skus.length < (result.items?.length ?? 0)))
+      )
+        out.incomplete = true;
+      out.total = total;
+      out.window = window;
+      out.topSkus = skus.slice(0, TOP_N);
+      const limit = Math.min(q.max_rank ?? DEFAULT_WINDOW, window);
+      out.expected = q.expect_skus.map((sku) => {
+        const at = skus.indexOf(sku);
+        const rank = at === -1 ? null : at + 1;
+        return { sku, rank, ok: rank !== null && rank <= limit };
+      });
+      if (out.expected.some((e) => !e.ok)) out.failed.push('expect_skus');
+      if (total < (q.min_results ?? 1)) out.failed.push('min_results');
+      if (total === 0) {
+        out.suggestions = (result?.suggestions ?? [])
+          .filter((s): s is string => typeof s === 'string' && s !== '')
+          .slice(0, MAX_SUGGESTIONS);
+      }
+      out.status = out.failed.length === 0 ? 'pass' : 'fail';
+    } catch (e) {
+      if (isLbError(e) && e.code === ErrorCode.BudgetExhausted) {
+        out.status = 'not_run';
+        out.refused = e.code;
+        return;
+      }
+      out.status = 'error';
+      // Never rethrow: the other workers would keep spending requests after the call failed.
+      out.error = isLbError(e) ? e.code : ErrorCode.Internal;
+      out.upstream = upstreamStep;
+    }
+  };
+
+  // The tree is read once, before any search, so its request is counted against the ceiling up front.
+  if (queries.some((q) => q.category_path !== undefined) && ctx.budget.canSpend()) await categories.preload();
+
+  // Bounded concurrency; a worker starts a query only while the call is inside min(20, budget) requests.
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const spent = ctx.budget.used - startUsed;
+      if (next >= queries.length || spent + inflight >= cap || inflight + 1 > ctx.budget.remaining) return;
+      const index = next++;
+      inflight++;
+      try {
+        await runOne(index);
+      } finally {
+        inflight--;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  // Workers stop early when in-flight queries might use the last requests; those may have been cache hits or
+  // failed before a request. Run what still fits, one at a time, so no query is reported as not run needlessly.
+  while (next < queries.length && ctx.budget.used - startUsed < cap && ctx.budget.canSpend()) {
+    await runOne(next++);
+  }
+  return { outcomes, categoryRows, cap, maxWindow, windowCut, requests: ctx.budget.used - startUsed };
+}
+
 export const checkSearchQueries: ToolDefinition = defineTool({
   name: 'check_search_queries',
   title: 'Check search queries',
@@ -138,111 +293,12 @@ export const checkSearchQueries: ToolDefinition = defineTool({
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveCommerceScope(ctx, args, 'check_search_queries');
-    const startUsed = ctx.budget.used;
-    const cap = Math.min(MAX_REQUESTS, ctx.budget.remaining);
-    const customerGroup = await customerGroupHash(scope.customerGroup);
-    const categories = categoryResolver(ctx, scope);
-    const maxWindow = Math.min(HARD_WINDOW, ctx.limits.maxRows);
-    const queries = args.queries as QueryInput[];
-    const outcomes: Outcome[] = queries.map((_, index) => ({
-      index,
-      status: 'not_run',
-      topSkus: [],
-      expected: [],
-      suggestions: [],
-      failed: [],
-    }));
-    const categoryRows: Array<Record<string, unknown>> = [];
-    let inflight = 0;
-    let next = 0;
-    let windowCut = false;
-
-    const runOne = async (index: number): Promise<void> => {
-      const q = queries[index] as QueryInput;
-      const out = outcomes[index] as Outcome;
-      const wanted = Math.max(q.max_rank ?? DEFAULT_WINDOW, TOP_N);
-      const window = Math.min(wanted, maxWindow);
-      if (window < (q.max_rank ?? 0)) windowCut = true;
-      let upstreamStep = false;
-      try {
-        const filter: Array<{ attribute: string; eq: string }> = [];
-        if (q.category_path !== undefined) {
-          const c = await categories.resolve(q.category_path);
-          out.categoryPath = c.path;
-          filter.push({ attribute: 'categoryPath', eq: c.path });
-          if (c.path !== q.category_path)
-            categoryRows.push({ query: index, input: q.category_path, path: c.path, name: c.name ?? '' });
-        }
-        if (!ctx.budget.canSpend()) {
-          out.status = 'not_run';
-          return;
-        }
-        upstreamStep = true;
-        const { data } = await queryLiveSearch(ctx, scope, CHECK_SEARCH_QUERY, {
-          phrase: q.phrase,
-          filter,
-          current_page: 1,
-          page_size: window,
-          context: { customerGroup },
-        });
-        const result = data.productSearch;
-        const skus = (result?.items ?? [])
-          .map((i) => i?.product?.sku)
-          .filter((s): s is string => typeof s === 'string');
-        const total = typeof result?.total_count === 'number' ? result.total_count : skus.length;
-        out.total = total;
-        out.window = window;
-        out.topSkus = skus.slice(0, TOP_N);
-        const limit = Math.min(q.max_rank ?? DEFAULT_WINDOW, window);
-        out.expected = q.expect_skus.map((sku) => {
-          const at = skus.indexOf(sku);
-          const rank = at === -1 ? null : at + 1;
-          return { sku, rank, ok: rank !== null && rank <= limit };
-        });
-        if (out.expected.some((e) => !e.ok)) out.failed.push('expect_skus');
-        if (total < (q.min_results ?? 1)) out.failed.push('min_results');
-        if (total === 0) {
-          out.suggestions = (result?.suggestions ?? [])
-            .filter((s): s is string => typeof s === 'string' && s !== '')
-            .slice(0, MAX_SUGGESTIONS);
-        }
-        out.status = out.failed.length === 0 ? 'pass' : 'fail';
-      } catch (e) {
-        if (isLbError(e) && e.code === ErrorCode.BudgetExhausted) {
-          out.status = 'not_run';
-          return;
-        }
-        out.status = 'error';
-        // Never rethrow: the other workers would keep spending requests after the call failed.
-        out.error = isLbError(e) ? e.code : ErrorCode.Internal;
-        out.upstream = upstreamStep;
-      }
-    };
-
-    // The tree is read once, before any search, so its request is counted against the ceiling up front.
-    if (queries.some((q) => q.category_path !== undefined) && ctx.budget.canSpend())
-      await categories.preload();
-
-    // Bounded concurrency; a worker starts a query only while the call is inside min(20, budget) requests.
-    const worker = async (): Promise<void> => {
-      for (;;) {
-        const spent = ctx.budget.used - startUsed;
-        if (next >= queries.length || spent + inflight >= cap || inflight + 1 > ctx.budget.remaining) return;
-        const index = next++;
-        inflight++;
-        try {
-          await runOne(index);
-        } finally {
-          inflight--;
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    // Workers stop early when in-flight queries might use the last requests; those may have been cache hits or
-    // failed before a request. Run what still fits, one at a time, so no query is reported as not run needlessly.
-    while (next < queries.length && ctx.budget.used - startUsed < cap && ctx.budget.canSpend()) {
-      await runOne(next++);
-    }
+    const queries = args.queries as CheckQuery[];
+    const { outcomes, categoryRows, cap, maxWindow, windowCut, requests } = await runQueryChecks(
+      ctx,
+      scope,
+      queries,
+    );
 
     const ran = outcomes.filter((o) => o.status !== 'not_run');
     const notRun = outcomes.filter((o) => o.status === 'not_run');
@@ -285,7 +341,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
 
     const rows = outcomes.map((o) => ({
       query: o.index,
-      phrase: (queries[o.index] as QueryInput).phrase,
+      phrase: (queries[o.index] as CheckQuery).phrase,
       status: o.status,
       total: o.total ?? '',
       zeroResults: o.total === undefined ? '' : o.total === 0,
@@ -301,7 +357,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
     );
 
     return shapeResult(ctx, {
-      summary: `${pass} of ${queries.length} queries pass, ${fail} fail${errored ? `, ${errored} errored` : ''}${notRun.length ? `, ${notRun.length} not run` : ''} in scope "${scope.name}" (${ctx.budget.used - startUsed} upstream request(s)).`,
+      summary: `${pass} of ${queries.length} queries pass, ${fail} fail${errored ? `, ${errored} errored` : ''}${notRun.length ? `, ${notRun.length} not run` : ''} in scope "${scope.name}" (${requests} upstream request(s)).`,
       notes,
       format: args.format,
       blocks: [
@@ -325,7 +381,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
                 source: 'not run',
                 rows: notRun.map((o) => ({
                   query: o.index,
-                  phrase: (queries[o.index] as QueryInput).phrase,
+                  phrase: (queries[o.index] as CheckQuery).phrase,
                 })),
                 columns: ['query', 'phrase'],
               },
@@ -340,7 +396,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
         notRun: notRun.map((o) => o.index),
         items: outcomes.map((o) => ({
           query: o.index,
-          phrase: (queries[o.index] as QueryInput).phrase,
+          phrase: (queries[o.index] as CheckQuery).phrase,
           status: o.status,
           ...(o.total === undefined ? {} : { totalCount: o.total, zeroResults: o.total === 0 }),
           ...(o.window === undefined ? {} : { window: o.window }),

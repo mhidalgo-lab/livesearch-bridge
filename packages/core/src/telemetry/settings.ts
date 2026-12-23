@@ -3,8 +3,6 @@
 // variables are not read at all: a variable set for something else must not start sending data.
 import { Secret } from '../secret.ts';
 
-export const OTLP_SETTING_NAMES: readonly string[] = ['LB_OTLP_ENDPOINT', 'LB_OTLP_HEADERS'];
-
 export interface OtlpSettings {
   /** The base URL, without a trailing slash; `/v1/traces`, `/v1/metrics` and `/v1/logs` are appended. */
   readonly endpoint: string;

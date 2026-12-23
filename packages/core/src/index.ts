@@ -96,7 +96,6 @@ export {
   type TelemetryHost,
 } from './telemetry/otlp.ts';
 export {
-  OTLP_SETTING_NAMES,
   OtlpSettingError,
   type OtlpSettings,
   otlpSettingsFrom,

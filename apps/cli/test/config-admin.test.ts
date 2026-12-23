@@ -310,6 +310,6 @@ describe('the key file and the start check', () => {
       reader(() => junk),
     );
     await expect(verifyAdminKeys(bad)).rejects.toThrow(/Scope "default".*RS256/);
-    await expect(verifyAdminKeys({ kind: 'setup', missing: [], logLevel: 'info' })).resolves.toBeUndefined();
+    await expect(verifyAdminKeys(loadConfig({}))).resolves.toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@ use and run one minimal search.
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Only `whoami` is offered, and it says `LB_CONFIG_MISSING` | `LB_ENVIRONMENT_ID` or `LB_API_KEY` is not set or empty (the message names which). In the plugin: its settings were left blank | Add them in the client's server config, or in the plugin's settings (`/plugin`), then restart the client |
+| Every tool answers `LB_CONFIG_MISSING` | `LB_ENVIRONMENT_ID` or `LB_API_KEY` is not set or empty, or its [keychain entry](configuration.md#os-keychain) cannot be read (the message names which). In the plugin: its settings were left blank | Add them in the client's server config, or in the plugin's settings (`/plugin`), then restart the client |
 | `doctor` warns that the plugin or pinned version differs from the package | The plugin and the npm package were updated separately | Update the older one so both match |
 | Several livesearch servers are connected and answers mix scopes | The assistant picked a server by guess | Name the server or store in your question; the skills ask when it is ambiguous (`/ls-status` lists each) |
 | `Unknown setting LB_…` at start | A misspelled variable | Use a name from [configuration](configuration.md) |

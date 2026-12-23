@@ -46,6 +46,9 @@ export async function doctor(
     out(
       `[${scope.name}] admin credential: ${gateway === undefined ? 'not set' : `set (${gateway} gateway${allowing.includes(scope.name) ? ', writes allowed' : ''})`}`,
     );
+    for (const k of config.keySources ?? []) {
+      if (k.scope === scope.name) out(`[${scope.name}] ${k.key} from: ${k.source}`);
+    }
     const ctx = { ...contextFor(), grantedTools: [] };
     try {
       const result = await whoami.handler({ scope: scope.name, probe: true } as never, ctx);

@@ -45,6 +45,14 @@ import {
   oneOf,
 } from '@livesearch-bridge/http-app';
 import { parse as parseYaml } from 'yaml';
+import {
+  type CommandRunner,
+  KEYCHAIN_NAME_RE,
+  KEYCHAIN_PROBLEM_TEXT,
+  type KeychainResult,
+  readKeychain,
+  systemRunner,
+} from './keychain.ts';
 import { defaultWritesDbPath } from './writes.ts';
 
 export const ENV_KEYS = [
@@ -52,7 +60,9 @@ export const ENV_KEYS = [
   'LB_SCOPE',
   'LB_ENVIRONMENT_ID',
   'LB_API_KEY',
+  'LB_API_KEY_KEYCHAIN',
   'LB_ADMIN_API_KEY',
+  'LB_ADMIN_API_KEY_KEYCHAIN',
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
   'LB_ADMIN_URL',
@@ -131,15 +141,34 @@ export interface ServerConfig {
   readonly endpointOverride: string | undefined;
   /** Absent: writes are off. */
   readonly writes?: WritesConfig;
+  /** Where each configured key was read from (`doctor` prints it). Names of settings and entries, never a key. */
+  readonly keySources?: readonly KeySource[];
 }
 
-/** No data space configured: the server starts and its only tool explains what to set. */
+export interface KeySource {
+  readonly scope: string;
+  readonly key: 'API key' | 'admin API key';
+  readonly source: string;
+}
+
+/**
+ * Credentials are missing and nothing else is wrong (ADR-0024): the server starts so clients and registries can list
+ * what it offers, and every call says what to set.
+ */
 export interface SetupConfig {
   readonly kind: 'setup';
   /** Names of the settings that are missing, for the setup message (never values). */
   readonly missing: readonly string[];
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /**
+   * Everything else, validated like a ready configuration, with placeholders where a value is missing. It is never
+   * used to send a request, and the host offers no admin or write tool from it.
+   */
+  readonly preview: ServerConfig;
 }
+
+/** Stands for a missing id in a preview; the server never sends anything while in setup mode. */
+const PLACEHOLDER = 'not-configured';
 
 export type LoadedConfig = ServerConfig | SetupConfig;
 
@@ -174,7 +203,9 @@ const OPTIMIZER_ENV = [
 const COMMERCE_ENV = [
   'LB_ENVIRONMENT_ID',
   'LB_API_KEY',
+  'LB_API_KEY_KEYCHAIN',
   'LB_ADMIN_API_KEY',
+  'LB_ADMIN_API_KEY_KEYCHAIN',
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
   'LB_ADMIN_URL',
@@ -189,6 +220,7 @@ const OPTIMIZER_KEYS = ['region', 'tenantId', 'viewId', 'priceBookId', 'policies
 const COMMERCE_KEYS = [
   'environmentId',
   'apiKey',
+  'apiKeyKeychain',
   'websiteCode',
   'storeCode',
   'storeViewCode',
@@ -406,15 +438,78 @@ export interface LoadOptions {
   readonly warn?: (message: string) => void;
   /** Platform whose permission bits mean something (tests); default: the running one. */
   readonly platform?: NodeJS.Platform;
+  /** Runs the keychain tool (tests); default: the system's, with no shell. */
+  readonly runCommand?: CommandRunner;
 }
 
 const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
   readKey: o.readKey ?? readKeyFile,
   warn: o.warn ?? ((m) => process.stderr.write(`livesearch-bridge: warning: ${m}\n`)),
   platform: o.platform ?? process.platform,
+  runCommand: o.runCommand ?? systemRunner,
 });
 
-const ADMIN_KEYS = ['apiKey', 'privateKeyFile', 'gateway', 'writes'] as const;
+// ---- Keychain (ADR-0024) -------------------------------------------------------------------------------------------
+
+/** Reads an entry once per load, whichever scopes ask for it. */
+type KeychainLookup = (name: string, setting: string) => KeychainResult;
+
+function keychainLookup(env: Env, opts: Required<LoadOptions>): KeychainLookup {
+  const seen = new Map<string, KeychainResult>();
+  return (name, setting) => {
+    if (!KEYCHAIN_NAME_RE.test(name))
+      throw new ConfigError(
+        `${setting} must be an entry name: 1 to 128 letters, digits, - _ . or @, starting with a letter or digit.`,
+      );
+    let result = seen.get(name);
+    if (result === undefined) {
+      result = readKeychain(name, { platform: opts.platform, run: opts.runCommand, env });
+      seen.set(name, result);
+    }
+    return result;
+  };
+}
+
+interface ResolvedKey {
+  readonly key?: Secret;
+  /** Where it was read, or why there is none; undefined when nothing names one. */
+  readonly source?: string;
+}
+
+/**
+ * A key from the keychain entry when one is named, else (or when that entry cannot be read) from the environment.
+ * `envName` is only for messages; `envValue` is what that variable holds.
+ */
+function resolveKey(
+  spec: {
+    readonly entry: string | undefined;
+    readonly setting: string;
+    readonly envName: string;
+    readonly envValue: string | undefined;
+  },
+  lookup: KeychainLookup,
+  warn: (message: string) => void,
+): ResolvedKey & { readonly keychainProblem?: string } {
+  const value = spec.envValue?.trim();
+  const fromEnv = (): ResolvedKey =>
+    value ? { key: apiKeySecret(value, spec.envName), source: `environment (${spec.envName})` } : {};
+  if (spec.entry === undefined) return fromEnv();
+  const found = lookup(spec.entry, spec.setting);
+  if (found.ok) {
+    if (value) warn(`${spec.envName} is set but not used: ${spec.setting} takes the key from the keychain.`);
+    return {
+      key: apiKeySecret(found.value, `${spec.setting} (keychain entry "${spec.entry}")`),
+      source: `keychain (entry "${spec.entry}")`,
+    };
+  }
+  const problem = `keychain entry "${spec.entry}": ${KEYCHAIN_PROBLEM_TEXT[found.problem]}`;
+  const fallback = fromEnv();
+  if (fallback.key === undefined) return { keychainProblem: problem };
+  warn(`${spec.setting}: ${problem}. Using ${spec.envName}.`);
+  return { key: fallback.key, source: `${fallback.source}, because of the ${problem}` };
+}
+
+const ADMIN_KEYS = ['apiKey', 'apiKeyKeychain', 'privateKeyFile', 'gateway', 'writes'] as const;
 
 interface AdminSettings {
   readonly apiKey: Secret | undefined;
@@ -474,8 +569,8 @@ function adminFrom(
  * key fails here, naming the scope, and not at the first admin call.
  */
 export async function verifyAdminKeys(config: LoadedConfig): Promise<void> {
-  if (config.kind !== 'ready') return;
-  for (const scope of config.scopes) {
+  const scopes = config.kind === 'ready' ? config.scopes : config.preview.scopes;
+  for (const scope of scopes) {
     if (scope.api === 'optimizer' || scope.admin === undefined) continue;
     const pem = parsePkcs8Pem(scope.admin.privateKey.reveal());
     try {
@@ -493,6 +588,7 @@ export async function verifyAdminKeys(config: LoadedConfig): Promise<void> {
 
 const FILE_KEYS = ['defaults', 'scopes', 'defaultScope', 'tools', 'groups', 'callBudget'];
 const SCOPE_KEYS = [
+  'apiKeyKeychain',
   'region',
   'tenantId',
   'viewId',
@@ -541,19 +637,44 @@ function apiKeySecret(value: string, setting: string): Secret {
   return new Secret(value);
 }
 
-/** `${NAME}` resolved from the environment. A literal key in the file is refused: files get copied and committed. */
-function secretRef(value: string | undefined, env: Env, where: string): Secret | undefined {
-  if (value === undefined) return undefined;
-  const m = ENV_REF_RE.exec(value);
-  if (!m?.[1]) {
+/**
+ * The key of a scope from the file: a keychain entry name, a `${NAME}` reference, or both (the entry wins). A literal
+ * key in the file is refused: files get copied and committed.
+ */
+function fileKey(
+  value: string | undefined,
+  entry: string | undefined,
+  env: Env,
+  where: string,
+  lookup: KeychainLookup,
+  warn: (message: string) => void,
+): ResolvedKey {
+  const name = value === undefined ? undefined : ENV_REF_RE.exec(value)?.[1];
+  if (value !== undefined && name === undefined) {
     throw new ConfigError(
       `${where}.apiKey must be an environment reference such as \${LB_API_KEY}, never the key itself.`,
     );
   }
-  const resolved = env[m[1]];
-  if (resolved === undefined || resolved === '')
-    throw new ConfigError(`${where}.apiKey refers to ${m[1]}, which is not set.`);
-  return apiKeySecret(resolved.trim(), `${where}.apiKey (${m[1]})`);
+  const resolved = resolveKey(
+    {
+      entry,
+      setting: `${where}.apiKeyKeychain`,
+      envName: name ?? '',
+      envValue: name === undefined ? undefined : env[name],
+    },
+    lookup,
+    warn,
+  );
+  if (resolved.key !== undefined) return resolved;
+  if (name !== undefined)
+    throw new ConfigError(
+      `${where}.apiKey refers to ${name}, which is not set${resolved.keychainProblem ? ` (${resolved.keychainProblem})` : ''}.`,
+    );
+  if (resolved.keychainProblem !== undefined)
+    throw new ConfigError(
+      `${where}.apiKeyKeychain: ${resolved.keychainProblem}, and the scope names no environment variable to fall back to.`,
+    );
+  return {};
 }
 
 /** The `admin:` mapping of a scope (or of `defaults`): the key from the environment, the private key as a file path. */
@@ -563,10 +684,14 @@ function adminFromFile(
   where: string,
   opts: Required<LoadOptions>,
   onWrites: () => void,
+  lookup: KeychainLookup,
+  onSource: (source: string) => void,
 ): AdminCredential | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== 'object' || Array.isArray(raw))
-    throw new ConfigError(`${where} must be a mapping with apiKey, privateKeyFile, gateway and writes.`);
+    throw new ConfigError(
+      `${where} must be a mapping with apiKey or apiKeyKeychain, privateKeyFile, gateway and writes.`,
+    );
   const a = raw as Record<string, unknown>;
   const unknown = Object.keys(a).filter((k) => !(ADMIN_KEYS as readonly string[]).includes(k));
   if (unknown.some((k) => /^(?:.*(?:private|secret).*|.*key)$/i.test(k) && k !== 'apiKey'))
@@ -584,9 +709,11 @@ function adminFromFile(
   const writes = a['writes'] ?? false;
   if (typeof writes !== 'boolean') throw new ConfigError(`${where}.writes must be true or false.`);
   if (writes) onWrites();
+  const resolved = fileKey(text('apiKey'), text('apiKeyKeychain'), env, where, lookup, opts.warn);
+  if (resolved.source !== undefined) onSource(resolved.source);
   return adminFrom(
     {
-      apiKey: secretRef(text('apiKey'), env, where),
+      apiKey: resolved.key,
       privateKeyFile: text('privateKeyFile'),
       gateway: text('gateway'),
     },
@@ -609,8 +736,10 @@ export function parseConfigFile(
   callBudget?: number;
   /** A scope's admin block says `writes: true`. */
   writesRequested?: true;
+  keySources: KeySource[];
 } {
   let writesRequested = false;
+  const keySources: KeySource[] = [];
   const opts = resolveOptions(loadOptions);
   const keyReads = new Map<string, KeyFile>();
   const cachedOpts: Required<LoadOptions> = {
@@ -640,6 +769,13 @@ export function parseConfigFile(
   if (typeof defaults !== 'object' || Array.isArray(defaults))
     throw new ConfigError('defaults must be a mapping.');
   checkKeys(defaults, SCOPE_KEYS, 'defaults');
+  const lookup = keychainLookup(env, opts);
+  // One warning per setting, however many scopes inherit it.
+  const warned = new Set<string>();
+  const warnOnce = (message: string): void => {
+    if (!warned.has(message)) opts.warn(message);
+    warned.add(message);
+  };
   const scopesRaw = root['scopes'];
   if (
     scopesRaw === null ||
@@ -720,10 +856,32 @@ export function parseConfigFile(
     const environmentId = pick('environmentId');
     if (environmentId === undefined)
       throw new ConfigError(`${where}: environmentId is required (in the scope or in defaults).`);
-    const apiKey = secretRef(pick('apiKey'), env, where);
-    const admin = adminFromFile(s['admin'] ?? defaults['admin'], env, `${where}.admin`, cachedOpts, () => {
-      writesRequested = true;
-    });
+    // A scope that names a key either way replaces both of the defaults' settings.
+    const own = s['apiKey'] !== undefined || s['apiKeyKeychain'] !== undefined;
+    const from = own ? s : defaults;
+    const fromWhere = own ? where : 'defaults';
+    const resolved = fileKey(
+      str(from, 'apiKey', fromWhere),
+      str(from, 'apiKeyKeychain', fromWhere),
+      env,
+      where,
+      lookup,
+      warnOnce,
+    );
+    const apiKey = resolved.key;
+    if (resolved.source !== undefined)
+      keySources.push({ scope: name, key: 'API key', source: resolved.source });
+    const admin = adminFromFile(
+      s['admin'] ?? defaults['admin'],
+      env,
+      `${where}.admin`,
+      { ...cachedOpts, warn: warnOnce },
+      () => {
+        writesRequested = true;
+      },
+      lookup,
+      (source) => keySources.push({ scope: name, key: 'admin API key', source }),
+    );
     const names = {
       ...groupNames(defaults['customerGroupNames'], 'defaults.customerGroupNames'),
       ...groupNames(s['customerGroupNames'], `${where}.customerGroupNames`),
@@ -774,6 +932,7 @@ export function parseConfigFile(
     ...(groups ? { groups } : {}),
     ...(typeof budget === 'number' ? { callBudget: budget } : {}),
     ...(writesRequested ? { writesRequested: true as const } : {}),
+    keySources,
   };
 }
 
@@ -790,7 +949,6 @@ function optimizerFromEnv(
       `${stray.join(', ')} do not apply to LB_API=optimizer (a catalog view has no data space, store codes or customer group). Use LB_OPTIMIZER_TENANT_ID, LB_OPTIMIZER_VIEW_ID and the other LB_OPTIMIZER_* settings.`,
     );
   const missing = (['LB_OPTIMIZER_TENANT_ID', 'LB_OPTIMIZER_VIEW_ID'] as const).filter((k) => !isSet(env[k]));
-  if (missing.length > 0) return { kind: 'setup', missing, logLevel: rest.logLevel };
   const policies = policiesFrom(env['LB_OPTIMIZER_POLICIES'], 'LB_OPTIMIZER_POLICIES');
   const priceBookId = env['LB_OPTIMIZER_PRICE_BOOK_ID']?.trim();
   const storefront = storefrontFrom(
@@ -815,15 +973,15 @@ function optimizerFromEnv(
       ),
       api: 'optimizer',
       region: env['LB_OPTIMIZER_REGION']?.trim() || OPTIMIZER_REGIONS[0] || 'na1',
-      tenantId: (env['LB_OPTIMIZER_TENANT_ID'] as string).trim(),
-      viewId: (env['LB_OPTIMIZER_VIEW_ID'] as string).trim(),
+      tenantId: env['LB_OPTIMIZER_TENANT_ID']?.trim() || PLACEHOLDER,
+      viewId: env['LB_OPTIMIZER_VIEW_ID']?.trim() || PLACEHOLDER,
       ...(priceBookId ? { priceBookId } : {}),
       ...(policies === undefined ? {} : { policies }),
       ...(storefront === undefined ? {} : { storefront }),
     },
     'Configuration',
   );
-  return {
+  const ready: ServerConfig = {
     kind: 'ready',
     source: 'env',
     scopes: [scope],
@@ -832,12 +990,15 @@ function optimizerFromEnv(
     groups: groupsFrom(env),
     ...rest,
   };
+  return missing.length > 0 ? { kind: 'setup', missing, logLevel: rest.logLevel, preview: ready } : ready;
 }
 
 // ---- Entry point ---------------------------------------------------------------------------------------------------
 
 /** Settings for the single env-mode scope that a configuration file has its own fields for. */
 const ENV_SCOPE_ONLY = [
+  'LB_API_KEY_KEYCHAIN',
+  'LB_ADMIN_API_KEY_KEYCHAIN',
   'LB_ADMIN_PRIVATE_KEY_FILE',
   'LB_ADMIN_GATEWAY',
   'LB_ADMIN_URL',
@@ -906,6 +1067,7 @@ export function loadConfig(
       logLevel,
       endpointOverride,
       ...writesFrom(env, file.writesRequested === true, opts.platform),
+      keySources: file.keySources,
     };
   }
   const api = oneOf('LB_API', env['LB_API'], API_KINDS, SCOPE_DEFAULTS.api);
@@ -924,23 +1086,49 @@ export function loadConfig(
       `${strayOptimizer.join(', ')} only apply with LB_API=optimizer (LB_API is ${api}).`,
     );
   const environmentId = env['LB_ENVIRONMENT_ID'];
-  const apiKey = env['LB_API_KEY'];
+  const lookup = keychainLookup(env, opts);
+  const storefrontKey = resolveKey(
+    {
+      entry: env['LB_API_KEY_KEYCHAIN']?.trim() || undefined,
+      setting: 'LB_API_KEY_KEYCHAIN',
+      envName: 'LB_API_KEY',
+      envValue: env['LB_API_KEY'],
+    },
+    lookup,
+    opts.warn,
+  );
   // A plugin or client that substitutes unset settings leaves them empty: treat that as not configured, so the
-  // setup tool explains what is missing instead of every tool failing upstream.
+  // server explains what is missing instead of every tool failing upstream. The rest is still validated below.
   const missing = [
-    ...(environmentId === undefined || environmentId.trim() === '' ? ['LB_ENVIRONMENT_ID'] : []),
-    ...(apiKey === undefined || apiKey.trim() === '' ? ['LB_API_KEY'] : []),
+    ...(isSet(environmentId) ? [] : ['LB_ENVIRONMENT_ID']),
+    ...(storefrontKey.key === undefined
+      ? [
+          storefrontKey.keychainProblem === undefined
+            ? 'LB_API_KEY'
+            : `LB_API_KEY (${storefrontKey.keychainProblem})`,
+        ]
+      : []),
   ];
-  if (environmentId === undefined || environmentId.trim() === '' || missing.length > 0) {
-    return { kind: 'setup', missing, logLevel };
-  }
   const names = groupNames(env['LB_CUSTOMER_GROUP_NAMES'], 'LB_CUSTOMER_GROUP_NAMES');
   const adminWrites = onOff(env, 'LB_ADMIN_WRITES');
-  const adminKey = env['LB_ADMIN_API_KEY']?.trim();
+  const adminKey = resolveKey(
+    {
+      entry: env['LB_ADMIN_API_KEY_KEYCHAIN']?.trim() || undefined,
+      setting: 'LB_ADMIN_API_KEY_KEYCHAIN',
+      envName: 'LB_ADMIN_API_KEY',
+      envValue: env['LB_ADMIN_API_KEY'],
+    },
+    lookup,
+    opts.warn,
+  );
+  if (adminKey.keychainProblem !== undefined)
+    throw new ConfigError(
+      `LB_ADMIN_API_KEY_KEYCHAIN: ${adminKey.keychainProblem}, and LB_ADMIN_API_KEY is not set to fall back to.`,
+    );
   const adminFile = env['LB_ADMIN_PRIVATE_KEY_FILE']?.trim();
   const admin = adminFrom(
     {
-      apiKey: adminKey ? apiKeySecret(adminKey, 'LB_ADMIN_API_KEY') : undefined,
+      apiKey: adminKey.key,
       privateKeyFile: adminFile ? adminFile : undefined,
       gateway: env['LB_ADMIN_GATEWAY']?.trim() || undefined,
     },
@@ -964,7 +1152,7 @@ export function loadConfig(
   const scope = finishScope(
     {
       name: 'default',
-      environmentId: environmentId.trim(),
+      environmentId: isSet(environmentId) ? environmentId.trim() : PLACEHOLDER,
       environment: oneOf(
         'LB_ENVIRONMENT',
         env['LB_ENVIRONMENT'],
@@ -978,13 +1166,13 @@ export function loadConfig(
       customerGroup: env['LB_CUSTOMER_GROUP'] || SCOPE_DEFAULTS.customerGroup,
       ...(names === undefined ? {} : { customerGroupNames: names }),
       ...(storefront === undefined ? {} : { storefront }),
-      apiKey: apiKeySecret((apiKey ?? '').trim(), 'LB_API_KEY'),
+      ...(storefrontKey.key === undefined ? {} : { apiKey: storefrontKey.key }),
       ...(admin === undefined ? {} : { admin }),
       ...(adminUrl === undefined ? {} : { adminUrl }),
     },
     'Configuration',
   );
-  return {
+  const ready: ServerConfig = {
     kind: 'ready',
     source: 'env',
     scopes: [scope],
@@ -997,5 +1185,12 @@ export function loadConfig(
     logLevel,
     endpointOverride,
     ...writesFrom(env, adminWrites, opts.platform),
+    keySources: (
+      [
+        ['API key', storefrontKey.source],
+        ['admin API key', adminKey.source],
+      ] as const
+    ).flatMap(([key, source]) => (source === undefined ? [] : [{ scope: 'default', key, source }])),
   };
+  return missing.length > 0 ? { kind: 'setup', missing, logLevel, preview: ready } : ready;
 }

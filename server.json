@@ -23,7 +23,7 @@
       "environmentVariables": [
         {
           "name": "LB_ENVIRONMENT_ID",
-          "description": "The Live Search data space (environment) id. Without it the server only offers its setup tool.",
+          "description": "The Live Search data space (environment) id. Without it the server lists its tools, and every call says what to set.",
           "isRequired": true,
           "format": "string"
         },

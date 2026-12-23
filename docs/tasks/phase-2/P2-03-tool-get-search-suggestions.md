@@ -22,3 +22,6 @@ What a shopper sees while typing: query suggestions, related terms and the first
 
 - Two typed documents (`LbSearchSuggestions` for catalog-service, `LbSearchSuggestionsStorefront` for the search API) chosen by `scope.api`; one request, customer group sent in `context`. Arguments: `phrase`, `scope`, `customer_group`, `limit` (1-8), `format`.
 - The fake derives suggestions and related terms from catalog names. Real behaviour is unverified: when nothing comes back the tool says so in a note.
+
+- 2026-12-23: on a testing data space, Catalog Service fills `suggestions` for a two-letter phrase. The `search` API kind is still
+  open: that data space has no index on the sandbox Live Search gateway ("No index was found for this request").

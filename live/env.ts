@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The live suite's own settings (LB_LIVE_*): a sandbox data space the person running the suite may read. They are
 // separate from the server's LB_* settings so a developer's server configuration never leaks into a live run.
+import { readFileSync } from 'node:fs';
 import {
+  type AdminCredential,
   type CommerceScope,
   ENVIRONMENT_TYPES,
   FIXED_API_KINDS,
@@ -59,5 +61,24 @@ export function liveSettings(
       credentialId: 'scope:live',
     },
     knownSku: setting(env, 'LB_LIVE_SKU'),
+  };
+}
+
+/** The admin key pair for reads (LB_LIVE_ADMIN_*), or undefined when unset. `writes` is never set here. */
+export function liveAdmin(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): AdminCredential | undefined {
+  const key = setting(env, 'LB_LIVE_ADMIN_API_KEY');
+  const file = setting(env, 'LB_LIVE_ADMIN_PRIVATE_KEY_FILE');
+  if (!key || !file) return undefined;
+  return {
+    apiKey: new Secret(key),
+    privateKey: new Secret(readFileSync(file, 'utf8')),
+    gateway: oneOf(
+      'LB_LIVE_ADMIN_GATEWAY',
+      setting(env, 'LB_LIVE_ADMIN_GATEWAY'),
+      ENVIRONMENT_TYPES,
+      'production',
+    ),
   };
 }

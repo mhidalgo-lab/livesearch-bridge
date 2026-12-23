@@ -199,6 +199,9 @@ Needs a sandbox data space you may read:
 LB_LIVE_ENVIRONMENT_ID=… LB_LIVE_API_KEY=… [LB_LIVE_ENVIRONMENT=sandbox] [LB_LIVE_STORE_VIEW_CODE=…] [LB_LIVE_SKU=…] pnpm test:live
 ```
 
+`live/tools.live.test.ts` runs every read tool once; with `LB_LIVE_ADMIN_API_KEY`, `LB_LIVE_ADMIN_PRIVATE_KEY_FILE` and
+`LB_LIVE_ADMIN_GATEWAY` it runs the admin tools too, which only read.
+
 It uses `live/readonly-fetch.ts`, which only allows POSTed queries to the fixed Live Search hosts. Assertions are
 about shape; nothing a store returns is printed. Against a client's sandbox, run it only locally. `live.yml` (manual)
 is for a dedicated demo sandbox and stays unconfigured until one exists.

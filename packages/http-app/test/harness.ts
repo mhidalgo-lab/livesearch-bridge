@@ -81,6 +81,10 @@ export interface HarnessOptions {
   /** The upstream (default a read-only fake); the write tests pass a writable one. */
   readonly fake?: FakeLiveSearch;
   readonly writesPerHour?: number;
+  /** Search quality monitors (ADR-0022): their tools and routes are on. */
+  readonly monitors?: boolean;
+  /** `LB_WEBHOOK_HOSTS` of the admin API. */
+  readonly webhookHosts?: readonly string[];
 }
 
 export interface Harness extends Seeders {
@@ -155,6 +159,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           logger,
           tools: options.tools ?? CORE_TOOLS,
           rateLimiter,
+          ...(options.monitors === true ? { monitors: { webhookHosts: options.webhookHosts ?? [] } } : {}),
           ...(identityForAdmin === undefined
             ? {}
             : {
@@ -174,6 +179,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     random: webCryptoRandom,
     logger,
     tools: options.tools ?? CORE_TOOLS,
+    ...(options.monitors === undefined ? {} : { monitors: options.monitors }),
     limits: { ...DEFAULT_LIMITS, callBudget: options.hardCallBudget ?? 20 },
     ...(options.requestBudget === undefined ? {} : { requestBudget: options.requestBudget }),
     concurrency: 5,
@@ -252,6 +258,7 @@ export const nodeTarget: Target = {
   async make(options = {}) {
     return makeHarness({
       admin: true,
+      monitors: true,
       throttle: memoryFailureThrottle(new FailureThrottle({ limit: 1_000_000 })),
       rateLimiter: createTokenBucketLimiter({
         perMinute: { token: 100_000, user: 100_000, credential: 100_000 },

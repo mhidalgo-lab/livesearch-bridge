@@ -85,6 +85,8 @@ export interface AccessDeps {
    * ADR-0016) passes the smaller of the two, so tools that could never finish are hidden, not offered.
    */
   readonly hardCallBudget: number;
+  /** The host has search quality monitors (ADR-0022): their tools are offered in stored workspaces. */
+  readonly monitors?: boolean | undefined;
   /** Groups this credential never carries, whatever the grant says (`withheldGroups`, ADR-0021). */
   readonly withhold?: readonly string[] | undefined;
 }
@@ -201,7 +203,14 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
         credentialKinds.get(s.adminCredentialId) === 'admin-key-pair' &&
         !isOptimizerConfig(s.config),
     );
-  const selection = { groups, adminAvailable, writesAvailable, ...(allowed ? { allowed } : {}) };
+  const selection = {
+    groups,
+    adminAvailable,
+    writesAvailable,
+    // Pass-through workspaces never have monitors (ADR-0022).
+    monitorsAvailable: deps.monitors === true && workspace.mode === 'stored',
+    ...(allowed ? { allowed } : {}),
+  };
   const tools = registry.select({ ...selection, maxCost: budget });
   if (tools.length === 0) return DENIED;
   const hiddenByBudget = registry.hiddenByBudget({ ...selection, maxCost: budget }).map((t) => t.name);
@@ -376,7 +385,7 @@ export interface BuildScopesOptions {
  * personal scope (ADR-0018) is `member:{id}`, so its limiter, rate-limit key and cache entries are its own.
  */
 export async function buildScopes(
-  access: EffectiveAccess,
+  access: Pick<EffectiveAccess, 'mode' | 'scopes' | 'personalScopes' | 'defaultScope'>,
   ring: KeyRing,
   options: BuildScopesOptions = {},
 ): Promise<ScopeSet> {

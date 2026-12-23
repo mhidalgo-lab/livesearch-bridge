@@ -8635,6 +8635,1543 @@
         }
       }
     },
+    "/monitors": {
+      "get": {
+        "operationId": "listMonitors",
+        "summary": "List search quality monitors",
+        "description": "Access: owner or admin.",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "workspaceName": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "interval": {
+                            "type": "string",
+                            "enum": [
+                              "1h",
+                              "6h",
+                              "12h",
+                              "24h",
+                              "7d"
+                            ]
+                          },
+                          "queries": {
+                            "type": "array",
+                            "items": {}
+                          },
+                          "customerGroup": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rules": {
+                            "type": "object",
+                            "properties": {
+                              "minResults": {
+                                "type": "boolean"
+                              },
+                              "expectedSkus": {
+                                "type": "boolean"
+                              },
+                              "countChangePercent": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "minResults",
+                              "expectedSkus",
+                              "countChangePercent"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "pausedReason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "pausedText": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "webhookHost": {
+                            "description": "The URL and the secret are never returned.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastStatus": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastRunAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "nextRunAt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "regressions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "query": {
+                                  "type": "number"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "sku": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "query",
+                                "rule"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "updatedAt": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workspaceId",
+                          "workspaceName",
+                          "scope",
+                          "name",
+                          "interval",
+                          "queries",
+                          "customerGroup",
+                          "rules",
+                          "enabled",
+                          "pausedReason",
+                          "pausedText",
+                          "webhookHost",
+                          "lastStatus",
+                          "lastRunAt",
+                          "nextRunAt",
+                          "regressions",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "webhookHosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "`LB_WEBHOOK_HOSTS`; empty: webhooks are off."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "webhookHosts"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMonitor",
+        "summary": "Create a monitor",
+        "description": "A monitor runs `check_search_queries` in a scope of a stored workspace on a schedule. The first run is due at once. With `webhookUrl`, the answer holds the signing secret, shown this once.\n\nAccess: owner or admin. With a panel session some changes need an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspaceId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                  },
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "1h",
+                      "6h",
+                      "12h",
+                      "24h",
+                      "7d"
+                    ]
+                  },
+                  "queries": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {},
+                    "description": "The `queries` argument of check_search_queries."
+                  },
+                  "customerGroup": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "Customer group id or sha1 hash. Default: the scope’s."
+                  },
+                  "rules": {
+                    "type": "object",
+                    "properties": {
+                      "minResults": {
+                        "default": true,
+                        "type": "boolean"
+                      },
+                      "expectedSkus": {
+                        "default": true,
+                        "type": "boolean"
+                      },
+                      "countChangePercent": {
+                        "default": null,
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "enabled": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "webhookUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "An https URL on a host of LB_WEBHOOK_HOSTS."
+                  }
+                },
+                "required": [
+                  "workspaceId",
+                  "scope",
+                  "name",
+                  "interval",
+                  "queries"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "monitor": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "workspaceName": {
+                          "type": "string"
+                        },
+                        "scope": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string",
+                          "enum": [
+                            "1h",
+                            "6h",
+                            "12h",
+                            "24h",
+                            "7d"
+                          ]
+                        },
+                        "queries": {
+                          "type": "array",
+                          "items": {}
+                        },
+                        "customerGroup": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "rules": {
+                          "type": "object",
+                          "properties": {
+                            "minResults": {
+                              "type": "boolean"
+                            },
+                            "expectedSkus": {
+                              "type": "boolean"
+                            },
+                            "countChangePercent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "minResults",
+                            "expectedSkus",
+                            "countChangePercent"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "pausedReason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pausedText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "webhookHost": {
+                          "description": "The URL and the secret are never returned.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastStatus": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "nextRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "regressions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "query": {
+                                "type": "number"
+                              },
+                              "rule": {
+                                "type": "string"
+                              },
+                              "sku": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "query",
+                              "rule"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "createdAt": {
+                          "type": "number"
+                        },
+                        "updatedAt": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspaceId",
+                        "workspaceName",
+                        "scope",
+                        "name",
+                        "interval",
+                        "queries",
+                        "customerGroup",
+                        "rules",
+                        "enabled",
+                        "pausedReason",
+                        "pausedText",
+                        "webhookHost",
+                        "lastStatus",
+                        "lastRunAt",
+                        "nextRunAt",
+                        "regressions",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "webhookSecret": {
+                      "description": "The signing secret, shown this once; null: none was made.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "monitor",
+                    "webhookSecret"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/monitors/{id}": {
+      "get": {
+        "operationId": "getMonitor",
+        "summary": "Read a monitor",
+        "description": "Access: owner or admin.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "workspaceName": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "1h",
+                        "6h",
+                        "12h",
+                        "24h",
+                        "7d"
+                      ]
+                    },
+                    "queries": {
+                      "type": "array",
+                      "items": {}
+                    },
+                    "customerGroup": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "rules": {
+                      "type": "object",
+                      "properties": {
+                        "minResults": {
+                          "type": "boolean"
+                        },
+                        "expectedSkus": {
+                          "type": "boolean"
+                        },
+                        "countChangePercent": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "minResults",
+                        "expectedSkus",
+                        "countChangePercent"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "pausedReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pausedText": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "webhookHost": {
+                      "description": "The URL and the secret are never returned.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "lastStatus": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "lastRunAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "nextRunAt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "regressions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "query": {
+                            "type": "number"
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "sku": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "query",
+                          "rule"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workspaceId",
+                    "workspaceName",
+                    "scope",
+                    "name",
+                    "interval",
+                    "queries",
+                    "customerGroup",
+                    "rules",
+                    "enabled",
+                    "pausedReason",
+                    "pausedText",
+                    "webhookHost",
+                    "lastStatus",
+                    "lastRunAt",
+                    "nextRunAt",
+                    "regressions",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateMonitor",
+        "summary": "Change, enable or disable a monitor",
+        "description": "Changing the scope, the queries, the customer group or the rules (or `resetBaseline`) forgets the baselines and broken rules. `enabled: true` also lifts a pause, after the access is checked again.\n\nAccess: owner or admin. With a panel session some changes need an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                  },
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "1h",
+                      "6h",
+                      "12h",
+                      "24h",
+                      "7d"
+                    ]
+                  },
+                  "queries": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {},
+                    "description": "The `queries` argument of check_search_queries."
+                  },
+                  "customerGroup": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "Customer group id or sha1 hash. Default: the scope’s."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rules": {
+                    "type": "object",
+                    "properties": {
+                      "minResults": {
+                        "default": true,
+                        "type": "boolean"
+                      },
+                      "expectedSkus": {
+                        "default": true,
+                        "type": "boolean"
+                      },
+                      "countChangePercent": {
+                        "default": null,
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "resetBaseline": {
+                    "type": "boolean"
+                  },
+                  "webhookUrl": {
+                    "description": "A new URL also makes a new secret; null removes it.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024,
+                        "description": "An https URL on a host of LB_WEBHOOK_HOSTS."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "monitor": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "workspaceName": {
+                          "type": "string"
+                        },
+                        "scope": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string",
+                          "enum": [
+                            "1h",
+                            "6h",
+                            "12h",
+                            "24h",
+                            "7d"
+                          ]
+                        },
+                        "queries": {
+                          "type": "array",
+                          "items": {}
+                        },
+                        "customerGroup": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "rules": {
+                          "type": "object",
+                          "properties": {
+                            "minResults": {
+                              "type": "boolean"
+                            },
+                            "expectedSkus": {
+                              "type": "boolean"
+                            },
+                            "countChangePercent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "minResults",
+                            "expectedSkus",
+                            "countChangePercent"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "pausedReason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pausedText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "webhookHost": {
+                          "description": "The URL and the secret are never returned.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastStatus": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "nextRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "regressions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "query": {
+                                "type": "number"
+                              },
+                              "rule": {
+                                "type": "string"
+                              },
+                              "sku": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "query",
+                              "rule"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "createdAt": {
+                          "type": "number"
+                        },
+                        "updatedAt": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspaceId",
+                        "workspaceName",
+                        "scope",
+                        "name",
+                        "interval",
+                        "queries",
+                        "customerGroup",
+                        "rules",
+                        "enabled",
+                        "pausedReason",
+                        "pausedText",
+                        "webhookHost",
+                        "lastStatus",
+                        "lastRunAt",
+                        "nextRunAt",
+                        "regressions",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "webhookSecret": {
+                      "description": "The signing secret, shown this once; null: none was made.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "monitor",
+                    "webhookSecret"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMonitor",
+        "summary": "Delete a monitor with its history",
+        "description": "Access: owner or admin.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/monitors/{id}/runs": {
+      "get": {
+        "operationId": "listMonitorRuns",
+        "summary": "The stored runs of a monitor, newest first",
+        "description": "Access: owner or admin.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "errorCode": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "requests": {
+                            "type": "number"
+                          },
+                          "currentQueries": {
+                            "type": "boolean"
+                          },
+                          "queries": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "query": {
+                                  "type": "number"
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "total": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "ranks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "query",
+                                "status",
+                                "total",
+                                "ranks"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "transitions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "query": {
+                                  "type": "number"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "sku": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "query",
+                                "rule",
+                                "state"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "delivery": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "attempts": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "code",
+                                  "attempts"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "at",
+                          "status",
+                          "errorCode",
+                          "requests",
+                          "currentQueries",
+                          "queries",
+                          "transitions",
+                          "delivery"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/monitors/{id}/webhook-secret": {
+      "post": {
+        "operationId": "rotateMonitorWebhookSecret",
+        "summary": "Make a new webhook signing secret",
+        "description": "The old secret stops signing at once. The new one is shown this once.\n\nAccess: owner or admin. With a panel session this needs an authentication in the last 10 minutes (403 LB_ADMIN_REAUTH_REQUIRED).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "webhookSecret": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "webhookSecret"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (LB_INPUT_INVALID). The message never repeats a submitted value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device token (LB_ADMIN_UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role does not allow this (LB_ADMIN_FORBIDDEN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id (LB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data or a protected state (LB_ADMIN_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth/clients": {
       "get": {
         "operationId": "listOAuthClients",

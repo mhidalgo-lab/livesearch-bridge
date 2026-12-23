@@ -170,6 +170,21 @@ const SAMPLES: Record<string, Sample> = {
   approveOAuthClient: { query: `?id=${DCR_CLIENT}` },
   getOAuthSettings: {},
   updateOAuthSettings: { body: { dcr: true } },
+  listMonitors: {},
+  createMonitor: {
+    body: {
+      workspaceId: 'id-ws-north',
+      scope: 'north-a',
+      name: 'extra monitor',
+      interval: '1h',
+      queries: [{ phrase: 'tent' }],
+    },
+  },
+  getMonitor: { params: () => ({ id: 'mon-north' }) },
+  updateMonitor: { params: () => ({ id: 'mon-north' }), body: { name: 'Renamed' } },
+  deleteMonitor: { params: () => ({ id: 'mon-north' }) },
+  listMonitorRuns: { params: () => ({ id: 'mon-north' }) },
+  rotateMonitorWebhookSecret: { params: () => ({ id: 'mon-north' }) },
 };
 
 const fill = (template: string, params: Record<string, string>): string =>
@@ -199,6 +214,38 @@ export function defineAdminIsolationMatrix(target: Target): void {
           updatedAt: now,
         },
         noAudit(),
+      );
+      await world.h.storage.monitors.create(
+        {
+          id: 'mon-north',
+          workspaceId: 'id-ws-north',
+          scopeId: 'sc-north-a',
+          scopeName: 'north-a',
+          name: 'north monitor',
+          intervalMinutes: 60,
+          input: JSON.stringify({ queries: [{ phrase: 'tent', expect_skus: [] }] }),
+          rules: '{}',
+          enabled: true,
+          pausedReason: null,
+          webhookHost: 'hooks.example.com',
+          sealed: await seal(
+            world.h.ring,
+            'monitor-webhook',
+            'mon-north',
+            JSON.stringify({ url: 'https://hooks.example.com/x', secret: 'whsec_test' }),
+          ),
+          revision: 1,
+          inputRevision: 1,
+          state: '{"queries":[]}',
+          lastStatus: null,
+          lastRunAt: null,
+          nextRunAt: now,
+          createdBy: 'owner',
+          createdAt: now,
+          updatedAt: now,
+        },
+        noAudit().audit,
+        { perWorkspace: 20, total: 100 },
       );
       // Two admin key pairs (one attached to nothing, one spare to delete), sealed like the API seals them.
       const pem = (await adminTestKeys()).privatePem;

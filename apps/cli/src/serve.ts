@@ -150,6 +150,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       adminRoutes: admin,
       ...(telemetry === undefined ? {} : { telemetry }),
       ...(config.tasks ? { tasks: { defer: () => (work: Promise<unknown>) => void work } } : {}),
+      apps: config.apps,
       ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
       // Client metadata documents (ADR-0019, T51): every address of the host is vetted (public only) and the

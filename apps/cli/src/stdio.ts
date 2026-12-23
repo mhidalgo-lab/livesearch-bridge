@@ -229,6 +229,7 @@ export function startStdio(
       tools,
       contextFor,
       tasks,
+      apps: config.apps !== false,
       onToolCall: (e) => logger.info('tool call', { ...e }),
     }),
   );

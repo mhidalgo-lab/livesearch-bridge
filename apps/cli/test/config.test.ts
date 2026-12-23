@@ -466,6 +466,16 @@ describe('phase 2 review fixes', () => {
       expect(String(e)).not.toContain('abc');
     }
   });
+  it('runs tasks and the view unless LB_TASKS or LB_APPS is off', () => {
+    const env = { ...base, LB_API_KEY: 'k-12345678' };
+    expect(loadConfig(env)).toMatchObject({ tasks: true, apps: true });
+    expect(loadConfig({ ...env, LB_TASKS: 'OFF', LB_APPS: 'off' })).toMatchObject({
+      tasks: false,
+      apps: false,
+    });
+    expect(() => loadConfig({ ...env, LB_TASKS: 'maybe' })).toThrow(/LB_TASKS/);
+  });
+
   it('accepts LB_CACHE in any case', () => {
     const c = loadConfig({ ...base, LB_API_KEY: 'k-12345678', LB_CACHE: 'OFF' });
     expect(c.kind === 'ready' && c.cache).toBe(false);

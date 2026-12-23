@@ -12,6 +12,7 @@ import {
 } from '@modelcontextprotocol/server';
 import { declaresTasksExtension, TasksExtension } from '@modelcontextprotocol/server/ext/tasks';
 import { z } from 'zod';
+import { registerViews } from './apps/apps.ts';
 import { type Completer, createCompleters } from './completion.ts';
 import { freezeContext, type Interaction, type ToolContext } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, LbError, toProtocolError, toToolErrorResult } from './errors.ts';
@@ -73,6 +74,8 @@ export interface BuildServerOptions {
    * Unset: every call is synchronous.
    */
   readonly tasks?: TaskBackend | undefined;
+  /** Serves the MCP Apps view to a client that declares it can render one (ADR-0025). Default false. */
+  readonly apps?: boolean | undefined;
   /** Register no tool, prompt or resource: for a request that holds only `tasks/*`. */
   readonly bare?: boolean;
 }
@@ -255,6 +258,7 @@ export function buildMcpServer({
   completion = true,
   notConfigured,
   tasks,
+  apps = false,
   bare = false,
 }: BuildServerOptions): McpServer {
   const extension =
@@ -362,6 +366,8 @@ export function buildMcpServer({
       },
     );
   }
+  const views = new Set(tools.filter((t) => t.view === true).map((t) => t.name));
+  if (apps && views.size > 0 && !slim) registerViews(server, views);
   if (slim) return server;
   const completers = notConfigured === undefined ? createCompleters(contextFor, granted) : NO_COMPLETERS;
   const prompts = availablePrompts(granted);

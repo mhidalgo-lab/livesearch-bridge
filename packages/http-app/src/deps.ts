@@ -109,6 +109,8 @@ export interface AppDeps {
   readonly telemetry?: Telemetry;
   /** MCP tasks for the long read tools (ADR-0025). Unset (`LB_TASKS=off`): every call is synchronous. */
   readonly tasks?: TaskHost;
+  /** The MCP Apps view (ADR-0025; `LB_APPS`). */
+  readonly apps?: boolean;
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }

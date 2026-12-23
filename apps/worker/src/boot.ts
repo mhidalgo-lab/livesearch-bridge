@@ -114,6 +114,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     rateLimiter,
     throttle,
     version: VERSION,
+    apps: config.apps,
     ...(config.tasks
       ? {
           tasks: {

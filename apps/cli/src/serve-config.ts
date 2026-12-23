@@ -47,6 +47,7 @@ export const SERVE_ENV_KEYS = [
   'LB_CONCURRENCY',
   'LB_CACHE',
   'LB_TASKS',
+  'LB_APPS',
   'LB_CALL_BUDGET',
   'LB_WRITES_PER_HOUR',
   'LB_LIMITS_DEFAULT_ROWS',
@@ -85,8 +86,9 @@ export interface ServeConfig {
   /** Writes claimed per hour over the whole deployment (ADR-0021). */
   readonly writesPerHour: number;
   readonly cache: boolean;
-  /** `LB_TASKS` (ADR-0025). */
+  /** `LB_TASKS` and `LB_APPS` (ADR-0025). */
   readonly tasks: boolean;
+  readonly apps: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
   /** Absent: telemetry is off (ADR-0023). */
@@ -245,6 +247,7 @@ export function loadServeConfig(
     writesPerHour: int('LB_WRITES_PER_HOUR', env['LB_WRITES_PER_HOUR'], DEFAULT_WRITES_PER_HOUR, 1_000),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     tasks: oneOf('LB_TASKS', env['LB_TASKS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    apps: oneOf('LB_APPS', env['LB_APPS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     endpointOverride: endpointOverrideFrom(env),
     otlp: otlpFrom(env),

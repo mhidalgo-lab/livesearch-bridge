@@ -192,6 +192,7 @@ export function mcpRoutes(
         ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
         completion: state.completion,
         tasks: state.tasks,
+        apps: deps.apps === true,
         bare: state.bare,
       });
     },

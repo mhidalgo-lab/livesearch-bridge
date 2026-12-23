@@ -83,6 +83,7 @@ export interface HarnessOptions {
   readonly writesPerHour?: number;
   /** MCP tasks (ADR-0025) as `serve` runs them, with this limit per task; default off. */
   readonly tasks?: { readonly maxRunMs?: number };
+  readonly apps?: boolean;
   /** Awaited before an upstream request is answered; it sees the request's signal. */
   readonly upstreamGate?: (signal: AbortSignal | undefined) => Promise<void>;
 }
@@ -202,6 +203,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
             ...(options.tasks.maxRunMs === undefined ? {} : { maxRunMs: options.tasks.maxRunMs }),
           },
         }),
+    ...(options.apps === undefined ? {} : { apps: options.apps }),
     ...(identity === undefined ? {} : { identity }),
     ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
     ...(options.oauthFetch === undefined ? {} : { oauthFetch: options.oauthFetch }),

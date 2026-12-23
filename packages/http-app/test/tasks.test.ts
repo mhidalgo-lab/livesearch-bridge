@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // MCP Tasks on the team server (ADR-0025): the result and the accounting of a synchronous call, bound to the caller,
 // access checked again on every read.
+import { generateToken, tokenExpiry } from '@livesearch-bridge/auth';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   modernRequest,
@@ -121,7 +122,23 @@ describe('tasks on the team server', () => {
       },
       noAudit(),
     );
-    const secondToken = await h.addUser('u1', 'member', 'admin');
+    const second = await generateToken();
+    await h.storage.createToken(
+      {
+        id: 'tok_u1_second',
+        userId: 'u1',
+        name: 'second',
+        scope: 'mcp',
+        prefix: second.prefix,
+        hash: second.hash,
+        createdAt: h.clock.now(),
+        expiresAt: tokenExpiry(h.clock.now()),
+        lastUsedAt: null,
+        revokedAt: null,
+        issuedBy: 'u1',
+      },
+      noAudit(),
+    );
     const taskId = await createTask();
     await settled(taskId);
     for (const answer of [
@@ -133,9 +150,7 @@ describe('tasks on the team server', () => {
       expect(answer.error).toMatchObject(NOT_FOUND);
     }
     // A second token of the same person is another credential.
-    const other = await get(taskId, secondToken);
-    expect(other.error ?? { httpStatus: other.httpStatus }).not.toHaveProperty('result');
-    expect(other.result).toBeUndefined();
+    expect((await get(taskId, second.token)).error).toMatchObject(NOT_FOUND);
   });
 
   it('expires', async () => {

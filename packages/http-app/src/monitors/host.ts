@@ -59,13 +59,19 @@ export function monitorHost(
   scopeIds: ReadonlySet<string>,
 ): MonitorHost {
   const visible = (m: MonitorRow): boolean => m.workspaceId === workspaceId && scopeIds.has(m.scopeId);
+  // Read once for all calls of one request (the Worker's D1 queries, ADR-0016).
+  let read: Promise<MonitorRow[]> | undefined;
+  const rows = async (): Promise<MonitorRow[]> => {
+    read ??= storage.monitors.list(workspaceId);
+    return (await read).filter(visible);
+  };
   return {
     async list() {
-      return (await storage.monitors.list(workspaceId)).filter(visible).map(monitorInfo);
+      return (await rows()).map(monitorInfo);
     },
     async history(id, limit) {
-      const row = await storage.monitors.get(id);
-      if (row === undefined || !visible(row)) return undefined;
+      const row = (await rows()).find((m) => m.id === id);
+      if (row === undefined) return undefined;
       const runs = await storage.monitors.runs(id, limit);
       return { monitor: monitorInfo(row), runs: runs.map((r) => monitorRunInfo(r, row)) };
     },

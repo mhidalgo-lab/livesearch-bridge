@@ -74,6 +74,8 @@ export type MonitorPatch = Partial<
 >;
 
 export interface MonitorClaim {
+  /** The definition that was read: a changed monitor is not claimed, it is read again. */
+  readonly revision: number;
   readonly id: string;
   /** The slot the claimer saw: only one of two claimers that saw it wins. */
   readonly seenNextRunAt: number;
@@ -118,7 +120,12 @@ export interface MonitorStore {
   due(now: number, limit: number): Promise<MonitorRow[]>;
   /** One statement: true for exactly one of the callers that try the same slot. */
   claim(input: MonitorClaim): Promise<boolean>;
-  /** Stores the run, the state and releases the lease, only while the lease and the definition are unchanged. */
+  /** Gives a claimed slot back unused: due again at `dueAt`. */
+  release(id: string, token: string, dueAt: number): Promise<void>;
+  /**
+   * Stores the run, the state and releases the lease, only while the lease and the definition are unchanged. When the
+   * definition changed, nothing is stored and the monitor is due again.
+   */
   finish(input: MonitorFinish): Promise<boolean>;
   setDelivery(runId: string, delivery: string): Promise<void>;
   /** Newest first. */
@@ -286,12 +293,21 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
       };
       const results = await db.batch([
         db.auditWhere(audit, guard),
+        // The history of another scope goes with it: who may read the new scope may not have had the old one.
+        ...(patch.scopeId === undefined
+          ? []
+          : [
+              {
+                sql: 'DELETE FROM monitor_runs WHERE monitor_id = ? AND EXISTS (SELECT 1 FROM monitors WHERE id = ? AND revision = ? AND scope_id <> ?)',
+                params: [id, id, revision, patch.scopeId] as SqlValue[],
+              },
+            ]),
         {
           sql: `UPDATE monitors SET ${[...sets, 'revision = revision + 1', 'updated_at = ?'].join(', ')} WHERE id = ? AND revision = ?`,
           params: [...params, now, id, revision],
         },
       ]);
-      return (results[1]?.changes ?? 0) > 0;
+      return (results.at(-1)?.changes ?? 0) > 0;
     },
     async delete(id, audit) {
       const results = await db.batch([
@@ -324,9 +340,9 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
     async claim(c) {
       const result = await db.run({
         sql: `UPDATE monitors SET lease_token = ?, lease_until = ?, next_run_at = ?
-              WHERE id = ? AND enabled = 1 AND paused_reason IS NULL AND next_run_at = ? AND next_run_at <= ?
+              WHERE id = ? AND revision = ? AND enabled = 1 AND paused_reason IS NULL AND next_run_at = ? AND next_run_at <= ?
               AND (lease_until IS NULL OR lease_until <= ?)`,
-        params: [c.token, c.leaseUntil, c.nextRunAt, c.id, c.seenNextRunAt, c.now, c.now],
+        params: [c.token, c.leaseUntil, c.nextRunAt, c.id, c.revision, c.seenNextRunAt, c.now, c.now],
       });
       return result.changes > 0;
     },
@@ -334,8 +350,10 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
       const held = 'id = ? AND lease_token = ? AND revision = ?';
       const holds: SqlValue[] = [run.monitorId, token, revision];
       const release: SqlStatement = {
-        sql: 'UPDATE monitors SET lease_token = NULL, lease_until = NULL WHERE id = ? AND lease_token = ?',
-        params: [run.monitorId, token],
+        // Changed while it ran: the result is dropped, so the monitor is due again at once.
+        sql: `UPDATE monitors SET lease_token = NULL, lease_until = NULL,
+              next_run_at = CASE WHEN revision = ? THEN next_run_at ELSE ? END WHERE id = ? AND lease_token = ?`,
+        params: [revision, run.at, run.monitorId, token],
       };
       if (pausedReason !== undefined) {
         const results = await db.batch([
@@ -376,6 +394,12 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
         },
       ]);
       return (results[0]?.changes ?? 0) > 0;
+    },
+    async release(id, token, dueAt) {
+      await db.run({
+        sql: 'UPDATE monitors SET lease_token = NULL, lease_until = NULL, next_run_at = ? WHERE id = ? AND lease_token = ?',
+        params: [dueAt, id, token],
+      });
     },
     async setDelivery(runId, delivery) {
       await db.run({ sql: 'UPDATE monitor_runs SET delivery = ? WHERE id = ?', params: [delivery, runId] });

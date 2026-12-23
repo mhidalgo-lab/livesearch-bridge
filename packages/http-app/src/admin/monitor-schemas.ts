@@ -3,7 +3,7 @@
 // `check_search_queries`.
 import { savedCheckSchema } from '@livesearch-bridge/core';
 import { z } from 'zod';
-import { rulesSchema } from '../monitors/rules.ts';
+import { rulesPatchSchema, rulesSchema } from '../monitors/rules.ts';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const name = z
@@ -46,7 +46,7 @@ export const monitorPatch = z.strictObject({
   interval: interval.optional(),
   queries: queries.optional(),
   customerGroup: customerGroup.nullable().optional(),
-  rules: rulesSchema.optional(),
+  rules: rulesPatchSchema.optional().describe('Rules left out stay as they are.'),
   enabled: z.boolean().optional(),
   resetBaseline: z.boolean().optional(),
   webhookUrl: webhookUrl

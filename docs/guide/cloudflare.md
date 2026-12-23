@@ -30,10 +30,10 @@ invocation; a setting above its ceiling fails the boot, naming the setting.
 | Platform: external subrequests per invocation | 50 | 10 000 |
 | Platform: cron triggers per account | 5 | 1 000 |
 
-The ceiling of 30 upstream requests on Free is below the platform's 50 because the same invocation also makes D1
+The ceiling of 28 upstream requests on Free is below the platform's 50 because the same invocation also makes D1
 queries, and 50 is the limit that binds: a request that authenticates (2 queries), resolves access (1), may read the
-day's usage for `whoami` (1), writes one audit batch per call (at most 10 calls) and takes the daily quota once per
-upstream attempt is 45 of 50 in the worst case. A test keeps this arithmetic true. When a batch runs out of budget the
+day's usage for `whoami` (1), writes one audit batch per call (at most 10 calls), reads monitors for some of them and takes the daily
+quota once per upstream attempt is at most 50. A test keeps this arithmetic true. When a batch runs out of budget the
 remaining calls fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. A tool whose cost is above
 the effective call budget is not offered, and `whoami` lists it by name.
 

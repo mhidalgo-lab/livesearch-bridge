@@ -6,20 +6,24 @@ import type { Logger } from '@livesearch-bridge/core';
 export const MONITOR_TICK_MS = 60_000;
 
 export interface MonitorTimer {
-  /** No further tick starts; resolves when the running one ended, or after `graceMs`. */
+  /**
+   * No further tick starts. The running one has `graceMs` to end, is then told to stop, and has as long again to
+   * write what it did.
+   */
   stop(graceMs: number): Promise<void>;
 }
 
 export function startMonitorTimer(
-  tick: (shouldStop: () => boolean) => Promise<unknown>,
+  tick: (shouldStop: () => boolean, stop: AbortSignal) => Promise<unknown>,
   logger: Logger,
   intervalMs: number = MONITOR_TICK_MS,
 ): MonitorTimer {
   let stopped = false;
+  const abort = new AbortController();
   let running: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (running !== undefined || stopped) return;
-    running = tick(() => stopped)
+    running = tick(() => stopped, abort.signal)
       .then(
         () => undefined,
         (error: unknown) =>
@@ -34,16 +38,20 @@ export function startMonitorTimer(
     async stop(graceMs) {
       stopped = true;
       clearInterval(timer);
-      if (running === undefined) return;
-      let grace: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        running,
-        new Promise<void>((done) => {
-          grace = setTimeout(done, graceMs);
-          grace.unref();
-        }),
-      ]);
-      clearTimeout(grace);
+      const ended = async (): Promise<void> => {
+        if (running === undefined) return;
+        let grace: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          running,
+          new Promise<void>((done) => {
+            grace = setTimeout(done, graceMs);
+          }),
+        ]);
+        clearTimeout(grace);
+      };
+      await ended();
+      abort.abort();
+      await ended();
     },
   };
 }

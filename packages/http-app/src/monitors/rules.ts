@@ -27,6 +27,13 @@ export const rulesSchema: z.ZodType<MonitorRules> = z
   })
   .strict();
 
+/** A change of some rules; the others stay as they are. No defaults here: they would turn rules back on. */
+export const rulesPatchSchema: z.ZodType<Partial<MonitorRules>> = z.strictObject({
+  minResults: z.boolean().optional(),
+  expectedSkus: z.boolean().optional(),
+  countChangePercent: z.number().int().min(1).max(1000).nullable().optional(),
+}) as z.ZodType<Partial<MonitorRules>>;
+
 export interface MonitorRules {
   readonly minResults: boolean;
   readonly expectedSkus: boolean;

@@ -91,9 +91,10 @@ export function monitorsContract(withStorage: (fn: (s: Storage) => Promise<void>
         }),
       );
     const add = (s: Storage, row: MonitorRow) => s.monitors.create(row, audit('monitor.create'), MAX);
-    const claim = (s: Storage, token: string, seen = T0, now = T0) =>
+    const claim = (s: Storage, token: string, seen = T0, now = T0, revision = 1) =>
       s.monitors.claim({
         id: 'm1',
+        revision,
         seenNextRunAt: seen,
         nextRunAt: seen + HOUR,
         token,
@@ -166,8 +167,21 @@ export function monitorsContract(withStorage: (fn: (s: Storage) => Promise<void>
       await s.monitors.update('m1', 1, { name: 'renamed' }, T0, audit('monitor.update'));
       expect(await finish(s, 'c', 'r3', T0 + HOUR)).toBe(false);
       expect((await s.monitors.runs('m1', 10)).map((r) => r.id)).toEqual(['r1']);
-      // The refused finish released the lease.
-      expect(await claim(s, 'd', T0 + 2 * HOUR, T0 + 2 * HOUR)).toBe(true);
+      // The refused finish released the lease, and the monitor is due again instead of an interval later.
+      expect((await s.monitors.due(T0 + HOUR, 10)).map((m) => m.id)).toEqual(['m1']);
+      // Whoever read it before the change cannot claim it.
+      expect(await claim(s, 'd', T0 + HOUR, T0 + HOUR, 1)).toBe(false);
+      expect(await claim(s, 'd', T0 + HOUR, T0 + HOUR, 2)).toBe(true);
+    });
+
+    test('gives a slot back to the holder of the lease only', async (s) => {
+      await add(s, monitor('m1'));
+      await claim(s, 'a');
+      await s.monitors.release('m1', 'b', T0);
+      expect(await s.monitors.due(T0, 10)).toEqual([]);
+      await s.monitors.release('m1', 'a', T0);
+      expect((await s.monitors.due(T0, 10)).map((m) => m.id)).toEqual(['m1']);
+      expect(await s.monitors.runs('m1', 10)).toEqual([]);
     });
 
     test('pauses without storing a run, and a paused monitor is never due', async (s) => {
@@ -186,6 +200,21 @@ export function monitorsContract(withStorage: (fn: (s: Storage) => Promise<void>
       expect((await s.monitors.get('m1'))?.pausedReason).toBe('scope-removed');
       expect(await s.monitors.runs('m1', 10)).toEqual([]);
       expect(await s.monitors.due(T0 + 2 * HOUR, 10)).toEqual([]);
+    });
+
+    test('forgets the history when the monitor moves to another scope, and only then', async (s) => {
+      await add(s, monitor('m1'));
+      await claim(s, 'a');
+      await finish(s, 'a', 'r1');
+      const same = (await s.monitors.get('m1'))?.scopeId as string;
+      const move = (revision: number, scopeId: string) =>
+        s.monitors.update('m1', revision, { scopeId }, T0 + 1, audit('monitor.update'));
+      expect(await move(1, same)).toBe(true);
+      // Refused for its old revision: nothing is deleted.
+      expect(await move(1, 'elsewhere')).toBe(false);
+      expect(await s.monitors.runs('m1', 10)).toHaveLength(1);
+      expect(await move(2, 'elsewhere')).toBe(true);
+      expect(await s.monitors.runs('m1', 10)).toEqual([]);
     });
 
     test('keeps a bounded history, purges old runs and goes with its workspace', async (s) => {

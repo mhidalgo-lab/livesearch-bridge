@@ -9,6 +9,7 @@ import type { Clock, FetchLike } from '@livesearch-bridge/core';
 import {
   type AdminTokenCache,
   createBudget,
+  ErrorCode,
   isLbError,
   type Limiter,
   type LimiterPool,
@@ -63,6 +64,8 @@ export interface MonitorRunnerDeps {
   /** `LB_PUBLIC_URL`, for the panel link in a webhook. */
   readonly publicUrl?: string | undefined;
   readonly webhook: WebhookSender;
+  /** Aborted when the host is closing and the run must end now: its slot is given back. */
+  readonly stop?: AbortSignal | undefined;
 }
 
 export interface TickReport {
@@ -97,6 +100,12 @@ export async function runDueMonitors(
   return { ran, paused, failed };
 }
 
+function stoppable(fetch: FetchLike, stop: AbortSignal | undefined): FetchLike {
+  if (stop === undefined) return fetch;
+  return (url, init) =>
+    fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, stop]) : stop });
+}
+
 /** `skipped`: another process or isolate took this slot. */
 export async function runMonitor(
   deps: MonitorRunnerDeps,
@@ -106,6 +115,7 @@ export async function runMonitor(
   const token = uuidV4(deps.random);
   const claimed = await deps.storage.monitors.claim({
     id: monitor.id,
+    revision: monitor.revision,
     seenNextRunAt: monitor.nextRunAt,
     nextRunAt: nextSlot(monitor.nextRunAt, monitor.intervalMinutes, startedAt),
     token,
@@ -173,12 +183,13 @@ export async function runMonitor(
     limits: { ...deps.limits, callBudget },
     scopes: target.scopes,
     services: {
-      fetch: deps.fetch,
+      fetch: stoppable(deps.fetch, deps.stop),
       limiters: { for: (id: string): Limiter => limiters.for(id) },
       ...(deps.adminTokens === undefined ? {} : { adminTokens: deps.adminTokens }),
       ...(deps.telemetry === undefined ? {} : { telemetry: deps.telemetry }),
     },
     grantedTools: [],
+    ...(deps.stop === undefined ? {} : { stopped: deps.stop }),
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   });
@@ -194,15 +205,22 @@ export async function runMonitor(
   } catch (error) {
     failure = isLbError(error) ? error.code : 'LB_INTERNAL';
   }
+  const stopped = deps.stop?.aborted === true;
   const evaluation = evaluate(stateOf(monitor), rulesOf(monitor), check.queries, outcomes, failure);
   telemetry?.end({
     endMs: deps.clock.now(),
-    errorCode: evaluation.status === 'error' ? evaluation.errorCode : null,
+    errorCode: stopped ? ErrorCode.Cancelled : evaluation.status === 'error' ? evaluation.errorCode : null,
     upstreamRequests: admitted,
     cacheHits: ctx.budget.cacheHits,
     budgetUsed: ctx.budget.used,
     budgetLimit: ctx.budget.limit,
   });
+  if (stopped) {
+    // Closing: what was sent is accounted for, and the next start runs the slot again.
+    await record(deps, workspace, monitor, run({ errorCode: ErrorCode.Cancelled, requests: admitted }));
+    await deps.storage.monitors.release(monitor.id, token, startedAt);
+    return 'discarded';
+  }
   const stored = run({
     status: evaluation.status,
     errorCode: evaluation.errorCode,
@@ -275,6 +293,7 @@ async function notify(
       secret: hook.secret,
       body: webhookBody(monitor, run, evaluation, deps.publicUrl),
       deliveryId: run.id,
+      stop: deps.stop,
     });
   } catch (error) {
     // Delivery never fails the run. The error's text could hold the URL, so only its name is logged.

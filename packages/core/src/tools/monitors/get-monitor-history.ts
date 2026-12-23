@@ -67,7 +67,10 @@ export const getMonitorHistory: ToolDefinition = defineTool({
             status: q.status,
             total: q.total ?? '',
             expectedRanks: (monitor.queries[q.query]?.expectSkus ?? [])
-              .map((sku, i) => `${sku}: ${q.ranks[i] ?? 'absent'}`)
+              .map(
+                (sku, i) =>
+                  `${sku}: ${q.ranks[i] ?? (q.status === 'unknown' ? 'not checked' : 'not in the checked results')}`,
+              )
               .join(', '),
           }));
     return shapeResult(ctx, {

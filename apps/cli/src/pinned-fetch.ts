@@ -89,7 +89,13 @@ export function pinnedFetch(resolve: ResolveHost = systemResolveHost): FetchLike
             ? null
             : (Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>);
           if (body === null) res.resume();
-          done(new Response(body, { status, statusText: res.statusMessage ?? '', headers: out }));
+          // `Response` refuses a status outside 200 to 599, and this callback runs outside the promise.
+          try {
+            done(new Response(body, { status, statusText: res.statusMessage ?? '', headers: out }));
+          } catch {
+            res.destroy();
+            fail(new Error('response refused'));
+          }
         },
       );
       req.on('error', fail);

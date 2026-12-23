@@ -257,7 +257,85 @@ describe('monitor runner', () => {
   });
 });
 
+describe('monitor runner, interrupted or half-done', () => {
+  it('gives the slot back and accounts for what it sent when the server closes', async () => {
+    const w = await world();
+    const { monitor } = await w.create();
+    const stop = new AbortController();
+    const hang: FetchLike = (_url, init) =>
+      new Promise((_done, fail) => {
+        init.signal?.addEventListener('abort', () => fail(new DOMException('aborted', 'AbortError')));
+        setTimeout(() => stop.abort(), 5);
+      });
+    expect(await w.tick({ fetch: hang, stop: stop.signal })).toEqual({ ran: 0, paused: 0, failed: 0 });
+    expect(await w.runs(monitor.id)).toEqual([]);
+    const [row] = await w.h.storage.queryAudit({ name: 'check_search_queries', limit: 5 });
+    expect(row).toMatchObject({ outcome: 'LB_CANCELLED' });
+    expect(row?.upstreamRequests).toBeGreaterThan(0);
+    // Not an hour later: the same slot, by whoever starts next.
+    expect(await w.tick()).toMatchObject({ ran: 1 });
+  });
+
+  it('runs again at once when the monitor changed while it ran', async () => {
+    const w = await world();
+    const { monitor } = await w.create();
+    let renamed = false;
+    const fetch: FetchLike = async (url, init) => {
+      if (!renamed) {
+        renamed = true;
+        expect((await w.api('PATCH', `/monitors/${monitor.id}`, { name: 'Renamed' })).status).toBe(200);
+      }
+      return w.fake.fetch(url, init);
+    };
+    expect(await w.tick({ fetch })).toMatchObject({ ran: 0, failed: 0 });
+    expect(await w.runs(monitor.id)).toEqual([]);
+    expect(await w.tick()).toMatchObject({ ran: 1 });
+    expect(await w.runs(monitor.id)).toHaveLength(1);
+  });
+
+  it('keeps what is broken through a failed run: no false recovery', async () => {
+    const w = await world();
+    const { monitor } = await w.create();
+    await w.tick();
+    w.fake.hidden.add('TENT-2P');
+    w.next();
+    await w.tick();
+    expect((await w.runs(monitor.id))[0]).toMatchObject({ status: 'regressed' });
+    w.next();
+    await w.tick({ fetch: async () => new Response('', { status: 400 }) });
+    expect((await w.runs(monitor.id))[0]).toMatchObject({ status: 'error', transitions: [] });
+    const boss = await w.h.connect('shop', w.mcp);
+    const shown = text(await boss.callTool({ name: 'get_monitor_history', arguments: { id: monitor.id } }));
+    expect(shown).toContain('TENT-2P: not checked');
+    expect((await w.api('GET', `/monitors/${monitor.id}`)).body.regressions).not.toEqual([]);
+    // Still broken, so nothing new to report; found again is the recovery.
+    w.next();
+    await w.tick();
+    expect((await w.runs(monitor.id))[0].transitions).toEqual([]);
+    w.fake.hidden.clear();
+    w.next();
+    await w.tick();
+    expect((await w.runs(monitor.id))[0].transitions).toMatchObject([{ state: 'recovered' }]);
+  });
+});
+
 describe('monitor admin API', () => {
+  it('changes only the rules that are named, and checks again at once', async () => {
+    const w = await world();
+    const { monitor } = await w.create({ interval: '7d', rules: { minResults: false } });
+    await w.tick();
+    const res = await w.api('PATCH', `/monitors/${monitor.id}`, { rules: { countChangePercent: 30 } });
+    expect(res.body.monitor.rules).toEqual({ minResults: false, expectedSkus: true, countChangePercent: 30 });
+    expect(res.body.monitor.nextRunAt).toBe(w.h.clock.now());
+    expect(await w.tick()).toMatchObject({ ran: 1 });
+    const off = await w.api('PATCH', `/monitors/${monitor.id}`, { rules: { countChangePercent: null } });
+    expect(off.body.monitor.rules).toEqual({
+      minResults: false,
+      expectedSkus: true,
+      countChangePercent: null,
+    });
+  });
+
   it('refuses pass-through workspaces, runs that do not fit the budget and unlisted hosts', async () => {
     const w = await world({ hardCallBudget: 20 });
     const post = (patch: Record<string, unknown>) =>
@@ -366,13 +444,35 @@ describe('monitor webhook', () => {
 
   it('gives up on a receiver that does not answer', async () => {
     const hang: FetchLike = (_url, init) =>
-      new Promise((_done, fail) => init.signal?.addEventListener('abort', () => fail(new Error('aborted'))));
+      new Promise((_done, fail) => {
+        // Like a real fetch, also when the time ran out before it started.
+        if (init.signal?.aborted) fail(new Error('aborted'));
+        init.signal?.addEventListener('abort', () => fail(new Error('aborted')));
+      });
     const delivery = await deliverWebhook(
       { hosts: ['hooks.example.com'], fetch: hang, sleep: async () => undefined, timeoutMs: 5 },
       { now: () => 0 },
       { url: HOOK_URL, secret: 's', body: '{}', deliveryId: 'd' },
     );
     expect(delivery).toEqual({ status: 'failed', code: 'timeout', attempts: 3 });
+  });
+
+  it('ends a wait between attempts when the server closes', async () => {
+    const hook = await receiver([500]);
+    const stop = new AbortController();
+    const delivery = deliverWebhook(
+      {
+        hosts: ['hooks.example.com'],
+        fetch: hook.fetch,
+        sleep: () => {
+          stop.abort();
+          return new Promise(() => undefined);
+        },
+      },
+      { now: () => 0 },
+      { url: HOOK_URL, secret: 's', body: '{}', deliveryId: 'd', stop: stop.signal },
+    );
+    expect(await delivery).toEqual({ status: 'failed', code: 'stopped', attempts: 1 });
   });
 
   it('takes only exact host names from LB_WEBHOOK_HOSTS', () => {
@@ -450,6 +550,13 @@ describe('monitor tools', () => {
     expect(hidden.isError).toBe(true);
     expect(text(hidden)).toMatch(/^LB_NOT_FOUND/);
     expect(w.fake.requests).toHaveLength(before);
+
+    // Moved to the scope Ann can use: she sees the monitor, and nothing of what ran on the other scope.
+    const moved = await w.api('PATCH', `/monitors/${mine.monitor.id}`, { scope: 'second' });
+    expect(moved.status).toBe(200);
+    const shown = await ann.callTool({ name: 'get_monitor_history', arguments: { id: mine.monitor.id } });
+    expect(shown.isError).not.toBe(true);
+    expect(shown.structuredContent).toMatchObject({ runs: [] });
   });
 
   it('are not offered by a host without monitors, nor to a pass-through workspace', async () => {

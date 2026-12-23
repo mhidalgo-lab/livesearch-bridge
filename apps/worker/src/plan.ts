@@ -33,7 +33,7 @@ export interface PlanPreset {
 export const PLAN_PRESETS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
   free: Object.freeze({
     name: 'free',
-    upstreamRequestsPerHttpRequest: 30,
+    upstreamRequestsPerHttpRequest: 28,
     callBudget: 8,
     concurrency: 4,
     cacheMaxBytes: 16 * 1024 * 1024,
@@ -69,10 +69,17 @@ export const MAX_CALLS_PER_REQUEST = 10;
  * - one audit-and-usage batch per finished call: one for each call
  * - the daily quota (a workspace that has one) takes one query per upstream attempt
  * - the first refusal by the quota reads today's total once: 1
+ * - the monitors of the workspace, read once: 1, and one more for each `get_monitor_history` call. Such a call makes no
+ *   upstream attempt, so the worst mix is the one where the other calls can still use up the attempts.
  */
 export function worstCaseD1Queries(
-  plan: Pick<PlanPreset, 'upstreamRequestsPerHttpRequest'>,
+  plan: Pick<PlanPreset, 'upstreamRequestsPerHttpRequest' | 'callBudget'>,
   calls = MAX_CALLS_PER_REQUEST,
 ): number {
-  return 3 + 1 + calls + plan.upstreamRequestsPerHttpRequest + 1;
+  let mixed = 0;
+  for (let histories = 0; histories <= calls; histories++) {
+    const attempts = Math.min(plan.upstreamRequestsPerHttpRequest, plan.callBudget * (calls - histories));
+    mixed = Math.max(mixed, attempts + (histories === 0 ? 0 : 1 + histories));
+  }
+  return 3 + 1 + calls + mixed + 1;
 }

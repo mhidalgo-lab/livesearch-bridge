@@ -256,13 +256,13 @@ export function monitorRoutes<R>(
           scopeName = scope.name;
         }
         const enabled = body.enabled ?? row.enabled;
-        const rescheduled =
-          newCheck || scopeId !== row.scopeId || body.enabled === true || body.interval !== undefined;
         if (body.enabled === true || newCheck || scopeId !== row.scopeId) {
           await runnable(st, workspace, scopeId, check as SavedCheck);
         }
         const restart =
           newCheck || scopeId !== row.scopeId || body.rules !== undefined || body.resetBaseline === true;
+        // Forgotten results are replaced by the next tick, not after a whole interval.
+        const rescheduled = restart || body.enabled === true || body.interval !== undefined;
         let secret: string | null = null;
         let hook: { webhookHost: string | null; sealed: string | null } | undefined;
         if (body.webhookUrl === null) hook = { webhookHost: null, sealed: null };
@@ -281,7 +281,7 @@ export function monitorRoutes<R>(
           ...(body.name === undefined ? {} : { name: body.name }),
           ...(body.interval === undefined ? {} : { intervalMinutes: INTERVALS[body.interval] }),
           ...(newCheck ? { input: JSON.stringify(check), inputRevision: row.inputRevision + 1 } : {}),
-          ...(body.rules === undefined ? {} : { rules: JSON.stringify(body.rules) }),
+          ...(body.rules === undefined ? {} : { rules: JSON.stringify({ ...rulesOf(row), ...body.rules }) }),
           ...(restart ? { state: EMPTY_STATE_JSON, lastStatus: null } : {}),
           // A pause is lifted only by enabling, which checked the access again just now.
           ...(body.enabled === true ? { pausedReason: null } : {}),

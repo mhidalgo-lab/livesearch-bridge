@@ -80,6 +80,19 @@ export interface Delivery {
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
+/** Ends with `wait`, or as soon as `stop` is aborted. */
+async function untilStopped(wait: Promise<void>, stop: AbortSignal | undefined): Promise<void> {
+  if (stop === undefined) return wait;
+  if (stop.aborted) return;
+  let end: () => void = () => undefined;
+  const ended = new Promise<void>((done) => {
+    end = done;
+    stop.addEventListener('abort', end, { once: true });
+  });
+  await Promise.race([wait, ended]);
+  stop.removeEventListener('abort', end);
+}
+
 export async function deliverWebhook(
   sender: WebhookSender,
   clock: Clock,
@@ -88,6 +101,8 @@ export async function deliverWebhook(
     readonly secret: string;
     readonly body: string;
     readonly deliveryId: string;
+    /** Ends the attempts and the waits between them. */
+    readonly stop?: AbortSignal | undefined;
   },
 ): Promise<Delivery> {
   const checked = checkWebhookUrl(message.url, sender.hosts);
@@ -123,7 +138,7 @@ export async function deliverWebhook(
           [SIGNATURE_HEADER]: await signWebhook(message.secret, timestamp, message.body),
         },
         body: message.body,
-        signal: controller.signal,
+        signal: message.stop ? AbortSignal.any([controller.signal, message.stop]) : controller.signal,
       });
       // Nothing in the answer is used: drop it unread, whatever its size.
       await response.body?.cancel().catch(() => undefined);
@@ -137,8 +152,10 @@ export async function deliverWebhook(
     } finally {
       clearTimeout(timer);
     }
+    if (message.stop?.aborted) return { status: 'failed', code: 'stopped', attempts };
     const wait = WEBHOOK_RETRY_DELAYS_MS[attempts - 1];
     if (!again || wait === undefined) return { status: 'failed', code, attempts };
-    await sleep(wait);
+    await untilStopped(sleep(wait), message.stop);
+    if (message.stop?.aborted) return { status: 'failed', code: 'stopped', attempts };
   }
 }

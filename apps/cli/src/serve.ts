@@ -262,7 +262,8 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       },
     };
     monitors = startMonitorTimer(
-      (shouldStop) => runDueMonitors(runnerDeps, { maxRuns: MONITORS_PER_TICK, shouldStop }),
+      (shouldStop, stop) =>
+        runDueMonitors({ ...runnerDeps, stop }, { maxRuns: MONITORS_PER_TICK, shouldStop }),
       logger,
     );
 

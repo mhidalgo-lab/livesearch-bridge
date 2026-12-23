@@ -141,5 +141,6 @@ upstream request and show only the monitors of the workspace you are connected t
 
 ## History and moving
 
+Moving a monitor to another scope deletes its history, since the people of the new scope may not have had the old one.
 The last 200 runs of each monitor are kept, and none older than `LB_AUDIT_RETENTION_DAYS`. `admin export` and `import` do
 not carry monitors: create them again on the target, which makes new webhook secrets.

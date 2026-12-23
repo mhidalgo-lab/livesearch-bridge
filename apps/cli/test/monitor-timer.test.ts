@@ -37,4 +37,23 @@ describe('monitor timer', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(started).toBe(1);
   });
+
+  it('tells a run that outlasts the grace to stop, and waits for it', async () => {
+    vi.useFakeTimers();
+    const timer = startMonitorTimer(
+      (_shouldStop, stop) => new Promise<void>((done) => stop.addEventListener('abort', () => done())),
+      silentLogger,
+      1000,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    let stopped = false;
+    const stopping = timer.stop(5000).then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await stopping;
+    expect(stopped).toBe(true);
+  });
 });

@@ -37,6 +37,10 @@ One upstream request per query, plus one when a query has a `category_path`. Tha
 budget (on the Workers Free plan it is 8, so at most 8 queries, or 7 with category paths). Runs count against the
 workspace's daily quota and the key's rate limit like calls by people, and are never answered from the cache.
 
+On the Workers Free plan one monitor runs every 5 minutes, at most 12 runs an hour across all monitors. Beyond that they
+run less often than their schedule says, the longest waiting first. `serve` runs up to 5 a minute, a paid Worker 10 every
+5 minutes.
+
 ## Rules
 
 | Rule | Broken when | Default |

@@ -4,6 +4,7 @@ import type { IdentitySettings, KeyRing, ResolveHost } from '@livesearch-bridge/
 import type {
   Clock,
   FetchLike,
+  LimiterPool,
   Limits,
   Logger,
   Random,
@@ -51,6 +52,10 @@ export interface AppDeps {
   readonly requestBudget?: number;
   /** Upstream requests in flight per credential. */
   readonly concurrency: number;
+  /** Search quality monitors (ADR-0022): their read tools are offered. The host also runs them. */
+  readonly monitors?: boolean;
+  /** The per-credential concurrency pool, when the host shares it with the monitor runner. */
+  readonly limiterPool?: LimiterPool;
   /** Writes claimed per hour over the whole deployment (`LB_WRITES_PER_HOUR`, ADR-0021). Default 30. */
   readonly writesPerHour?: number;
   /** Response cache on or off (`LB_CACHE`). */

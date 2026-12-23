@@ -487,6 +487,53 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX mcp_tasks_workspace ON mcp_tasks (workspace_id)`,
     ],
   },
+  {
+    version: 13,
+    name: 'monitors',
+    statements: [
+      // ADR-0022. `scope_id` has no foreign key on purpose: a removed scope pauses the monitor with a reason.
+      `CREATE TABLE monitors (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        scope_id TEXT NOT NULL,
+        scope_name TEXT NOT NULL,
+        name TEXT NOT NULL,
+        interval_minutes INTEGER NOT NULL CHECK (interval_minutes IN (60, 360, 720, 1440, 10080)),
+        input TEXT NOT NULL,
+        rules TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        paused_reason TEXT,
+        webhook_host TEXT,
+        sealed TEXT,
+        revision INTEGER NOT NULL,
+        input_revision INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        last_status TEXT,
+        last_run_at INTEGER,
+        next_run_at INTEGER NOT NULL,
+        lease_token TEXT,
+        lease_until INTEGER,
+        created_by TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (workspace_id, name)
+      )`,
+      `CREATE INDEX monitors_due ON monitors (next_run_at) WHERE enabled = 1 AND paused_reason IS NULL`,
+      `CREATE TABLE monitor_runs (
+        id TEXT PRIMARY KEY,
+        monitor_id TEXT NOT NULL REFERENCES monitors (id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        input_revision INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('ok', 'regressed', 'partial', 'error')),
+        error_code TEXT,
+        requests INTEGER NOT NULL,
+        result TEXT NOT NULL,
+        delivery TEXT
+      )`,
+      `CREATE INDEX monitor_runs_list ON monitor_runs (monitor_id, at)`,
+      `CREATE INDEX monitor_runs_at ON monitor_runs (at)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

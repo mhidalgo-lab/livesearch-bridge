@@ -14,6 +14,8 @@ import { compareSearchScopes } from './diagnostics/compare-search-scopes.ts';
 import { diagnoseFacet } from './diagnostics/diagnose-facet.ts';
 import { diagnoseProductVisibility } from './diagnostics/diagnose-product-visibility.ts';
 import { scanListingQuality } from './diagnostics/scan-listing-quality.ts';
+import { getMonitorHistory } from './monitors/get-monitor-history.ts';
+import { listMonitors } from './monitors/list-monitors.ts';
 import { checkSearchQueries } from './search/check-search-queries.ts';
 import { getFacets } from './search/get-facets.ts';
 import { getSearchSuggestions } from './search/get-search-suggestions.ts';
@@ -38,6 +40,8 @@ export const CORE_TOOLS: readonly ToolDefinition[] = Object.freeze([
   diagnoseFacet,
   scanListingQuality,
   checkSearchQueries,
+  listMonitors,
+  getMonitorHistory,
   listSynonyms,
   getSearchPerformance,
   listMerchandisingRules,

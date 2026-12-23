@@ -74,6 +74,8 @@ export function pinnedFetch(resolve: ResolveHost = systemResolveHost): FetchLike
           method: init.method ?? 'GET',
           headers,
           lookup: lookup as never,
+          // A fresh connection every time: a pooled socket would skip the lookup above.
+          agent: false,
           ...(init.signal ? { signal: init.signal } : {}),
         },
         (res: IncomingMessage) => {
@@ -91,6 +93,8 @@ export function pinnedFetch(resolve: ResolveHost = systemResolveHost): FetchLike
         },
       );
       req.on('error', fail);
-      req.end();
+      // Only text bodies are sent (a monitor webhook, ADR-0022).
+      if (typeof init.body === 'string') req.end(init.body);
+      else req.end();
     });
 }

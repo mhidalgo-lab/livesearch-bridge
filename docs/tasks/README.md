@@ -100,7 +100,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P8-09: Writes: threat model, docs and release 0.8.0](phase-8/P8-09-writes-threat-model-docs-and-release-0-8-0.md) | done |
 | [P9-01: MCP Tasks for long tools](phase-9/P9-01-mcp-tasks-for-long-tools.md) | done |
 | [P9-02: MCP Apps: charts](phase-9/P9-02-mcp-apps-charts.md) | done |
-| [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | todo |
+| [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | done |
 | [P9-04: Self-monitoring with OpenTelemetry](phase-9/P9-04-self-monitoring-with-opentelemetry.md) | done |
 | [P9-05: OS keychain for local credentials](phase-9/P9-05-os-keychain-for-local-credentials.md) | done |
 | [P9-06: Config import and export](phase-9/P9-06-config-import-and-export.md) | done |

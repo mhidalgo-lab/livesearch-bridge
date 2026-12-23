@@ -23,6 +23,7 @@ import type {
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
 import { changesContract } from './contract-changes.ts';
+import { monitorsContract } from './contract-monitors.ts';
 import { oauthContract } from './contract-oauth.ts';
 import { pagingContract } from './contract-paging.ts';
 import { tasksContract } from './contract-tasks.ts';
@@ -327,6 +328,8 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'login_transactions',
                   'mcp_tasks',
                   'member_scopes',
+                  'monitor_runs',
+                  'monitors',
                   'oauth_clients',
                   'oauth_codes',
                   'oauth_connections',
@@ -2308,5 +2311,6 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
     oauthContract(withStorage);
     changesContract(withStorage);
     tasksContract(withStorage);
+    monitorsContract(withStorage);
   });
 }

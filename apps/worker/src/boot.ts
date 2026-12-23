@@ -9,6 +9,7 @@ import {
   createLogger,
   createOtlpTelemetry,
   type FetchLike,
+  LimiterPool,
   type Logger,
   type OtlpTelemetry,
   outboundFetch,
@@ -16,7 +17,13 @@ import {
   VERSION,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import { type AppEnv, adminRoutes, createApp } from '@livesearch-bridge/http-app';
+import {
+  type AppEnv,
+  adminRoutes,
+  createApp,
+  runDueMonitors,
+  type TickReport,
+} from '@livesearch-bridge/http-app';
 import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
 import { createD1Driver, type D1DatabaseLike } from '@livesearch-bridge/storage-d1';
 import type { Hono } from 'hono';
@@ -35,6 +42,8 @@ export interface Booted {
   readonly ring: KeyRing;
   readonly config: WorkerConfig;
   readonly logger: Logger;
+  /** One tick of the search quality monitors (ADR-0022). */
+  readonly runMonitors: () => Promise<TickReport>;
   /** Absent: telemetry is off. The fetch handler flushes it after each request (ADR-0023). */
   readonly telemetry?: OtlpTelemetry | undefined;
 }
@@ -90,7 +99,10 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
           fetch: outboundFetch,
           background: false,
         });
+  const limiterPool = new LimiterPool(config.concurrency);
   const app = createApp({
+    monitors: true,
+    limiterPool,
     ...(telemetry === undefined ? {} : { telemetry }),
     storage,
     ring,
@@ -132,6 +144,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
         }
       : {}),
     adminRoutes: adminRoutes({
+      monitors: { webhookHosts: config.webhookHosts },
       storage,
       ring,
       fetch,
@@ -156,7 +169,27 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   });
   for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
-  return { app, storage, ring, config, logger, telemetry };
+  const runMonitors = (): Promise<TickReport> =>
+    runDueMonitors(
+      {
+        storage,
+        ring,
+        fetch,
+        clock,
+        random: webCryptoRandom,
+        logger,
+        limits: config.limits,
+        requestBudget: config.plan.upstreamRequestsPerHttpRequest,
+        pool: limiterPool,
+        rateLimiter,
+        ...(telemetry === undefined ? {} : { telemetry }),
+        ...(config.identity === undefined ? {} : { publicUrl: config.identity.publicUrl }),
+        // The platform keeps a Worker's requests off private networks; the hosts are the operator's list (ADR-0022).
+        webhook: { hosts: config.webhookHosts, fetch: options.fetch ?? outboundFetch },
+      },
+      { maxRuns: config.plan.monitorsPerTick },
+    );
+  return { app, storage, ring, config, logger, telemetry, runMonitors };
 }
 
 /**

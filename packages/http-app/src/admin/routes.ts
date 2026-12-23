@@ -89,6 +89,7 @@ import {
   rateLimited,
   toAdminError,
 } from './errors.ts';
+import { monitorRoutes } from './monitors.ts';
 import { dcrEnabled, OAUTH_DCR_SETTING } from './oauth-settings.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
 import { CLIENT_CURSOR_KEY, isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
@@ -141,6 +142,8 @@ export interface AdminDeps {
    * `GET /oauth/settings`. Unset: OAuth is off.
    */
   readonly oauth?: { readonly enabled: boolean; readonly metadataHosts: 'any' | readonly string[] };
+  /** Search quality monitors (ADR-0022): `LB_WEBHOOK_HOSTS`. Unset: no webhooks, and `me/grants` omits their tools. */
+  readonly monitors?: { readonly webhookHosts: readonly string[] } | undefined;
 }
 
 /** A personal scope is checked at most this often: a check is one request to Live Search with the member's own key. */
@@ -398,6 +401,14 @@ interface RouteDef<P, Q, B> extends RouteDoc {
 }
 
 type AnyRoute = RouteDef<never, never, never>;
+
+/** What a route file of its own (monitors.ts) builds its routes with. */
+export interface RouteBuilder<R> {
+  readonly route: <P = Record<string, never>, Q = Record<string, never>, B = undefined>(
+    def: RouteDef<P, Q, B>,
+  ) => R;
+  readonly requireAdmin: (p: Principal) => void;
+}
 function route<P = Record<string, never>, Q = Record<string, never>, B = undefined>(
   def: RouteDef<P, Q, B>,
 ): AnyRoute {
@@ -2798,6 +2809,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
             now,
             tools: deps.tools,
             hardCallBudget: deps.hardCallBudget ?? HARD_LIMITS.callBudget,
+            monitors: deps.monitors !== undefined,
           });
           const a = resolved.ok ? resolved.access : undefined;
           items.push({
@@ -3357,6 +3369,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
   );
 
   // ================= app
+  routes.push(...monitorRoutes<AnyRoute>(deps, { route, requireAdmin }));
+
   const app = new Hono<AppEnv>();
   const openapi = buildOpenApi([...routes, BOOTSTRAP_ROUTE_DOC]);
   documents.set(app, openapi);

@@ -52,6 +52,8 @@ function expected(user: UserSpec, ws: WorkspaceSpec, shape: GrantShape) {
   const tools = CORE_TOOLS.filter(
     (t) =>
       GROUPS.includes(t.group) &&
+      // Monitor tools (ADR-0022) need a stored workspace.
+      (t.requires !== 'monitors' || ws.mode === 'stored') &&
       t.cost <= budget &&
       (shape !== 'tools' || (NARROW_TOOLS as readonly string[]).includes(t.name)),
   )
@@ -230,6 +232,8 @@ export function defineIsolationMatrix(target: Target): void {
       get_merchandising_rule: { id: 'rule-1' },
       explain_query_rules: { phrase: 'lamp' },
       get_facet_config: {},
+      list_monitors: {},
+      get_monitor_history: { id: 'mon-none' },
     };
 
     describe('P3-14 every tool that takes a scope refuses one outside the grant', () => {

@@ -35,6 +35,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_LIMITS_TIMEOUT_MS` | `20000` | Per-request timeout. |
 | `LB_TASKS` | `on` | `off` answers every call at once. When on, the long read tools run as [MCP tasks](tasks.md) for clients that declare the extension. |
 | `LB_APPS` | `on` | `off` hides the [result view](apps.md) from clients that can render one. |
+| `LB_WEBHOOK_HOSTS` | off | `serve` and the Worker: the hosts a [monitor](monitors.md) webhook may name, comma-separated exact host names. |
 | `LB_OTLP_ENDPOINT` / `LB_OTLP_HEADERS` | off | Sends traces, metrics and logs to an OTLP/HTTP collector. See [telemetry](telemetry.md). `OTEL_*` variables are not read. |
 | `LB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (stderr). |
 | `LB_CACHE` | `on` | `off` (any letter case) turns the response cache off. When on, attribute metadata and the category tree are reused for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; a result says in `_meta` when it used the cache and how old the entry was. |

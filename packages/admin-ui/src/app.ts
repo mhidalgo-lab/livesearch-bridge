@@ -24,6 +24,7 @@ import { registerConnect } from './screens/connect.tsx';
 import { registerConnections } from './screens/connections.tsx';
 import { registerCredentials } from './screens/credentials.tsx';
 import { registerMe } from './screens/me.tsx';
+import { registerMonitors } from './screens/monitors.tsx';
 import { registerOAuth } from './screens/oauth.tsx';
 import { registerOverview } from './screens/overview.tsx';
 import { registerScopes } from './screens/scopes.tsx';
@@ -44,6 +45,7 @@ function registerScreens(ui: Hono, kit: UiKit): void {
   registerAdminCredentials(ui, kit);
   registerScopes(ui, kit);
   registerWorkspaces(ui, kit);
+  registerMonitors(ui, kit);
   registerUsers(ui, kit);
   registerTokens(ui, kit);
   registerAudit(ui, kit);

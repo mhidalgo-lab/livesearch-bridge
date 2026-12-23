@@ -42,6 +42,7 @@ export const NAV_ITEMS: readonly NavItem[] = Object.freeze([
   { href: '/admin/credentials', label: 'Credentials', minRole: 'admin' },
   { href: '/admin/scopes', label: 'Scopes', minRole: 'admin' },
   { href: '/admin/workspaces', label: 'Workspaces', minRole: 'admin' },
+  { href: '/admin/monitors', label: 'Monitors', minRole: 'admin' },
   { href: '/admin/users', label: 'Users', minRole: 'admin' },
   { href: '/admin/tokens', label: 'Tokens', minRole: 'admin' },
   { href: '/admin/audit', label: 'Audit', minRole: 'admin' },

@@ -41,7 +41,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // The OAuth authorization server (ADR-0019) exists only with `LB_OAUTH=on`, which needs the panel's settings.
   const oauth = deps.identity?.oauth.enabled === true ? oauthRuntime(deps, deps.identity.oauth) : undefined;
   const shared = {
-    pool: new LimiterPool(deps.concurrency),
+    pool: deps.limiterPool ?? new LimiterPool(deps.concurrency),
     // Imported admin keys and signed tokens (ADR-0020): one per process on `serve`, one per isolate on the Worker
     // (the app is built once per isolate). Holds no request data; keyed by credential row id and key fingerprint.
     adminTokens: new AdminTokenCache(),

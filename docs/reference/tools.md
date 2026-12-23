@@ -19,6 +19,8 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | [`diagnose_facet`](#diagnose_facet) | diagnostics | 8 |
 | [`scan_listing_quality`](#scan_listing_quality) | diagnostics | 6 |
 | [`check_search_queries`](#check_search_queries) | search | 20 |
+| [`list_monitors`](#list_monitors) | search | 0 |
+| [`get_monitor_history`](#get_monitor_history) | search | 0 |
 | [`list_synonyms`](#list_synonyms) | admin | 1 |
 | [`get_search_performance`](#get_search_performance) | admin | 1 |
 | [`list_merchandising_rules`](#list_merchandising_rules) | admin | 10 |
@@ -205,6 +207,24 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | `queries` | array | yes | Queries to check, 1-20, each with a phrase and optional expectations. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `customer_group` | string |  | Customer group to search as: numeric id (0 = guest, not logged in) or its sha1 hash. Default: the scope's. |
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## list_monitors
+
+**List search monitors.** List the scheduled search monitors set up here: which are paused or broken, is any reporting a regression right now, with schedule and last run status. Use get_monitor_history for details. No Live Search requests. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
+
+## get_monitor_history
+
+**Get monitor history.** Show the run history of one monitor by id: its queries and earlier runs over time, with what started failing or recovered and when. Get the id from list_monitors. A run with status error checked nothing and is not a regression. Reads stored results only. Not paged.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Monitor id from list_monitors. |
+| `limit` | integer |  | Rows per page (1-50). |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 
 ## list_synonyms

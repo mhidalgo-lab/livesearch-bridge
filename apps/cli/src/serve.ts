@@ -10,6 +10,7 @@ import {
   createLogger,
   createOtlpTelemetry,
   type FetchLike,
+  LimiterPool,
   type Logger,
   outboundFetch,
   systemClock,
@@ -23,12 +24,15 @@ import {
   createTokenBucketLimiter,
   memoryFailureThrottle,
   purgeExpiredAudit,
+  purgeMonitorRuns,
   purgeStaleState,
+  runDueMonitors,
 } from '@livesearch-bridge/http-app';
 import { createSqlStorage } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
 import type { Hono } from 'hono';
 import { ConfigError } from './config.ts';
+import { type MonitorTimer, startMonitorTimer } from './monitor-timer.ts';
 import { pinnedFetch, systemResolveHost } from './pinned-fetch.ts';
 import { isLoopbackHost, type ServeConfig } from './serve-config.ts';
 
@@ -36,6 +40,8 @@ const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Expired tasks hold catalog text (ADR-0025), so they go sooner than the rest. */
 const TASK_PURGE_INTERVAL_MS = 5 * 60 * 1000;
 const SHUTDOWN_GRACE_MS = 5_000;
+/** Monitors one tick runs, one after another (ADR-0022). */
+const MONITORS_PER_TICK = 5;
 
 export interface ServeHandle {
   /** The port the listener is bound to. */
@@ -62,6 +68,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
   /** Tasks still working (ADR-0025), and the signal that stops them. */
   const working = new Set<Promise<unknown>>();
   const stopTasks = new AbortController();
+  let monitors: MonitorTimer | undefined;
   const telemetry =
     config.otlp === undefined
       ? undefined
@@ -78,6 +85,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
   const closeAll = async (): Promise<void> => {
     clearInterval(timer);
     clearInterval(taskTimer);
+    const monitorsDone = monitors?.stop(SHUTDOWN_GRACE_MS);
     const s = server;
     if (s !== undefined) {
       await new Promise<void>((resolve) => {
@@ -102,6 +110,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       ]);
       clearTimeout(limit);
     }
+    await monitorsDone;
     await telemetry?.shutdown();
     await storage.close();
   };
@@ -135,6 +144,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         logger,
         tools: CORE_TOOLS,
         rateLimiter,
+        monitors: { webhookHosts: config.webhookHosts },
         hardCallBudget: config.limits.callBudget,
         ...(telemetry === undefined ? {} : { telemetry }),
         ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
@@ -147,7 +157,10 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
               },
             }),
       });
+    const limiterPool = new LimiterPool(config.concurrency);
     const app = createApp({
+      monitors: true,
+      limiterPool,
       storage,
       ring,
       fetch,
@@ -203,6 +216,11 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         (error: unknown) =>
           logger.error('stale purge failed', { error: error instanceof Error ? error.name : typeof error }),
       );
+      purgeMonitorRuns(storage, Date.now(), config.auditRetentionDays).catch((error: unknown) =>
+        logger.error('monitor history purge failed', {
+          error: error instanceof Error ? error.name : typeof error,
+        }),
+      );
       purgeExpiredAudit(storage, Date.now(), config.auditRetentionDays).then(
         (n) => {
           if (n > 0) logger.info('audit rows purged', { rows: n, retentionDays: config.auditRetentionDays });
@@ -222,6 +240,31 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         );
     }, TASK_PURGE_INTERVAL_MS);
     taskTimer.unref();
+
+    const runnerDeps = {
+      storage,
+      ring,
+      fetch,
+      clock: systemClock,
+      random: webCryptoRandom,
+      logger,
+      limits: config.limits,
+      pool: limiterPool,
+      rateLimiter,
+      ...(telemetry === undefined ? {} : { telemetry }),
+      ...(config.identity === undefined ? {} : { publicUrl: config.identity.publicUrl }),
+      ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
+      // Webhooks (ADR-0022): every address of the host is vetted and the connection goes to a vetted address.
+      webhook: {
+        hosts: config.webhookHosts,
+        fetch: pinnedFetch(systemResolveHost),
+        resolveHost: systemResolveHost,
+      },
+    };
+    monitors = startMonitorTimer(
+      (shouldStop) => runDueMonitors(runnerDeps, { maxRuns: MONITORS_PER_TICK, shouldStop }),
+      logger,
+    );
 
     const s = createAdaptorServer({ fetch: app.fetch }) as Server;
     server = s;
@@ -275,6 +318,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       allowedHosts: config.allowedHosts,
       trustProxy: config.trustProxy,
       auditRetentionDays: config.auditRetentionDays,
+      webhookHosts: config.webhookHosts.length,
     });
 
     let closing: Promise<void> | undefined;

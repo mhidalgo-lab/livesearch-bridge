@@ -17,9 +17,16 @@ export interface WorkerOptions extends BootOptions {
   readonly timeoutMs?: number;
 }
 
+/** The cron trigger of wrangler.jsonc that runs monitors; every other trigger runs the maintenance jobs. */
+const MONITOR_CRON = '*/5 * * * *';
+
 interface Handler {
   fetch(request: Request, env: BootEnv, ctx?: WaitUntil): Promise<Response>;
-  scheduled(controller: { readonly scheduledTime: number }, env: BootEnv, ctx: WaitUntil): Promise<void>;
+  scheduled(
+    controller: { readonly scheduledTime: number; readonly cron?: string },
+    env: BootEnv,
+    ctx: WaitUntil,
+  ): Promise<void>;
 }
 
 interface WaitUntil {
@@ -74,8 +81,28 @@ export function createWorker(options: WorkerOptions = {}): Handler {
       return flushAfter(response, ctx, () => telemetry.flush());
     },
 
-    async scheduled(_controller, env, ctx) {
+    async scheduled(controller, env, ctx) {
       booter ??= createBooter(env, options);
+      if (controller.cron === MONITOR_CRON) {
+        const tick = (async () => {
+          // A server that cannot boot is logged by the booter; the next tick is minutes away.
+          const state = await booter();
+          if (state.kind === 'unavailable') return;
+          const { runMonitors, logger, telemetry } = state.booted;
+          try {
+            const report = await runMonitors();
+            if (report.ran + report.paused + report.failed > 0) logger.info('monitor tick', { ...report });
+          } catch (error) {
+            logger.error('monitor tick failed', {
+              error: error instanceof Error ? error.name : typeof error,
+            });
+          }
+          await telemetry?.flush();
+        })().catch(() => undefined);
+        ctx.waitUntil(tick);
+        await tick;
+        return;
+      }
       // The whole run is one promise the platform waits for; it never rejects (each job reports its own failure).
       const run = (async () => {
         // A boot that failed a moment ago is still backing off, and the next cron run is a whole period away: try the

@@ -78,3 +78,17 @@ export async function purgeStaleState(
 export function utcDay(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
 }
+
+/** Stored monitor runs older than the audit retention (ADR-0022), chunk by chunk; returns how many. */
+export async function purgeMonitorRuns(
+  storage: Pick<Storage, 'monitors'>,
+  now: number,
+  days: number,
+): Promise<number> {
+  if (!Number.isInteger(days) || days < 1)
+    throw new RangeError('The audit retention is a whole number of days.');
+  const CHUNK = 1000;
+  let runs = 0;
+  for (let n = CHUNK; n >= CHUNK; ) runs += n = await storage.monitors.purgeRuns(now - days * DAY_MS, CHUNK);
+  return runs;
+}

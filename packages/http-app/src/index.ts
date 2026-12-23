@@ -2,7 +2,7 @@
 
 export * from './admin/index.ts';
 export { createApp } from './app.ts';
-export { purgeExpiredAudit, purgeStaleState, type StalePurged, utcDay } from './audit.ts';
+export { purgeExpiredAudit, purgeMonitorRuns, purgeStaleState, type StalePurged, utcDay } from './audit.ts';
 export {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -43,6 +43,27 @@ export {
   runScheduledJobs,
 } from './jobs.ts';
 export { MAX_BATCH_MESSAGES } from './mcp.ts';
+export {
+  MAX_MONITORS,
+  MAX_MONITORS_PER_WORKSPACE,
+  nextSlot,
+} from './monitors/definition.ts';
+export { monitorHost } from './monitors/host.ts';
+export {
+  LEASE_MS,
+  type MonitorRunnerDeps,
+  runDueMonitors,
+  type TickReport,
+  webhookBody,
+} from './monitors/runner.ts';
+export { MAX_WEBHOOK_HOSTS, webhookHostsFrom } from './monitors/settings.ts';
+export {
+  DELIVERY_HEADER,
+  SIGNATURE_HEADER,
+  signWebhook,
+  TIMESTAMP_HEADER,
+  type WebhookSender,
+} from './monitors/webhook.ts';
 export { PASS_THROUGH_HEADERS, type PassThroughResult, parsePassThrough } from './passthrough.ts';
 export {
   type ConfiguredRateClass,

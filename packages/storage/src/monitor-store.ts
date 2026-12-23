@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: Apache-2.0
+// Search quality monitors (ADR-0022): their definitions, the lease of a run and the stored results. Every method is
+// one round trip (a statement or one batch). Changes made by a person carry their audit row, written first and only
+// when the change itself applies.
+import type { NewAuditRow, RunResult, SqlStatement, SqlValue } from './types.ts';
+
+export type MonitorIntervalMinutes = 60 | 360 | 720 | 1440 | 10080;
+
+export interface MonitorRow {
+  readonly id: string;
+  readonly workspaceId: string;
+  /** The stored scope the monitor is bound to, and its name when it was bound (for display once it is gone). */
+  readonly scopeId: string;
+  readonly scopeName: string;
+  readonly name: string;
+  readonly intervalMinutes: MonitorIntervalMinutes;
+  /** JSON: the saved `check_search_queries` input. */
+  readonly input: string;
+  /** JSON: the regression rules. */
+  readonly rules: string;
+  readonly enabled: boolean;
+  /** Our own reason code; set while the runner may not run it. */
+  readonly pausedReason: string | null;
+  readonly webhookHost: string | null;
+  /** Sealed JSON `{url, secret}` of the webhook (seal kind `monitor-webhook`, record id = monitor id). */
+  readonly sealed: string | null;
+  /** Grows with every change of the definition: a run started before a change writes nothing. */
+  readonly revision: number;
+  /** Grows when the queries change: stored runs of another value name other queries. */
+  readonly inputRevision: number;
+  /** JSON: the baselines and broken rules as of the last run. */
+  readonly state: string;
+  readonly lastStatus: string | null;
+  readonly lastRunAt: number | null;
+  readonly nextRunAt: number;
+  readonly createdBy: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface MonitorRunRow {
+  readonly id: string;
+  readonly monitorId: string;
+  readonly at: number;
+  readonly inputRevision: number;
+  readonly status: string;
+  readonly errorCode: string | null;
+  readonly requests: number;
+  /** JSON: counts, ranks and transitions. No catalog text. */
+  readonly result: string;
+  /** JSON: what became of the webhook delivery; null: nothing to deliver, or not delivered yet. */
+  readonly delivery: string | null;
+}
+
+/** The fields a change of the definition writes; the others stay. */
+export type MonitorPatch = Partial<
+  Pick<
+    MonitorRow,
+    | 'scopeId'
+    | 'scopeName'
+    | 'name'
+    | 'intervalMinutes'
+    | 'input'
+    | 'rules'
+    | 'enabled'
+    | 'pausedReason'
+    | 'webhookHost'
+    | 'sealed'
+    | 'inputRevision'
+    | 'state'
+    | 'lastStatus'
+    | 'nextRunAt'
+  >
+>;
+
+export interface MonitorClaim {
+  readonly id: string;
+  /** The slot the claimer saw: only one of two claimers that saw it wins. */
+  readonly seenNextRunAt: number;
+  /** The next slot, written by the claim: a run that dies never repeats its slot. */
+  readonly nextRunAt: number;
+  readonly token: string;
+  readonly leaseUntil: number;
+  readonly now: number;
+}
+
+export interface MonitorFinish {
+  readonly token: string;
+  readonly revision: number;
+  readonly run: MonitorRunRow;
+  readonly state: string;
+  /** Set to pause the monitor; then `run` is not stored. */
+  readonly pausedReason?: string;
+  /** Runs of this monitor kept, this one included. */
+  readonly keepRuns: number;
+}
+
+export interface MonitorStore {
+  /** `limit`: the workspace or the server already holds as many monitors as allowed. */
+  create(
+    row: MonitorRow,
+    audit: NewAuditRow,
+    max: { readonly perWorkspace: number; readonly total: number },
+  ): Promise<'ok' | 'limit'>;
+  /** False when the monitor changed since `revision` was read (or is gone). */
+  update(
+    id: string,
+    revision: number,
+    patch: MonitorPatch,
+    now: number,
+    audit: NewAuditRow,
+  ): Promise<boolean>;
+  delete(id: string, audit: NewAuditRow): Promise<boolean>;
+  get(id: string): Promise<MonitorRow | undefined>;
+  /** By name; of one workspace when given. At most `total` of `create` rows exist. */
+  list(workspaceId?: string): Promise<MonitorRow[]>;
+  /** Enabled, not paused, not leased and due, the longest waiting first. */
+  due(now: number, limit: number): Promise<MonitorRow[]>;
+  /** One statement: true for exactly one of the callers that try the same slot. */
+  claim(input: MonitorClaim): Promise<boolean>;
+  /** Stores the run, the state and releases the lease, only while the lease and the definition are unchanged. */
+  finish(input: MonitorFinish): Promise<boolean>;
+  setDelivery(runId: string, delivery: string): Promise<void>;
+  /** Newest first. */
+  runs(monitorId: string, limit: number): Promise<MonitorRunRow[]>;
+  /** Deletes at most `limit` runs older than `before`; returns how many. */
+  purgeRuns(before: number, limit: number): Promise<number>;
+}
+
+const MONITOR = [
+  'id',
+  'workspace_id',
+  'scope_id',
+  'scope_name',
+  'name',
+  'interval_minutes',
+  'input',
+  'rules',
+  'enabled',
+  'paused_reason',
+  'webhook_host',
+  'sealed',
+  'revision',
+  'input_revision',
+  'state',
+  'last_status',
+  'last_run_at',
+  'next_run_at',
+  'created_by',
+  'created_at',
+  'updated_at',
+] as const;
+const RUN = [
+  'id',
+  'monitor_id',
+  'at',
+  'input_revision',
+  'status',
+  'error_code',
+  'requests',
+  'result',
+  'delivery',
+] as const;
+
+const PATCH_COLUMNS: Record<keyof MonitorPatch, string> = {
+  scopeId: 'scope_id',
+  scopeName: 'scope_name',
+  name: 'name',
+  intervalMinutes: 'interval_minutes',
+  input: 'input',
+  rules: 'rules',
+  enabled: 'enabled',
+  pausedReason: 'paused_reason',
+  webhookHost: 'webhook_host',
+  sealed: 'sealed',
+  inputRevision: 'input_revision',
+  state: 'state',
+  lastStatus: 'last_status',
+  nextRunAt: 'next_run_at',
+};
+
+type Row = Record<string, SqlValue>;
+const text = (v: SqlValue | undefined): string => String(v);
+const textOrNull = (v: SqlValue | undefined): string | null =>
+  v === null || v === undefined ? null : String(v);
+const numberOrNull = (v: SqlValue | undefined): number | null =>
+  v === null || v === undefined ? null : Number(v);
+
+const monitorFrom = (r: Row): MonitorRow => ({
+  id: text(r['id']),
+  workspaceId: text(r['workspace_id']),
+  scopeId: text(r['scope_id']),
+  scopeName: text(r['scope_name']),
+  name: text(r['name']),
+  intervalMinutes: Number(r['interval_minutes']) as MonitorIntervalMinutes,
+  input: text(r['input']),
+  rules: text(r['rules']),
+  enabled: Number(r['enabled']) === 1,
+  pausedReason: textOrNull(r['paused_reason']),
+  webhookHost: textOrNull(r['webhook_host']),
+  sealed: textOrNull(r['sealed']),
+  revision: Number(r['revision']),
+  inputRevision: Number(r['input_revision']),
+  state: text(r['state']),
+  lastStatus: textOrNull(r['last_status']),
+  lastRunAt: numberOrNull(r['last_run_at']),
+  nextRunAt: Number(r['next_run_at']),
+  createdBy: textOrNull(r['created_by']),
+  createdAt: Number(r['created_at']),
+  updatedAt: Number(r['updated_at']),
+});
+
+const runFrom = (r: Row): MonitorRunRow => ({
+  id: text(r['id']),
+  monitorId: text(r['monitor_id']),
+  at: Number(r['at']),
+  inputRevision: Number(r['input_revision']),
+  status: text(r['status']),
+  errorCode: textOrNull(r['error_code']),
+  requests: Number(r['requests']),
+  result: text(r['result']),
+  delivery: textOrNull(r['delivery']),
+});
+
+export interface MonitorSql {
+  all(statement: SqlStatement): Promise<Row[]>;
+  run(statement: SqlStatement): Promise<RunResult>;
+  batch(statements: readonly SqlStatement[]): Promise<RunResult[]>;
+  /** The audit row, inserted only while `cond` holds. */
+  auditWhere(audit: NewAuditRow, cond: { sql: string; params: SqlValue[] }): SqlStatement;
+}
+
+const marks = (n: number): string => Array.from({ length: n }, () => '?').join(', ');
+
+export function createMonitorStore(db: MonitorSql): MonitorStore {
+  const select = `SELECT ${MONITOR.join(', ')} FROM monitors`;
+  return {
+    async create(m, audit, max) {
+      const room = {
+        sql: '(SELECT COUNT(*) FROM monitors WHERE workspace_id = ?) < ? AND (SELECT COUNT(*) FROM monitors) < ?',
+        params: [m.workspaceId, max.perWorkspace, max.total] as SqlValue[],
+      };
+      const values: SqlValue[] = [
+        m.id,
+        m.workspaceId,
+        m.scopeId,
+        m.scopeName,
+        m.name,
+        m.intervalMinutes,
+        m.input,
+        m.rules,
+        m.enabled ? 1 : 0,
+        m.pausedReason,
+        m.webhookHost,
+        m.sealed,
+        m.revision,
+        m.inputRevision,
+        m.state,
+        m.lastStatus,
+        m.lastRunAt,
+        m.nextRunAt,
+        m.createdBy,
+        m.createdAt,
+        m.updatedAt,
+      ];
+      const results = await db.batch([
+        db.auditWhere(audit, room),
+        {
+          sql: `INSERT INTO monitors (${MONITOR.join(', ')}) SELECT ${marks(MONITOR.length)} WHERE ${room.sql}`,
+          params: [...values, ...room.params],
+        },
+      ]);
+      return (results[1]?.changes ?? 0) > 0 ? 'ok' : 'limit';
+    },
+    async update(id, revision, patch, now, audit) {
+      const sets: string[] = [];
+      const params: SqlValue[] = [];
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) continue;
+        sets.push(`${PATCH_COLUMNS[key as keyof MonitorPatch]} = ?`);
+        params.push(typeof value === 'boolean' ? (value ? 1 : 0) : (value as SqlValue));
+      }
+      const guard = {
+        sql: 'EXISTS (SELECT 1 FROM monitors WHERE id = ? AND revision = ?)',
+        params: [id, revision] as SqlValue[],
+      };
+      const results = await db.batch([
+        db.auditWhere(audit, guard),
+        {
+          sql: `UPDATE monitors SET ${[...sets, 'revision = revision + 1', 'updated_at = ?'].join(', ')} WHERE id = ? AND revision = ?`,
+          params: [...params, now, id, revision],
+        },
+      ]);
+      return (results[1]?.changes ?? 0) > 0;
+    },
+    async delete(id, audit) {
+      const results = await db.batch([
+        db.auditWhere(audit, { sql: 'EXISTS (SELECT 1 FROM monitors WHERE id = ?)', params: [id] }),
+        { sql: 'DELETE FROM monitor_runs WHERE monitor_id = ?', params: [id] },
+        { sql: 'DELETE FROM monitors WHERE id = ?', params: [id] },
+      ]);
+      return (results[2]?.changes ?? 0) > 0;
+    },
+    async get(id) {
+      const [row] = await db.all({ sql: `${select} WHERE id = ?`, params: [id] });
+      return row && monitorFrom(row);
+    },
+    async list(workspaceId) {
+      const rows = await db.all(
+        workspaceId === undefined
+          ? { sql: `${select} ORDER BY name, id` }
+          : { sql: `${select} WHERE workspace_id = ? ORDER BY name, id`, params: [workspaceId] },
+      );
+      return rows.map(monitorFrom);
+    },
+    async due(now, limit) {
+      const rows = await db.all({
+        sql: `${select} WHERE enabled = 1 AND paused_reason IS NULL AND next_run_at <= ?
+              AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_run_at, id LIMIT ?`,
+        params: [now, now, limit],
+      });
+      return rows.map(monitorFrom);
+    },
+    async claim(c) {
+      const result = await db.run({
+        sql: `UPDATE monitors SET lease_token = ?, lease_until = ?, next_run_at = ?
+              WHERE id = ? AND enabled = 1 AND paused_reason IS NULL AND next_run_at = ? AND next_run_at <= ?
+              AND (lease_until IS NULL OR lease_until <= ?)`,
+        params: [c.token, c.leaseUntil, c.nextRunAt, c.id, c.seenNextRunAt, c.now, c.now],
+      });
+      return result.changes > 0;
+    },
+    async finish({ token, revision, run, state, pausedReason, keepRuns }) {
+      const held = 'id = ? AND lease_token = ? AND revision = ?';
+      const holds: SqlValue[] = [run.monitorId, token, revision];
+      const release: SqlStatement = {
+        sql: 'UPDATE monitors SET lease_token = NULL, lease_until = NULL WHERE id = ? AND lease_token = ?',
+        params: [run.monitorId, token],
+      };
+      if (pausedReason !== undefined) {
+        const results = await db.batch([
+          {
+            sql: `UPDATE monitors SET paused_reason = ? WHERE ${held}`,
+            params: [pausedReason, ...holds],
+          },
+          release,
+        ]);
+        return (results[0]?.changes ?? 0) > 0;
+      }
+      const results = await db.batch([
+        {
+          sql: `INSERT INTO monitor_runs (${RUN.join(', ')}) SELECT ${marks(RUN.length)}
+                WHERE EXISTS (SELECT 1 FROM monitors WHERE ${held})`,
+          params: [
+            run.id,
+            run.monitorId,
+            run.at,
+            run.inputRevision,
+            run.status,
+            run.errorCode,
+            run.requests,
+            run.result,
+            run.delivery,
+            ...holds,
+          ],
+        },
+        {
+          sql: `UPDATE monitors SET state = ?, last_status = ?, last_run_at = ? WHERE ${held}`,
+          params: [state, run.status, run.at, ...holds],
+        },
+        release,
+        {
+          sql: `DELETE FROM monitor_runs WHERE monitor_id = ? AND id NOT IN
+                (SELECT id FROM monitor_runs WHERE monitor_id = ? ORDER BY at DESC, id DESC LIMIT ?)`,
+          params: [run.monitorId, run.monitorId, keepRuns],
+        },
+      ]);
+      return (results[0]?.changes ?? 0) > 0;
+    },
+    async setDelivery(runId, delivery) {
+      await db.run({ sql: 'UPDATE monitor_runs SET delivery = ? WHERE id = ?', params: [delivery, runId] });
+    },
+    async runs(monitorId, limit) {
+      const rows = await db.all({
+        sql: `SELECT ${RUN.join(', ')} FROM monitor_runs WHERE monitor_id = ? ORDER BY at DESC, id DESC LIMIT ?`,
+        params: [monitorId, limit],
+      });
+      return rows.map(runFrom);
+    },
+    async purgeRuns(before, limit) {
+      const result = await db.run({
+        sql: 'DELETE FROM monitor_runs WHERE id IN (SELECT id FROM monitor_runs WHERE at < ? LIMIT ?)',
+        params: [before, limit],
+      });
+      return result.changes;
+    },
+  };
+}

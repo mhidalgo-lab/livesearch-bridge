@@ -205,6 +205,7 @@ export async function effectiveAccess(
     tools: deps.tools,
     hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
     withhold,
+    monitors: deps.monitors,
   });
   return resolved.ok ? resolved.access : undefined;
 }

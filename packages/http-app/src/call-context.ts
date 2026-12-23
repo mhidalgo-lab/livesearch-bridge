@@ -7,6 +7,7 @@ import {
   createBudget,
   DEFAULT_WRITES_PER_HOUR,
   type LimiterPool,
+  type MonitorHost,
   newRequestId,
   type ResponseCache,
   type ScopeSet,
@@ -36,6 +37,8 @@ export interface CallState {
   readonly usedToday: number;
   /** Set when the caller may write (ADR-0021). */
   readonly writes?: WriteHost | undefined;
+  /** The monitors the caller may read (ADR-0022). */
+  readonly monitors?: MonitorHost | undefined;
 }
 
 export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: CallState): ToolContext {
@@ -71,6 +74,7 @@ export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: Cal
       grantUsedToday: state.grantUsedToday ?? 0,
     },
     ...(state.writes === undefined ? {} : { writes: state.writes }),
+    ...(state.monitors === undefined ? {} : { monitors: state.monitors }),
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
     admittedRequests: () => admitted,
   };

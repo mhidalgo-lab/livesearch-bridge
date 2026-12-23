@@ -243,17 +243,24 @@ run end to end on the staging account (it had no zone), so they follow the platf
 
 ## Scheduled jobs
 
-The Worker has one cron trigger, `0 * * * *` (every hour, UTC), set in `apps/worker/wrangler.jsonc`. Each run does two
-things, in this order. On an account with no cron trigger left (Workers Free allows 5 per account across all your Workers),
-deploy with `pnpm cf:setup --no-cron`: the Worker then has no jobs, the audit log is never purged and keys are not re-sealed
-by the platform.
+The Worker has two cron triggers, set in `apps/worker/wrangler.jsonc` (Workers Free allows 5 per account across all your
+Workers): `*/5 * * * *` runs the due [search quality monitors](monitors.md), 1 per run on Free and 10 on Paid, and
+`0 * * * *` (every hour, UTC) runs the maintenance jobs below. On an account without two triggers left, deploy with
+`pnpm cf:setup --no-cron`: the Worker then has no jobs, monitors never run, the audit log is never purged and keys are not
+re-sealed by the platform.
+
+A monitor run shares the request limits of a call. On Free one tick has 10 ms of CPU time, which one small monitor fits
+poorly at worst; if ticks are cut off, the run's lease ends after 10 minutes and the next slot is tried.
+
+Each hourly run does two things, in this order.
 
 **Audit purge.** Deletes audit rows older than `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650). A run deletes batches of
 1 000 until none are left, or until it has spent 16 batches (16 000 rows) or 20 seconds; then it reports `partial` with
 `more=possible`, and the next runs clear the rest (up to 384 000 rows a day, more than a busy token writes). The same
 run also deletes the daily and per-tool usage counters older than the retention, and the sign-in state that can no longer
 be used: sessions that ended or expired more than a day ago, login transactions that expired, and setup codes that were
-used or expired more than a day ago (a bounded batch of deletes, three D1 queries).
+used or expired more than a day ago (a bounded batch of deletes, three D1 queries). Monitor runs older than the retention
+go too, up to 1 000 per run.
 
 **Master-key re-seal.** While any stored credential is sealed under a key other than the first one in `LB_MASTER_KEY`,
 each run re-seals up to 100 of them under the first key. This is what `livesearch-bridge rotate-keys` does locally, in

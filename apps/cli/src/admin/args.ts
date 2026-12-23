@@ -57,6 +57,8 @@ const STRING_FLAGS = [
   'in',
   'passphrase-file',
   'passphrase-env',
+  'every',
+  'count-change',
 ] as const;
 const BOOLEAN_FLAGS = [
   'json',
@@ -69,6 +71,9 @@ const BOOLEAN_FLAGS = [
   'replace',
   'with-keys',
   'with-admin-keys',
+  'webhook-url-stdin',
+  'no-webhook',
+  'reset-baseline',
 ] as const;
 const ALWAYS = ['json', 'server', 'as', 'help'];
 

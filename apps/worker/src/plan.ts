@@ -22,6 +22,8 @@ export interface PlanPreset {
   readonly concurrency: number;
   /** Timeout of one upstream request (`LB_LIMITS_TIMEOUT_MS`). */
   readonly upstreamTimeoutMs: number;
+  /** Monitors one scheduled tick may run (ADR-0022). */
+  readonly monitorsPerTick: number;
   /** Platform limit: external subrequests (`fetch`) per invocation. */
   readonly subrequestsPerInvocation: number;
   /** Platform limit: D1 queries per invocation (a `batch` counts as one). */
@@ -36,6 +38,7 @@ export const PLAN_PRESETS: Readonly<Record<PlanName, PlanPreset>> = Object.freez
     concurrency: 4,
     cacheMaxBytes: 16 * 1024 * 1024,
     upstreamTimeoutMs: 15_000,
+    monitorsPerTick: 1,
     subrequestsPerInvocation: 50,
     d1QueriesPerInvocation: 50,
   }),
@@ -46,6 +49,7 @@ export const PLAN_PRESETS: Readonly<Record<PlanName, PlanPreset>> = Object.freez
     concurrency: 6,
     cacheMaxBytes: 32 * 1024 * 1024,
     upstreamTimeoutMs: 20_000,
+    monitorsPerTick: 10,
     subrequestsPerInvocation: 10_000,
     d1QueriesPerInvocation: 1_000,
   }),

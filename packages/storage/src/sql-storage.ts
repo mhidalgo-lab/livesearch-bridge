@@ -4,6 +4,7 @@
 //   update or delete is conditional on the target existing, so a missing id writes nothing and reports not-found;
 // - reads that must be consistent are one query (`loadAccess`, `findTokenByPrefix`);
 // - row columns are snake_case in SQL and camelCase in the row types, mapped only in this file's `*From` functions.
+
 import {
   CHANGE_RETENTION_MS,
   type ChangeRecord,
@@ -13,6 +14,7 @@ import {
   targetKey,
 } from '@livesearch-bridge/core';
 import { currentVersion, migrate } from './migrations.ts';
+import { createMonitorStore } from './monitor-store.ts';
 import { createTaskStorage } from './task-rows.ts';
 import type {
   AccessRows,
@@ -1163,6 +1165,13 @@ export function createSqlStorage(driver: SqlDriver): Storage {
 
   const storage: Storage = {
     tasks,
+    monitors: createMonitorStore({
+      all,
+      run,
+      batch,
+      auditWhere: (audit, cond) => guardedAudit({ audit }, cond),
+    }),
+
     async migrate() {
       return migrate(driver);
     },
@@ -1369,6 +1378,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
                 SELECT id, sealed, kind FROM credentials
                 UNION ALL
                 SELECT id, sealed, 'member-scope' AS kind FROM member_scopes
+                UNION ALL
+                SELECT id, sealed, 'monitor-webhook' AS kind FROM monitors WHERE sealed IS NOT NULL
               ) WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?`,
         params: [afterId, afterId, Math.max(1, Math.floor(limit))],
       });
@@ -1384,9 +1395,10 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (rows.length === 0) return 0;
       const results = await batch([
         ...(audit === undefined ? [] : [auditStatement({ audit })]),
-        // Credentials and personal scopes share one id space (random ids): the statement of the other table changes nothing.
+        // Credentials, personal scopes and monitors share one id space (random ids): the statements of the other tables
+        // change nothing.
         ...rows.flatMap((r): SqlStatement[] =>
-          ['credentials', 'member_scopes'].map((table) => ({
+          ['credentials', 'member_scopes', 'monitors'].map((table) => ({
             sql: `UPDATE ${table} SET sealed = ? WHERE id = ? AND sealed = ?`,
             params: [r.sealed, r.id, r.previous],
           })),

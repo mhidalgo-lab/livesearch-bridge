@@ -12,6 +12,7 @@ import {
 import {
   buildMcpServer,
   isScopeName,
+  type MonitorHost,
   ScopeSet,
   type TaskBackend,
   type ToolCallEvent,
@@ -26,6 +27,7 @@ import type { AppDeps } from './deps.ts';
 import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv, Principal } from './env.ts';
 import { httpError } from './http.ts';
+import { monitorHost } from './monitors/host.ts';
 import { parsePassThrough } from './passthrough.ts';
 import { requestTasks } from './tasks.ts';
 import { type CountingLimiterSource, createRequestBudget, tenantLimiters, usageCounts } from './tenant.ts';
@@ -48,6 +50,8 @@ interface RequestState {
   readonly hiddenWithoutAdmin: readonly string[];
   /** Set when the caller may write (ADR-0021). */
   readonly writes: WriteHost | undefined;
+  /** The monitors the caller may read (ADR-0022). */
+  readonly monitors: MonitorHost | undefined;
   /** The change this request stored, for the audit row of the proposal (one proposing call per request). */
   readonly proposed: { changeId: string | null };
   /** Scope names the call could touch (our own labels). */
@@ -263,6 +267,7 @@ export function mcpRoutes(
           withhold: withheldGroups(principal),
           // Tools whose declared cost is above what one HTTP request may spend could never finish: hidden, not offered.
           hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
+          monitors: deps.monitors,
         })
       : ({ ok: false } as const);
     // An OAuth token is bound to the workspace of its connection (ADR-0019, P6-02): on any other workspace it is
@@ -399,6 +404,10 @@ export function mcpRoutes(
       tools,
       hiddenWithoutAdmin,
       writes,
+      monitors:
+        deps.monitors === true && access.mode === 'stored'
+          ? monitorHost(deps.storage, access.workspace.id, new Set(access.scopes.map((s) => s.scope.id)))
+          : undefined,
       proposed,
       scopeNames,
       keyFingerprint,

@@ -3,6 +3,7 @@
 // D1 adapter (phase 4) supply a `SqlDriver`; everything else is shared. Times are epoch milliseconds (UTC).
 
 import type { ChangeRecord, ClaimInput, ClaimResult } from '@livesearch-bridge/core';
+import type { MonitorStore } from './monitor-store.ts';
 
 /** A value a driver can bind or return. Booleans are stored as 0/1, JSON as text. */
 export type SqlValue = string | number | null | Uint8Array;
@@ -616,7 +617,7 @@ export interface ConsumeSetupCodeInput {
   readonly audit: NewAuditRow;
 }
 
-export type SealedKind = 'storefront-key' | 'admin-key-pair' | 'member-scope';
+export type SealedKind = 'storefront-key' | 'admin-key-pair' | 'member-scope' | 'monitor-webhook';
 
 /** A stored sealed value with the id of its record (credentials and personal scopes share one id space). */
 export interface SealedRow {
@@ -718,6 +719,8 @@ export interface Storage {
   /** MCP tasks (ADR-0025). */
   readonly tasks: TaskStorage;
 
+  /** Search quality monitors (ADR-0022). */
+  readonly monitors: MonitorStore;
   /** Applies pending migrations (forward only) and returns the schema version. */
   migrate(): Promise<number>;
   schemaVersion(): Promise<number>;

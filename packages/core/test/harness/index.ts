@@ -9,6 +9,7 @@ import {
   type FetchLike,
   LimiterPool,
   type Limits,
+  type MonitorHost,
   type OptimizerScope,
   type ResponseCache,
   ScopeSet,
@@ -84,6 +85,8 @@ export interface TestContextOptions {
   readonly clock?: Clock;
   /** Allows writes (ADR-0021); default: a host without writes. */
   readonly writes?: WriteHost;
+  /** The monitors the caller may read (ADR-0022). */
+  readonly monitors?: MonitorHost;
 }
 
 /** A context like the stdio host builds, with a fresh cache per test. */
@@ -112,5 +115,6 @@ export function testContext(options: TestContextOptions): ToolContext {
     },
     grantedTools: options.grantedTools ?? [],
     ...(options.writes === undefined ? {} : { writes: options.writes }),
+    ...(options.monitors === undefined ? {} : { monitors: options.monitors }),
   };
 }

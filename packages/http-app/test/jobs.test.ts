@@ -2,6 +2,7 @@
 // The audit purge job's per-run budget (ADR-0016): it loops until the rows are gone or the budget (database queries,
 // time) is spent, and says `partial` when rows may remain.
 import { KeyRing } from '@livesearch-bridge/auth';
+import type { Storage } from '@livesearch-bridge/storage';
 import { describe, expect, it } from 'vitest';
 import {
   PURGE_CHUNK_ROWS,
@@ -32,6 +33,7 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
     purgeToolUsage: async () => 0,
     purgeChanges: async () => 0,
     tasks: NO_TASKS,
+    monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
     purgeUsage: async () => 0,
     purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
     appendAudit: async (row: { name: string; target: string | null; outcome: string }) => {
@@ -61,6 +63,7 @@ describe('audit purge job', () => {
       purgeAudit: async () => 0,
       purgeChanges: async () => 0,
       tasks: NO_TASKS,
+      monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
       purgeUsage: async () => 0,
       purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
       purgeToolUsage: async (day: string, limit?: number) => {
@@ -91,6 +94,7 @@ describe('audit purge job', () => {
       purgeToolUsage: async () => 0,
       purgeChanges: async () => 0,
       tasks: NO_TASKS,
+      monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
       purgeUsage: async (day: string, limit?: number) => {
         seen.push(`usage ${day} ${limit}`);
         return 2;
@@ -135,6 +139,7 @@ describe('audit purge job', () => {
         purgeToolUsage: async () => 0,
         purgeChanges: async () => 0,
         tasks: NO_TASKS,
+        monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
         purgeUsage: async () => 0,
         purgeAuthState: async (_now: number, o?: { limit?: number }) => {
           calls++;
@@ -208,6 +213,7 @@ describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
       purgeToolUsage: async () => 0,
       purgeChanges: async () => 0,
       tasks: NO_TASKS,
+      monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
       purgeAuthState: async (_now: number, o?: { limit?: number }) => {
         const n = Math.min(sessions, o?.limit ?? 0);
         sessions -= n;

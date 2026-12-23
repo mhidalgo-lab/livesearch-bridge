@@ -359,6 +359,9 @@ example a new `serve` host with a different master key); it is the same code the
   database is refused with a message; trim old tokens and users first.
 - The body limit of the server is 1 MiB; a bundle at that size is refused before opening.
 
+To move only some scopes into a Worker that is already in use, or out of one, use
+[`admin scopes export` and `import`](admin.md#moving-scopes-yaml-serve-and-a-worker) instead.
+
 ### The bundle
 
 A JSON file with the fields `format` (`livesearch-bridge-transfer`), `version` (`1`), `alg` (`AES-256-GCM`), `nonce` and

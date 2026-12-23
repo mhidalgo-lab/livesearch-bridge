@@ -423,6 +423,44 @@ hidden prompt; the transfer key from `--key-file` or a hidden prompt. Neither is
 target's first master key and keeps device tokens working. The whole procedure is in the
 [Cloudflare guide](cloudflare.md#moving-a-serve-database-to-a-worker).
 
+## Moving scopes: YAML, `serve` and a Worker
+
+`admin scopes export` and `admin scopes import` move scopes and their credentials into a server that is already in use,
+and back to a configuration file. They do not move users, workspaces or grants (that is `admin export`, above, into an
+empty database). Both work on the local database and with `--server`, and are the owner's.
+
+```sh
+# Without a passphrase: no key at all. The command names the credentials to supply on the other side.
+livesearch-bridge admin scopes export --out scopes.json [--scopes shop,outlet]
+livesearch-bridge admin scopes export --out livesearch.yaml --format yaml      # keys as ${VARIABLE} references
+
+# With the keys, encrypted. Only where the database is: a server never hands out a key.
+livesearch-bridge admin scopes export --out scopes.bundle --with-keys          # asks for the passphrase twice
+livesearch-bridge admin scopes export --out scopes.bundle --passphrase-file words.txt
+
+# Import a bundle, a document or a YAML file.
+livesearch-bridge admin --server https://livesearch.example.com scopes import --in scopes.bundle
+NORTH_KEY=... livesearch-bridge admin scopes import --in livesearch.yaml
+```
+
+- **Keys.** They leave only inside a bundle encrypted with your passphrase (at least 12 characters; scrypt, then
+  AES-256-GCM). The passphrase comes from a hidden prompt, `--passphrase-file` or `--passphrase-env <NAME>`, never from an
+  argument. The command line derives the key; no server does.
+- **A document without keys** is imported after you create the credentials it names, under the same names
+  (`admin credentials create --name <name>`). They are used as they are.
+- **YAML.** Export writes `${LIVESEARCH_KEY_...}` references, never a key. Import reads the file as the stdio server does
+  (a literal key is refused) and resolves each reference **now**, from the environment of the command: the server stores
+  the key sealed, and changing the variable later changes nothing there. `tools`, `groups` and `callBudget` of the file
+  belong to a workspace and are not imported.
+- **All or nothing.** Everything is checked first and written in one transaction. A scope or credential name that exists
+  is refused; `--replace` overwrites it, and is refused when a key to be replaced is also used by a scope outside the
+  file.
+- **Privileged settings.** Admin key pairs are exported and attached only with `--with-admin-keys`. An import never
+  allows writes; a replaced scope whose configuration, credential or admin key changed stops allowing them, and one
+  whose configuration or credential changed loses its admin key pair unless the file attaches one.
+- Files are written with mode 0600 and never overwritten. Attach imported scopes to a workspace with
+  `admin workspaces set-scopes`.
+
 ## Remote use
 
 ```sh

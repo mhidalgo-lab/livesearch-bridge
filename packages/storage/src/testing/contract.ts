@@ -2203,6 +2203,36 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         await expect(s.takeUsage('ghost', '2026-01-01', 1, 10)).rejects.toBeInstanceOf(StorageConflictError);
       });
 
+      test('applyScopeImport writes scopes, credentials and audit rows together, or nothing', async (s) => {
+        const write = (scopes: ScopeRow[]) =>
+          s.applyScopeImport({
+            newCredentials: [credential('c1')],
+            changedCredentials: [],
+            newScopes: scopes,
+            changedScopes: [],
+            audits: [newAuditRow(1, { action: 'admin', name: 'config.import' })],
+          });
+        // Two scopes of one name: the whole batch rolls back.
+        await expect(
+          write([scope('a', { credentialId: 'c1' }), scope('b', { name: 'scope-a', credentialId: 'c1' })]),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.listCredentials()).toEqual([]);
+        expect(await s.queryAudit({})).toEqual([]);
+        await write([scope('a', { credentialId: 'c1' })]);
+        await s.applyScopeImport({
+          newCredentials: [],
+          changedCredentials: [
+            credential('c1', { sealed: 'v1.k1.new.new', hint: 'zzzz', updatedAt: T0 + 1 }),
+          ],
+          newScopes: [],
+          changedScopes: [scope('a', { config: '{"x":1}', credentialId: 'c1', updatedAt: T0 + 1 })],
+          audits: [],
+        });
+        expect((await s.getScope('a'))?.config).toBe('{"x":1}');
+        expect(await s.getCredential('c1')).toMatchObject({ hint: 'zzzz', status: 'unknown' });
+        expect(await s.queryAudit({})).toHaveLength(1);
+      });
+
       test('takeQuotas: concurrent takes never pass either limit, and a refusal counts against neither', async (s) => {
         await s.createWorkspace(workspace('w1'), [], audit('a'));
         await s.createUser(user('u1'), audit('a'));

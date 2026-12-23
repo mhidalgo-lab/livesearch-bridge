@@ -89,6 +89,17 @@ const SAMPLES: Record<string, Sample> = {
   getToolUsage: {},
   getUserUsage: {},
   getMyUsage: {},
+  exportConfig: {},
+  importConfig: {
+    body: {
+      document: {
+        format: 'livesearch-bridge-scopes',
+        version: 1,
+        scopes: [{ name: 'imported-scope', config: SCOPE_CONFIG, credential: 'cred-imported' }],
+        credentials: [{ name: 'cred-imported', kind: 'storefront-key', key: 'lb-test-key-extra-0011' }],
+      },
+    },
+  },
   listChanges: {},
   // A change is visible only to people with the writes group and its scope, administrators included (ADR-0021).
   getChange: { params: () => ({ id: 'chg-none' }), expected: 404 },

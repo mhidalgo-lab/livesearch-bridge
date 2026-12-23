@@ -39,6 +39,7 @@ import type {
   OAuthTokenRow,
   PageResult,
   RunResult,
+  ScopeImportInput,
   ScopeRow,
   SealedKind,
   SealedRow,
@@ -1751,6 +1752,48 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if ((results[0]?.changes ?? 0) === 0) {
         throw new StorageConflictError('This database already has users.');
       }
+    },
+
+    async applyScopeImport(input: ScopeImportInput) {
+      await batch([
+        ...input.audits.map((row) => auditStatement({ audit: row })),
+        ...input.newCredentials.map((c) =>
+          insert('credentials', CREDENTIAL, [
+            c.id,
+            c.name,
+            c.kind,
+            c.sealed,
+            c.hint,
+            c.status,
+            c.statusCode,
+            c.checkedAt,
+            c.createdAt,
+            c.updatedAt,
+            c.gateway ?? null,
+          ]),
+        ),
+        ...input.changedCredentials.map((c) =>
+          updateStatement('credentials', c.id, [
+            ['sealed', c.sealed],
+            ['hint', c.hint],
+            ['gateway', c.gateway ?? null],
+            ['status', 'unknown'],
+            ['status_code', null],
+            ['checked_at', null],
+            ['updated_at', c.updatedAt],
+          ]),
+        ),
+        ...input.newScopes.map((s) => insert('scopes', SCOPE, scopeParams(s))),
+        ...input.changedScopes.map((s) =>
+          updateStatement('scopes', s.id, [
+            ['config', s.config],
+            ['credential_id', s.credentialId],
+            ['admin_credential_id', s.adminCredentialId ?? null],
+            ['admin_writes', s.adminWrites === true ? 1 : 0],
+            ['updated_at', s.updatedAt],
+          ]),
+        ),
+      ]);
     },
 
     async importAll(input) {

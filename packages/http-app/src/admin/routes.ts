@@ -31,13 +31,10 @@ import {
   isLbError,
   type Logger,
   PEM_PROBLEM_TEXT,
-  parseAdminUrl,
   parsePkcs8Pem,
-  parseStorefrontUrl,
   type Random,
   type RawScope,
   Secret,
-  scopeProblems,
   statusAt,
   type ToolDefinition,
   uuidV4,
@@ -95,6 +92,15 @@ import { dcrEnabled, OAUTH_DCR_SETTING } from './oauth-settings.ts';
 import { buildOpenApi, type RouteDoc } from './openapi.ts';
 import { CLIENT_CURSOR_KEY, isPaged, pageArgs, pageEnvelope, USER_CURSOR_KEY } from './paging.ts';
 import * as S from './schemas.ts';
+import { checkedScope, configJson } from './scope-config.ts';
+import {
+  configExportBody,
+  configImportBody,
+  configImportResult,
+  exportScopes,
+  importScopes,
+  scopesDocument,
+} from './scope-transfer.ts';
 import {
   type CheckResult,
   checkKey,
@@ -418,28 +424,6 @@ const fieldNames = (body: unknown): string[] =>
     : [];
 
 // ---- scope helpers
-function rawScope(name: string, config: S.ScopeConfig): RawScope {
-  let c = config;
-  if (c.storefront !== undefined) {
-    const parsed = parseStorefrontUrl(c.storefront.url);
-    if ('url' in parsed) c = { ...c, storefront: { ...c.storefront, url: parsed.url } };
-  }
-  if (c.api !== 'optimizer' && c.adminUrl !== undefined) {
-    const parsed = parseAdminUrl(c.adminUrl);
-    if ('url' in parsed) c = { ...c, adminUrl: parsed.url };
-  }
-  return { name, ...c } as unknown as RawScope;
-}
-function checkedScope(name: string, config: S.ScopeConfig): RawScope {
-  const raw = rawScope(name, config);
-  const problems = scopeProblems(raw);
-  if (problems.length > 0) throw invalid(`The scope configuration is not valid: ${problems.join('; ')}.`);
-  return raw;
-}
-const configJson = (raw: RawScope): string => {
-  const { name: _n, ...rest } = raw as unknown as Record<string, unknown>;
-  return JSON.stringify(rest);
-};
 function scopeFromRow(row: ScopeRow): RawScope {
   const parsed = S.scopeConfig.safeParse(storedConfig(row));
   if (!parsed.success) throw conflict(`The stored configuration of scope "${row.name}" is not valid.`);
@@ -1671,6 +1655,49 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (row === undefined) throw notFound('scope');
         await st.updateScope(row.id, { adminCredentialId: null }, now, audited('scope.admin-detach', row.id));
         return scopeView((await st.getScope(row.id)) as ScopeRow);
+      },
+    }),
+  );
+
+  // ================= config import and export (ADR-0026)
+  routes.push(
+    route({
+      method: 'post',
+      path: '/config/export',
+      id: 'exportConfig',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Scopes and the names of their credentials, without any key',
+      description:
+        'The answer is a `livesearch-bridge-scopes` document. It never holds a key: keys leave only through the command line on the machine of the database, in an encrypted bundle (ADR-0026).',
+      access: 'owner',
+      status: 200,
+      body: configExportBody,
+      bodyOptional: true,
+      response: scopesDocument,
+      async handle({ principal, body, audited, storage: st }) {
+        requireOwner(principal);
+        const document = await exportScopes(st, body?.scopes === undefined ? {} : { names: body.scopes });
+        await st.appendAudit(audited('config.export', null).audit);
+        return document;
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/config/import',
+      id: 'importConfig',
+      reauth: true,
+      recentAuth: true,
+      summary: 'Create or replace scopes and their credentials from a document',
+      description:
+        'Everything is checked first and written in one batch, or nothing is. A scope or credential that already exists is refused unless `replace` is true. Admin key pairs are attached only with `withAdminKeys`, and an import never allows writes.',
+      access: 'owner',
+      status: 200,
+      body: configImportBody,
+      response: configImportResult,
+      async handle({ principal, body, audited, storage: st }) {
+        requireOwner(principal);
+        return importScopes({ storage: st, ring: deps.ring, clock, random, audited }, body);
       },
     }),
   );

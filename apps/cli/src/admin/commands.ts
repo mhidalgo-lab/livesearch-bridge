@@ -6,6 +6,7 @@ import { bool, intFlag, listFlag, oneArg, type Parsed, str, UsageError } from '.
 import { type AdminClient, ApiError, call } from './client.ts';
 import type { LocalContext } from './local.ts';
 import { fields, type Printer, plain, table } from './output.ts';
+import { SCOPE_TRANSFER_COMMANDS } from './scopes-transfer.ts';
 import { readKey, type SecretSource } from './secret-input.ts';
 
 export interface Ctx {
@@ -651,6 +652,49 @@ const COMMANDS: Record<string, Command> = {
       return undefined;
     },
   },
+
+  'usage users': {
+    flags: ['workspace', 'from', 'to'],
+    usage: 'usage users [--workspace <name|id>] [--from YYYY-MM-DD] [--to YYYY-MM-DD]',
+    async run(p, ctx) {
+      const q = new URLSearchParams();
+      if (str(p, 'workspace') !== undefined)
+        q.set('workspace', (await findWorkspace(ctx, str(p, 'workspace') as string)).id);
+      for (const flag of ['from', 'to'] as const) {
+        const v = str(p, flag);
+        if (v !== undefined) q.set(flag, v);
+      }
+      const data = await get(ctx, `/usage/users${q.size > 0 ? `?${q}` : ''}`);
+      ctx.out.result(data, () =>
+        table((data as { items: Item[] }).items, [
+          'day',
+          'workspaceId',
+          'userName',
+          'calls',
+          'upstreamRequests',
+        ]),
+      );
+      return undefined;
+    },
+  },
+  'usage me': {
+    flags: [],
+    usage: 'usage me',
+    async run(_p, ctx) {
+      const data = await get(ctx, '/me/usage');
+      ctx.out.result(data, () =>
+        table((data as { workspaces: Item[] }).workspaces, [
+          'workspace',
+          'usedToday',
+          'dailyQuota',
+          'workspaceDailyQuota',
+        ]),
+      );
+      return undefined;
+    },
+  },
+
+  ...SCOPE_TRANSFER_COMMANDS,
 
   'audit list': {
     flags: ['user', 'workspace', 'action', 'since', 'until', 'limit', 'before-id'],

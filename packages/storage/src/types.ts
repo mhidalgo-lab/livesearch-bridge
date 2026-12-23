@@ -570,6 +570,20 @@ export interface BootstrapInput {
 }
 
 /**
+ * Scopes and credentials of one config import (ADR-0026), written in one batch with their audit rows: all or nothing.
+ * A name that appeared meanwhile rolls the batch back (`StorageConflictError`).
+ */
+export interface ScopeImportInput {
+  readonly newCredentials: readonly CredentialRow[];
+  /** Replaced keys: `sealed`, `hint`, `gateway` and `updatedAt` are written and the check status is reset. */
+  readonly changedCredentials: readonly CredentialRow[];
+  readonly newScopes: readonly ScopeRow[];
+  /** Replaced scopes: everything but the id, the name and `createdAt` is written. */
+  readonly changedScopes: readonly ScopeRow[];
+  readonly audits: readonly NewAuditRow[];
+}
+
+/**
  * A moved database (ADR-0016): everything `admin export` carries, written in one batch only if no user exists. Rows
  * are inserted in dependency order; a duplicate id, name or token prefix inside the input rolls the whole batch back
  * (`StorageConflictError`).
@@ -871,6 +885,8 @@ export interface Storage {
    * `StorageConflictError` if any user exists or a unique value repeats.
    */
   importAll(input: ImportInput): Promise<void>;
+  /** Writes a config import in one batch (ADR-0026). */
+  applyScopeImport(input: ScopeImportInput): Promise<void>;
 
   // device tokens
   /**

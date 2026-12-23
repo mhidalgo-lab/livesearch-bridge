@@ -2072,6 +2072,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if ((await st.listGrants({ workspaceId: w.id, userId: body.userId })).length > 0) {
           throw conflict('This user already has a grant on this workspace. Change that one.');
         }
+        // Setting a quota this way is setting it: the same rule as for a change (ADR-0026).
+        if (
+          body.dailyQuota !== null &&
+          principal.user.role !== 'owner' &&
+          (await st.holdsManagedGrant(body.userId))
+        ) {
+          throw forbidden(
+            'This person has the writes or admin group in a grant: only an owner sets their daily quota (ADR-0021).',
+          );
+        }
         const row: GrantRow = {
           id: newId(),
           workspaceId: w.id,
@@ -2167,6 +2177,16 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireAdmin(principal);
         const g = await st.getGrant(params.id);
         if (g === undefined) throw notFound('grant');
+        // Removing the grant and giving it again would lift a quota only an owner may change (ADR-0026).
+        if (
+          (g.dailyQuota ?? null) !== null &&
+          principal.user.role !== 'owner' &&
+          (await st.holdsManagedGrant(g.userId))
+        ) {
+          throw forbidden(
+            'This grant has a daily quota and the person has the writes or admin group: only an owner removes it. To cut access now, disable the person (ADR-0026).',
+          );
+        }
         await st.deleteGrant(g.id, audited('grant.delete', g.id, { workspaceId: g.workspaceId }));
         return undefined;
       },

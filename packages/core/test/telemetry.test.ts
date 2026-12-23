@@ -343,6 +343,19 @@ describe('a collector that is full, down or slow', () => {
     expect(collector.total('lb.telemetry.dropped', { 'lb.signal': 'traces' })).toBe(3);
   });
 
+  it('reports each drop once when two sends are in flight together', async () => {
+    const collector = new FakeCollector();
+    const telemetry = exporter(collector, { maxQueue: 1 });
+    for (let i = 0; i < 4; i++) telemetry.call('whoami', 0).end(end);
+    const first = telemetry.flush();
+    telemetry.call('whoami', 0).end(end);
+    await Promise.all([first, telemetry.flush()]);
+    expect(collector.total('lb.telemetry.dropped')).toBe(3);
+    telemetry.call('whoami', 0).end(end);
+    await telemetry.flush();
+    expect(collector.total('lb.telemetry.dropped')).toBe(3);
+  });
+
   it('never delays a tool call, and gives up on a request after its timeout', async () => {
     let aborted = 0;
     const telemetry = exporter(new FakeCollector(), {

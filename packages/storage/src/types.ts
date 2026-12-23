@@ -578,8 +578,11 @@ export interface ScopeImportInput {
   /** Replaced keys: `sealed`, `hint`, `gateway` and `updatedAt` are written and the check status is reset. */
   readonly changedCredentials: readonly CredentialRow[];
   readonly newScopes: readonly ScopeRow[];
-  /** Replaced scopes: everything but the id, the name and `createdAt` is written. */
-  readonly changedScopes: readonly ScopeRow[];
+  /**
+   * Replaced scopes: everything but the id, the name and `createdAt` is written. `expect` is the scope as it was read;
+   * when it is no longer so (writes turned off, a credential detached), the whole batch rolls back.
+   */
+  readonly changedScopes: readonly { readonly row: ScopeRow; readonly expect: ScopeRow }[];
   readonly audits: readonly NewAuditRow[];
 }
 

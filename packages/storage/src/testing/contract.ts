@@ -2225,9 +2225,30 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             credential('c1', { sealed: 'v1.k1.new.new', hint: 'zzzz', updatedAt: T0 + 1 }),
           ],
           newScopes: [],
-          changedScopes: [scope('a', { config: '{"x":1}', credentialId: 'c1', updatedAt: T0 + 1 })],
+          changedScopes: [
+            {
+              row: scope('a', { config: '{"x":1}', credentialId: 'c1', updatedAt: T0 + 1 }),
+              expect: scope('a', { credentialId: 'c1' }),
+            },
+          ],
           audits: [],
         });
+        // The scope is no longer as the import read it: nothing of the batch stays.
+        await expect(
+          s.applyScopeImport({
+            newCredentials: [credential('c2')],
+            changedCredentials: [],
+            newScopes: [],
+            changedScopes: [
+              {
+                row: scope('a', { credentialId: 'c1', adminWrites: true }),
+                expect: scope('a', { config: '{"x":1}', credentialId: 'c1', adminWrites: true }),
+              },
+            ],
+            audits: [newAuditRow(1, { action: 'admin', name: 'config.import' })],
+          }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getCredential('c2')).toBeUndefined();
         expect((await s.getScope('a'))?.config).toBe('{"x":1}');
         expect(await s.getCredential('c1')).toMatchObject({ hint: 'zzzz', status: 'unknown' });
         expect(await s.queryAudit({})).toHaveLength(1);

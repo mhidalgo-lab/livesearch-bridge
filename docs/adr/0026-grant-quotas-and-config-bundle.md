@@ -20,7 +20,8 @@ moved only as part of a whole database into an empty one (`admin export`, ADR-00
   the same day does not reset it. It is counted without a quota too, in the end-of-call batch. Deleting the user or the
   workspace removes its rows; they follow the audit retention.
 - Everybody sees their own use; owners and administrators see everyone's. Grants that hold `writes` or `admin` are
-  already the owner's (ADR-0021); changing the daily quota of a person who holds either anywhere is too.
+  already the owner's (ADR-0021); changing the daily quota of a person who holds either anywhere is too,
+  and so is setting one or removing a grant that has one. An administrator can still disable that person.
 
 ### Moving scopes
 

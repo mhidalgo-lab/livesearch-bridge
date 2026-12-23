@@ -353,7 +353,8 @@ but not the storefront key's hint.
 
 **Grant quotas.** A grant can carry its own daily quota (`--daily-quota N`, or the grant's page), counted next to the
 workspace's: a request must fit both, and a request one of them refuses counts against neither. Without a grant quota the
-use is still counted, so one set in the afternoon includes the morning. The count belongs to the person in that
+use of tool calls is still counted, so one set in the afternoon includes the morning's calls (resource reads and
+argument completion count for the person only while a grant quota is set). The count belongs to the person in that
 workspace, not to the grant: removing a grant and giving it again does not restart the day. `whoami` shows the grant
 quota and your use today next to the workspace's.
 

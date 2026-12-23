@@ -353,15 +353,18 @@ export function createOtlpTelemetry(options: OtlpOptions): OtlpTelemetry {
     if (points.size > 0) {
       const taken = points;
       const since = windowStart;
+      // Taken now, so two sends in flight never report the same drops; given back when this one is refused.
       const lost = { ...dropped };
+      dropped.traces = 0;
+      dropped.logs = 0;
       points = new Map();
       windowStart = clock.now();
       work.push(
         post('metrics', encodeMetrics(taken, since, windowStart, lost)).then((ok) => {
           // Delta points that were not taken are gone; the drop counts are reported again.
-          if (ok) {
-            dropped.traces -= lost.traces;
-            dropped.logs -= lost.logs;
+          if (!ok) {
+            dropped.traces += lost.traces;
+            dropped.logs += lost.logs;
           }
         }),
       );

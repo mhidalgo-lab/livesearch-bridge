@@ -862,8 +862,8 @@ export function parseConfigFile(
     const environmentId = pick('environmentId');
     if (environmentId === undefined)
       throw new ConfigError(`${where}: environmentId is required (in the scope or in defaults).`);
-    // A scope that names a key either way replaces both of the defaults' settings.
-    const own = s['apiKey'] !== undefined || s['apiKeyKeychain'] !== undefined;
+    // A scope that names a key either way replaces both of the defaults' settings. An empty value (null) names nothing.
+    const own = s['apiKey'] != null || s['apiKeyKeychain'] != null;
     const from = own ? s : defaults;
     const fromWhere = own ? where : 'defaults';
     const resolved = fileKey(

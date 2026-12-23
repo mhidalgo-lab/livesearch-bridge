@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // `POST /config/export` and `POST /config/import` (P9-06, ADR-0026): owner only, never a key out, all or nothing.
-import { open } from '@livesearch-bridge/auth';
+import { generateKeyPairSync } from 'node:crypto';
+import { open, sealAdminKeyPair } from '@livesearch-bridge/auth';
+import type { CredentialRow, ScopeRow } from '@livesearch-bridge/storage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_API_KEY, type Harness, makeHarness } from './harness.ts';
 
@@ -90,5 +92,61 @@ describe('config export and import', () => {
     });
     expect(r.status).toBe(400);
     expect(r.text).not.toContain('has spaces secret');
+  });
+
+  it('turns writes off when the pair a scope keeps is replaced through another scope', async () => {
+    const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+    }) as string;
+    // Replacing the scope with itself stores its configuration the way an import writes it.
+    const same = (await post(owner, '/config/export', {})).body as object;
+    expect((await post(owner, '/config/import', { replace: true, document: same })).status).toBe(200);
+    const current = (await h.storage.listScopes())[0] as ScopeRow;
+    const pair = (await h.storage.getCredential('cr_main')) as CredentialRow;
+    await h.storage.applyScopeImport({
+      newCredentials: [
+        {
+          ...pair,
+          id: 'cr_adm',
+          name: 'adm',
+          kind: 'admin-key-pair',
+          gateway: 'sandbox',
+          sealed: await sealAdminKeyPair(h.ring, 'cr_adm', {
+            apiKey: 'lb-test-admin-key-0001',
+            privateKey: pem,
+          }),
+        },
+      ],
+      changedCredentials: [],
+      newScopes: [],
+      changedScopes: [
+        { row: { ...current, adminCredentialId: 'cr_adm', adminWrites: true }, expect: current },
+      ],
+      audits: [],
+    });
+    const exported = (await post(owner, '/config/export', {})).body as { scopes: { config: unknown }[] };
+    const send = (apiKey: string) =>
+      post(owner, '/config/import', {
+        replace: true,
+        withAdminKeys: true,
+        document: doc(
+          [
+            { ...exported.scopes[0], adminCredential: null },
+            { name: 'other', config: exported.scopes[0]?.config, credential: 'sf2', adminCredential: 'adm' },
+          ],
+          [
+            { name: 'cr_main', kind: 'storefront-key' },
+            { name: 'sf2', kind: 'storefront-key', key: NEW_KEY },
+            { name: 'adm', kind: 'admin-key-pair', gateway: 'sandbox', apiKey, privateKey: pem },
+          ],
+        ),
+      });
+    // The new admin key may not be the storefront key of the scope that keeps the pair.
+    expect((await send(FAKE_API_KEY)).status).toBe(400);
+    const r = await send('lb-test-admin-key-0002');
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).toMatchObject({ writesTurnedOff: [current.name] });
+    expect((await h.storage.getScope(current.id))?.adminWrites).toBe(false);
   });
 });

@@ -34,6 +34,8 @@ import * as S from './schemas.ts';
 import { checkedScope, configJson } from './scope-config.ts';
 
 export const SCOPES_FORMAT = 'livesearch-bridge-scopes';
+/** Most scopes in one document. */
+const MAX_SCOPES = 100;
 
 const storefrontEntry = z.strictObject({
   name: S.slugName,
@@ -64,7 +66,7 @@ export const scopesDocument = z.strictObject({
       }),
     )
     .min(1)
-    .max(100),
+    .max(MAX_SCOPES),
   credentials: z.array(z.discriminatedUnion('kind', [storefrontEntry, adminEntry])).max(200),
 });
 export type ScopesDocument = z.infer<typeof scopesDocument>;
@@ -83,7 +85,9 @@ export const configImportBody = z.strictObject({
       'Also attach (and create) the admin key pairs. Off: they are left out and listed in the answer.',
     ),
 });
-export const configExportBody = z.strictObject({ scopes: z.array(S.slugName).min(1).max(100).optional() });
+export const configExportBody = z.strictObject({
+  scopes: z.array(S.slugName).min(1).max(MAX_SCOPES).optional(),
+});
 
 const names = z.array(z.string());
 export const configImportResult = z.object({
@@ -114,6 +118,8 @@ export async function exportScopes(
   if (wanted !== undefined && chosen.length !== wanted.size)
     throw invalid('One of the scopes does not exist.');
   if (chosen.length === 0) throw invalid('There is no scope to export.');
+  if (chosen.length > MAX_SCOPES)
+    throw invalid(`One document holds at most ${MAX_SCOPES} scopes: name the ones to export (scopes).`);
   const byId = new Map(credentials.map((c) => [c.id, c]));
   const entries = new Map<string, CredentialEntry>();
   const entry = async (id: string | null | undefined): Promise<string | null> => {
@@ -317,7 +323,7 @@ export async function importScopes(
 
   // ---- scopes
   const newScopes: ScopeRow[] = [];
-  const changedScopes: ScopeRow[] = [];
+  const changedScopes: ScopeImportInput['changedScopes'][number][] = [];
   const adminSkipped: string[] = [];
   const adminDetached: string[] = [];
   const writesTurnedOff: string[] = [];
@@ -339,7 +345,9 @@ export async function importScopes(
     if (current?.adminCredentialId != null && adminCredentialId === null) adminDetached.push(s.name);
     const adminRow =
       adminCredentialId === null ? undefined : credentialRows.find((c) => c.id === adminCredentialId);
-    const adminKey = given?.plain ?? (adminRow && (() => storedKey(deps.ring, adminRow)));
+    // The pair a scope keeps may itself be replaced by this import, through another scope of the document.
+    const pair = given ?? (adminRow && resolved.get(adminRow.name));
+    const adminKey = pair?.plain ?? (adminRow && (() => storedKey(deps.ring, adminRow)));
     if (own !== undefined && adminKey !== undefined && (await own.plain()) === (await adminKey())) {
       throw invalid(
         `Scope "${s.name}": the admin API key is the same as the storefront API key. They are separate credentials (ADR-0020).`,
@@ -350,7 +358,7 @@ export async function importScopes(
       current?.adminWrites === true &&
       unchanged &&
       adminCredentialId === (current.adminCredentialId ?? null) &&
-      given?.replaced !== true;
+      pair?.replaced !== true;
     if (current?.adminWrites === true && !keepsWrites) writesTurnedOff.push(s.name);
     const row: ScopeRow = {
       id: current?.id ?? uuidV4(deps.random),
@@ -362,7 +370,8 @@ export async function importScopes(
       createdAt: current?.createdAt ?? now,
       updatedAt: now,
     };
-    (current === undefined ? newScopes : changedScopes).push(row);
+    if (current === undefined) newScopes.push(row);
+    else changedScopes.push({ row, expect: current });
   }
 
   const write: ScopeImportInput = {
@@ -375,7 +384,7 @@ export async function importScopes(
       ...create.map((c) => deps.audited(`${credentialAudit(c)}.create`, c.id)),
       ...update.map((c) => deps.audited(`${credentialAudit(c)}.set-key`, c.id)),
       ...newScopes.map((s) => deps.audited('scope.create', s.id)),
-      ...changedScopes.map((s) => deps.audited('scope.update', s.id)),
+      ...changedScopes.map((s) => deps.audited('scope.update', s.row.id)),
     ].map((a) => a.audit),
   };
   try {
@@ -391,7 +400,7 @@ export async function importScopes(
     throw error;
   }
   return {
-    scopes: { created: newScopes.map((s) => s.name), replaced: changedScopes.map((s) => s.name) },
+    scopes: { created: newScopes.map((s) => s.name), replaced: changedScopes.map((s) => s.row.name) },
     credentials: { created: create.map((c) => c.name), replaced: update.map((c) => c.name), reused },
     adminSkipped,
     adminDetached,

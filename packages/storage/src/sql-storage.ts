@@ -1784,16 +1784,32 @@ export function createSqlStorage(driver: SqlDriver): Storage {
           ]),
         ),
         ...input.newScopes.map((s) => insert('scopes', SCOPE, scopeParams(s))),
-        ...input.changedScopes.map((s) =>
-          updateStatement('scopes', s.id, [
-            ['config', s.config],
-            ['credential_id', s.credentialId],
-            ['admin_credential_id', s.adminCredentialId ?? null],
-            ['admin_writes', s.adminWrites === true ? 1 : 0],
-            ['updated_at', s.updatedAt],
-          ]),
+        // A scope that changed since it was read gets NULL in a NOT NULL column, which rolls the whole batch back.
+        ...input.changedScopes.map(
+          ({ row: s, expect: e }): SqlStatement => ({
+            sql: `UPDATE scopes SET config = ?, credential_id = ?, admin_credential_id = ?, updated_at = ?,
+                admin_writes = CASE WHEN config = ? AND credential_id IS ? AND admin_credential_id IS ?
+                  AND admin_writes = ? THEN ? ELSE NULL END WHERE id = ?`,
+            params: [
+              s.config,
+              s.credentialId,
+              s.adminCredentialId ?? null,
+              s.updatedAt,
+              e.config,
+              e.credentialId,
+              e.adminCredentialId ?? null,
+              e.adminWrites === true ? 1 : 0,
+              s.adminWrites === true ? 1 : 0,
+              s.id,
+            ],
+          }),
         ),
-      ]);
+      ]).catch((error: unknown) => {
+        if (String(error).includes('NOT NULL constraint failed: scopes.admin_writes')) {
+          throw new StorageConflictError('A scope changed during the import.', { cause: error });
+        }
+        throw error;
+      });
     },
 
     async importAll(input) {

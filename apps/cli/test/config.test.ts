@@ -129,6 +129,11 @@ defaultScope: guest
     expect((f.scopes[0] as CommerceScope).apiKey?.reveal()).toBe(BASE.LB_API_KEY);
   });
 
+  it('takes the key of the defaults when a scope leaves apiKey empty', () => {
+    const f = parseConfigFile(yaml.replace('guest: {}', 'guest:\n    apiKey:'), env);
+    expect((f.scopes[0] as CommerceScope).apiKey?.reveal()).toBe(BASE.LB_API_KEY);
+  });
+
   it('refuses a literal key, unknown keys and missing references', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a YAML environment reference.
     expect(() => parseConfigFile(yaml.replace('${LB_API_KEY}', 'literal-key-123'), env)).toThrow(

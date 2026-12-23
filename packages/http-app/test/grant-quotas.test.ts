@@ -180,6 +180,14 @@ describe('usage in the admin API', () => {
     expect((await api(admin, 'PATCH', '/grants/gr_main_u2', { dailyQuota: 9, callBudget: 5 })).status).toBe(
       200,
     );
+    // Nor by removing the grant and giving it again.
+    expect((await api(admin, 'DELETE', '/grants/gr_main_u2')).status).toBe(403);
     expect((await api(owner, 'PATCH', '/grants/gr_main_u2', { dailyQuota: null })).status).toBe(200);
+    expect((await api(admin, 'DELETE', '/grants/gr_main_u2')).status).toBe(204);
+    const main = (await h.storage.listWorkspaces()).find((w) => w.name === 'main');
+    const give = (dailyQuota: number | null) =>
+      api(admin, 'POST', '/grants', { workspaceId: main?.id, userId: 'u2', dailyQuota });
+    expect((await give(1)).status).toBe(403);
+    expect((await give(null)).status).toBe(201);
   });
 });

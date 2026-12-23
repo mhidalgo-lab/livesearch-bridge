@@ -300,6 +300,14 @@ async function importScopesCommand(p: Parsed, ctx: Ctx): Promise<undefined> {
     // Not JSON: a YAML configuration file.
   }
 
+  // A passphrase says "this file is encrypted": a plain one in its place was not made by whoever holds the passphrase.
+  if (
+    json?.['format'] !== TRANSFER_FORMAT &&
+    (str(p, 'passphrase-file') !== undefined || str(p, 'passphrase-env') !== undefined)
+  ) {
+    throw new UsageError('This file is not encrypted, but a passphrase was given. Nothing was imported.');
+  }
+
   let document: ScopesDocument;
   const notes: string[] = [];
   if (json?.['format'] === TRANSFER_FORMAT) {

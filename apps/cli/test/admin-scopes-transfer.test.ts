@@ -273,6 +273,14 @@ describe('export', () => {
     );
     expect(ok.code, ok.err).toBe(0);
     expect(await openedKeys('b.db')).toEqual({ north: STORE_KEY, 'north-admin': ADMIN_KEY });
+    // A plain file in place of the bundle is refused when a passphrase was given.
+    const plainFile = file(
+      'swapped.json',
+      JSON.stringify({ format: 'livesearch-bridge-scopes', version: 1 }),
+    );
+    const swapped = await admin('b.db', ['scopes', 'import', '--in', plainFile, '--passphrase-file', words]);
+    expect(swapped.code).toBe(2);
+    expect(swapped.err).toContain('not encrypted');
     // `admin import` is for a whole database and refuses it.
     expect((await admin('c.db', ['import', '--local', '--bundle', out, '--key-file', words])).code).toBe(1);
   });

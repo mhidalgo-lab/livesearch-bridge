@@ -32,6 +32,22 @@ const PATH = (id: string): string => `/monitors/${encodeURIComponent(id)}`;
 const COLUMNS = ['id', 'name', 'workspaceName', 'scope', 'interval', 'enabled', 'pausedReason', 'lastStatus'];
 const DETAIL = [...COLUMNS, 'webhookHost', 'lastRunAt', 'nextRunAt', 'regressions'];
 
+interface Finding {
+  readonly query: number;
+  readonly rule: string;
+  readonly sku?: string;
+  readonly state?: string;
+}
+
+/** `regressed query 1 expected_sku SKU-1`: queries count from 1 here, as people do. */
+const findingText = (f: Finding): string =>
+  [f.state, `query ${f.query + 1}`, f.rule, f.sku].filter((x) => x !== undefined).join(' ');
+
+const readable = (m: Monitor): Monitor => ({
+  ...m,
+  regressions: ((m['regressions'] ?? []) as Finding[]).map(findingText),
+});
+
 const secretLines = (saved: Saved): string[] =>
   saved.webhookSecret === null
     ? []
@@ -81,7 +97,7 @@ export function monitorCommands(helpers: Helpers): Record<string, Command> {
       usage: 'monitors get <id>',
       async run(p, ctx) {
         const data = (await call(ctx.client, 'GET', PATH(oneArg(p, 'monitor id')))) as Monitor;
-        ctx.out.result(data, () => fields(data, DETAIL));
+        ctx.out.result(data, () => fields(readable(data), DETAIL));
         return undefined;
       },
     },
@@ -97,7 +113,7 @@ export function monitorCommands(helpers: Helpers): Record<string, Command> {
           workspaceId: await helpers.workspaceId(ctx, ref),
           ...(bool(p, 'disable') ? { enabled: false } : {}),
         })) as Saved;
-        ctx.out.result(data, () => [...fields(data.monitor, DETAIL), ...secretLines(data)]);
+        ctx.out.result(data, () => [...fields(readable(data.monitor), DETAIL), ...secretLines(data)]);
         return undefined;
       },
     },
@@ -115,7 +131,7 @@ export function monitorCommands(helpers: Helpers): Record<string, Command> {
         if (bool(p, 'no-webhook')) patch['webhookUrl'] = null;
         if (Object.keys(patch).length === 0) throw new UsageError('Nothing to change.');
         const data = (await call(ctx.client, 'PATCH', PATH(id), patch)) as Saved;
-        ctx.out.result(data, () => [...fields(data.monitor, DETAIL), ...secretLines(data)]);
+        ctx.out.result(data, () => [...fields(readable(data.monitor), DETAIL), ...secretLines(data)]);
         return undefined;
       },
     },
@@ -138,7 +154,14 @@ export function monitorCommands(helpers: Helpers): Record<string, Command> {
           items: Array<Record<string, unknown>>;
         };
         ctx.out.result(data, () =>
-          table(data.items, ['at', 'status', 'errorCode', 'requests', 'transitions', 'delivery']),
+          table(
+            data.items.map((r) => ({
+              ...r,
+              transitions: ((r['transitions'] ?? []) as Finding[]).map(findingText),
+              delivery: (r['delivery'] as { status?: string } | null)?.status ?? null,
+            })),
+            ['at', 'status', 'errorCode', 'requests', 'transitions', 'delivery'],
+          ),
         );
         return undefined;
       },

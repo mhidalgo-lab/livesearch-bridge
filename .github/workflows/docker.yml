@@ -1,0 +1,30 @@
+# Builds the package and the image exactly as a release does, without publishing (docs/dev/releasing.md): both
+# platforms, `pnpm smoke:docker` and a vulnerability scan. Publishing is release.yml's job alone.
+name: Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1' # new advisories for the base image: scan weekly even without changes
+
+permissions: {}
+
+concurrency:
+  group: docker-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Release build
+    uses: mhidalgo-lab/bridge-release/.github/workflows/build.yml@2658dc8cb27bb9a3fe51fa5a873fcda3b8bffc27 # v0.2.0
+    permissions:
+      contents: read
+    with:
+      package: livesearch-bridge
+      # ci.yml runs these checks.
+      release-check: false
+      # A finding in the base image is not the change's fault, and only a new digest (Renovate) fixes it: pull requests
+      # and pushes report it, the weekly run fails so that it is seen, and a release refuses it.
+      fail-on-vulnerabilities: ${{ github.event_name == 'schedule' }}

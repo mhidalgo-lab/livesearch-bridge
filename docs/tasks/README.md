@@ -96,8 +96,8 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P8-05: Snapshots and undo](phase-8/P8-05-snapshots-and-undo.md) | done |
 | [P8-06: Writes wave 1: synonyms](phase-8/P8-06-writes-wave-1-synonyms.md) | done |
 | [P8-07: Writes wave 2: merchandising rules](phase-8/P8-07-writes-wave-2-merchandising-rules.md) | done |
-| [P8-08: Sandbox write verification](phase-8/P8-08-sandbox-write-verification.md) | doing |
-| [P8-09: Writes: threat model, docs and release 0.8.0](phase-8/P8-09-writes-threat-model-docs-and-release-0-8-0.md) | doing |
+| [P8-08: Sandbox write verification](phase-8/P8-08-sandbox-write-verification.md) | done |
+| [P8-09: Writes: threat model, docs and release 0.8.0](phase-8/P8-09-writes-threat-model-docs-and-release-0-8-0.md) | done |
 | [P9-01: MCP Tasks for long tools](phase-9/P9-01-mcp-tasks-for-long-tools.md) | done |
 | [P9-02: MCP Apps: charts](phase-9/P9-02-mcp-apps-charts.md) | done |
 | [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | todo |

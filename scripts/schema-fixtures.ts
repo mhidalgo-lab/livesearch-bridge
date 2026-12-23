@@ -23,7 +23,12 @@ interface RawType {
 export function loadSchema(name: SchemaName): GraphQLSchema | undefined {
   const path = fixturePath(name);
   if (!existsSync(path)) return undefined;
-  const data = JSON.parse(gunzipSync(readFileSync(path)).toString('utf8')) as {
+  return schemaFrom(JSON.parse(gunzipSync(readFileSync(path)).toString('utf8')));
+}
+
+/** An introspection answer (`data` of the response), from a snapshot or from a live service, as a schema. */
+export function schemaFrom(introspection: unknown): GraphQLSchema {
+  const data = introspection as {
     __schema: {
       types: RawType[];
       directives?: unknown[];

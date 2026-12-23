@@ -23,14 +23,12 @@ const logs = (): string => {
 const readyz = (port: number, host: string): Promise<number | undefined> =>
   new Promise((resolve, reject) => {
     const options = { host: '127.0.0.1', port, path: '/readyz', headers: { host }, timeout: 10_000 };
-    get(options, (res) => {
+    const req = get(options, (res) => {
       res.resume();
       resolve(res.statusCode);
-    })
-      .on('timeout', function () {
-        this.destroy(new Error('/readyz timed out'));
-      })
-      .on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('/readyz timed out')));
+    req.on('error', reject);
   });
 const check = (ok: boolean, what: string): void => {
   if (!ok) throw new Error(what);

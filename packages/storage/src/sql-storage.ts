@@ -4,6 +4,7 @@
 //   update or delete is conditional on the target existing, so a missing id writes nothing and reports not-found;
 // - reads that must be consistent are one query (`loadAccess`, `findTokenByPrefix`);
 // - row columns are snake_case in SQL and camelCase in the row types, mapped only in this file's `*From` functions.
+
 import {
   CHANGE_RETENTION_MS,
   type ChangeRecord,
@@ -13,6 +14,8 @@ import {
   targetKey,
 } from '@livesearch-bridge/core';
 import { currentVersion, migrate } from './migrations.ts';
+import { createMonitorStore } from './monitor-store.ts';
+import { createTaskStorage } from './task-rows.ts';
 import type {
   AccessRows,
   AdminGateway,
@@ -25,6 +28,7 @@ import type {
   DeviceTokenRow,
   GrantListRow,
   GrantRow,
+  GrantUsageRow,
   IdentityRow,
   KeysetPage,
   LoginTransactionRow,
@@ -38,6 +42,7 @@ import type {
   OAuthTokenRow,
   PageResult,
   RunResult,
+  ScopeImportInput,
   ScopeRow,
   SealedKind,
   SealedRow,
@@ -126,6 +131,7 @@ const GRANT = [
   'tools',
   'call_budget',
   'created_at',
+  'daily_quota',
 ] as const;
 const TOKEN = [
   'id',
@@ -422,7 +428,22 @@ const workspaceFrom = (r: Row): WorkspaceRow => ({
   updatedAt: num(r['updated_at']),
 });
 
+/** The values of `GRANT`, in its order. */
+const grantParams = (g: GrantRow): SqlValue[] => [
+  g.id,
+  g.workspaceId,
+  g.userId,
+  jsonOrNull(g.scopes),
+  jsonOrNull(g.groups),
+  jsonOrNull(g.tools),
+  g.callBudget,
+  g.createdAt,
+  g.dailyQuota ?? null,
+];
+
 const grantFrom = (r: Row): GrantRow => ({
+  // Only when set, so a grant without a quota reads back as it was written.
+  ...(numOrNull(r['daily_quota']) === null ? {} : { dailyQuota: num(r['daily_quota']) }),
   id: str(r['id']),
   workspaceId: str(r['workspace_id']),
   userId: str(r['user_id']),
@@ -852,6 +873,55 @@ function toolUsageUpsert(u: ToolCallUsage, tool: string, upstreamRequests: numbe
   };
 }
 
+/** Adds a finished call to the caller's own counters; nothing when the user was deleted meanwhile. */
+function grantUsageUpsert(u: ToolCallUsage, grant: NonNullable<ToolCallUsage['grant']>): SqlStatement {
+  return {
+    sql: `INSERT INTO grant_usage (workspace_id, user_id, day, calls, upstream_requests)
+          SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)
+          ON CONFLICT (workspace_id, user_id, day) DO UPDATE SET
+            calls = calls + excluded.calls,
+            upstream_requests = upstream_requests + excluded.upstream_requests`,
+    params: [u.workspaceId, grant.userId, u.day, u.calls, grant.upstreamRequests, grant.userId],
+  };
+}
+
+/**
+ * One batch, so one transaction: the user's counter moves only if both limits allow `n` more, and the workspace's only
+ * if the user's did (`changes()` is the row count of the statement just before).
+ */
+function takeQuotaStatements(
+  workspaceId: string,
+  userId: string,
+  day: string,
+  n: number,
+  quotas: { readonly workspace: number | null; readonly grant: number | null },
+): SqlStatement[] {
+  return [
+    {
+      sql: `INSERT INTO grant_usage (workspace_id, user_id, day, calls, upstream_requests)
+            SELECT ?, ?, ?, 0, ?
+            WHERE (? IS NULL OR COALESCE((SELECT upstream_requests FROM grant_usage
+                     WHERE workspace_id = ? AND user_id = ? AND day = ?), 0) + ? <= ?)
+              AND (? IS NULL OR COALESCE((SELECT upstream_requests FROM usage
+                     WHERE workspace_id = ? AND day = ?), 0) + ? <= ?)
+            ON CONFLICT (workspace_id, user_id, day) DO UPDATE SET
+              upstream_requests = upstream_requests + excluded.upstream_requests`,
+      params: [
+        ...[workspaceId, userId, day, n],
+        ...[quotas.grant, workspaceId, userId, day, n, quotas.grant],
+        ...[quotas.workspace, workspaceId, day, n, quotas.workspace],
+      ],
+    },
+    {
+      sql: `INSERT INTO usage (workspace_id, day, calls, upstream_requests)
+            SELECT ?, ?, 0, ? WHERE changes() > 0
+            ON CONFLICT (workspace_id, day) DO UPDATE SET
+              upstream_requests = upstream_requests + excluded.upstream_requests`,
+      params: [workspaceId, day, n],
+    },
+  ];
+}
+
 /** The statement behind `queryAudit` (exported so a test can ask the database for its query plan). */
 export function auditQuerySql(q: AuditQuery): SqlStatement {
   const where: string[] = [];
@@ -925,6 +995,7 @@ function convertError(error: unknown): never {
 }
 
 export function createSqlStorage(driver: SqlDriver): Storage {
+  const tasks = createTaskStorage(driver);
   async function all(statement: SqlStatement): Promise<Row[]> {
     try {
       return await driver.all<Row>(statement);
@@ -1093,6 +1164,14 @@ export function createSqlStorage(driver: SqlDriver): Storage {
   }
 
   const storage: Storage = {
+    tasks,
+    monitors: createMonitorStore({
+      all,
+      run,
+      batch,
+      auditWhere: (audit, cond) => guardedAudit({ audit }, cond),
+    }),
+
     async migrate() {
       return migrate(driver);
     },
@@ -1299,6 +1378,8 @@ export function createSqlStorage(driver: SqlDriver): Storage {
                 SELECT id, sealed, kind FROM credentials
                 UNION ALL
                 SELECT id, sealed, 'member-scope' AS kind FROM member_scopes
+                UNION ALL
+                SELECT id, sealed, 'monitor-webhook' AS kind FROM monitors WHERE sealed IS NOT NULL
               ) WHERE (? IS NULL OR id > ?) ORDER BY id LIMIT ?`,
         params: [afterId, afterId, Math.max(1, Math.floor(limit))],
       });
@@ -1314,9 +1395,10 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (rows.length === 0) return 0;
       const results = await batch([
         ...(audit === undefined ? [] : [auditStatement({ audit })]),
-        // Credentials and personal scopes share one id space (random ids): the statement of the other table changes nothing.
+        // Credentials, personal scopes and monitors share one id space (random ids): the statements of the other tables
+        // change nothing.
         ...rows.flatMap((r): SqlStatement[] =>
-          ['credentials', 'member_scopes'].map((table) => ({
+          ['credentials', 'member_scopes', 'monitors'].map((table) => ({
             sql: `UPDATE ${table} SET sealed = ? WHERE id = ? AND sealed = ?`,
             params: [r.sealed, r.id, r.previous],
           })),
@@ -1568,16 +1650,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         ...(isPrivileged(g.groups) && a.audit.userId !== g.userId
           ? freshStart({ sql: '?', params: [g.userId] }, a.audit.at)
           : []),
-        insert('grants', GRANT, [
-          g.id,
-          g.workspaceId,
-          g.userId,
-          jsonOrNull(g.scopes),
-          jsonOrNull(g.groups),
-          jsonOrNull(g.tools),
-          g.callBudget,
-          g.createdAt,
-        ]),
+        insert('grants', GRANT, grantParams(g)),
       ]);
     },
     async updateGrant(id, patch, a, options) {
@@ -1586,6 +1659,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if (patch.groups !== undefined) sets.push(['groups', jsonOrNull(patch.groups)]);
       if (patch.tools !== undefined) sets.push(['tools', jsonOrNull(patch.tools)]);
       if (patch.callBudget !== undefined) sets.push(['call_budget', patch.callBudget]);
+      if (patch.dailyQuota !== undefined) sets.push(['daily_quota', patch.dailyQuota]);
       const self = a.audit.userId;
       const first = isPrivileged(patch.groups)
         ? freshStart(
@@ -1672,16 +1746,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         }),
         guardedInsert('users', USER, [u.id, u.email, u.name, u.role, u.disabledAt, u.createdAt]),
         guardedInsert('workspaces', WORKSPACE, [...workspaceParams(w)]),
-        guardedInsert('grants', GRANT, [
-          g.id,
-          g.workspaceId,
-          g.userId,
-          jsonOrNull(g.scopes),
-          jsonOrNull(g.groups),
-          jsonOrNull(g.tools),
-          g.callBudget,
-          g.createdAt,
-        ]),
+        guardedInsert('grants', GRANT, grantParams(g)),
         ...tokens.map((t) =>
           guardedInsert('device_tokens', TOKEN, [
             t.id,
@@ -1702,6 +1767,64 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       if ((results[0]?.changes ?? 0) === 0) {
         throw new StorageConflictError('This database already has users.');
       }
+    },
+
+    async applyScopeImport(input: ScopeImportInput) {
+      await batch([
+        ...input.audits.map((row) => auditStatement({ audit: row })),
+        ...input.newCredentials.map((c) =>
+          insert('credentials', CREDENTIAL, [
+            c.id,
+            c.name,
+            c.kind,
+            c.sealed,
+            c.hint,
+            c.status,
+            c.statusCode,
+            c.checkedAt,
+            c.createdAt,
+            c.updatedAt,
+            c.gateway ?? null,
+          ]),
+        ),
+        ...input.changedCredentials.map((c) =>
+          updateStatement('credentials', c.id, [
+            ['sealed', c.sealed],
+            ['hint', c.hint],
+            ['gateway', c.gateway ?? null],
+            ['status', 'unknown'],
+            ['status_code', null],
+            ['checked_at', null],
+            ['updated_at', c.updatedAt],
+          ]),
+        ),
+        ...input.newScopes.map((s) => insert('scopes', SCOPE, scopeParams(s))),
+        // A scope that changed since it was read gets NULL in a NOT NULL column, which rolls the whole batch back.
+        ...input.changedScopes.map(
+          ({ row: s, expect: e }): SqlStatement => ({
+            sql: `UPDATE scopes SET config = ?, credential_id = ?, admin_credential_id = ?, updated_at = ?,
+                admin_writes = CASE WHEN config = ? AND credential_id IS ? AND admin_credential_id IS ?
+                  AND admin_writes = ? THEN ? ELSE NULL END WHERE id = ?`,
+            params: [
+              s.config,
+              s.credentialId,
+              s.adminCredentialId ?? null,
+              s.updatedAt,
+              e.config,
+              e.credentialId,
+              e.adminCredentialId ?? null,
+              e.adminWrites === true ? 1 : 0,
+              s.adminWrites === true ? 1 : 0,
+              s.id,
+            ],
+          }),
+        ),
+      ]).catch((error: unknown) => {
+        if (String(error).includes('NOT NULL constraint failed: scopes.admin_writes')) {
+          throw new StorageConflictError('A scope changed during the import.', { cause: error });
+        }
+        throw error;
+      });
     },
 
     async importAll(input) {
@@ -1745,18 +1868,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
             guardedInsert('workspace_scopes', ['workspace_id', 'scope_id'], [w.id, sid]),
           ),
         ]),
-        ...input.grants.map((g) =>
-          guardedInsert('grants', GRANT, [
-            g.id,
-            g.workspaceId,
-            g.userId,
-            jsonOrNull(g.scopes),
-            jsonOrNull(g.groups),
-            jsonOrNull(g.tools),
-            g.callBudget,
-            g.createdAt,
-          ]),
-        ),
+        ...input.grants.map((g) => guardedInsert('grants', GRANT, grantParams(g))),
         ...input.tokens.map((t) =>
           guardedInsert('device_tokens', TOKEN, [
             t.id,
@@ -2768,6 +2880,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
         auditStatement({ audit: row }),
         usageUpsert(usage),
         toolUsageUpsert(usage, row.name, row.upstreamRequests),
+        ...(usage.grant === undefined ? [] : [grantUsageUpsert(usage, usage.grant)]),
       ]);
     },
     async listUsage(range) {
@@ -2798,11 +2911,53 @@ export function createSqlStorage(driver: SqlDriver): Storage {
       }));
     },
     async purgeUsage(beforeDay, limit = PURGE_CHUNK) {
-      const r = await run({
-        sql: 'DELETE FROM usage WHERE rowid IN (SELECT rowid FROM usage WHERE day < ? LIMIT ?)',
-        params: [beforeDay, Math.max(1, Math.floor(limit))],
+      const params = [beforeDay, Math.max(1, Math.floor(limit))];
+      const results = await batch(
+        ['usage', 'grant_usage'].map((table) => ({
+          sql: `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE day < ? LIMIT ?)`,
+          params,
+        })),
+      );
+      return results.reduce((n, r) => n + r.changes, 0);
+    },
+    async takeQuotas(workspaceId, userId, day, n, quotas): Promise<boolean> {
+      const results = await batch(takeQuotaStatements(workspaceId, userId, day, n, quotas));
+      return (results[0]?.changes ?? 0) > 0;
+    },
+    async getUsageToday(workspaceId, userId, day) {
+      const r = await one({
+        sql: `SELECT
+                (SELECT upstream_requests FROM usage WHERE workspace_id = ? AND day = ?) AS w,
+                (SELECT upstream_requests FROM grant_usage WHERE workspace_id = ? AND user_id = ? AND day = ?) AS g`,
+        params: [workspaceId, day, workspaceId, userId, day],
       });
-      return r.changes;
+      return { workspace: num(r?.['w'] ?? 0), grant: num(r?.['g'] ?? 0) };
+    },
+    async listGrantUsage(range): Promise<GrantUsageRow[]> {
+      const params: SqlValue[] = [range.fromDay, range.toDay];
+      let where = 'g.day >= ? AND g.day <= ?';
+      if (range.workspaceId !== undefined) {
+        where += ' AND g.workspace_id = ?';
+        params.push(range.workspaceId);
+      }
+      if (range.userId !== undefined) {
+        where += ' AND g.user_id = ?';
+        params.push(range.userId);
+      }
+      const rows = await all({
+        sql: `SELECT g.workspace_id, g.user_id, u.name AS user_name, g.day, g.calls, g.upstream_requests
+              FROM grant_usage g JOIN users u ON u.id = g.user_id
+              WHERE ${where} ORDER BY g.day, g.workspace_id, g.user_id LIMIT ?`,
+        params: [...params, USAGE_RANGE_LIMIT],
+      });
+      return rows.map((r) => ({
+        workspaceId: str(r['workspace_id']),
+        userId: str(r['user_id']),
+        userName: str(r['user_name']),
+        day: str(r['day']),
+        calls: num(r['calls']),
+        upstreamRequests: num(r['upstream_requests']),
+      }));
     },
     async purgeAuthState(now, options = {}) {
       const grace = options.graceMs ?? DEAD_ROW_GRACE_MS;

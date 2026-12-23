@@ -256,6 +256,30 @@
       "tool": "compare_search_scopes"
     },
     {
+      "q": "Which scheduled search monitors are set up here, and which are paused or broken?",
+      "tool": "list_monitors"
+    },
+    {
+      "q": "List the saved query monitors with their schedule and last run status",
+      "tool": "list_monitors"
+    },
+    {
+      "q": "Is any scheduled search quality monitor reporting a regression right now?",
+      "tool": "list_monitors"
+    },
+    {
+      "q": "Show the past runs of monitor m-1: when did it regress and recover?",
+      "tool": "get_monitor_history"
+    },
+    {
+      "q": "What is the run history of that search monitor over the last days?",
+      "tool": "get_monitor_history"
+    },
+    {
+      "q": "When did the monitored query start failing, according to the monitor's earlier runs?",
+      "tool": "get_monitor_history"
+    },
+    {
       "q": "Which words are configured as synonyms of tent?",
       "tool": "list_synonyms"
     },

@@ -62,6 +62,10 @@ Any of these appearing in a log line is a bug.
 | `LB_TEST_ENDPOINT is set ...` | warn | none | `serve.ts` |
 | `stored secrets in an unknown format` | warn | `count` | `serve.ts` |
 | `audit rows purged` / `audit purge failed` | info / error | `rows`, `retentionDays` / `error` | `serve.ts` |
+| `monitor run failed` / `monitor tick failed` | error | `monitor` (id), `error` (class name) | `http-app/src/monitors/runner.ts`, the hosts |
+| `monitor webhook not delivered` / `monitor webhook failed` | warn | `monitor` (id), `code` (our own) or `error` (class name), `workspace`. Never the URL | `monitors/runner.ts` |
+| `monitor tick` | info | `ran`, `paused`, `failed` (counts) | `apps/worker/src/index.ts` |
+| `monitor history purge failed` | error | `error` (class name) | `serve.ts` |
 | `shutting down` | info | `signal` | `serve.ts` |
 
 Lines inside a tool call also carry `requestId` (the tool call's own id, shown to the caller in errors), `tool`,
@@ -100,3 +104,9 @@ while that person is under it, so a flood writes at most the throttle's budget. 
 document client is its host and the first 12 hex characters of the SHA-256 of its URL (`client.example.com#0a1b2c3d4e5f`),
 never the URL; a registered client's is its `lbc_…` id. The panel's audit viewer shows them all with the name filter
 `oauth.*`.
+
+### Monitor audit rows (ADR-0022)
+
+Admin actions `monitor.create`, `monitor.update`, `monitor.delete`, `monitor.webhook-secret`, and `monitor.pause` (no
+user; the reason is the `outcome`). Each run is a `tool` row named `check_search_queries` with no user or token and the
+monitor id as `target`. No phrase, SKU or URL is written.

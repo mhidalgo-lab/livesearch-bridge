@@ -4,43 +4,8 @@
 import { isInputObjectType, parse, validate } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import { definedDocuments, definedMutations } from '../../packages/core/src/index.ts';
-import { loadSchema, type SchemaName } from '../schema-fixtures.ts';
-
-/** Which API each document is sent to (see the `scope.api` checks in the tools). */
-const USED_WITH: Readonly<Record<string, readonly SchemaName[]>> = {
-  LbProductSearch: ['catalog-service'],
-  LbProductSearchStorefront: ['search'],
-  LbSearchSuggestions: ['catalog-service'],
-  LbSearchSuggestionsStorefront: ['search'],
-  LbProductsBySku: ['catalog-service'],
-  LbProductProbe: ['catalog-service', 'search'],
-  LbCheckSearchQuery: ['catalog-service', 'search'],
-  LbAttributeMetadata: ['catalog-service', 'search'],
-  LbRefineProduct: ['catalog-service'],
-  LbVariants: ['catalog-service'],
-  LbCategories: ['catalog-service'],
-  LbListingScan: ['catalog-service'],
-  LbListingScanStorefront: ['search'],
-  // Commerce Optimizer has no snapshot yet (ADR-0013, to-verify): its documents select a subset of what Catalog Service
-  // documents, so they are checked against that schema as a proxy until a snapshot of the real one exists.
-  LbProductSearchOptimizer: ['catalog-service'],
-  LbProductProbeOptimizer: ['catalog-service'],
-  // Admin documents (`api: 'admin'`, ADR-0020) are validated against the `search-admin` snapshot, when one exists.
-  LbAdminProbe: ['search-admin'],
-  LbAdminFacetConfigurations: ['search-admin'],
-  LbAdminFacetsLegacy: ['search-admin'],
-  LbAdminAttributeMetadata: ['search-admin'],
-  LbAdminSynonyms: ['search-admin'],
-  LbAdminSearchAnalytics: ['search-admin'],
-  LbAdminQueryRules: ['search-admin'],
-  LbAdminCategoryRules: ['search-admin'],
-  LbAdminCategoryRuleDetail: ['search-admin'],
-  LbAdminExplainSynonyms: ['search-admin'],
-  LbWriteReadSynonyms: ['search-admin'],
-  LbWriteReadSearchRules: ['search-admin'],
-  LbWriteReadCategoryRule: ['search-admin'],
-  LbWriteFindCategory: ['search-admin'],
-};
+import { USED_WITH } from '../schema-documents.ts';
+import { loadSchema } from '../schema-fixtures.ts';
 
 describe('GraphQL documents', () => {
   it('every document says which APIs it is used with', () => {

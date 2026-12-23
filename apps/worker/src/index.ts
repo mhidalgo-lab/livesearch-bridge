@@ -17,13 +17,40 @@ export interface WorkerOptions extends BootOptions {
   readonly timeoutMs?: number;
 }
 
+/** The cron trigger of wrangler.jsonc that runs monitors; every other trigger runs the maintenance jobs. */
+const MONITOR_CRON = '*/5 * * * *';
+
 interface Handler {
-  fetch(request: Request, env: BootEnv): Promise<Response>;
-  scheduled(controller: { readonly scheduledTime: number }, env: BootEnv, ctx: WaitUntil): Promise<void>;
+  fetch(request: Request, env: BootEnv, ctx?: WaitUntil): Promise<Response>;
+  scheduled(
+    controller: { readonly scheduledTime: number; readonly cron?: string },
+    env: BootEnv,
+    ctx: WaitUntil,
+  ): Promise<void>;
 }
 
 interface WaitUntil {
   waitUntil(promise: Promise<unknown>): void;
+}
+
+/**
+ * Runs `flush` in `waitUntil` once the response body has been sent. Not when `fetch` resolves: the answer of a
+ * 2025-era MCP client is a stream, and the tool call may still be running then (ADR-0023).
+ */
+function flushAfter(response: Response, ctx: WaitUntil, flush: () => Promise<void>): Response {
+  if (response.body === null) {
+    ctx.waitUntil(flush());
+    return response;
+  }
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  ctx.waitUntil(
+    response.body
+      .pipeTo(writable)
+      // A client that went away: what is recorded is still sent.
+      .catch(() => undefined)
+      .then(flush),
+  );
+  return new Response(readable, response);
 }
 
 /**
@@ -33,7 +60,7 @@ interface WaitUntil {
 export function createWorker(options: WorkerOptions = {}): Handler {
   let booter: Booter | undefined;
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       // The environment is fixed for the life of an isolate; a changed secret or variable is a new deployment.
       booter ??= createBooter(env, options);
       const state = await booter();
@@ -46,11 +73,36 @@ export function createWorker(options: WorkerOptions = {}): Handler {
           },
         );
       }
-      return state.booted.app.fetch(request);
+      const { app, telemetry } = state.booted;
+      if (ctx === undefined) return app.fetch(request);
+      // The context lets a task keep working after the response (ADR-0025).
+      const response = await app.fetch(request, {}, ctx as Parameters<typeof app.fetch>[2]);
+      if (telemetry === undefined) return response;
+      return flushAfter(response, ctx, () => telemetry.flush());
     },
 
-    async scheduled(_controller, env, ctx) {
+    async scheduled(controller, env, ctx) {
       booter ??= createBooter(env, options);
+      if (controller.cron === MONITOR_CRON) {
+        const tick = (async () => {
+          // A server that cannot boot is logged by the booter; the next tick is minutes away.
+          const state = await booter();
+          if (state.kind === 'unavailable') return;
+          const { runMonitors, logger, telemetry } = state.booted;
+          try {
+            const report = await runMonitors();
+            if (report.ran + report.paused + report.failed > 0) logger.info('monitor tick', { ...report });
+          } catch (error) {
+            logger.error('monitor tick failed', {
+              error: error instanceof Error ? error.name : typeof error,
+            });
+          }
+          await telemetry?.flush();
+        })().catch(() => undefined);
+        ctx.waitUntil(tick);
+        await tick;
+        return;
+      }
       // The whole run is one promise the platform waits for; it never rejects (each job reports its own failure).
       const run = (async () => {
         // A boot that failed a moment ago is still backing off, and the next cron run is a whole period away: try the

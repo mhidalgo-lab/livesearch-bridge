@@ -32,6 +32,7 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C20 | OAuth authorization code | 32 random bytes in base64url; stored as SHA-256 with the client, user, workspace, exact redirect URI, resource and the PKCE challenge; consumed once (a delete that must remove exactly one row), 2 minutes | WebCrypto random | `tokens.ts`, `packages/http-app/src/oauth/routes.ts` | Expires or is used; a second use revokes its connection |
 | C21 | PKCE (clients of this server) | `S256` only: the SHA-256 of the 43 to 128 character verifier, base64url, compared with the stored challenge | WebCrypto digest | `packages/auth/src/oauth/pkce.ts` | Per authorization |
 | C22 | OAuth client secret (DCR confidential clients) | 32 random bytes in base64url, shown once in the registration answer; only its SHA-256 is stored (`oauth_clients.secret_hash`), compared in constant time on the digests (HTTP Basic or `client_secret` form field) | WebCrypto random | `packages/auth/src/oauth/client-auth.ts` | Until the client is deleted |
+| C23 | Monitor webhook (ADR-0022) | Secret: `whsec_` plus 32 random bytes in base64url, shown once. Signature: HMAC-SHA-256, keyed by that text, over `{timestamp}.{body}`, hex, `v1=`. URL and secret are sealed together (C1, kind `monitor-webhook`, bound to the monitor id) | WebCrypto random, master key | `packages/http-app/src/monitors/webhook.ts`, `packages/http-app/src/admin/monitors.ts` | The manager replaces the secret; `rotate-keys` and the scheduled job re-seal |
 
 ## Random sources
 

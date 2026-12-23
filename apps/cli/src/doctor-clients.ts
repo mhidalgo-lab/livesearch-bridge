@@ -225,7 +225,8 @@ export function inspectEntry(name: string, entry: Record<string, unknown>): Entr
   if (!hasConfigFile) {
     if (environmentId === 'not set')
       problems.push('LB_ENVIRONMENT_ID is not set (the server will start in setup mode)');
-    if (apiKey === 'not set') problems.push('LB_API_KEY is not set (the server will start in setup mode)');
+    if (apiKey === 'not set' && !nonEmpty(env['LB_API_KEY_KEYCHAIN']))
+      problems.push('LB_API_KEY is not set (the server will start in setup mode)');
   }
   return { name, problems, pinned: pinnedVersion(args), environmentId, apiKey };
 }

@@ -14,7 +14,7 @@ export const ROTATE_KEYS_JOB = 'job.rotate-keys';
 /**
  * Rows per delete chunk, and the budget of one purge run: it keeps deleting chunk by chunk (one database query each)
  * until it runs out of rows, of chunks or of time. 16 chunks (plus one query each for the per-tool and the daily usage
- * rows and for old changes, and one batch of three deletes for expired sign-in state) leave room, in a Workers Free invocation (50 D1
+ * rows, for old changes and for old monitor runs, and one batch of three deletes for expired sign-in state) leave room, in a Workers Free invocation (50 D1
  * queries, ADR-0016), for the boot, the re-seal and the two job rows. At most 16 000 audit rows per run.
  */
 export const PURGE_CHUNK_ROWS = 1000;
@@ -31,6 +31,8 @@ export interface JobDeps {
     | 'purgeUsage'
     | 'purgeAuthState'
     | 'purgeChanges'
+    | 'tasks'
+    | 'monitors'
     | 'appendAudit'
     | 'listSealedPage'
     | 'resealCredentials'
@@ -122,6 +124,10 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
     const usageRows = await deps.storage.purgeUsage(utcDay(before), PURGE_CHUNK_ROWS);
     // Changes have their own retention (ADR-0021: how long one can be undone).
     const changeRows = await deps.storage.purgeChanges(startedAt, PURGE_CHUNK_ROWS);
+    // Expired MCP tasks and their stored results (ADR-0025): one chunk-bounded delete.
+    const taskRows = await deps.storage.tasks.purge(startedAt, PURGE_CHUNK_ROWS);
+    // Monitor run history follows the audit retention too (ADR-0022): one chunk-bounded delete.
+    const runRows = await deps.storage.monitors.purgeRuns(before, PURGE_CHUNK_ROWS);
     // Sessions, login transactions, setup codes and OAuth state that can no longer be used: batches of bounded
     // deletes, again while a chunk came back full and the run's budget (shared with the audit loop) lasts. OAuth state
     // can grow quickly (codes, rotated tokens, registrations), so one chunk a run could fall behind.
@@ -149,6 +155,8 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
       toolRows >= PURGE_CHUNK_ROWS ||
       usageRows >= PURGE_CHUNK_ROWS ||
       changeRows >= PURGE_CHUNK_ROWS ||
+      taskRows >= PURGE_CHUNK_ROWS ||
+      runRows >= PURGE_CHUNK_ROWS ||
       authFull
     ) {
       more = true;
@@ -156,8 +164,15 @@ export async function runAuditPurgeJob(deps: JobDeps): Promise<JobReport> {
     report = {
       job: AUDIT_PURGE_JOB,
       status: more ? 'partial' : 'ok',
-      didWork: deleted > 0 || toolRows > 0 || usageRows > 0 || changeRows > 0 || authRows > 0,
-      summary: `deleted=${deleted}${toolRows > 0 ? ` toolUsageDeleted=${toolRows}` : ''}${usageRows > 0 ? ` usageDeleted=${usageRows}` : ''}${changeRows > 0 ? ` changesDeleted=${changeRows}` : ''}${authRows > 0 ? ` sessionsDeleted=${auth.sessions} loginsDeleted=${auth.loginTransactions} setupCodesDeleted=${auth.setupCodes}` : ''}${oauth.rows > 0 ? ` oauthDeleted=${oauth.rows}` : ''}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
+      didWork:
+        deleted > 0 ||
+        toolRows > 0 ||
+        usageRows > 0 ||
+        changeRows > 0 ||
+        taskRows > 0 ||
+        runRows > 0 ||
+        authRows > 0,
+      summary: `deleted=${deleted}${toolRows > 0 ? ` toolUsageDeleted=${toolRows}` : ''}${usageRows > 0 ? ` usageDeleted=${usageRows}` : ''}${changeRows > 0 ? ` changesDeleted=${changeRows}` : ''}${taskRows > 0 ? ` tasksDeleted=${taskRows}` : ''}${runRows > 0 ? ` monitorRunsDeleted=${runRows}` : ''}${authRows > 0 ? ` sessionsDeleted=${auth.sessions} loginsDeleted=${auth.loginTransactions} setupCodesDeleted=${auth.setupCodes}` : ''}${oauth.rows > 0 ? ` oauthDeleted=${oauth.rows}` : ''}${more ? ' more=possible' : ''} retentionDays=${deps.auditRetentionDays}`,
     };
   } catch (error) {
     report = { job: AUDIT_PURGE_JOB, status: 'error', didWork: true, summary: `failed=${errorName(error)}` };

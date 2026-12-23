@@ -320,6 +320,7 @@ export const grantView = z.object({
   groups: z.array(z.string()).nullable(),
   tools: z.array(z.string()).nullable(),
   callBudget: z.number().nullable(),
+  dailyQuota: z.number().nullable().describe('Upstream requests per UTC day for this grant (ADR-0026).'),
   createdAt: z.number(),
 });
 export const grantNarrowing = {
@@ -335,6 +336,7 @@ export const grantCreate = z.strictObject({
   groups: grantNarrowing.groups.default(null),
   tools: grantNarrowing.tools.default(null),
   callBudget: grantNarrowing.callBudget.default(null),
+  dailyQuota: workspaceFields.dailyQuota.default(null),
 });
 export const grantPatch = z
   .strictObject({
@@ -342,6 +344,7 @@ export const grantPatch = z
     groups: grantNarrowing.groups.optional(),
     tools: grantNarrowing.tools.optional(),
     callBudget: grantNarrowing.callBudget.optional(),
+    dailyQuota: workspaceFields.dailyQuota.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
 /** Names are present in pages (`limit`/`cursor`) and left out of the full list. */
@@ -487,6 +490,29 @@ export const usagePage = z.object({
   items: z.array(usageView).describe('Days without calls are left out.'),
 });
 export const toolUsageView = usageView.extend({ tool: z.string() });
+export const userUsageView = usageView.extend({ userId: z.string(), userName: z.string() });
+export const userUsagePage = z.object({
+  from: z.string(),
+  to: z.string(),
+  items: z.array(userUsageView).describe('Days without calls are left out.'),
+});
+export const myUsagePage = z.object({
+  from: z.string(),
+  to: z.string(),
+  workspaces: z.array(
+    z.object({
+      workspace: z.string(),
+      dailyQuota: z.number().nullable().describe('The daily quota of your grant.'),
+      workspaceDailyQuota: z.number().nullable(),
+      usedToday: z.number().describe('Your upstream requests today (UTC).'),
+    }),
+  ),
+  items: z
+    .array(
+      z.object({ workspace: z.string(), day: z.string(), calls: z.number(), upstreamRequests: z.number() }),
+    )
+    .describe('Your own calls per workspace and day. Days without calls are left out.'),
+});
 export const toolUsagePage = z.object({
   from: z.string(),
   to: z.string(),

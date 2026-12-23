@@ -35,6 +35,7 @@ export const getFacets: ToolDefinition = defineTool({
   group: 'search',
   // One search, attribute metadata and the category tree when cold.
   cost: 3,
+  view: true,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveScope(ctx, args);

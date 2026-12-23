@@ -81,6 +81,15 @@ export interface HarnessOptions {
   /** The upstream (default a read-only fake); the write tests pass a writable one. */
   readonly fake?: FakeLiveSearch;
   readonly writesPerHour?: number;
+  /** MCP tasks (ADR-0025) as `serve` runs them, with this limit per task; default off. */
+  readonly tasks?: { readonly maxRunMs?: number };
+  readonly apps?: boolean;
+  /** Awaited before an upstream request is answered; it sees the request's signal. */
+  readonly upstreamGate?: (signal: AbortSignal | undefined) => Promise<void>;
+  /** Search quality monitors (ADR-0022): their tools and routes are on. */
+  readonly monitors?: boolean;
+  /** `LB_WEBHOOK_HOSTS` of the admin API. */
+  readonly webhookHosts?: readonly string[];
 }
 
 export interface Harness extends Seeders {
@@ -127,6 +136,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   const fetchImpl: FetchLike = async (url, init) => {
     const headers = new Headers(init.headers);
     upstreamKeys.push(headers.get('x-api-key') ?? '');
+    await options.upstreamGate?.(init.signal ?? undefined);
     if (upstreamKey !== undefined && headers.has('x-api-key')) headers.set('x-api-key', upstreamKey);
     return fake.fetch(url, { ...init, headers });
   };
@@ -155,6 +165,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
           logger,
           tools: options.tools ?? CORE_TOOLS,
           rateLimiter,
+          ...(options.monitors === true ? { monitors: { webhookHosts: options.webhookHosts ?? [] } } : {}),
           ...(identityForAdmin === undefined
             ? {}
             : {
@@ -174,6 +185,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     random: webCryptoRandom,
     logger,
     tools: options.tools ?? CORE_TOOLS,
+    ...(options.monitors === undefined ? {} : { monitors: options.monitors }),
     limits: { ...DEFAULT_LIMITS, callBudget: options.hardCallBudget ?? 20 },
     ...(options.requestBudget === undefined ? {} : { requestBudget: options.requestBudget }),
     concurrency: 5,
@@ -189,6 +201,15 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     version: 'test',
     ...(options.writesPerHour === undefined ? {} : { writesPerHour: options.writesPerHour }),
     ...(admin === undefined ? {} : { adminRoutes: admin }),
+    ...(options.tasks === undefined
+      ? {}
+      : {
+          tasks: {
+            defer: () => (work: Promise<unknown>) => void work,
+            ...(options.tasks.maxRunMs === undefined ? {} : { maxRunMs: options.tasks.maxRunMs }),
+          },
+        }),
+    ...(options.apps === undefined ? {} : { apps: options.apps }),
     ...(identity === undefined ? {} : { identity }),
     ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
     ...(options.oauthFetch === undefined ? {} : { oauthFetch: options.oauthFetch }),
@@ -252,6 +273,7 @@ export const nodeTarget: Target = {
   async make(options = {}) {
     return makeHarness({
       admin: true,
+      monitors: true,
       throttle: memoryFailureThrottle(new FailureThrottle({ limit: 1_000_000 })),
       rateLimiter: createTokenBucketLimiter({
         perMinute: { token: 100_000, user: 100_000, credential: 100_000 },

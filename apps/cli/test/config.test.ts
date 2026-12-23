@@ -36,6 +36,17 @@ describe('loadConfig (env)', () => {
     expect(loadConfig({})).toMatchObject({ missing: ['LB_ENVIRONMENT_ID', 'LB_API_KEY'] });
   });
 
+  it('fails on malformed or contradictory settings even when a credential is missing (ADR-0024)', () => {
+    const noKey = { LB_ENVIRONMENT_ID: 'lb-test-0000-env' };
+    expect(() => loadConfig({ LB_ENVIRONMENT_ID: 'no spaces allowed' })).toThrow(/environment id/);
+    expect(() => loadConfig({ LB_API_KEY: 'has a space' })).toThrow(/does not look like an API key/);
+    expect(() => loadConfig({ ...noKey, LB_ENVIRONMENT: 'staging' })).toThrow(/production, sandbox/);
+    expect(() => loadConfig({ ...noKey, LB_GROUPS: 'nope' })).toThrow(/Unknown group/);
+    expect(() => loadConfig({ ...noKey, LB_CALL_BUDGET: '1000' })).toThrow(/LB_CALL_BUDGET/);
+    expect(() => loadConfig({ ...noKey, LB_STOREFRONT_PRODUCT_PATH: 'x' })).toThrow(/LB_STOREFRONT_URL/);
+    expect(() => loadConfig({ ...noKey, LB_ADMIN_API_KEY: 'lb-test-admin-key-0001' })).toThrow(/needs both/);
+  });
+
   it('rejects unknown LB_ names, but ignores the live-suite names', () => {
     expect(() => loadConfig({ ...BASE, LB_STORECODE: 'x' })).toThrow(/Unknown setting LB_STORECODE/);
     expect(loadConfig({ ...BASE, LB_LIVE_ENVIRONMENT_ID: 'x' }).kind).toBe('ready');
@@ -115,6 +126,11 @@ defaultScope: guest
       ['guest', '0'],
       ['wholesale', '2'],
     ]);
+    expect((f.scopes[0] as CommerceScope).apiKey?.reveal()).toBe(BASE.LB_API_KEY);
+  });
+
+  it('takes the key of the defaults when a scope leaves apiKey empty', () => {
+    const f = parseConfigFile(yaml.replace('guest: {}', 'guest:\n    apiKey:'), env);
     expect((f.scopes[0] as CommerceScope).apiKey?.reveal()).toBe(BASE.LB_API_KEY);
   });
 
@@ -455,6 +471,16 @@ describe('phase 2 review fixes', () => {
       expect(String(e)).not.toContain('abc');
     }
   });
+  it('runs tasks and the view unless LB_TASKS or LB_APPS is off', () => {
+    const env = { ...base, LB_API_KEY: 'k-12345678' };
+    expect(loadConfig(env)).toMatchObject({ tasks: true, apps: true });
+    expect(loadConfig({ ...env, LB_TASKS: 'OFF', LB_APPS: 'off' })).toMatchObject({
+      tasks: false,
+      apps: false,
+    });
+    expect(() => loadConfig({ ...env, LB_TASKS: 'maybe' })).toThrow(/LB_TASKS/);
+  });
+
   it('accepts LB_CACHE in any case', () => {
     const c = loadConfig({ ...base, LB_API_KEY: 'k-12345678', LB_CACHE: 'OFF' });
     expect(c.kind === 'ready' && c.cache).toBe(false);

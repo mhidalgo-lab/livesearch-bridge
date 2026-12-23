@@ -23,6 +23,7 @@ export interface StalePurged {
   /** OAuth codes, tokens, connections and unused registered clients (ADR-0019), together. */
   readonly oauth: number;
   readonly changes: number;
+  readonly tasks: number;
 }
 
 /** The OAuth rows one `purgeAuthState` call deleted, and whether any kind filled its chunk. */
@@ -39,7 +40,7 @@ export function oauthPurged(
  * sessions, login transactions, setup codes and OAuth state that can no longer be used. Chunk by chunk until nothing is left.
  */
 export async function purgeStaleState(
-  storage: Pick<Storage, 'purgeUsage' | 'purgeToolUsage' | 'purgeAuthState' | 'purgeChanges'>,
+  storage: Pick<Storage, 'purgeUsage' | 'purgeToolUsage' | 'purgeAuthState' | 'purgeChanges' | 'tasks'>,
   now: number,
   days: number,
 ): Promise<StalePurged> {
@@ -67,10 +68,27 @@ export async function purgeStaleState(
   // Changes keep their own retention (ADR-0021: how long one can be undone), whatever the audit retention is.
   let changes = 0;
   for (let n = CHUNK; n >= CHUNK; ) changes += n = await storage.purgeChanges(now, CHUNK);
-  return { usage, toolUsage, sessions, loginTransactions, setupCodes, oauth, changes };
+  // Expired MCP tasks and their stored results (ADR-0025).
+  let tasks = 0;
+  for (let n = CHUNK; n >= CHUNK; ) tasks += n = await storage.tasks.purge(now, CHUNK);
+  return { usage, toolUsage, sessions, loginTransactions, setupCodes, oauth, changes, tasks };
 }
 
 /** `YYYY-MM-DD` in UTC, the day a quota counts in. */
 export function utcDay(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
+}
+
+/** Stored monitor runs older than the audit retention (ADR-0022), chunk by chunk; returns how many. */
+export async function purgeMonitorRuns(
+  storage: Pick<Storage, 'monitors'>,
+  now: number,
+  days: number,
+): Promise<number> {
+  if (!Number.isInteger(days) || days < 1)
+    throw new RangeError('The audit retention is a whole number of days.');
+  const CHUNK = 1000;
+  let runs = 0;
+  for (let n = CHUNK; n >= CHUNK; ) runs += n = await storage.monitors.purgeRuns(now - days * DAY_MS, CHUNK);
+  return runs;
 }

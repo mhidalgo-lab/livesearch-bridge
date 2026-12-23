@@ -30,10 +30,10 @@ invocation; a setting above its ceiling fails the boot, naming the setting.
 | Platform: external subrequests per invocation | 50 | 10 000 |
 | Platform: cron triggers per account | 5 | 1 000 |
 
-The ceiling of 30 upstream requests on Free is below the platform's 50 because the same invocation also makes D1
+The ceiling of 28 upstream requests on Free is below the platform's 50 because the same invocation also makes D1
 queries, and 50 is the limit that binds: a request that authenticates (2 queries), resolves access (1), may read the
-day's usage for `whoami` (1), writes one audit batch per call (at most 10 calls) and takes the daily quota once per
-upstream attempt is 45 of 50 in the worst case. A test keeps this arithmetic true. When a batch runs out of budget the
+day's usage for `whoami` (1), writes one audit batch per call (at most 10 calls), reads monitors for some of them and takes the daily
+quota once per upstream attempt is at most 50. A test keeps this arithmetic true. When a batch runs out of budget the
 remaining calls fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. A tool whose cost is above
 the effective call budget is not offered, and `whoami` lists it by name.
 
@@ -243,17 +243,24 @@ run end to end on the staging account (it had no zone), so they follow the platf
 
 ## Scheduled jobs
 
-The Worker has one cron trigger, `0 * * * *` (every hour, UTC), set in `apps/worker/wrangler.jsonc`. Each run does two
-things, in this order. On an account with no cron trigger left (Workers Free allows 5 per account across all your Workers),
-deploy with `pnpm cf:setup --no-cron`: the Worker then has no jobs, the audit log is never purged and keys are not re-sealed
-by the platform.
+The Worker has two cron triggers, set in `apps/worker/wrangler.jsonc` (Workers Free allows 5 per account across all your
+Workers): `*/5 * * * *` runs the due [search quality monitors](monitors.md), 1 per run on Free and 10 on Paid, and
+`0 * * * *` (every hour, UTC) runs the maintenance jobs below. On an account without two triggers left, deploy with
+`pnpm cf:setup --no-cron`: the Worker then has no jobs, monitors never run, the audit log is never purged and keys are not
+re-sealed by the platform.
+
+A monitor run shares the request limits of a call. On Free one tick has 10 ms of CPU time, which one small monitor fits
+poorly at worst; if ticks are cut off, the run's lease ends after 10 minutes and the next slot is tried.
+
+Each hourly run does two things, in this order.
 
 **Audit purge.** Deletes audit rows older than `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650). A run deletes batches of
 1 000 until none are left, or until it has spent 16 batches (16 000 rows) or 20 seconds; then it reports `partial` with
 `more=possible`, and the next runs clear the rest (up to 384 000 rows a day, more than a busy token writes). The same
 run also deletes the daily and per-tool usage counters older than the retention, and the sign-in state that can no longer
 be used: sessions that ended or expired more than a day ago, login transactions that expired, and setup codes that were
-used or expired more than a day ago (a bounded batch of deletes, three D1 queries).
+used or expired more than a day ago (a bounded batch of deletes, three D1 queries). Monitor runs older than the retention
+go too, up to 1 000 per run.
 
 **Master-key re-seal.** While any stored credential is sealed under a key other than the first one in `LB_MASTER_KEY`,
 each run re-seals up to 100 of them under the first key. This is what `livesearch-bridge rotate-keys` does locally, in
@@ -358,6 +365,9 @@ example a new `serve` host with a different master key); it is the same code the
   600 grants and 600 tokens, all together under that sum): D1's Free plan allows 1 000 statements an invocation. A larger
   database is refused with a message; trim old tokens and users first.
 - The body limit of the server is 1 MiB; a bundle at that size is refused before opening.
+
+To move only some scopes into a Worker that is already in use, or out of one, use
+[`admin scopes export` and `import`](admin.md#moving-scopes-yaml-serve-and-a-worker) instead.
 
 ### The bundle
 

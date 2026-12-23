@@ -1,7 +1,7 @@
 ---
 id: P9-10
 title: doctor for remote servers
-status: todo
+status: done
 depends: [P3-16]
 adr: ADR-0004
 ---
@@ -12,4 +12,4 @@ adr: ADR-0004
 
 ## Acceptance
 
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

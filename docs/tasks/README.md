@@ -14,8 +14,8 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P1-03: CLI: stdio, doctor, snippets, config](phase-1/P1-03-cli.md) | done |
 | [P1-04: Claude Code plugin and Agent Plugins manifests](phase-1/P1-04-plugin.md) | done |
 | [P1-05: CI, security and release pipeline](phase-1/P1-05-ci-release.md) | done |
-| [P1-06: First release 0.1.0](phase-1/P1-06-first-release.md) | todo |
-| [P1-07: Spike follow-ups (storefront)](phase-1/P1-07-spike-follow-ups.md) | todo |
+| [P1-06: First release 0.1.0](phase-1/P1-06-first-release.md) | done |
+| [P1-07: Spike follow-ups (storefront)](phase-1/P1-07-spike-follow-ups.md) | blocked |
 | [P2-01: Tool: list_categories](phase-2/P2-01-tool-list-categories.md) | done |
 | [P2-02: Category names wherever a category path is taken](phase-2/P2-02-category-names-wherever-a-category-path-is-taken.md) | done |
 | [P2-03: Tool: get_search_suggestions](phase-2/P2-03-tool-get-search-suggestions.md) | doing |
@@ -33,7 +33,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P2-15: Response cache](phase-2/P2-15-response-cache.md) | done |
 | [P2-16: Plugin and CLI polish](phase-2/P2-16-plugin-and-cli-polish.md) | done |
 | [P2-17: Evals and descriptions for the new tools](phase-2/P2-17-evals-and-descriptions-for-the-new-tools.md) | doing |
-| [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | doing |
+| [P2-18: Phase 2 review and release 0.2.0](phase-2/P2-18-phase-2-review-and-release-0-2-0.md) | done |
 | [P3-01: Storage interface, schema and migrations](phase-3/P3-01-storage-interface-schema-and-migrations.md) | done |
 | [P3-02: SQLite adapter for Node](phase-3/P3-02-sqlite-adapter-for-node.md) | done |
 | [P3-03: Secrets encryption and master-key rotation](phase-3/P3-03-secrets-encryption-and-master-key-rotation.md) | done |
@@ -49,7 +49,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P3-13: Docker image](phase-3/P3-13-docker-image.md) | done |
 | [P3-14: Authorization and isolation tests](phase-3/P3-14-authorization-and-isolation-tests.md) | done |
 | [P3-15: Security inventories and threat model](phase-3/P3-15-security-inventories-and-threat-model.md) | done |
-| [P3-16: Self-hosting docs, review and release 0.3.0](phase-3/P3-16-self-hosting-docs-review-and-release-0-3-0.md) | doing |
+| [P3-16: Self-hosting docs, review and release 0.3.0](phase-3/P3-16-self-hosting-docs-review-and-release-0-3-0.md) | done |
 | [P4-01: Worker entry, bindings and single-flight boot](phase-4/P4-01-worker-entry-bindings-and-single-flight-boot.md) | done |
 | [P4-02: D1 adapter and shared migration runner](phase-4/P4-02-d1-adapter-and-shared-migration-runner.md) | done |
 | [P4-03: Workers plan presets and per-call budgets](phase-4/P4-03-workers-plan-presets-and-per-call-budgets.md) | done |
@@ -88,7 +88,7 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P7-08: Catalog sync status](phase-7/P7-08-catalog-sync-status.md) | done |
 | [P7-09: Admin deep links](phase-7/P7-09-admin-deep-links.md) | done |
 | [P7-10: Admin data in the diagnostic tools](phase-7/P7-10-admin-data-in-the-diagnostic-tools.md) | done |
-| [P7-11: Admin group: prompts, eval cases, guide and release 0.7.0](phase-7/P7-11-admin-group-prompts-eval-cases-guide-and-release.md) | doing |
+| [P7-11: Admin group: prompts, eval cases, guide and release 0.7.0](phase-7/P7-11-admin-group-prompts-eval-cases-guide-and-release.md) | done |
 | [P8-01: ADR: write pipeline](phase-8/P8-01-adr-write-pipeline.md) | done |
 | [P8-02: Write framework](phase-8/P8-02-write-framework.md) | done |
 | [P8-03: Approval through elicitation and an approval page](phase-8/P8-03-approval-through-elicitation-and-an-approval-pag.md) | done |
@@ -98,16 +98,16 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P8-07: Writes wave 2: merchandising rules](phase-8/P8-07-writes-wave-2-merchandising-rules.md) | done |
 | [P8-08: Sandbox write verification](phase-8/P8-08-sandbox-write-verification.md) | done |
 | [P8-09: Writes: threat model, docs and release 0.8.0](phase-8/P8-09-writes-threat-model-docs-and-release-0-8-0.md) | done |
-| [P9-01: MCP Tasks for long tools](phase-9/P9-01-mcp-tasks-for-long-tools.md) | todo |
-| [P9-02: MCP Apps: charts](phase-9/P9-02-mcp-apps-charts.md) | todo |
-| [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | todo |
-| [P9-04: Self-monitoring with OpenTelemetry](phase-9/P9-04-self-monitoring-with-opentelemetry.md) | todo |
-| [P9-05: OS keychain for local credentials](phase-9/P9-05-os-keychain-for-local-credentials.md) | todo |
-| [P9-06: Config import and export](phase-9/P9-06-config-import-and-export.md) | todo |
-| [P9-07: Per-grant quotas and usage dashboard](phase-9/P9-07-per-grant-quotas-and-usage-dashboard.md) | todo |
-| [P9-08: Tool discovery without credentials](phase-9/P9-08-tool-discovery-without-credentials.md) | todo |
-| [P9-09: Upstream schema drift watch](phase-9/P9-09-upstream-schema-drift-watch.md) | todo |
-| [P9-10: doctor for remote servers](phase-9/P9-10-doctor-for-remote-servers.md) | todo |
+| [P9-01: MCP Tasks for long tools](phase-9/P9-01-mcp-tasks-for-long-tools.md) | done |
+| [P9-02: MCP Apps: charts](phase-9/P9-02-mcp-apps-charts.md) | done |
+| [P9-03: Search quality monitors](phase-9/P9-03-search-quality-monitors.md) | done |
+| [P9-04: Self-monitoring with OpenTelemetry](phase-9/P9-04-self-monitoring-with-opentelemetry.md) | done |
+| [P9-05: OS keychain for local credentials](phase-9/P9-05-os-keychain-for-local-credentials.md) | done |
+| [P9-06: Config import and export](phase-9/P9-06-config-import-and-export.md) | done |
+| [P9-07: Per-grant quotas and usage dashboard](phase-9/P9-07-per-grant-quotas-and-usage-dashboard.md) | done |
+| [P9-08: Tool discovery without credentials](phase-9/P9-08-tool-discovery-without-credentials.md) | done |
+| [P9-09: Upstream schema drift watch](phase-9/P9-09-upstream-schema-drift-watch.md) | done |
+| [P9-10: doctor for remote servers](phase-9/P9-10-doctor-for-remote-servers.md) | done |
 | [P10-01: Threat model final review and fuzzing](phase-10/P10-01-threat-model-final-review-and-fuzzing.md) | todo |
 | [P10-02: Independent security review](phase-10/P10-02-independent-security-review.md) | todo |
 | [P10-03: Performance and cost benchmarks](phase-10/P10-03-performance-and-cost-benchmarks.md) | todo |

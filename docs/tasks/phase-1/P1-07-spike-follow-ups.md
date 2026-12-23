@@ -1,7 +1,7 @@
 ---
 id: P1-07
 title: Spike follow-ups (storefront)
-status: todo
+status: blocked
 depends: [P0-02]
 adr: ADR-0009
 ---
@@ -20,3 +20,5 @@ Open points from the storefront spike (`spikes/livesearch-api/RESULTS.md`).
 - [x] Before any categories tool: cap rows and bytes (`categories` returns every category in one response, tens of
       thousands of rows on a large catalog) and give it a declared cost and paging of its own
 - [ ] Find the exact `page_size` ceiling between 501 and 1000 only if a tool ever needs more than 500 rows
+
+Blocked (2026-12-23): the first two points need a catalog that restricts products or prices by customer group.

@@ -5,7 +5,7 @@ use and run one minimal search.
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Only `whoami` is offered, and it says `LB_CONFIG_MISSING` | `LB_ENVIRONMENT_ID` or `LB_API_KEY` is not set or empty (the message names which). In the plugin: its settings were left blank | Add them in the client's server config, or in the plugin's settings (`/plugin`), then restart the client |
+| Every tool answers `LB_CONFIG_MISSING` | `LB_ENVIRONMENT_ID` or `LB_API_KEY` is not set or empty, or its [keychain entry](configuration.md#os-keychain) cannot be read (the message names which). In the plugin: its settings were left blank | Add them in the client's server config, or in the plugin's settings (`/plugin`), then restart the client |
 | `doctor` warns that the plugin or pinned version differs from the package | The plugin and the npm package were updated separately | Update the older one so both match |
 | Several livesearch servers are connected and answers mix scopes | The assistant picked a server by guess | Name the server or store in your question; the skills ask when it is ambiguous (`/ls-status` lists each) |
 | `Unknown setting LB_…` at start | A misspelled variable | Use a name from [configuration](configuration.md) |
@@ -27,8 +27,10 @@ use and run one minimal search.
 | `LB_AMBIGUOUS: The category matches N categories` | `category_path` is a name that several categories share | Pass one of the candidate paths, or run `list_categories` with `contains` |
 | A catalog change does not show up | The response cache keeps searches 30 s and metadata and categories 10 min | Wait, or start the server with `LB_CACHE=off` |
 | `LB_INPUT_INVALID … Did you mean one of the suggestions in details?` | Filter on an attribute that is not filterable in search | `list_search_attributes`; mark the attribute filterable in search in the admin |
+| A task is `failed`: "ran out of time" or "stopped before the task finished" | On a Cloudflare Worker a [task](tasks.md) has 25 seconds; or the process that ran it ended | Ask for fewer checks, or set `LB_TASKS=off` |
+| `LB_CANCELLED` in the audit log or telemetry | The [task](tasks.md) was cancelled or ran out of time; no further request was sent | Nothing to do |
 | `LB_UPSTREAM_RATE_LIMITED` | Too many requests | Wait; lower `LB_CONCURRENCY` |
-| `LB_BUDGET_EXHAUSTED` | A call needed more requests than `LB_CALL_BUDGET`, the workspace's daily quota is used up, or (on a Cloudflare Worker) the calls of one batch together reached the per-request limit | Narrow the question, send the calls in separate requests, or raise the budget or quota |
+| `LB_BUDGET_EXHAUSTED` | A call needed more requests than `LB_CALL_BUDGET`, the daily quota of the workspace or of your grant is used up, or (on a Cloudflare Worker) the calls of one batch together reached the per-request limit | Narrow the question, send the calls in separate requests, or raise the budget or quota |
 | A tool is missing from the list | Its declared cost is above the call budget | `whoami` names the hidden tools (`hiddenByBudget`); raise the budget if the plan allows |
 
 Logs go to stderr (`LB_LOG_LEVEL=debug` for more). They never contain the key. When you report an issue, include the

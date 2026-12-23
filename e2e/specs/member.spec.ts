@@ -423,7 +423,9 @@ test("Connect without any workspace says so, and Account is the member's own", a
   await visit(page, server, '/admin/connect');
   await expect(page.getByText('You have no workspace to connect to yet')).toBeVisible();
   await visit(page, server, '/admin/me');
-  await expect(page.getByText('You have no access to any workspace yet')).toBeVisible();
+  await expect(
+    page.getByRole('cell', { name: 'You have no access to any workspace yet. Ask an administrator.' }),
+  ).toBeVisible();
   await visit(page, server, '/admin/account');
   await expect(page.getByRole('main')).toContainText(name);
   await expect(page.getByRole('main')).toContainText('member');

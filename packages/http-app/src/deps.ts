@@ -1,13 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { IdentitySettings, KeyRing, ResolveHost } from '@livesearch-bridge/auth';
-import type { Clock, FetchLike, Limits, Logger, Random, ToolDefinition } from '@livesearch-bridge/core';
+import type {
+  Clock,
+  FetchLike,
+  LimiterPool,
+  Limits,
+  Logger,
+  Random,
+  Telemetry,
+  ToolDefinition,
+} from '@livesearch-bridge/core';
 import type { Storage } from '@livesearch-bridge/storage';
 import type { Context, Hono } from 'hono';
 import type { AppEnv } from './env.ts';
 import type { AuthPageRenderer } from './identity-pages.ts';
 import type { RateLimiter } from './ratelimit.ts';
 import type { AuthFailureThrottle } from './throttle.ts';
+
+/** How this host runs MCP tasks (ADR-0025): work that goes on after the response. */
+export interface TaskHost {
+  /** Keeps work running for this request; undefined: this request cannot, so it runs synchronously. */
+  readonly defer: (c: Context<AppEnv>) => ((work: Promise<unknown>) => void) | undefined;
+  /** Longest one task may run here (the platform's limit on background work); unset: none. */
+  readonly maxRunMs?: number;
+  /** Aborted when the host is closing: running tasks stop and are recorded as failed. */
+  readonly stop?: AbortSignal;
+  /** Called when a task's work is over (telemetry flush). */
+  readonly afterTask?: () => Promise<void>;
+}
 
 /** Everything `createApp` needs. The host (Node today, Workers in phase 4) supplies the platform pieces. */
 export interface AppDeps {
@@ -31,6 +52,10 @@ export interface AppDeps {
   readonly requestBudget?: number;
   /** Upstream requests in flight per credential. */
   readonly concurrency: number;
+  /** Search quality monitors (ADR-0022): their read tools are offered. The host also runs them. */
+  readonly monitors?: boolean;
+  /** The per-credential concurrency pool, when the host shares it with the monitor runner. */
+  readonly limiterPool?: LimiterPool;
   /** Writes claimed per hour over the whole deployment (`LB_WRITES_PER_HOUR`, ADR-0021). Default 30. */
   readonly writesPerHour?: number;
   /** Response cache on or off (`LB_CACHE`). */
@@ -87,6 +112,12 @@ export interface AppDeps {
   readonly panel?: Hono<AppEnv>;
   /** Renders the sign-in pages; default: the minimal built-in pages. */
   readonly authPages?: AuthPageRenderer;
+  /** Records tool calls and upstream requests (ADR-0023); the host owns the exporter and flushes it. */
+  readonly telemetry?: Telemetry;
+  /** MCP tasks for the long read tools (ADR-0025). Unset (`LB_TASKS=off`): every call is synchronous. */
+  readonly tasks?: TaskHost;
+  /** The MCP Apps view (ADR-0025; `LB_APPS`). */
+  readonly apps?: boolean;
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }

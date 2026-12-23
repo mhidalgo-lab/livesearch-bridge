@@ -131,6 +131,8 @@ const grantRow = z.strictObject({
   groups: S.grantNarrowing.groups,
   tools: S.grantNarrowing.tools,
   callBudget: S.grantNarrowing.callBudget,
+  /** The grant's daily quota (ADR-0026), written only when set, so a bundle without one imports on older hosts. */
+  dailyQuota: S.workspaceFields.dailyQuota.optional(),
   createdAt: ms,
 });
 const tokenRow = z.strictObject({
@@ -482,6 +484,7 @@ export async function exportBundle(
       groups: g.groups === null ? null : [...g.groups],
       tools: g.tools === null ? null : [...g.tools],
       callBudget: g.callBudget,
+      ...(g.dailyQuota == null ? {} : { dailyQuota: g.dailyQuota }),
       createdAt: g.createdAt,
     })),
     tokens: tokens
@@ -637,7 +640,10 @@ export async function importBundle(
     workspaces: p.workspaces.filter((w) => w.writePolicy !== undefined && w.writePolicy !== 'off').length,
     scopes: p.scopes.filter((s) => s.adminWrites === true).length,
   };
-  const grants: GrantRow[] = p.grants;
+  const grants: GrantRow[] = p.grants.map(({ dailyQuota, ...g }) => ({
+    ...g,
+    ...(dailyQuota == null ? {} : { dailyQuota }),
+  }));
   const tokens: DeviceTokenRow[] = p.tokens;
   const identities: IdentityRow[] = p.identities;
   const audited = (name: string, target: string | null): NewAuditRow => ({

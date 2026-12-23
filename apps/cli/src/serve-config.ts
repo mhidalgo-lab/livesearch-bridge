@@ -11,8 +11,13 @@ import {
   MasterKeyError,
   parseMasterKeys,
 } from '@livesearch-bridge/auth';
-import { DEFAULT_WRITES_PER_HOUR, HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
-import { identityFrom } from '@livesearch-bridge/http-app';
+import {
+  DEFAULT_WRITES_PER_HOUR,
+  HARD_LIMITS,
+  type Limits,
+  type OtlpSettings,
+} from '@livesearch-bridge/core';
+import { identityFrom, otlpFrom, webhookHostsFrom } from '@livesearch-bridge/http-app';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -41,6 +46,8 @@ export const SERVE_ENV_KEYS = [
   'LB_LOG_LEVEL',
   'LB_CONCURRENCY',
   'LB_CACHE',
+  'LB_TASKS',
+  'LB_APPS',
   'LB_CALL_BUDGET',
   'LB_WRITES_PER_HOUR',
   'LB_LIMITS_DEFAULT_ROWS',
@@ -48,6 +55,9 @@ export const SERVE_ENV_KEYS = [
   'LB_LIMITS_RESPONSE_BYTES',
   'LB_LIMITS_TIMEOUT_MS',
   'LB_TEST_ENDPOINT',
+  'LB_OTLP_ENDPOINT',
+  'LB_OTLP_HEADERS',
+  'LB_WEBHOOK_HOSTS',
   // Sign-in and the panel (ADR-0017): the settings, and the three client secrets that also come from a file.
   ...(IDENTITY_SETTING_NAMES as readonly string[]),
   ...(IDENTITY_SECRET_NAMES as readonly string[]).map((n) => `${n}_FILE`),
@@ -77,8 +87,15 @@ export interface ServeConfig {
   /** Writes claimed per hour over the whole deployment (ADR-0021). */
   readonly writesPerHour: number;
   readonly cache: boolean;
+  /** `LB_TASKS` and `LB_APPS` (ADR-0025). */
+  readonly tasks: boolean;
+  readonly apps: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
+  /** `LB_WEBHOOK_HOSTS` (ADR-0022); empty: monitor webhooks are off. */
+  readonly webhookHosts: readonly string[];
+  /** Absent: telemetry is off (ADR-0023). */
+  readonly otlp?: OtlpSettings | undefined;
   /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
   readonly identity: IdentitySettings | undefined;
   /** True when a `LB_*_CLIENT_SECRET_FILE` is readable by group or other (POSIX); `serve` warns. */
@@ -232,8 +249,12 @@ export function loadServeConfig(
     concurrency: int('LB_CONCURRENCY', env['LB_CONCURRENCY'], 5, 25),
     writesPerHour: int('LB_WRITES_PER_HOUR', env['LB_WRITES_PER_HOUR'], DEFAULT_WRITES_PER_HOUR, 1_000),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    tasks: oneOf('LB_TASKS', env['LB_TASKS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    apps: oneOf('LB_APPS', env['LB_APPS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     endpointOverride: endpointOverrideFrom(env),
+    otlp: otlpFrom(env),
+    webhookHosts: webhookHostsFrom(env),
     identity,
     identitySecretFileOpen: ident.open,
   };

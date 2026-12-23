@@ -98,6 +98,8 @@ export function localApp(options: {
   readonly tools: readonly ToolDefinition[];
   readonly logger: Logger;
   readonly fetch?: FetchLike;
+  /** `LB_WEBHOOK_HOSTS`, for monitor webhooks (ADR-0022). */
+  readonly webhookHosts?: readonly string[];
 }): LocalApp {
   const { local, operator } = options;
   const now = systemClock.now();
@@ -134,6 +136,7 @@ export function localApp(options: {
       random: webCryptoRandom,
       logger: options.logger,
       tools: options.tools,
+      monitors: { webhookHosts: options.webhookHosts ?? [] },
     }),
   );
   return app;

@@ -4,7 +4,7 @@
 // variable (THREAT_MODEL T2). The key is read from its `Secret` at one place: the request headers below.
 import { CACHE_TTL_MS } from '../cache.ts';
 import { HARD_LIMITS, type ToolContext, uuidV4 } from '../context.ts';
-import { ErrorCode, LbError } from '../errors.ts';
+import { ErrorCode, isLbError, LbError } from '../errors.ts';
 import { endpointFor, optimizerEndpoint } from '../livesearch/endpoints.ts';
 import { customerGroupHash, type StoreScope, scopeFingerprint } from '../livesearch/scope.ts';
 import type { Logger } from '../logger.ts';
@@ -377,6 +377,28 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
   return runQuery(ctx, storefrontTransport(scope), document, variables, options);
 }
 
+/** `wait`, or LB_CANCELLED as soon as the call is stopped. */
+async function untilStopped(wait: Promise<unknown>, stopped: AbortSignal | undefined): Promise<void> {
+  const cancelled = () => new LbError(ErrorCode.Cancelled, 'The task was cancelled or ran out of time.');
+  if (stopped === undefined) {
+    await wait;
+    return;
+  }
+  if (stopped.aborted) throw cancelled();
+  let stop: () => void = () => undefined;
+  try {
+    await Promise.race([
+      wait,
+      new Promise<never>((_, reject) => {
+        stop = () => reject(cancelled());
+        stopped.addEventListener('abort', stop, { once: true });
+      }),
+    ]);
+  } finally {
+    stopped.removeEventListener('abort', stop);
+  }
+}
+
 /**
  * The shared request engine: response cache, budget spend per attempt, the credential's limiter, retries with
  * backoff, the response cap and the redirect policy. The transport supplies what differs between the APIs.
@@ -392,12 +414,38 @@ export async function runQuery<TData, TVars extends Record<string, unknown>>(
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const jitter = options.jitter ?? Math.random;
   const log = ctx.logger.child({ op: document.name, scope: transport.scopeName });
+  const telemetry = ctx.telemetry ?? ctx.services.telemetry;
+  /** One attempt inside its limiter slot, so a refusal by the limiter is not counted as a request. */
+  const attempted = async (attempt: number): Promise<Attempt> => {
+    const startMs = ctx.clock.now();
+    const seen: { httpStatus?: number } = {};
+    const record = (errorCode: string | undefined) =>
+      telemetry?.upstream({
+        operation: document.name,
+        attempt,
+        startMs,
+        endMs: ctx.clock.now(),
+        httpStatus: seen.httpStatus,
+        errorCode,
+        cacheHit: false,
+      });
+    try {
+      const outcome = await attemptOnce(ctx, transport, document, variables, attempt, log, seen);
+      record(outcome.kind === 'retry' ? outcome.error.code : undefined);
+      return outcome;
+    } catch (error) {
+      record(isLbError(error) ? error.code : ErrorCode.Internal);
+      throw error;
+    }
+  };
   const cache = document.cache === 'none' || options.cache === false ? undefined : ctx.services.responseCache;
   const key = cache === undefined ? undefined : await transport.cacheKey(ctx, document, variables);
   if (cache !== undefined && key !== undefined) {
     const hit = cache.get<QueryResult<TData>>(key);
     if (hit !== undefined) {
       ctx.budget.recordCacheHit(hit.ageMs);
+      const at = ctx.clock.now();
+      telemetry?.upstream({ operation: document.name, attempt: 0, startMs: at, endMs: at, cacheHit: true });
       log.debug('cache hit', { ageMs: hit.ageMs });
       return { ...hit.value, attempts: 0, cachedAgeMs: hit.ageMs };
     }
@@ -408,7 +456,7 @@ export async function runQuery<TData, TVars extends Record<string, unknown>>(
     // Retries only happen within budget: when it runs out, report the upstream failure, not the budget.
     if (lastError && !ctx.budget.canSpend()) throw lastError;
     ctx.budget.spend(1, `${transport.service} ${document.name}`);
-    const outcome = await limiter.run(() => attemptOnce(ctx, transport, document, variables, attempt, log));
+    const outcome = await limiter.run(() => attempted(attempt));
     if (outcome.kind === 'ok') {
       const result = transport.interpret<TData>(outcome.body, attempt);
       // A response with field errors or warnings may be partial: it is returned, never reused.
@@ -427,7 +475,7 @@ export async function runQuery<TData, TVars extends Record<string, unknown>>(
     const delay = Math.max(jitter() * exp, outcome.retryAfterMs ?? 0);
     if (attempt === maxAttempts || delay > MAX_RETRY_AFTER_MS) break;
     log.info('upstream retry', { attempt, code: outcome.error.code, delayMs: Math.round(delay) });
-    await sleep(delay);
+    await untilStopped(sleep(delay), ctx.stopped);
   }
   throw lastError ?? new LbError(ErrorCode.UpstreamUnavailable, `${transport.service} is unavailable.`);
 }
@@ -439,6 +487,7 @@ async function attemptOnce(
   variables: Record<string, unknown>,
   attempt: number,
   log: Logger,
+  seen: { httpStatus?: number },
 ): Promise<Attempt> {
   const { service } = transport;
   const timeoutMs = ctx.limits.requestTimeoutMs;
@@ -480,6 +529,7 @@ async function attemptOnce(
   }
   try {
     const { status } = res;
+    seen.httpStatus = status;
     log.debug('upstream response', { attempt, status, ms: ctx.clock.now() - started });
     if (status >= 200 && status < 300) {
       const cap = Math.min(

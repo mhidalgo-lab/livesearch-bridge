@@ -12,7 +12,9 @@ import {
 import {
   buildMcpServer,
   isScopeName,
+  type MonitorHost,
   ScopeSet,
+  type TaskBackend,
   type ToolCallEvent,
   type ToolDefinition,
   type WriteHost,
@@ -25,8 +27,10 @@ import type { AppDeps } from './deps.ts';
 import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv, Principal } from './env.ts';
 import { httpError } from './http.ts';
+import { monitorHost } from './monitors/host.ts';
 import { parsePassThrough } from './passthrough.ts';
-import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from './tenant.ts';
+import { requestTasks } from './tasks.ts';
+import { type CountingLimiterSource, createRequestBudget, tenantLimiters, usageCounts } from './tenant.ts';
 
 export type { SharedMcpServices } from './call-context.ts';
 
@@ -46,6 +50,8 @@ interface RequestState {
   readonly hiddenWithoutAdmin: readonly string[];
   /** Set when the caller may write (ADR-0021). */
   readonly writes: WriteHost | undefined;
+  /** The monitors the caller may read (ADR-0022). */
+  readonly monitors: MonitorHost | undefined;
   /** The change this request stored, for the audit row of the proposal (one proposing call per request). */
   readonly proposed: { changeId: string | null };
   /** Scope names the call could touch (our own labels). */
@@ -55,11 +61,16 @@ interface RequestState {
   /** Tool name to the declared argument names the caller sent (values are never read here). */
   readonly argNames: ReadonlyMap<string, readonly string[]>;
   readonly usedToday: number;
+  readonly grantUsedToday: number;
   readonly pending: Promise<void>[];
   /** The tools this request calls when it holds nothing but `tools/call` messages: only those are registered. */
   readonly callOnly: ReadonlySet<string> | undefined;
   /** The body holds a `completion/complete` request: only then are the prompt arguments built with completion. */
   readonly completion: boolean;
+  /** Set when this request may create or read tasks (ADR-0025). */
+  tasks?: TaskBackend;
+  /** The body is one `tasks/*` message: nothing else needs to be registered. */
+  readonly bare: boolean;
 }
 
 /** Most JSON-RPC messages one HTTP request may carry (ADR-0015). */
@@ -102,6 +113,12 @@ function asksForCompletion(body: unknown): boolean {
   );
 }
 
+/** True for one `tasks/get`, `tasks/update` or `tasks/cancel` message. */
+function asksForTask(body: unknown): boolean {
+  const method = (body as { method?: unknown } | null)?.method;
+  return typeof method === 'string' && method.startsWith('tasks/');
+}
+
 /** The groups this credential never carries, whatever the grant says (ADR-0021). */
 function withheldGroups(principal: Exclude<Principal, { via: 'session' }>): readonly string[] {
   if (principal.via === 'token') return principal.issuerTrusted ? [] : UNTRUSTED_ISSUER_WITHHOLDS;
@@ -123,6 +140,8 @@ export function mcpRoutes(
   challenge?: (path: string) => string,
 ): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
+  /** Tasks running in this process (ids and abort handles only). */
+  const running = new Map<string, AbortController>();
 
   /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
   const observe = (state: RequestState, event: ToolCallEvent): void => {
@@ -154,7 +173,7 @@ export function mcpRoutes(
             workspaceId: state.access.workspace.id,
             day: utcDay(at),
             calls: 1,
-            upstreamRequests: state.access.dailyQuota === null ? event.upstreamRequests : 0,
+            ...usageCounts(state.access, event.upstreamRequests),
           },
         );
       } catch (error) {
@@ -177,6 +196,9 @@ export function mcpRoutes(
         onToolCall: (event) => observe(state, event),
         ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
         completion: state.completion,
+        tasks: state.tasks,
+        apps: deps.apps === true,
+        bare: state.bare,
       });
     },
     {
@@ -245,6 +267,7 @@ export function mcpRoutes(
           withhold: withheldGroups(principal),
           // Tools whose declared cost is above what one HTTP request may spend could never finish: hidden, not offered.
           hardCallBudget: Math.min(deps.limits.callBudget, deps.requestBudget ?? Number.POSITIVE_INFINITY),
+          monitors: deps.monitors,
         })
       : ({ ok: false } as const);
     // An OAuth token is bound to the workspace of its connection (ADR-0019, P6-02): on any other workspace it is
@@ -312,9 +335,9 @@ export function mcpRoutes(
     const argNames = new Map<string, string[]>();
     for (const call of calls) argNames.set(call.tool, [...(argNames.get(call.tool) ?? []), ...call.names]);
     // `whoami` reports today's use; every other tool ignores it, so the query is made only when it is asked for.
-    const usedToday = calls.some((x) => x.tool === 'whoami')
-      ? (await deps.storage.getUsage(access.workspace.id, utcDay(now))).upstreamRequests
-      : 0;
+    const today = calls.some((x) => x.tool === 'whoami')
+      ? await deps.storage.getUsageToday(access.workspace.id, user.id, utcDay(now))
+      : { workspace: 0, grant: 0 };
 
     // Admin tools need a built scope with a usable admin credential (the resolver judged the stored rows only), and
     // write tools one that also allows writes.
@@ -381,6 +404,10 @@ export function mcpRoutes(
       tools,
       hiddenWithoutAdmin,
       writes,
+      monitors:
+        deps.monitors === true && access.mode === 'stored'
+          ? monitorHost(deps.storage, access.workspace.id, new Set(access.scopes.map((s) => s.scope.id)))
+          : undefined,
       proposed,
       scopeNames,
       keyFingerprint,
@@ -390,18 +417,53 @@ export function mcpRoutes(
         storage: deps.storage,
         clock: deps.clock,
         workspace: access.workspace,
+        grant: { userId: user.id, dailyQuota: access.grantDailyQuota },
         ...(deps.requestBudget === undefined
           ? {}
           : { requestBudget: createRequestBudget(deps.requestBudget) }),
         ...(access.mode === 'pass-through' ? { passThroughUserId: user.id } : { memberUserId: user.id }),
       }),
       argNames,
-      usedToday,
+      usedToday: today.workspace,
+      grantUsedToday: today.grant,
       pending: [],
       // An unreadable body is built in full; the SDK then answers the parse error as before.
       completion: !parsedOk || asksForCompletion(body),
       callOnly: parsedOk && onlyToolCalls(body, calls) ? new Set(calls.map((x) => x.tool)) : undefined,
+      bare: parsedOk && deps.tasks !== undefined && asksForTask(body),
     };
+
+    // Tasks need one message per request (the current protocol has no batches) and a host that can keep working.
+    const defer = parsedOk && !Array.isArray(body) ? deps.tasks?.defer(c) : undefined;
+    if (defer !== undefined) {
+      state.tasks = requestTasks({
+        storage: deps.storage,
+        clock: deps.clock,
+        random: deps.random,
+        logger: deps.logger,
+        userId: user.id,
+        workspaceId: access.workspace.id,
+        principal: JSON.stringify([
+          user.id,
+          access.workspace.id,
+          connection === null ? `token:${tokenId}` : `connection:${connection.id}`,
+          keyFingerprint,
+        ]),
+        tools: new Set(tools.map((t) => t.name)),
+        scopes,
+        running,
+        maxRunMs: deps.tasks?.maxRunMs,
+        stop: deps.tasks?.stop,
+        defer: (work) =>
+          defer(
+            work.then(async () => {
+              // The audit row and counters of the finished call, then whatever the host sends.
+              await Promise.allSettled(state.pending);
+              await deps.tasks?.afterTask?.().catch(() => undefined);
+            }),
+          ),
+      });
+    }
 
     const request = new Request(c.req.url, { method: 'POST', headers: c.req.raw.headers, body: text });
     const response = await handler.fetch(request, {

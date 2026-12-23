@@ -15,6 +15,15 @@ export {
   AdminTokenCache,
   signAdminJwt,
 } from './admin/signer.ts';
+export { UI_EXTENSION, VIEW_MIME_TYPE, VIEW_URI } from './apps/apps.ts';
+export {
+  VIEW_CSP,
+  VIEW_HTML,
+  VIEW_SCRIPT,
+  VIEW_SCRIPT_HASH,
+  VIEW_STYLE,
+  VIEW_STYLE_HASH,
+} from './apps/view.ts';
 export { CACHE_TTL_MS, type CacheClass, ResponseCache, TtlCache } from './cache.ts';
 export {
   cleanCompletion,
@@ -62,6 +71,7 @@ export {
   silentLogger,
   stderrSink,
 } from './logger.ts';
+export type * from './monitors/types.ts';
 export { type FetchLike, noRedirects, outboundFetch } from './outbound.ts';
 export { envelope, newEnvelopeId, UNTRUSTED_NOTICE } from './output/envelope.ts';
 export { DEFAULT_OUTPUT_CAPS, formatRows, MAX_OUTPUT_CAPS, type OutputFormat } from './output/format.ts';
@@ -87,6 +97,33 @@ export {
   type ToolCallEvent,
   toCallToolResult,
 } from './server.ts';
+export { createMemoryTasks, type MemoryTaskBackend } from './tasks/memory.ts';
+export {
+  TASK_LEASE_MS,
+  TASK_MAX_KEPT,
+  TASK_MAX_RUNNING,
+  TASK_MESSAGES,
+  TASK_POLL_MS,
+  TASK_TTL_MS,
+  type TaskBackend,
+  type TaskContext,
+  type TaskWriter,
+} from './tasks/tasks.ts';
+export {
+  createOtlpTelemetry,
+  OTLP_DEFAULTS,
+  type OtlpOptions,
+  type OtlpTelemetry,
+  TELEMETRY_ATTRIBUTES,
+  type TelemetryHost,
+} from './telemetry/otlp.ts';
+export {
+  OtlpSettingError,
+  type OtlpSettings,
+  otlpSettingsFrom,
+  parseOtlpHeaders,
+} from './telemetry/settings.ts';
+export type { CallRecord, CallTelemetry, Telemetry, UpstreamRecord } from './telemetry/telemetry.ts';
 export {
   annotationsFor,
   DEFAULT_GROUPS,
@@ -100,5 +137,12 @@ export {
 export { ARGUMENT_VOCABULARY } from './tools/common.ts';
 export { CORE_TOOLS } from './tools/index.ts';
 export { type ProbeResult, probe } from './tools/probe.ts';
+export {
+  type CheckQuery,
+  type CheckRun,
+  type QueryOutcome,
+  runQueryChecks,
+  savedCheckSchema,
+} from './tools/search/check-search-queries.ts';
 export { USER_AGENT, VERSION } from './version.ts';
 export * from './writes/index.ts';

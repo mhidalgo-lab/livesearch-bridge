@@ -477,6 +477,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
               { header: 'Groups', cell: (g) => listText(g.groups) },
               { header: 'Tools', cell: (g) => listText(g.tools) },
               { header: 'Budget', cell: (g) => (g.callBudget === null ? 'workspace' : String(g.callBudget)) },
+              { header: 'Daily quota', cell: (g) => (g.dailyQuota === null ? 'none' : String(g.dailyQuota)) },
               {
                 header: 'Remove',
                 cell: (g) => (
@@ -658,6 +659,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
       groups: groups.length === 0 ? null : groups,
       tools: tools.length === 0 ? null : tools,
       callBudget: numberOf(form, 'callBudget') ?? null,
+      dailyQuota: numberOf(form, 'dailyQuota') ?? null,
     };
   };
 
@@ -750,6 +752,7 @@ export function registerWorkspaces(ui: Hono, kit: UiKit): void {
                 groups: (grant.groups ?? []).join(' '),
                 tools: (grant.tools ?? []).join('\n'),
                 callBudget: grant.callBudget === null ? '' : String(grant.callBudget),
+                dailyQuota: grant.dailyQuota === null ? '' : String(grant.dailyQuota),
               }}
             />
             <Button>Save</Button>
@@ -900,6 +903,16 @@ function NarrowingFields(props: {
         value={props.values['callBudget']}
         error={e('callBudget')}
         hint={`At most ${ws.callBudget}, the budget of the workspace. Empty uses it.`}
+      />
+      <TextField
+        name="dailyQuota"
+        label="Daily quota (optional)"
+        type="number"
+        min={1}
+        inputmode="numeric"
+        value={props.values['dailyQuota']}
+        error={e('dailyQuota')}
+        hint="Upstream requests per UTC day for this person here, next to the workspace's quota. Empty: no quota of their own."
       />
     </>
   );

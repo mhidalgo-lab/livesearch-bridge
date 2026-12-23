@@ -43,8 +43,8 @@ export const AGENT_PLUGINS_SPEC_VERSION = '1.0.0';
 
 /**
  * The root `mcp.json` (Agent Plugins 1.0.0). The spec forbids secrets in `env`, so the entry carries none: the client
- * supplies LB_ENVIRONMENT_ID and LB_API_KEY (or LB_CONFIG) the way it manages credentials, and the server serves its
- * setup tool until it has them. The settings are described under the manifest's `extensions` entry.
+ * supplies LB_ENVIRONMENT_ID and LB_API_KEY (or LB_CONFIG) the way it manages credentials; until it has them the
+ * server lists its tools and every call says what to set (ADR-0024). The settings are described under the manifest's `extensions` entry.
  */
 export function agentPluginMcpJson(version: string): string {
   return `{

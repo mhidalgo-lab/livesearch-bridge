@@ -7,24 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { liveSettings } from '../live/env.ts';
 import { readonlyFetch } from '../live/readonly-fetch.ts';
 import { endpointFor, type FixedApiKind, scopeHeaders } from '../packages/core/src/index.ts';
-
-const INTROSPECTION = `query LbIntrospection {
-  __schema {
-    queryType { name }
-    mutationType { name }
-    subscriptionType { name }
-    directives { name locations args { name type { ...T } } }
-    types {
-      kind name
-      interfaces { ...T }
-      fields(includeDeprecated: true) { name args { name type { ...T } } type { ...T } }
-      inputFields { name type { ...T } }
-      enumValues(includeDeprecated: true) { name }
-      possibleTypes { name }
-    }
-  }
-}
-fragment T on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }`;
+import { INTROSPECTION } from './introspection.ts';
 
 const settings = liveSettings();
 if (!settings) {

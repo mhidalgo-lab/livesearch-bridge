@@ -292,6 +292,44 @@ describe('admin import', () => {
     await storage.close();
   });
 
+  it('carries a grant quota over (ADR-0026)', async () => {
+    await seed();
+    const source = createSqlStorage(openSqlite(env['LB_DB_PATH'] as string));
+    const [grant] = await source.listGrants();
+    await source.updateGrant(
+      grant?.id ?? '',
+      { dailyQuota: 321 },
+      {
+        audit: {
+          at: Date.now(),
+          requestId: 'seed',
+          userId: null,
+          tokenId: null,
+          workspaceId: null,
+          scopes: [],
+          action: 'admin',
+          name: 'seed',
+          target: null,
+          argNames: [],
+          upstreamRequests: 0,
+          durationMs: 0,
+          outcome: 'ok',
+          keyFingerprint: null,
+        },
+      },
+    );
+    await source.close();
+    const bundle = join(dir, 'q.json');
+    const keyFile = join(dir, 'q-key.txt');
+    expect((await admin(['export', '--out', bundle, '--key-file', keyFile])).code).toBe(0);
+    const target = { LB_DB_PATH: join(dir, 'q-new.db'), LB_MASTER_KEY: masterKey };
+    const r = await admin(['import', '--local', '--bundle', bundle, '--key-file', keyFile], { env: target });
+    expect(r.code, r.err).toBe(0);
+    const storage = createSqlStorage(openSqlite(target.LB_DB_PATH));
+    expect((await storage.listGrants()).map((g) => g.dailyQuota)).toEqual([321]);
+    await storage.close();
+  });
+
   it('sends the secrets in headers only, never in the URL or the body, and reads the secret from the environment', async () => {
     const { bundle, keyFile } = await exported();
     const seen: Array<{ url: string; headers: Headers; body: string }> = [];

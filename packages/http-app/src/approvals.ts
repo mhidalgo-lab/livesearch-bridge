@@ -12,7 +12,7 @@ import {
 import { utcDay } from './audit.ts';
 import { type SharedMcpServices, toolContext, writeHost } from './call-context.ts';
 import type { AppDeps } from './deps.ts';
-import { createRequestBudget, tenantLimiters } from './tenant.ts';
+import { createRequestBudget, tenantLimiters, usageCounts } from './tenant.ts';
 
 export interface ApproveInput {
   readonly change: ChangeRecord;
@@ -75,6 +75,7 @@ export function changeRuntime(deps: AppDeps, shared: SharedMcpServices): ChangeR
           ...(deps.requestBudget === undefined
             ? {}
             : { requestBudget: createRequestBudget(deps.requestBudget) }),
+          grant: { userId: approver, dailyQuota: access.grantDailyQuota },
           memberUserId: approver,
         }),
         hiddenWithoutAdmin: [],
@@ -112,8 +113,7 @@ export function changeRuntime(deps: AppDeps, shared: SharedMcpServices): ChangeR
             workspaceId: access.workspace.id,
             day: utcDay(at),
             calls: 1,
-            // With a quota the attempts were counted one by one when they were admitted.
-            upstreamRequests: access.dailyQuota === null ? admitted : 0,
+            ...usageCounts(access, admitted),
           },
         );
       } catch (failure) {

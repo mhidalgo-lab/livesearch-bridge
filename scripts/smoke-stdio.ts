@@ -59,6 +59,31 @@ try {
       `${name} answers inside the envelope`,
     );
   }
+
+  // Without credentials the server still lists what it offers, and a call says what to set (ADR-0024).
+  const bare = new Client({ name: 'smoke-unconfigured', version: '0.0.0' });
+  try {
+    await bare.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [BIN],
+        env: { PATH: process.env['PATH'] ?? '' },
+        stderr: 'ignore',
+      }),
+    );
+    const listed = await bare.listTools();
+    check(listed.tools.length === 13, `unconfigured tools/list has 13 tools (${listed.tools.length})`);
+    const r = (await bare.callTool({ name: 'whoami', arguments: {} })) as {
+      isError?: boolean;
+      content: Array<{ text?: string }>;
+    };
+    check(
+      r.isError === true && /^LB_CONFIG_MISSING/.test(r.content[0]?.text ?? ''),
+      'unconfigured call answers LB_CONFIG_MISSING',
+    );
+  } finally {
+    await bare.close().catch(() => undefined);
+  }
 } finally {
   await client.close().catch(() => undefined);
   await upstream.close();

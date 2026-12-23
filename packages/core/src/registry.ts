@@ -33,6 +33,8 @@ export interface SelectOptions {
    * group is offered only when it is true; left out, it counts as false (ADR-0021).
    */
   readonly writesAvailable?: boolean;
+  /** The host has search quality monitors for this caller (ADR-0022); left out, their tools are not offered. */
+  readonly monitorsAvailable?: boolean;
 }
 
 /** Every property name anywhere in a JSON Schema. */
@@ -87,6 +89,9 @@ export class ToolRegistry {
     if (!(TOOL_GROUPS as readonly string[]).includes(def.group)) {
       throw new RegistryError(`Tool "${def.name}" has an unknown group "${String(def.group)}".`);
     }
+    if (def.task === true && def.kind !== 'read') {
+      throw new RegistryError(`Tool "${def.name}": only read tools may run as tasks (ADR-0025).`);
+    }
     if (def.kind !== 'read') {
       if (def.group !== 'writes')
         throw new RegistryError(
@@ -130,6 +135,7 @@ export class ToolRegistry {
         (groups === undefined || groups.has(t.group as ToolGroup)) &&
         (t.group !== 'admin' || options.adminAvailable === true) &&
         (t.group !== 'writes' || options.writesAvailable === true) &&
+        (t.requires !== 'monitors' || options.monitorsAvailable === true) &&
         (options.maxCost === undefined || t.cost <= options.maxCost),
     );
   }

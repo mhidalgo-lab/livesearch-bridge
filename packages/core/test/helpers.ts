@@ -4,6 +4,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import {
   buildMcpServer,
   CORE_TOOLS,
+  type MonitorHost,
   type ResponseCache,
   type ToolContext,
   type ToolDefinition,
@@ -20,6 +21,7 @@ export interface ConnectOptions {
   readonly tools?: readonly ToolDefinition[];
   /** Allows writes (ADR-0021). */
   readonly writes?: WriteHost;
+  readonly monitors?: MonitorHost;
   /** Answers an approval prompt; without it the client declares no elicitation. */
   readonly onApproval?: (message: string) => Record<string, unknown>;
 }
@@ -52,6 +54,7 @@ export async function connect(
         ...(options.scopes ? { scopes: options.scopes } : {}),
         ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
         ...(options.writes === undefined ? {} : { writes: options.writes }),
+        ...(options.monitors === undefined ? {} : { monitors: options.monitors }),
       });
       contexts.push(ctx);
       return ctx;

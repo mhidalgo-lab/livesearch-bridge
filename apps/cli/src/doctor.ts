@@ -40,12 +40,21 @@ export async function doctor(
       failures++;
     }
   }
+  // The endpoint is the operator's own setting and holds no credentials; header values are never shown.
+  if (config.otlp !== undefined) {
+    out(
+      `Telemetry: on, sent to ${config.otlp.endpoint} (${config.otlp.headers === undefined ? 'no headers' : 'headers set'}). doctor itself sends none.`,
+    );
+  }
   for (const scope of config.scopes) {
     // Presence and gateway only: never a key, not even a hint.
     const gateway = scope.api === 'optimizer' ? undefined : scope.admin?.gateway;
     out(
       `[${scope.name}] admin credential: ${gateway === undefined ? 'not set' : `set (${gateway} gateway${allowing.includes(scope.name) ? ', writes allowed' : ''})`}`,
     );
+    for (const k of config.keySources ?? []) {
+      if (k.scope === scope.name) out(`[${scope.name}] ${k.key} from: ${k.source}`);
+    }
     const ctx = { ...contextFor(), grantedTools: [] };
     try {
       const result = await whoami.handler({ scope: scope.name, probe: true } as never, ctx);

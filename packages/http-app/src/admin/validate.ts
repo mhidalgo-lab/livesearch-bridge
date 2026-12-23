@@ -20,6 +20,7 @@ import {
   ScopeSet,
   type Secret,
   type StoreScope,
+  type Telemetry,
   type ToolContext,
 } from '@livesearch-bridge/core';
 import type { Audited, CredentialStatus, Storage } from '@livesearch-bridge/storage';
@@ -43,6 +44,7 @@ export interface ValidateDeps {
   readonly storage: Pick<Storage, 'setCredentialStatus'>;
   readonly probe?: ProbeFn;
   readonly fetch: FetchLike;
+  readonly telemetry?: Telemetry;
   readonly clock: Clock;
   readonly random: Random;
   readonly logger: Logger;
@@ -133,7 +135,11 @@ export async function checkKey(
     budget: createBudget(PROBE_BUDGET),
     limits: { ...DEFAULT_LIMITS, callBudget: PROBE_BUDGET, requestTimeoutMs: PROBE_TIMEOUT_MS },
     scopes: new ScopeSet([scope]),
-    services: { fetch: deps.fetch, limiters: new LimiterPool(1) },
+    services: {
+      fetch: deps.fetch,
+      limiters: new LimiterPool(1),
+      ...(deps.telemetry === undefined ? {} : { telemetry: deps.telemetry }),
+    },
     grantedTools: [],
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   });
@@ -242,7 +248,11 @@ export async function checkAdminKey(
     budget: createBudget(PROBE_BUDGET),
     limits: { ...DEFAULT_LIMITS, callBudget: PROBE_BUDGET, requestTimeoutMs: PROBE_TIMEOUT_MS },
     scopes: new ScopeSet([scope]),
-    services: { fetch: deps.fetch, limiters: new LimiterPool(1) },
+    services: {
+      fetch: deps.fetch,
+      limiters: new LimiterPool(1),
+      ...(deps.telemetry === undefined ? {} : { telemetry: deps.telemetry }),
+    },
     grantedTools: [],
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
   });

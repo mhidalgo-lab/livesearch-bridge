@@ -25,3 +25,8 @@ See ADR-0001 for when an ADR is needed.
 | [0019](0019-oauth-authorization-server.md) | OAuth 2.1 authorization server for MCP clients |
 | [0020](0020-admin-read-tier.md) | Admin read tier |
 | [0021](0021-write-pipeline.md) | Write pipeline |
+| [0022](0022-search-quality-monitors.md) | Search quality monitors |
+| [0023](0023-telemetry.md) | Telemetry over OTLP |
+| [0024](0024-discovery-without-credentials-and-os-keychain.md) | Discovery without credentials, and the OS keychain |
+| [0025](0025-mcp-tasks-and-apps.md) | MCP Tasks and MCP Apps |
+| [0026](0026-grant-quotas-and-config-bundle.md) | Per-grant quotas and the encrypted config bundle |

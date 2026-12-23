@@ -7,14 +7,23 @@ import {
   type Clock,
   CORE_TOOLS,
   createLogger,
+  createOtlpTelemetry,
   type FetchLike,
+  LimiterPool,
   type Logger,
+  type OtlpTelemetry,
   outboundFetch,
   systemClock,
   VERSION,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import { type AppEnv, adminRoutes, createApp } from '@livesearch-bridge/http-app';
+import {
+  type AppEnv,
+  adminRoutes,
+  createApp,
+  runDueMonitors,
+  type TickReport,
+} from '@livesearch-bridge/http-app';
 import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
 import { createD1Driver, type D1DatabaseLike } from '@livesearch-bridge/storage-d1';
 import type { Hono } from 'hono';
@@ -33,6 +42,10 @@ export interface Booted {
   readonly ring: KeyRing;
   readonly config: WorkerConfig;
   readonly logger: Logger;
+  /** One tick of the search quality monitors (ADR-0022). */
+  readonly runMonitors: () => Promise<TickReport>;
+  /** Absent: telemetry is off. The fetch handler flushes it after each request (ADR-0023). */
+  readonly telemetry?: OtlpTelemetry | undefined;
 }
 
 export interface BootOptions {
@@ -72,7 +85,25 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   const fetch = options.fetch ?? outboundFetch;
   const clock = options.clock ?? systemClock;
   const { rateLimiter, throttle } = createLimiters(config, env, logger);
+  // No timers: what a request records is sent by its `waitUntil`.
+  const telemetry =
+    config.otlp === undefined
+      ? undefined
+      : createOtlpTelemetry({
+          settings: config.otlp,
+          host: 'worker',
+          version: VERSION,
+          clock,
+          random: webCryptoRandom,
+          logger,
+          fetch: outboundFetch,
+          background: false,
+        });
+  const limiterPool = new LimiterPool(config.concurrency);
   const app = createApp({
+    monitors: true,
+    limiterPool,
+    ...(telemetry === undefined ? {} : { telemetry }),
     storage,
     ring,
     fetch,
@@ -95,7 +126,25 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     rateLimiter,
     throttle,
     version: VERSION,
+    apps: config.apps,
+    ...(config.tasks
+      ? {
+          tasks: {
+            defer: (c) => {
+              try {
+                const platform = c.executionCtx;
+                return (work: Promise<unknown>) => platform.waitUntil(work);
+              } catch {
+                return undefined;
+              }
+            },
+            maxRunMs: TASK_MAX_RUN_MS,
+            ...(telemetry === undefined ? {} : { afterTask: () => telemetry.flush() }),
+          },
+        }
+      : {}),
     adminRoutes: adminRoutes({
+      monitors: { webhookHosts: config.webhookHosts },
       storage,
       ring,
       fetch,
@@ -104,6 +153,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
       logger,
       tools: CORE_TOOLS,
       rateLimiter,
+      ...(telemetry === undefined ? {} : { telemetry }),
       hardCallBudget: Math.min(config.limits.callBudget, config.plan.upstreamRequestsPerHttpRequest),
       ...(config.identity === undefined
         ? {}
@@ -119,8 +169,34 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   });
   for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
-  return { app, storage, ring, config, logger };
+  const runMonitors = (): Promise<TickReport> =>
+    runDueMonitors(
+      {
+        storage,
+        ring,
+        fetch,
+        clock,
+        random: webCryptoRandom,
+        logger,
+        limits: config.limits,
+        requestBudget: config.plan.upstreamRequestsPerHttpRequest,
+        pool: limiterPool,
+        rateLimiter,
+        ...(telemetry === undefined ? {} : { telemetry }),
+        ...(config.identity === undefined ? {} : { publicUrl: config.identity.publicUrl }),
+        // The platform keeps a Worker's requests off private networks; the hosts are the operator's list (ADR-0022).
+        webhook: { hosts: config.webhookHosts, fetch: options.fetch ?? outboundFetch },
+      },
+      { maxRuns: config.plan.monitorsPerTick },
+    );
+  return { app, storage, ring, config, logger, telemetry, runMonitors };
 }
+
+/**
+ * A task goes on in `waitUntil`, which the platform cancels 30 seconds after the response. It is stopped before that, so
+ * it is recorded as failed and its audit row is written (ADR-0025).
+ */
+export const TASK_MAX_RUN_MS = 25_000;
 
 export const BACKOFF_START_MS = 1_000;
 export const BACKOFF_MAX_MS = 60_000;

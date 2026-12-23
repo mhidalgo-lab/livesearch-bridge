@@ -67,6 +67,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
   group: 'diagnostics',
   // Up to 5 pages, plus the category tree when cold and category_path is a name.
   cost: 6,
+  task: true,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveCommerceScope(ctx, args, 'scan_listing_quality');

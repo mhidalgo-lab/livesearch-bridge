@@ -25,10 +25,11 @@ describe('presets', () => {
     expect(plan.callBudget).toBeLessThanOrEqual(plan.upstreamRequestsPerHttpRequest);
   });
 
-  it('free leaves a margin in the 50 D1 queries (the arithmetic of ADR-0016)', () => {
-    // token lookup + last-used + access (3), whoami usage (1), 10 calls, 30 attempts under a quota, 1 refusal read.
-    expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBe(3 + 1 + MAX_CALLS_PER_REQUEST + 30 + 1);
-    expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBeLessThanOrEqual(45);
+  it('free fits the 50 D1 queries (the arithmetic of ADR-0016)', () => {
+    // token lookup + last-used + access (3), whoami usage (1), 10 calls, the monitor list and 6 histories (7), 28
+    // attempts under a quota, 1 refusal read.
+    expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBe(3 + 1 + MAX_CALLS_PER_REQUEST + 7 + 28 + 1);
+    expect(worstCaseD1Queries(PLAN_PRESETS.free)).toBeLessThanOrEqual(50);
   });
 
   it('Free hides exactly the tools whose CPU cost cannot fit 10 ms: two default tools and one admin tool; every other tool fits', () => {
@@ -64,7 +65,7 @@ describe('presets', () => {
     const base = { LB_MASTER_KEY: randomKey() };
     const free = loadWorkerConfig(base);
     expect(free.limits.callBudget).toBe(8);
-    expect(free.plan.upstreamRequestsPerHttpRequest).toBe(30);
+    expect(free.plan.upstreamRequestsPerHttpRequest).toBe(28);
     expect(() => loadWorkerConfig({ ...base, LB_CALL_BUDGET: '9' })).toThrow();
     expect(() => loadWorkerConfig({ ...base, LB_CONCURRENCY: '5' })).toThrow();
     expect(() => loadWorkerConfig({ ...base, LB_LIMITS_TIMEOUT_MS: '15001' })).toThrow();
@@ -206,7 +207,7 @@ async function world(vars: Record<string, string> = {}, quota?: number) {
     }>;
     return list.sort((a, b) => a.id - b.id).map((m) => m.result);
   };
-  return { fake, d1, batch, call, send, mcp };
+  return { fake, d1, batch, call, send, mcp, json, workspaceId: workspace.id };
 }
 
 describe('the Free preset in a request', () => {
@@ -216,16 +217,41 @@ describe('the Free preset in a request', () => {
     const fakeBefore = w.fake.requests.length;
     const out = await w.batch(
       Array.from({ length: 10 }, (_, i) =>
-        w.call(i + 1, 'compare_search_scopes', { phrase: 'tent', customer_groups: ['0', '1', '2'] }),
+        i === 9
+          ? w.call(10, 'search_products', { phrase: 'tent' })
+          : w.call(i + 1, 'compare_search_scopes', { phrase: 'tent', customer_groups: ['0', '1', '2'] }),
       ),
     );
     const upstream = w.fake.requests.length - fakeBefore;
-    expect(upstream).toBe(30);
+    expect(upstream).toBe(28);
     // The hungriest tools Free offers fill the ceiling exactly; running past it is covered in http-app's budget test.
     expect(out.every((r) => r.isError !== true)).toBe(true);
     await expect.poll(() => w.d1.count() - before).toBeLessThanOrEqual(50);
-    // 3 fixed + 10 calls + 30 attempts (a quota counts each) + at most one read of the total.
+    // 3 fixed + 10 calls + 28 attempts (a quota counts each) + at most one read of the total.
     expect(w.d1.count() - before).toBeLessThanOrEqual(worstCaseD1Queries(PLAN_PRESETS.free));
+  });
+
+  it('reads the monitors once for a batch, and one more time per history', async () => {
+    const w = await world({ LB_PLAN: 'free' }, 1_000_000);
+    const { monitor } = await w.json<{ monitor: { id: string } }>('/admin/v1/monitors', 'POST', {
+      workspaceId: w.workspaceId,
+      scope: 'north-scope',
+      name: 'Top',
+      interval: '1h',
+      queries: [{ phrase: 'tent' }],
+    });
+    const before = w.d1.count();
+    const out = await w.batch(
+      Array.from({ length: 10 }, (_, i) =>
+        i < 6
+          ? w.call(i + 1, 'get_monitor_history', { id: monitor.id })
+          : w.call(i + 1, 'compare_search_scopes', { phrase: 'tent', customer_groups: ['0', '1', '2'] }),
+      ),
+    );
+    expect(out.every((r) => r.isError !== true)).toBe(true);
+    // 3 fixed + 10 calls + the list and 6 histories + 12 attempts + at most one read of the total.
+    await expect.poll(() => w.d1.count() - before).toBeGreaterThanOrEqual(3 + 10 + 7 + 12 - 1);
+    expect(w.d1.count() - before).toBeLessThanOrEqual(3 + 10 + 7 + 12 + 1);
   });
 
   it('without a quota the attempts cost no query at all', async () => {

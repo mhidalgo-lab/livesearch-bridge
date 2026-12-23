@@ -107,7 +107,7 @@ A Worker has no local database file, so `admin init` cannot run against it. Inst
 
 | Setting | `free` | `paid` |
 |---|---|---|
-| Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 30 | 900 |
+| Upstream requests per HTTP request (shared by every call in a JSON-RPC batch) | 28 (30 before ADR-0022) | 900 |
 | Call budget ceiling | 8 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
@@ -130,9 +130,10 @@ cover D1 queries. The arithmetic, for one HTTP request, one line per D1 query:
 | Audit row and daily counters of a finished call, written as one D1 batch | 1 per call, at most 10 calls (`MAX_BATCH_MESSAGES`) |
 | Daily quota, one atomic `takeUsage` per upstream attempt (a workspace that has a quota) | 1 per attempt |
 | The first refusal by the quota reads the day's total once; later attempts of the request fail from memory | 1 |
+| Monitors (ADR-0022): the list, read once a request, and the runs of each `get_monitor_history` call | 1, and 1 per such call |
 
-Worst case on Free: 3 + 1 + 10 + 30 + 1 = **45** of 50, and at most 30 of 50 external subrequests (retries are
-attempts, so they count). On Paid: 3 + 1 + 10 + 900 + 1 = 915 of 1 000. `worstCaseD1Queries` in `apps/worker/src/plan.ts`
+Worst case on Free, with 6 `get_monitor_history` calls and 4 that use up the attempts: 3 + 1 + 10 + 7 + 28 + 1 = **50** of
+50, and at most 28 of 50 external subrequests (retries are attempts, so they count). On Paid: 3 + 1 + 10 + 2 + 900 + 1 = 917 of 1 000. `worstCaseD1Queries` in `apps/worker/src/plan.ts`
 computes it and a test keeps the preset honest, so changing a number or adding a query to the path of a request fails
 a test instead of a request in production. A workspace without a quota does not count attempts one by one: the finished
 call adds its attempts to the day in the same batch as its audit row, so its attempts cost no D1 query.
@@ -156,7 +157,7 @@ overshoots: `takeUsage` is still one statement per attempt, and a call's attempt
   below): the composites whose work cannot fit Free's 10 ms are not offered there. `check_search_queries` (cost 20) and
   `diagnose_product_visibility` (cost 9) are hidden on Free, and `whoami` names them; every other tool costs at most 6
   (`scan_listing_quality` and `diagnose_facet` 6, `compare_search_scopes` 4) and stays. Paid hides none. A test pins the
-  hidden pair. The D1 arithmetic is unchanged: it depends on the request ceiling of 30, not on the call budget. On Free
+  hidden pair. The D1 arithmetic is unchanged: it depends on the request ceiling (30 then), not on the call budget. On Free
   a call can still spend up to 8 upstream requests, so one request fills its ceiling of 30 with four calls of the
   most expensive tools.
 
@@ -410,6 +411,6 @@ The scheduled handler is tested by triggering the platform's scheduled event.
 - A refused attempt costs no upstream request and is not counted: the audit row and the day's total count only the
   attempts the request ceiling, the credential rate limit and the quota admitted (`ToolContext.admittedRequests`). The
   per-call budget still counts an attempt when it is made, as before.
-- The Free ceiling (30) is lower than the platform's 50 external subrequests because D1 queries share the invocation's
+- The Free ceiling (28) is lower than the platform's 50 external subrequests because D1 queries share the invocation's
   budget of 50; a Worker that moves its audit trail elsewhere could raise it.
 - A Worker's audit log starts on the day of the move.

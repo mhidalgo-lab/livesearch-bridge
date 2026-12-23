@@ -7,6 +7,7 @@ import {
   createBudget,
   DEFAULT_WRITES_PER_HOUR,
   type LimiterPool,
+  type MonitorHost,
   newRequestId,
   type ResponseCache,
   type ScopeSet,
@@ -30,10 +31,14 @@ export interface CallState {
   readonly access: EffectiveAccess;
   readonly scopes: ScopeSet;
   readonly limiters: CountingLimiterSource;
+  /** The caller's own upstream requests today, for `whoami`. */
+  readonly grantUsedToday?: number;
   readonly hiddenWithoutAdmin: readonly string[];
   readonly usedToday: number;
   /** Set when the caller may write (ADR-0021). */
   readonly writes?: WriteHost | undefined;
+  /** The monitors the caller may read (ADR-0022). */
+  readonly monitors?: MonitorHost | undefined;
 }
 
 export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: CallState): ToolContext {
@@ -55,6 +60,7 @@ export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: Cal
       }),
       ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
       adminTokens: shared.adminTokens,
+      ...(deps.telemetry === undefined ? {} : { telemetry: deps.telemetry }),
     },
     grantedTools: [],
     hiddenByBudget: state.access.hiddenByBudget,
@@ -64,8 +70,11 @@ export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: Cal
       callBudget: state.access.callBudget,
       dailyQuota: state.access.dailyQuota,
       usedToday: state.usedToday,
+      grantDailyQuota: state.access.grantDailyQuota,
+      grantUsedToday: state.grantUsedToday ?? 0,
     },
     ...(state.writes === undefined ? {} : { writes: state.writes }),
+    ...(state.monitors === undefined ? {} : { monitors: state.monitors }),
     ...(deps.endpointOverride === undefined ? {} : { endpointOverride: deps.endpointOverride }),
     admittedRequests: () => admitted,
   };

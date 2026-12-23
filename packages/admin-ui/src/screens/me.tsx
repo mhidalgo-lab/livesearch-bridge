@@ -45,6 +45,15 @@ interface MyGrant {
   personalScopes: string[];
   skippedPersonal: string[];
 }
+interface MyUsage {
+  workspaces: {
+    workspace: string;
+    dailyQuota: number | null;
+    workspaceDailyQuota: number | null;
+    usedToday: number;
+  }[];
+  items: { workspace: string; day: string; calls: number; upstreamRequests: number }[];
+}
 interface MyToken {
   id: string;
   name: string;
@@ -235,20 +244,23 @@ interface MeData {
   tokens: MyToken[] | null;
   scopes: MyScope[] | null;
   sessions: MySession[] | null;
+  usage: MyUsage | null;
 }
 
 async function load(kit: UiKit, c: Context): Promise<MeData> {
-  const [grants, tokens, scopes, sessions] = await Promise.all([
+  const [grants, tokens, scopes, sessions, usage] = await Promise.all([
     kit.api(c, 'GET', '/admin/v1/me/grants'),
     kit.api(c, 'GET', '/admin/v1/me/tokens'),
     kit.api(c, 'GET', '/admin/v1/me/scopes'),
     kit.api(c, 'GET', '/admin/v1/me/sessions?limit=50'),
+    kit.api(c, 'GET', '/admin/v1/me/usage'),
   ]);
   return {
     grants: itemsOf<MyGrant>(grants),
     tokens: itemsOf<MyToken>(tokens),
     scopes: itemsOf<MyScope>(scopes),
     sessions: itemsOf<MySession>(sessions),
+    usage: usage.status === 200 ? (usage.body as MyUsage) : null,
   };
 }
 
@@ -330,6 +342,46 @@ export function registerMe(ui: Hono, kit: UiKit): void {
               Connect a tool
             </LinkButton>
           </p>
+        </Card>
+
+        <Card id="usage" title="My usage">
+          {data.usage === null ? (
+            unavailable('Your usage')
+          ) : (
+            <>
+              <DataTable
+                caption="Your upstream requests today (UTC) against your quota"
+                empty="You have no access to any workspace yet."
+                rows={data.usage.workspaces}
+                columns={[
+                  { header: 'Workspace', cell: (w) => <code>{w.workspace}</code> },
+                  { header: 'Used today', cell: (w) => String(w.usedToday) },
+                  {
+                    header: 'My daily quota',
+                    cell: (w) => (w.dailyQuota === null ? 'none' : `${w.dailyQuota}`),
+                  },
+                  {
+                    header: 'Workspace quota',
+                    cell: (w) => (w.workspaceDailyQuota === null ? 'none' : `${w.workspaceDailyQuota}`),
+                  },
+                ]}
+              />
+              <details class="row-detail">
+                <summary>My last 30 days</summary>
+                <DataTable
+                  caption="Your calls and upstream requests per day"
+                  empty="No calls in the last 30 days."
+                  rows={[...data.usage.items].reverse()}
+                  columns={[
+                    { header: 'Day', cell: (u) => u.day },
+                    { header: 'Workspace', cell: (u) => u.workspace },
+                    { header: 'Calls', cell: (u) => String(u.calls) },
+                    { header: 'Upstream requests', cell: (u) => String(u.upstreamRequests) },
+                  ]}
+                />
+              </details>
+            </>
+          )}
         </Card>
 
         <Card id="tokens" title="My devices and tokens">

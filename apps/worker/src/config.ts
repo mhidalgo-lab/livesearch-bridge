@@ -7,7 +7,7 @@ import {
   MasterKeyError,
   parseMasterKeys,
 } from '@livesearch-bridge/auth';
-import { DEFAULT_WRITES_PER_HOUR, type Limits } from '@livesearch-bridge/core';
+import { DEFAULT_WRITES_PER_HOUR, type Limits, type OtlpSettings } from '@livesearch-bridge/core';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -19,6 +19,8 @@ import {
   limitsFrom,
   list,
   oneOf,
+  otlpFrom,
+  webhookHostsFrom,
 } from '@livesearch-bridge/http-app';
 import { PLAN_NAMES, PLAN_PRESETS, type PlanPreset } from './plan.ts';
 
@@ -38,12 +40,19 @@ export const WORKER_ENV_KEYS = [
   'LB_WRITES_PER_HOUR',
   'LB_CONCURRENCY',
   'LB_CACHE',
+  'LB_TASKS',
+  'LB_APPS',
   'LB_CACHE_MAX_BYTES',
   'LB_LOG_LEVEL',
   'LB_LIMITS_DEFAULT_ROWS',
   'LB_LIMITS_MAX_ROWS',
   'LB_LIMITS_RESPONSE_BYTES',
   'LB_LIMITS_TIMEOUT_MS',
+  // Telemetry (ADR-0023). LB_OTLP_HEADERS is a Worker secret.
+  'LB_OTLP_ENDPOINT',
+  'LB_OTLP_HEADERS',
+  // Search quality monitors (ADR-0022).
+  'LB_WEBHOOK_HOSTS',
   // Sign-in and the panel (ADR-0017). The client secrets are Worker secrets, like LB_MASTER_KEY; there are no `_FILE` forms.
   ...(IDENTITY_SETTING_NAMES as readonly string[]),
 ] as readonly string[];
@@ -72,11 +81,18 @@ export interface WorkerConfig {
   /** Writes claimed per hour over the whole deployment (ADR-0021). */
   readonly writesPerHour: number;
   readonly cache: boolean;
+  /** `LB_TASKS` and `LB_APPS` (ADR-0025). */
+  readonly tasks: boolean;
+  readonly apps: boolean;
   /** Most estimated heap bytes of the response cache: the plan preset, or `LB_CACHE_MAX_BYTES` when lower. */
   readonly cacheMaxBytes: number;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
   readonly identity: IdentitySettings | undefined;
+  /** `LB_WEBHOOK_HOSTS` (ADR-0022); empty: monitor webhooks are off. */
+  readonly webhookHosts: readonly string[];
+  /** Absent: telemetry is off (ADR-0023). */
+  readonly otlp?: OtlpSettings | undefined;
 }
 
 function masterKeysFrom(env: Env): Uint8Array[] {
@@ -192,7 +208,11 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     ),
     writesPerHour: int('LB_WRITES_PER_HOUR', env['LB_WRITES_PER_HOUR'], DEFAULT_WRITES_PER_HOUR, 1_000),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    tasks: oneOf('LB_TASKS', env['LB_TASKS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    apps: oneOf('LB_APPS', env['LB_APPS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     identity,
+    otlp: otlpFrom(env),
+    webhookHosts: webhookHostsFrom(env),
   };
 }

@@ -6,6 +6,7 @@ import type { ToolContext } from '../../context.ts';
 import { ErrorCode, LbError } from '../../errors.ts';
 import { queryAdmin } from '../../graphql/admin-client.ts';
 import { defineDocument } from '../../graphql/document.ts';
+import { trimSlashes } from '../../livesearch/categories.ts';
 import type { AdminScope } from '../../livesearch/scope.ts';
 import type { ToolDefinition } from '../../tool.ts';
 import { defineWriteTool } from '../../writes/define.ts';
@@ -40,7 +41,7 @@ type CategoryTarget = Extract<ChangeTarget, { kind: 'category-rule' }>;
 
 /** The one category the rule list has at this path. */
 async function findCategory(ctx: ToolContext, scope: AdminScope, input: string): Promise<CategoryTarget> {
-  const wanted = input.replace(/^\/+|\/+$/g, '');
+  const wanted = trimSlashes(input);
   const { data, warnings } = await queryAdmin(ctx, scope, FIND_CATEGORY, {}, { cache: false });
   const hits = new Map<string, string>();
   let inherited = false;

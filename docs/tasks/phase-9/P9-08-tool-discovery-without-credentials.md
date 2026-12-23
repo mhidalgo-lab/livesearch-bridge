@@ -1,9 +1,9 @@
 ---
 id: P9-08
 title: Tool discovery without credentials
-status: todo
+status: done
 depends: [P2-18]
-adr: ADR-0005
+adr: ADR-0024
 ---
 
 # P9-08: Tool discovery without credentials
@@ -12,5 +12,5 @@ adr: ADR-0005
 
 ## Acceptance
 
-- [ ] Calls without a key fail with a setup hint
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Calls without a key fail with a setup hint
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

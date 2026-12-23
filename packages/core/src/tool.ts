@@ -55,7 +55,13 @@ export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown
   readonly group: ToolGroup;
   /** Worst-case upstream requests per call, retries excluded (each retry spends the call budget too). */
   readonly cost: number;
+  /** A host feature the tool needs: it is offered only by a host that has it (ADR-0022). */
+  readonly requires?: 'monitors';
   readonly inputSchema: I;
+  /** Runs long enough to be offered as an MCP task to a client that supports it (ADR-0025). Read tools only. */
+  readonly task?: boolean;
+  /** Its structured result can be drawn by the MCP Apps view (ADR-0025). */
+  readonly view?: boolean;
   /** Open output schema (extra properties allowed, ADR-0008). */
   readonly outputSchema?: z.ZodType<O>;
   readonly handler: (input: z.infer<I>, ctx: ToolContext) => Promise<ToolOutput<O>>;

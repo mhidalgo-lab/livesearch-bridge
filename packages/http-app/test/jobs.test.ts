@@ -2,6 +2,7 @@
 // The audit purge job's per-run budget (ADR-0016): it loops until the rows are gone or the budget (database queries,
 // time) is spent, and says `partial` when rows may remain.
 import { KeyRing } from '@livesearch-bridge/auth';
+import type { Storage } from '@livesearch-bridge/storage';
 import { describe, expect, it } from 'vitest';
 import {
   PURGE_CHUNK_ROWS,
@@ -31,6 +32,8 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
     },
     purgeToolUsage: async () => 0,
     purgeChanges: async () => 0,
+    tasks: NO_TASKS,
+    monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
     purgeUsage: async () => 0,
     purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
     appendAudit: async (row: { name: string; target: string | null; outcome: string }) => {
@@ -49,6 +52,9 @@ async function run(rows: number, clock: () => number = () => 1_000_000_000) {
   return { report, calls, remaining, appended };
 }
 
+/** A task store with nothing to purge. */
+const NO_TASKS = { purge: async () => 0 } as unknown as Storage['tasks'];
+
 describe('audit purge job', () => {
   it('also purges the per-tool usage rows, by the retention day', async () => {
     const days: string[] = [];
@@ -56,6 +62,8 @@ describe('audit purge job', () => {
     const storage = {
       purgeAudit: async () => 0,
       purgeChanges: async () => 0,
+      tasks: NO_TASKS,
+      monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
       purgeUsage: async () => 0,
       purgeAuthState: async () => ({ sessions: 0, loginTransactions: 0, setupCodes: 0, ...NO_OAUTH }),
       purgeToolUsage: async (day: string, limit?: number) => {
@@ -85,6 +93,8 @@ describe('audit purge job', () => {
       purgeAudit: async () => 0,
       purgeToolUsage: async () => 0,
       purgeChanges: async () => 0,
+      tasks: NO_TASKS,
+      monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
       purgeUsage: async (day: string, limit?: number) => {
         seen.push(`usage ${day} ${limit}`);
         return 2;
@@ -128,6 +138,8 @@ describe('audit purge job', () => {
         purgeAudit: async () => 0,
         purgeToolUsage: async () => 0,
         purgeChanges: async () => 0,
+        tasks: NO_TASKS,
+        monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
         purgeUsage: async () => 0,
         purgeAuthState: async (_now: number, o?: { limit?: number }) => {
           calls++;
@@ -200,6 +212,8 @@ describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
       },
       purgeToolUsage: async () => 0,
       purgeChanges: async () => 0,
+      tasks: NO_TASKS,
+      monitors: { purgeRuns: async () => 0 } as unknown as Storage['monitors'],
       purgeAuthState: async (_now: number, o?: { limit?: number }) => {
         const n = Math.min(sessions, o?.limit ?? 0);
         sessions -= n;
@@ -215,6 +229,7 @@ describe('purgeStaleState (what `serve` runs next to the audit purge)', () => {
       setupCodes: 0,
       oauth: 0,
       changes: 0,
+      tasks: 0,
     });
     expect(new Set(days)).toEqual(new Set(['2026-05-12']));
     await expect(purgeStaleState(storage, 0, 0)).rejects.toThrow(RangeError);

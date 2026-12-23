@@ -7,8 +7,9 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts in setup mode with only `whoami`. |
-| `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts in setup mode with one tool that says what is missing. |
+| `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts [without credentials](#starting-without-credentials). |
+| `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts [without credentials](#starting-without-credentials). |
+| `LB_API_KEY_KEYCHAIN` / `LB_ADMIN_API_KEY_KEYCHAIN` | | Name of a [keychain entry](#os-keychain) to read the storefront or admin API key from. |
 | `LB_ADMIN_API_KEY` / `LB_ADMIN_PRIVATE_KEY_FILE` / `LB_ADMIN_GATEWAY` | | The optional [admin credential](#admin-credential): the Services Connector API key, the path of its private key file, and `production` (default) or `sandbox`. Key and file go together; one without the other fails startup. |
 | `LB_ADMIN_URL` | | The Commerce admin base URL (https, no query or fragment). When set, admin tools add links to the Live Search admin pages (in structured content only); the links are built from this value only, never from upstream text. The path may use only letters, digits and `. _ ~ - /`: no spaces, percent-encoding or Markdown punctuation. The admin API key must differ from `LB_API_KEY`. The page paths are to-verify (`docs/RESEARCH.md`). |
 | `LB_WRITES` | `off` | `on` or `off`. One of the four switches of [writes](#writes). |
@@ -32,12 +33,87 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_LIMITS_DEFAULT_ROWS` / `LB_LIMITS_MAX_ROWS` | `20` / `100` | Rows per call when `limit` is not given / at most. |
 | `LB_LIMITS_RESPONSE_BYTES` | 4 MiB | Largest upstream response read. |
 | `LB_LIMITS_TIMEOUT_MS` | `20000` | Per-request timeout. |
+| `LB_TASKS` | `on` | `off` answers every call at once. When on, the long read tools run as [MCP tasks](tasks.md) for clients that declare the extension. |
+| `LB_APPS` | `on` | `off` hides the [result view](apps.md) from clients that can render one. |
+| `LB_WEBHOOK_HOSTS` | off | `serve` and the Worker: the hosts a [monitor](monitors.md) webhook may name, comma-separated exact host names. |
+| `LB_OTLP_ENDPOINT` / `LB_OTLP_HEADERS` | off | Sends traces, metrics and logs to an OTLP/HTTP collector. See [telemetry](telemetry.md). `OTEL_*` variables are not read. |
 | `LB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (stderr). |
 | `LB_CACHE` | `on` | `off` (any letter case) turns the response cache off. When on, attribute metadata and the category tree are reused for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; a result says in `_meta` when it used the cache and how old the entry was. |
 | `LB_CONFIG` | | Path to a YAML file (below). With it, `LB_CUSTOMER_GROUP_NAMES`, `LB_STOREFRONT_*` and `LB_OPTIMIZER_*` are refused: set those per scope in the file. Responses with warnings are never cached. |
 | `LB_SCOPE` | | With `LB_CONFIG`: which scope is the default. |
 
 `LB_TEST_ENDPOINT` exists for this project's tests and only accepts a loopback URL.
+
+## Starting without credentials
+
+A registry or a client can see what the server offers before anybody gives it a key (ADR-0024). When
+`LB_ENVIRONMENT_ID` or the key is missing (tenant or view id for Commerce Optimizer), the server starts and lists the
+tools, prompts and resources its settings select. Every call answers `LB_CONFIG_MISSING` naming what is missing, and
+nothing is sent to Adobe. Admin and write tools are not listed in this state.
+
+Only missing credentials do this: a malformed or contradictory setting still stops the server at start, and so does a
+`${NAME}` reference in `LB_CONFIG` to a variable that is not set. `livesearch-bridge doctor` reports what is missing and
+exits 1.
+
+## OS keychain
+
+A key can stay in the operating system's keychain instead of a client configuration file (stdio only; `serve` and the
+Worker keep their own [sealed keys](self-hosting.md)). It is opt-in: name an entry, and the server reads it at start.
+
+Store the key with the system's tool. Each command below asks for the key, so it never appears in your shell history or
+in a process list. `shop` is the entry name you choose (letters, digits, `- _ . @`, up to 128).
+
+macOS (`-w` goes last and prompts):
+
+```sh
+security add-generic-password -U -s livesearch-bridge -a shop -w
+```
+
+Linux (needs `secret-tool`, package `libsecret-tools` or `libsecret`, and a running keyring such as GNOME Keyring or
+KWallet; a server without a desktop session usually has none):
+
+```sh
+secret-tool store --label='livesearch-bridge shop' service livesearch-bridge account shop
+```
+
+Windows, in Windows PowerShell 5.1 (`powershell.exe`, not `pwsh`):
+
+```powershell
+[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]
+$secure = Read-Host -AsSecureString 'API key'
+$plain = [System.Net.NetworkCredential]::new('', $secure).Password
+$entry = New-Object Windows.Security.Credentials.PasswordCredential('livesearch-bridge', 'shop', $plain)
+(New-Object Windows.Security.Credentials.PasswordVault).Add($entry)
+```
+
+Then name the entry instead of giving the key:
+
+```sh
+LB_API_KEY_KEYCHAIN=shop
+LB_ADMIN_API_KEY_KEYCHAIN=shop-admin   # optional; the private key stays a file
+```
+
+```yaml
+defaults:
+  apiKeyKeychain: shop
+  apiKey: ${LB_API_KEY}            # optional: used when the entry cannot be read
+scopes:
+  guest:
+    admin:
+      apiKeyKeychain: shop-admin
+      privateKeyFile: /home/me/.config/lb/admin-key.pem
+```
+
+A scope that sets `apiKey` or `apiKeyKeychain` replaces both of the settings from `defaults`.
+
+Precedence: a readable entry wins over the variable (a warning says the variable is unused). When the entry cannot be
+read, the variable is used if set, with a warning saying why. With neither, a storefront key from the environment is
+just missing ([setup mode](#starting-without-credentials)); an admin key, or a YAML scope with no `apiKey` reference,
+stops the server with the reason. `livesearch-bridge doctor` prints where each key came from, never the key.
+
+The tool is run by its absolute path (`/usr/bin/secret-tool` or the NixOS system path, `/usr/bin/security`, Windows
+PowerShell under `%SystemRoot%`), with no shell and a 15 second limit, so a locked keyring can delay the start. A
+keychain keeps the key out of files; it does not hide it from other programs running as you.
 
 ## YAML: several scopes
 
@@ -58,7 +134,7 @@ tools: [whoami, search_products, get_facets, diagnose_product_visibility, compar
 callBudget: 20
 ```
 
-Scope keys: `environmentId`, `apiKey`, `environment`, `api`, `websiteCode`, `storeCode`, `storeViewCode`,
+Scope keys: `environmentId`, `apiKey`, `apiKeyKeychain`, `environment`, `api`, `websiteCode`, `storeCode`, `storeViewCode`,
 `customerGroup`, `customerGroupNames`, `storefrontUrl`, `storefrontProductPath`, `storefrontSearchPath`,
 `storefrontCategoryPath`. Any scope key may also sit in `defaults`. Top-level keys: `defaults`, `scopes`, `defaultScope`, `tools`, `groups`, `callBudget`.
 
@@ -79,7 +155,7 @@ setup on the team server, the tools and troubleshooting, is [admin tools](admin-
 
 | Setting (env / YAML `admin:` per scope) | Meaning |
 |---|---|
-| `LB_ADMIN_API_KEY` / `apiKey` | The Services Connector API key. In YAML it must be an environment reference such as `${LB_ADMIN_API_KEY}`, like the storefront key. |
+| `LB_ADMIN_API_KEY` / `apiKey`, or `LB_ADMIN_API_KEY_KEYCHAIN` / `apiKeyKeychain` ([keychain](#os-keychain)) | The Services Connector API key. In YAML it must be an environment reference such as `${LB_ADMIN_API_KEY}`, like the storefront key. |
 | `LB_ADMIN_PRIVATE_KEY_FILE` / `privateKeyFile` | Path of the private key, a PKCS#8 PEM (`BEGIN PRIVATE KEY`). The key itself is never a setting. The file is read once at start; a warning goes to stderr when group or others can read it (`chmod 600`). A PKCS#1 key (`BEGIN RSA PRIVATE KEY`) is refused: convert it with `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. |
 | `LB_ADMIN_WRITES` / `writes` | `on`, or `writes: true` in YAML: allow [writes](#writes) on this scope. Off by default. |
 | `LB_ADMIN_GATEWAY` / `gateway` | `production` (default) or `sandbox`: the gateway of the key pair the data space was registered with, not the type of the data space. A wrong choice answers `Authorization failed`; try the other one. |
@@ -239,7 +315,7 @@ an unknown `LB_*` name stops the server from starting.
 | `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per `tools/call` when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
 | `LB_CALL_BUDGET` | `100` | Server ceiling on the upstream requests of one tool call. It defaults to the core hard limit (100) and this variable can only lower it. A workspace (default 20) or grant can be set up to the ceiling and never above it. |
-| `LB_CONCURRENCY`, `LB_CACHE`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
+| `LB_CONCURRENCY`, `LB_CACHE`, `LB_TASKS`, `LB_APPS`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
 
 Every request gets an `X-Request-Id`. The access log (one line per request on stderr) holds method, path without the
 query, status, duration and that id: never tokens, bodies or keys. Bodies over 1 MiB get `413`. Every response has
@@ -277,6 +353,13 @@ clients. Dynamic client registration is not a variable: an owner switches it in 
 counted in the database, and enforced atomically). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`;
 `whoami` shows the workspace, the effective call budget, the quota and today's use, the environment id and store codes,
 but not the storefront key's hint.
+
+**Grant quotas.** A grant can carry its own daily quota (`--daily-quota N`, or the grant's page), counted next to the
+workspace's: a request must fit both, and a request one of them refuses counts against neither. Without a grant quota the
+use of tool calls is still counted, so one set in the afternoon includes the morning's calls (resource reads and
+argument completion count for the person only while a grant quota is set). The count belongs to the person in that
+workspace, not to the grant: removing a grant and giving it again does not restart the day. `whoami` shows the grant
+quota and your use today next to the workspace's.
 
 **Tools the budget hides.** A tool whose declared cost (the most upstream requests one call can make) is above the
 effective call budget is not offered. `whoami` lists those tools by name (`hiddenByBudget`, and a note), on stdio and on

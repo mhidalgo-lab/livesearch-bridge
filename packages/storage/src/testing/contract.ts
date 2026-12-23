@@ -23,8 +23,10 @@ import type {
 } from '../types.ts';
 import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '../types.ts';
 import { changesContract } from './contract-changes.ts';
+import { monitorsContract } from './contract-monitors.ts';
 import { oauthContract } from './contract-oauth.ts';
 import { pagingContract } from './contract-paging.ts';
+import { tasksContract } from './contract-tasks.ts';
 
 export interface ContractTarget {
   /** A storage over a fresh, EMPTY (not migrated) database. */
@@ -260,6 +262,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           await expect(migrate(d)).rejects.toThrow(/newer/);
         }));
 
+      // Every version upgrades through every later one, so the work grows with the square of the versions.
       it('upgrades from every previous schema version to the latest, keeping data', async () => {
         for (let from = 0; from < LATEST_VERSION; from++) {
           await withStorage(
@@ -320,10 +323,14 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'changes',
                   'credentials',
                   'device_tokens',
+                  'grant_usage',
                   'grants',
                   'identities',
                   'login_transactions',
+                  'mcp_tasks',
                   'member_scopes',
+                  'monitor_runs',
+                  'monitors',
                   'oauth_clients',
                   'oauth_codes',
                   'oauth_connections',
@@ -344,7 +351,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             { migrated: false },
           );
         }
-      });
+      }, 60_000);
     });
 
     describe('basics', () => {
@@ -2201,10 +2208,110 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
         expect(await s.takeUsage('w1', '2026-01-02', 10, 10)).toMatchObject({ upstreamRequests: 10 });
         await expect(s.takeUsage('ghost', '2026-01-01', 1, 10)).rejects.toBeInstanceOf(StorageConflictError);
       });
+
+      test('applyScopeImport writes scopes, credentials and audit rows together, or nothing', async (s) => {
+        const write = (scopes: ScopeRow[]) =>
+          s.applyScopeImport({
+            newCredentials: [credential('c1')],
+            changedCredentials: [],
+            newScopes: scopes,
+            changedScopes: [],
+            audits: [newAuditRow(1, { action: 'admin', name: 'config.import' })],
+          });
+        // Two scopes of one name: the whole batch rolls back.
+        await expect(
+          write([scope('a', { credentialId: 'c1' }), scope('b', { name: 'scope-a', credentialId: 'c1' })]),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.listCredentials()).toEqual([]);
+        expect(await s.queryAudit({})).toEqual([]);
+        await write([scope('a', { credentialId: 'c1' })]);
+        await s.applyScopeImport({
+          newCredentials: [],
+          changedCredentials: [
+            credential('c1', { sealed: 'v1.k1.new.new', hint: 'zzzz', updatedAt: T0 + 1 }),
+          ],
+          newScopes: [],
+          changedScopes: [
+            {
+              row: scope('a', { config: '{"x":1}', credentialId: 'c1', updatedAt: T0 + 1 }),
+              expect: scope('a', { credentialId: 'c1' }),
+            },
+          ],
+          audits: [],
+        });
+        // The scope is no longer as the import read it: nothing of the batch stays.
+        await expect(
+          s.applyScopeImport({
+            newCredentials: [credential('c2')],
+            changedCredentials: [],
+            newScopes: [],
+            changedScopes: [
+              {
+                row: scope('a', { credentialId: 'c1', adminWrites: true }),
+                expect: scope('a', { config: '{"x":1}', credentialId: 'c1', adminWrites: true }),
+              },
+            ],
+            audits: [newAuditRow(1, { action: 'admin', name: 'config.import' })],
+          }),
+        ).rejects.toBeInstanceOf(StorageConflictError);
+        expect(await s.getCredential('c2')).toBeUndefined();
+        expect((await s.getScope('a'))?.config).toBe('{"x":1}');
+        expect(await s.getCredential('c1')).toMatchObject({ hint: 'zzzz', status: 'unknown' });
+        expect(await s.queryAudit({})).toHaveLength(1);
+      });
+
+      test('takeQuotas: concurrent takes never pass either limit, and a refusal counts against neither', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        await s.createUser(user('u1'), audit('a'));
+        await s.createUser(user('u2'), audit('a'));
+        const day = '2026-01-01';
+        const take = (who: string, grant: number | null, ws: number | null) =>
+          s.takeQuotas('w1', who, day, 1, { workspace: ws, grant });
+        const first = await Promise.all(Array.from({ length: 30 }, () => take('u1', 4, 10)));
+        expect(first.filter(Boolean)).toHaveLength(4);
+        expect(await s.getUsageToday('w1', 'u1', day)).toEqual({ workspace: 4, grant: 4 });
+        // The workspace is the tighter limit for the next person: their counter stops where the workspace's does.
+        const second = await Promise.all(Array.from({ length: 30 }, () => take('u2', 100, 10)));
+        expect(second.filter(Boolean)).toHaveLength(6);
+        expect(await s.getUsageToday('w1', 'u2', day)).toEqual({ workspace: 10, grant: 6 });
+        // Without a workspace quota both are still counted.
+        expect(await take('u2', 100, null)).toBe(true);
+        expect(await s.getUsageToday('w1', 'u2', day)).toEqual({ workspace: 11, grant: 7 });
+        // A take larger than the quota is refused on the very first row too.
+        expect(await s.takeQuotas('w1', 'u1', '2026-01-02', 5, { workspace: null, grant: 4 })).toBe(false);
+        expect(await s.getUsageToday('w1', 'u1', '2026-01-02')).toEqual({ workspace: 0, grant: 0 });
+      });
+
+      test('per-user usage is written with the call, listed per user and purged with the day totals', async (s) => {
+        await s.createWorkspace(workspace('w1'), [], audit('a'));
+        await s.createUser(user('u1'), audit('a'));
+        const record = (userId: string) =>
+          s.recordToolCall(newAuditRow(1, { action: 'tool', name: 't' }), {
+            workspaceId: 'w1',
+            day: '2026-01-01',
+            calls: 1,
+            upstreamRequests: 2,
+            grant: { userId, upstreamRequests: 2 },
+          });
+        await record('u1');
+        await record('u1');
+        // A user deleted meanwhile adds nothing and does not lose the audit row.
+        await record('gone');
+        const range = { fromDay: '2026-01-01', toDay: '2026-01-01' };
+        expect(await s.listGrantUsage(range)).toMatchObject([
+          { workspaceId: 'w1', userId: 'u1', calls: 2, upstreamRequests: 4 },
+        ]);
+        expect(await s.listGrantUsage({ ...range, userId: 'other' })).toEqual([]);
+        expect(await s.queryAudit({ action: 'tool' })).toHaveLength(3);
+        expect(await s.purgeUsage('2026-01-02')).toBe(2);
+        expect(await s.listGrantUsage(range)).toEqual([]);
+      });
     });
 
     pagingContract(withStorage);
     oauthContract(withStorage);
     changesContract(withStorage);
+    tasksContract(withStorage);
+    monitorsContract(withStorage);
   });
 }

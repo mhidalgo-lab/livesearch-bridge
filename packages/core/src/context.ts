@@ -7,7 +7,9 @@ import type { ResponseCache } from './cache.ts';
 import { ErrorCode, LbError } from './errors.ts';
 import type { ScopeSet } from './livesearch/scope.ts';
 import type { Logger } from './logger.ts';
+import type { MonitorHost } from './monitors/types.ts';
 import type { FetchLike } from './outbound.ts';
+import type { CallTelemetry, Telemetry } from './telemetry/telemetry.ts';
 import type { WriteHost } from './writes/types.ts';
 
 export interface Clock {
@@ -137,6 +139,8 @@ export interface SharedServices {
    * and signs for itself, which is correct and slower.
    */
   readonly adminTokens?: AdminTokenCache;
+  /** Set when the operator configured an OTLP endpoint (ADR-0023). */
+  readonly telemetry?: Telemetry;
 }
 
 /** What `whoami` reports about the workspace a team-server call runs in. Our own configuration, never upstream text. */
@@ -148,6 +152,10 @@ export interface TenantInfo {
   readonly dailyQuota: number | null;
   /** Upstream requests the workspace used so far today (UTC), when the call started. */
   readonly usedToday: number;
+  /** Upstream requests per UTC day for the caller's own grant; null = no quota. */
+  readonly grantDailyQuota?: number | null;
+  /** Upstream requests the caller used in this workspace so far today (UTC), when the call started. */
+  readonly grantUsedToday?: number;
 }
 
 /** The client side of an approval through elicitation (ADR-0021). */
@@ -161,6 +169,8 @@ export interface Interaction {
 }
 
 export interface ToolContext {
+  /** Aborted when nobody wants the call any more (a cancelled or timed-out task, ADR-0025): waits between retries end. */
+  readonly stopped?: AbortSignal;
   readonly requestId: string;
   readonly clock: Clock;
   readonly random: Random;
@@ -186,8 +196,12 @@ export interface ToolContext {
   readonly tenant?: TenantInfo;
   /** Set by a host that allows writes (ADR-0021): where changes are stored and how they are approved. */
   readonly writes?: WriteHost;
+  /** Set by a host that has search quality monitors (ADR-0022), limited to what the caller may read. */
+  readonly monitors?: MonitorHost;
   /** What this request's client can do and answered; set by the MCP server, never by a host or a tool argument. */
   readonly interaction?: Interaction;
+  /** This tool call's telemetry; set by the MCP server from `services.telemetry`. */
+  readonly telemetry?: CallTelemetry;
   /** Test-only upstream override (loopback only, checked by the host). */
   readonly endpointOverride?: string;
   /**

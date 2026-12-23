@@ -27,6 +27,8 @@ use and run one minimal search.
 | `LB_AMBIGUOUS: The category matches N categories` | `category_path` is a name that several categories share | Pass one of the candidate paths, or run `list_categories` with `contains` |
 | A catalog change does not show up | The response cache keeps searches 30 s and metadata and categories 10 min | Wait, or start the server with `LB_CACHE=off` |
 | `LB_INPUT_INVALID … Did you mean one of the suggestions in details?` | Filter on an attribute that is not filterable in search | `list_search_attributes`; mark the attribute filterable in search in the admin |
+| A task is `failed`: "ran out of time" or "stopped before the task finished" | On a Cloudflare Worker a [task](tasks.md) has 25 seconds; or the process that ran it ended | Ask for fewer checks, or set `LB_TASKS=off` |
+| `LB_CANCELLED` in the audit log or a task result | The [task](tasks.md) was cancelled or ran out of time; no further request was sent | Nothing to do |
 | `LB_UPSTREAM_RATE_LIMITED` | Too many requests | Wait; lower `LB_CONCURRENCY` |
 | `LB_BUDGET_EXHAUSTED` | A call needed more requests than `LB_CALL_BUDGET`, the workspace's daily quota is used up, or (on a Cloudflare Worker) the calls of one batch together reached the per-request limit | Narrow the question, send the calls in separate requests, or raise the budget or quota |
 | A tool is missing from the list | Its declared cost is above the call budget | `whoami` names the hidden tools (`hiddenByBudget`); raise the budget if the plan allows |

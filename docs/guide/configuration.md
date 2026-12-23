@@ -33,6 +33,8 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_LIMITS_DEFAULT_ROWS` / `LB_LIMITS_MAX_ROWS` | `20` / `100` | Rows per call when `limit` is not given / at most. |
 | `LB_LIMITS_RESPONSE_BYTES` | 4 MiB | Largest upstream response read. |
 | `LB_LIMITS_TIMEOUT_MS` | `20000` | Per-request timeout. |
+| `LB_TASKS` | `on` | `off` answers every call at once. When on, the long read tools run as [MCP tasks](tasks.md) for clients that declare the extension. |
+| `LB_APPS` | `on` | `off` hides the [result view](apps.md) from clients that can render one. |
 | `LB_OTLP_ENDPOINT` / `LB_OTLP_HEADERS` | off | Sends traces, metrics and logs to an OTLP/HTTP collector. See [telemetry](telemetry.md). `OTEL_*` variables are not read. |
 | `LB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (stderr). |
 | `LB_CACHE` | `on` | `off` (any letter case) turns the response cache off. When on, attribute metadata and the category tree are reused for 10 minutes and identical searches for 30 seconds, per credential, scope and customer group; a result says in `_meta` when it used the cache and how old the entry was. |
@@ -312,7 +314,7 @@ an unknown `LB_*` name stops the server from starting.
 | `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per `tools/call` when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
 | `LB_CALL_BUDGET` | `100` | Server ceiling on the upstream requests of one tool call. It defaults to the core hard limit (100) and this variable can only lower it. A workspace (default 20) or grant can be set up to the ceiling and never above it. |
-| `LB_CONCURRENCY`, `LB_CACHE`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
+| `LB_CONCURRENCY`, `LB_CACHE`, `LB_TASKS`, `LB_APPS`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
 
 Every request gets an `X-Request-Id`. The access log (one line per request on stderr) holds method, path without the
 query, status, duration and that id: never tokens, bodies or keys. Bodies over 1 MiB get `413`. Every response has

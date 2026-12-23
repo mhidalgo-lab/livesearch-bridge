@@ -23,8 +23,8 @@ RUN pnpm install --frozen-lockfile \
  && rm -rf /root/.npm /root/.cache
 
 # ---- runtime: distroless Node 24, no shell, non-root (uid 65532)
-# gcr.io/distroless/nodejs24-debian12:nonroot
-FROM gcr.io/distroless/nodejs24-debian12:nonroot@sha256:14d42e2511532589a7c7e01a753667a74fcc96266e137e8125006b87b0c32d0a
+# gcr.io/distroless/nodejs24-debian13:nonroot
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
 LABEL org.opencontainers.image.title="livesearch-bridge" \
       org.opencontainers.image.description="Unofficial MCP server for Adobe Live Search and Catalog Service. Unofficial, not affiliated with Adobe." \
       org.opencontainers.image.source="https://github.com/mhidalgo-lab/livesearch-bridge" \

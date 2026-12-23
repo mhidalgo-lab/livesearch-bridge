@@ -145,6 +145,8 @@ export interface LiveResourceOptions {
   readonly contextFor: () => ToolContext;
   readonly granted: readonly string[];
   readonly completers: { readonly scope: Completer };
+  /** Set while the host has no configuration: nothing is listed per scope and every read fails with it. */
+  readonly notConfigured?: LbError;
 }
 
 /** `livesearch://scopes` as JSON: our own configuration, never a key (not even its hint) and not the environment id. */
@@ -216,8 +218,11 @@ function categoryRows(nodes: readonly CategoryNode[]): object[] {
  * resource exists only when the caller holds the tool that reads the same data.
  */
 export function registerLiveResources(server: McpServer, options: LiveResourceOptions): void {
-  const { contextFor, granted, completers } = options;
-  const newContext = (): ToolContext => freezeContext({ ...contextFor(), grantedTools: granted });
+  const { contextFor, granted, completers, notConfigured } = options;
+  const newContext = (): ToolContext => {
+    if (notConfigured !== undefined) throw notConfigured;
+    return freezeContext({ ...contextFor(), grantedTools: granted });
+  };
   const scopeFrom = (ctx: ToolContext, variables: Record<string, string | string[]>) => {
     const raw = variables['scope'];
     const name = typeof raw === 'string' ? raw : '';
@@ -230,6 +235,7 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
     return ctx.scopes.get(name);
   };
   const listFor = (suffix: 'attributes' | 'categories', only?: (api: string) => boolean) => () => {
+    if (notConfigured !== undefined) return { resources: [] };
     const ctx = newContext();
     return {
       resources: ctx.scopes
@@ -253,9 +259,15 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
           'The scopes this server can query: name, environment, API, website, store and store view codes, customer group. No keys.',
         mimeType: 'application/json',
       },
-      async (uri: URL) => ({
-        contents: [{ uri: uri.href, mimeType: 'application/json', text: scopesDocument(newContext()) }],
-      }),
+      async (uri: URL) => {
+        try {
+          return {
+            contents: [{ uri: uri.href, mimeType: 'application/json', text: scopesDocument(newContext()) }],
+          };
+        } catch (error) {
+          throw toProtocolError(error);
+        }
+      },
     );
   }
   if (granted.includes(ATTRIBUTES_TOOL)) {

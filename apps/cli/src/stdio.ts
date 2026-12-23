@@ -8,7 +8,6 @@ import {
   createBudget,
   createLogger,
   createOtlpTelemetry,
-  defineTool,
   ErrorCode,
   type FetchLike,
   LbError,
@@ -29,36 +28,37 @@ import {
   webCryptoRandom,
 } from '@livesearch-bridge/core';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { z } from 'zod';
 import { ConfigError, type LoadedConfig, type ServerConfig, writeSwitchWarning } from './config.ts';
 import { LocalWrites, type StoreOpener } from './writes.ts';
 import { openChangeStore } from './writes-store.ts';
 
 export const SETUP_HINT =
-  'Set LB_ENVIRONMENT_ID (the Live Search data space id) and LB_API_KEY (the storefront API key) in the env block of your MCP client, plus LB_STORE_CODE and LB_STORE_VIEW_CODE if your store does not use the defaults, then restart the server. See docs/guide/configuration.md.';
+  'Set LB_ENVIRONMENT_ID (the Live Search data space id) and LB_API_KEY (the storefront API key, or LB_API_KEY_KEYCHAIN) in the env block of your MCP client, plus LB_STORE_CODE and LB_STORE_VIEW_CODE if your store does not use the defaults, then restart the server. See docs/guide/configuration.md.';
 
-/** The only tool of an unconfigured server: it says what to set, naming what is missing (never a value). */
-export function setupToolFor(missing: readonly string[] = []): ToolDefinition {
+/** What every call of an unconfigured server answers: what to set, naming what is missing (never a value). */
+export function notConfiguredError(missing: readonly string[] = []): LbError {
   const hint =
     missing.length === 0
       ? SETUP_HINT
       : `Missing: ${missing.join(', ')}. ${SETUP_HINT} In the Claude Code plugin, run /plugin, open livesearch-bridge and fill in its settings (environment id and API key), then restart.`;
-  return defineTool({
-    name: 'whoami',
-    title: 'Check connection and scope',
-    description:
-      'Show which Live Search data space and store this server searches as. This server is not configured yet: the result explains which settings to add. Not paged.',
-    kind: 'read',
-    group: 'core',
-    cost: 0,
-    inputSchema: z.object({}),
-    async handler() {
-      throw new LbError(ErrorCode.ConfigMissing, 'livesearch-bridge is not configured yet.', { hint });
-    },
-  }) as unknown as ToolDefinition;
+  return new LbError(ErrorCode.ConfigMissing, 'livesearch-bridge is not configured yet.', { hint });
 }
 
-export const setupTool: ToolDefinition = setupToolFor();
+/**
+ * The configuration an unconfigured server lists its tools from (ADR-0024): no admin credential and no writes, so
+ * neither group is offered whatever the settings say.
+ */
+export function discoveryConfig(preview: ServerConfig): ServerConfig {
+  const { writes: _writes, ...rest } = preview;
+  return {
+    ...rest,
+    scopes: preview.scopes.map((scope) => {
+      if (scope.api === 'optimizer') return scope;
+      const { admin: _admin, ...without } = scope;
+      return without;
+    }),
+  };
+}
 
 function checkedRegistry(config: ServerConfig): ToolRegistry {
   const registry = new ToolRegistry();
@@ -169,49 +169,26 @@ export interface StdioHandle {
   close(): Promise<void>;
 }
 
+/** The fetch of an unconfigured server. Nothing reaches it: `notConfigured` fails every call first. */
+const refusingFetch: FetchLike = async () => {
+  throw new Error('not configured: no request is sent');
+};
+
 export function startStdio(
   config: LoadedConfig,
   options: { fetch?: FetchLike; logger?: Logger } = {},
 ): StdioHandle {
   const logger = options.logger ?? createLogger({ level: config.logLevel });
   if (config.kind === 'setup') {
-    logger.warn('not configured: serving the setup tool only', { missing: config.missing, hint: SETUP_HINT });
-    const ctx = contextFactory(
-      {
-        kind: 'ready',
-        source: 'env',
-        scopes: [
-          {
-            name: 'setup',
-            environmentId: 'not-configured',
-            environment: 'production',
-            api: 'catalog-service',
-            websiteCode: 'base',
-            storeCode: 'main_website_store',
-            storeViewCode: 'default',
-            customerGroup: '0',
-            credentialId: 'setup',
-          },
-        ],
-        defaultScope: 'setup',
-        cache: false,
-        tools: undefined,
-        groups: ['core'],
-        limits: {
-          defaultRows: 1,
-          maxRows: 1,
-          maxOutputRows: 1,
-          maxResponseBytes: 65_536,
-          requestTimeoutMs: 1_000,
-          callBudget: 0,
-        },
-        concurrency: 1,
-        logLevel: config.logLevel,
-        endpointOverride: undefined,
-      },
-      { fetch: async () => new Response(null, { status: 503 }), logger },
-    );
-    return serveStdio(() => buildMcpServer({ tools: [setupToolFor(config.missing)], contextFor: ctx }));
+    logger.warn('not configured: tools are listed, every call fails', {
+      missing: config.missing,
+      hint: SETUP_HINT,
+    });
+    const preview = discoveryConfig(config.preview);
+    const tools = selectTools(preview);
+    const contextFor = contextFactory(preview, { fetch: refusingFetch, logger });
+    const notConfigured = notConfiguredError(config.missing);
+    return serveStdio(() => buildMcpServer({ tools, contextFor, notConfigured }));
   }
   const tools = selectTools(config);
   if (config.endpointOverride !== undefined) {

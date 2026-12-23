@@ -95,43 +95,87 @@ describe('stdio', () => {
     }
   }, 30_000);
 
-  it('serves only the setup tool when unconfigured', async () => {
+  const unconfigured = async (env: Record<string, string>) => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: ['--conditions=source', ENTRY],
-      env: { PATH: process.env['PATH'] ?? '' },
+      env: { PATH: process.env['PATH'] ?? '', LB_TEST_ENDPOINT: endpoint, ...env },
       stderr: 'ignore',
     });
     const client = new Client({ name: 'e2e', version: '0.0.0' });
     await client.connect(transport);
-    const tools = await client.listTools();
-    expect(tools.tools.map((t) => t.name)).toEqual(['whoami']);
-    const r = (await client.callTool({ name: 'whoami', arguments: {} })) as {
+    return client;
+  };
+  const call = async (client: Client, name: string, args: Record<string, unknown> = {}) =>
+    (await client.callTool({ name, arguments: args })) as {
       content: Array<{ text: string }>;
       isError?: boolean;
     };
-    expect(r.isError).toBe(true);
-    expect(r.content[0]?.text).toMatch(/^LB_CONFIG_MISSING/);
+
+  it('lists tools, prompts and resources without credentials and sends nothing (ADR-0024)', async () => {
+    const configured = await unconfigured({
+      LB_ENVIRONMENT_ID: FAKE_ENVIRONMENT_ID,
+      LB_API_KEY: FAKE_API_KEY,
+    });
+    const names = (await configured.listTools()).tools.map((t) => t.name);
+    const prompts = (await configured.listPrompts()).prompts.map((p) => p.name);
+    const resources = (await configured.listResources()).resources.map((r) => r.uri);
+    const templates = (await configured.listResourceTemplates()).resourceTemplates.map((r) => r.uriTemplate);
+    await configured.close();
+
+    const before = fake.requests.length;
+    const client = await unconfigured({});
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(names);
+    expect((await client.listPrompts()).prompts.map((p) => p.name)).toEqual(prompts);
+    expect((await client.listResourceTemplates()).resourceTemplates.map((r) => r.uriTemplate)).toEqual(
+      templates,
+    );
+    // The reference texts and the scope list; nothing per scope, since there is none.
+    const listed = (await client.listResources()).resources.map((r) => r.uri);
+    expect(listed).toEqual(resources.filter((uri) => !uri.startsWith('livesearch://scopes/')));
+    for (const [name, args] of [
+      ['whoami', {}],
+      ['search_products', { phrase: 'tent' }],
+      ['get_product', {}],
+    ] as const) {
+      const r = await call(client, name, args);
+      expect(r.isError).toBe(true);
+      expect(r.content[0]?.text).toMatch(/^LB_CONFIG_MISSING/);
+      expect(r.content[0]?.text).toContain('Missing: LB_ENVIRONMENT_ID, LB_API_KEY');
+    }
+    for (const uri of ['livesearch://scopes', 'livesearch://scopes/default/categories']) {
+      await expect(client.readResource({ uri })).rejects.toThrow(/LB_CONFIG_MISSING/);
+    }
+    const reference = await client.readResource({ uri: 'livesearch://reference/sort' });
+    expect(reference.contents).toHaveLength(1);
+    const completion = await client.complete({
+      ref: { type: 'ref/resource', uri: 'livesearch://scopes/{scope}/attributes' },
+      argument: { name: 'scope', value: '' },
+    });
+    expect(completion.completion.values).toEqual([]);
     await client.close();
+    expect(fake.requests.length).toBe(before);
   });
 
   it('explains what is missing when the data space id is set but the key is empty', async () => {
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: ['--conditions=source', ENTRY],
-      env: { PATH: process.env['PATH'] ?? '', LB_ENVIRONMENT_ID: FAKE_ENVIRONMENT_ID, LB_API_KEY: '' },
-      stderr: 'ignore',
-    });
-    const client = new Client({ name: 'e2e', version: '0.0.0' });
-    await client.connect(transport);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['whoami']);
-    const r = (await client.callTool({ name: 'whoami', arguments: {} })) as {
-      content: Array<{ text: string }>;
-      isError?: boolean;
-    };
+    const client = await unconfigured({ LB_ENVIRONMENT_ID: FAKE_ENVIRONMENT_ID, LB_API_KEY: '' });
+    const r = await call(client, 'whoami');
     expect(r.isError).toBe(true);
     expect(r.content[0]?.text).toMatch(/^LB_CONFIG_MISSING/);
     expect(r.content[0]?.text).toContain('Missing: LB_API_KEY');
+    await client.close();
+  });
+
+  it('offers no admin or write tool without the storefront credential', async () => {
+    const client = await unconfigured({
+      LB_ENVIRONMENT_ID: FAKE_ENVIRONMENT_ID,
+      LB_GROUPS: 'core,search,admin,writes',
+      LB_WRITES: 'on',
+    });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain('search_products');
+    expect(names).not.toContain('list_synonyms');
+    expect(names).not.toContain('create_synonym_group');
     await client.close();
   });
 });

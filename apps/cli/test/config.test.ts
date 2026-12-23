@@ -36,6 +36,17 @@ describe('loadConfig (env)', () => {
     expect(loadConfig({})).toMatchObject({ missing: ['LB_ENVIRONMENT_ID', 'LB_API_KEY'] });
   });
 
+  it('fails on malformed or contradictory settings even when a credential is missing (ADR-0024)', () => {
+    const noKey = { LB_ENVIRONMENT_ID: 'lb-test-0000-env' };
+    expect(() => loadConfig({ LB_ENVIRONMENT_ID: 'no spaces allowed' })).toThrow(/environment id/);
+    expect(() => loadConfig({ LB_API_KEY: 'has a space' })).toThrow(/does not look like an API key/);
+    expect(() => loadConfig({ ...noKey, LB_ENVIRONMENT: 'staging' })).toThrow(/production, sandbox/);
+    expect(() => loadConfig({ ...noKey, LB_GROUPS: 'nope' })).toThrow(/Unknown group/);
+    expect(() => loadConfig({ ...noKey, LB_CALL_BUDGET: '1000' })).toThrow(/LB_CALL_BUDGET/);
+    expect(() => loadConfig({ ...noKey, LB_STOREFRONT_PRODUCT_PATH: 'x' })).toThrow(/LB_STOREFRONT_URL/);
+    expect(() => loadConfig({ ...noKey, LB_ADMIN_API_KEY: 'lb-test-admin-key-0001' })).toThrow(/needs both/);
+  });
+
   it('rejects unknown LB_ names, but ignores the live-suite names', () => {
     expect(() => loadConfig({ ...BASE, LB_STORECODE: 'x' })).toThrow(/Unknown setting LB_STORECODE/);
     expect(loadConfig({ ...BASE, LB_LIVE_ENVIRONMENT_ID: 'x' }).kind).toBe('ready');

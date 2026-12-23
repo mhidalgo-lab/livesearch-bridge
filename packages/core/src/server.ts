@@ -60,6 +60,12 @@ export interface BuildServerOptions {
    * declared, so `initialize` and `prompts/list` answer as before.
    */
   readonly completion?: boolean;
+  /**
+   * The host cannot serve any call yet (ADR-0024: no credentials configured). The server lists its tools, prompts and
+   * resources as usual, but every tool call and every read that needs a scope fails with this error before anything
+   * is validated or sent, and completion suggests nothing.
+   */
+  readonly notConfigured?: LbError;
 }
 
 type JsonSchemaOptions = Parameters<StandardSchemaWithJSON['~standard']['jsonSchema']['input']>[0];
@@ -165,6 +171,14 @@ function completableArguments(
   return z.object(shape);
 }
 
+const none: Completer = async () => [];
+const NO_COMPLETERS: Record<CompletionKind, Completer> = Object.freeze({
+  scope: none,
+  customer_group: none,
+  attribute: none,
+  category_path: none,
+});
+
 const APPROVAL_KEY = 'approval';
 
 /**
@@ -230,6 +244,7 @@ export function buildMcpServer({
   onToolCall,
   callOnly,
   completion = true,
+  notConfigured,
 }: BuildServerOptions): McpServer {
   const server = new McpServer(
     { name: info.name, version: info.version },
@@ -280,6 +295,7 @@ export function buildMcpServer({
           }
         };
         try {
+          if (notConfigured !== undefined) throw notConfigured;
           const out = await def.handler(parseInput(def, input), ctx);
           logger.debug('tool ok', { ms: ctx.clock.now() - started, requests: ctx.budget.used });
           observe('ok', null);
@@ -297,7 +313,7 @@ export function buildMcpServer({
     );
   }
   if (slim) return server;
-  const completers = createCompleters(contextFor, granted);
+  const completers = notConfigured === undefined ? createCompleters(contextFor, granted) : NO_COMPLETERS;
   const prompts = availablePrompts(granted);
   if (!completion && prompts.some((p) => p.completions !== undefined)) {
     server.server.registerCapabilities({ completions: {} });
@@ -332,6 +348,11 @@ export function buildMcpServer({
       async (uri: URL) => ({ contents: [{ uri: uri.href, mimeType: res.mimeType, text: res.text }] }),
     );
   }
-  registerLiveResources(server, { contextFor, granted, completers });
+  registerLiveResources(server, {
+    contextFor,
+    granted,
+    completers,
+    ...(notConfigured === undefined ? {} : { notConfigured }),
+  });
   return server;
 }

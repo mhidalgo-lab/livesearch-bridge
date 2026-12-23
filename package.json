@@ -31,6 +31,7 @@
     "cf:setup": "node scripts/cf-setup.ts",
     "check:self-hosting": "node scripts/check-self-hosting.ts",
     "schema:snapshot": "node scripts/livesearch-schema.ts",
+    "schema:drift": "node scripts/schema-drift.ts",
     "e2e": "node --conditions=source node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts",
     "e2e:zap": "node e2e/zap.ts",
     "docs:screenshots": "pnpm build && LB_E2E_SCREENSHOTS=1 pnpm e2e --project=desktop --grep @screenshots"

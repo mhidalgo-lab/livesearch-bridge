@@ -202,3 +202,25 @@ LB_LIVE_ENVIRONMENT_ID=… LB_LIVE_API_KEY=… [LB_LIVE_ENVIRONMENT=sandbox] [LB
 It uses `live/readonly-fetch.ts`, which only allows POSTed queries to the fixed Live Search hosts. Assertions are
 about shape; nothing a store returns is printed. Against a client's sandbox, run it only locally. `live.yml` (manual)
 is for a dedicated demo sandbox and stays unconfigured until one exists.
+
+## Schema drift watch
+
+`pnpm schema:drift` introspects the live schemas and compares them with the snapshots in `scripts/fixtures`. It uses
+the live suite's settings and read-only fetch, writes nothing and prints only names from the schema.
+
+```sh
+LB_LIVE_ENVIRONMENT_ID=… LB_LIVE_API_KEY=… [LB_LIVE_ENVIRONMENT=sandbox] pnpm schema:drift
+# also the admin schema, with its own key pair:
+LB_LIVE_ADMIN_API_KEY=… LB_LIVE_ADMIN_PRIVATE_KEY_FILE=/path/key.pem [LB_LIVE_ADMIN_GATEWAY=sandbox] …
+```
+
+Changes are sorted into three lists: breaking for our documents (a document no longer validates; something we select or
+send was removed or changed incompatibly; a write input got a field a write would not send back), for review (it
+touches what we use without breaking it) and the rest. Exit 1 on a breaking change, 2 when a schema cannot be read, 0
+otherwise, also when no key is set. What counts as used comes from the documents themselves; every field of an input
+type we send counts, sent or not. To accept a change, refresh the snapshot (`pnpm schema:snapshot`, or the admin spike's
+`--schema`), review it and run the contract test.
+
+`schema-drift.yml` runs it every Monday in the `live` environment (secrets `LB_LIVE_ENVIRONMENT_ID`, `LB_LIVE_API_KEY`
+and, optionally, `LB_LIVE_ADMIN_API_KEY` and `LB_LIVE_ADMIN_PRIVATE_KEY`). If that environment has required reviewers,
+each run waits for one.

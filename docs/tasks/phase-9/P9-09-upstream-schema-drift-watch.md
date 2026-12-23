@@ -1,7 +1,7 @@
 ---
 id: P9-09
 title: Upstream schema drift watch
-status: todo
+status: doing
 depends: [P0-03]
 adr: ADR-0007
 ---
@@ -12,5 +12,8 @@ A weekly job compares the live schema with the committed snapshot and reports ch
 
 ## Acceptance
 
-- [ ] Runs only where a sandbox key is configured
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] Runs only where a sandbox key is configured
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+
+Open: the first run against a sandbox (`pnpm schema:drift`, see `docs/dev/testing.md`). No changeset: the npm package
+does not change.

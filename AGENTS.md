@@ -34,13 +34,14 @@ pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
    name in a test, and sent only by `applyChange` for an approved change (ADR-0021).
 3. **No module-level request state.** Everything a call needs arrives in its frozen `ToolContext`. Caches shared
    across calls live in `SharedServices` and are keyed by scope.
-4. **No secrets as tool arguments.** Credentials come from configuration only; the registry refuses secret-like
+4. **No secrets as tool arguments.** Credentials come from configuration only (on stdio also from the OS keychain entry
+   the configuration names, ADR-0024); the registry refuses secret-like
    argument names. Never log or echo a key: wrap it in `Secret` and use `hint()`.
 5. **stdout is the protocol.** Logs go to stderr through the logger.
 6. **Every upstream string goes inside the envelope** (ADR-0008). Use `shapeResult`; never put catalog text in a
    summary, note or error message outside an `<untrusted-data>` block. The hostile tests check every tool.
 7. **Outbound requests only through `outbound.ts`** and only to the fixed hosts in `livesearch/endpoints.ts` (plus the one ADR-0013 pattern for
-   Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), to the client metadata hosts the operator lists for OAuth (ADR-0019, `LB_OAUTH_CLIENT_METADATA_HOSTS`), to the one OTLP endpoint of ADR-0023 (`LB_OTLP_ENDPOINT`, fixed when the configuration loads), or a loopback test endpoint. No redirects followed; responses capped before parsing.
+   Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), to the client metadata hosts the operator lists for OAuth (ADR-0019, `LB_OAUTH_CLIENT_METADATA_HOSTS`), to the one OTLP endpoint of ADR-0023 (`LB_OTLP_ENDPOINT`, fixed when the configuration loads), to the workspace URL a person gives to `doctor --remote` (ADR-0024), or a loopback test endpoint. No redirects followed; responses capped before parsing.
 8. **Declared cost is a ceiling** (ADR-0009). A tool's `cost` is the most upstream requests one call can make;
    tests assert it. Descriptions of tools costing 5 or more say so. A write tool's cost counts the plan and the apply.
 9. **Writes only through the pipeline** (ADR-0010, ADR-0020, ADR-0021). Every tool outside the opt-in `writes` group is

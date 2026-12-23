@@ -41,6 +41,8 @@ export interface TaskRequest {
   readonly running: Map<string, AbortController>;
   readonly defer: (work: Promise<void>) => void;
   readonly maxRunMs?: number | undefined;
+  /** The host is closing. */
+  readonly stop?: AbortSignal | undefined;
 }
 
 /** True while the caller still holds what the task read. */
@@ -99,7 +101,7 @@ export function requestTasks(request: TaskRequest): TaskBackend {
       await storage.tasks.settle(id, { status, result, message, now: clock.now() });
     };
     return {
-      signal: local.signal,
+      signal: request.stop === undefined ? local.signal : AbortSignal.any([local.signal, request.stop]),
       attempt: () => renew(1),
       renew: () => renew(0),
       complete: (result) => settle('completed', JSON.stringify(result), null),

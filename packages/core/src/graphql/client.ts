@@ -377,6 +377,28 @@ export async function queryLiveSearch<TData, TVars extends Record<string, unknow
   return runQuery(ctx, storefrontTransport(scope), document, variables, options);
 }
 
+/** `wait`, or LB_CANCELLED as soon as the call is stopped. */
+async function untilStopped(wait: Promise<unknown>, stopped: AbortSignal | undefined): Promise<void> {
+  const cancelled = () => new LbError(ErrorCode.Cancelled, 'The task was cancelled or ran out of time.');
+  if (stopped === undefined) {
+    await wait;
+    return;
+  }
+  if (stopped.aborted) throw cancelled();
+  let stop: () => void = () => undefined;
+  try {
+    await Promise.race([
+      wait,
+      new Promise<never>((_, reject) => {
+        stop = () => reject(cancelled());
+        stopped.addEventListener('abort', stop, { once: true });
+      }),
+    ]);
+  } finally {
+    stopped.removeEventListener('abort', stop);
+  }
+}
+
 /**
  * The shared request engine: response cache, budget spend per attempt, the credential's limiter, retries with
  * backoff, the response cap and the redirect policy. The transport supplies what differs between the APIs.
@@ -453,7 +475,7 @@ export async function runQuery<TData, TVars extends Record<string, unknown>>(
     const delay = Math.max(jitter() * exp, outcome.retryAfterMs ?? 0);
     if (attempt === maxAttempts || delay > MAX_RETRY_AFTER_MS) break;
     log.info('upstream retry', { attempt, code: outcome.error.code, delayMs: Math.round(delay) });
-    await sleep(delay);
+    await untilStopped(sleep(delay), ctx.stopped);
   }
   throw lastError ?? new LbError(ErrorCode.UpstreamUnavailable, `${transport.service} is unavailable.`);
 }

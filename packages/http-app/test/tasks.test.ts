@@ -257,6 +257,19 @@ describe('tasks on the team server', () => {
     expect(h.upstreamKeys).toHaveLength(1);
   });
 
+  it('stays under the 50 database queries of a Free Worker request at a call budget of 8', async () => {
+    h = await makeHarness({ tasks: {} });
+    token = await h.addUser('u1');
+    await h.addWorkspace('ws', 'u1', { callBudget: 8, dailyQuota: 100 });
+    await h.storage.updateGrant('gr_ws_u1', { dailyQuota: 100 }, noAudit());
+    const before = h.queries();
+    await createTask({ name: 'scan_listing_quality', arguments: { phrase: '', pages: 5, limit: 1 } });
+    await eventually(async () => ((await toolRows()).length > 0 ? true : undefined));
+    expect(h.upstreamKeys.length).toBeGreaterThanOrEqual(5);
+    // The polling above reads the audit log too, so this is an upper bound.
+    expect(h.queries() - before).toBeLessThanOrEqual(50);
+  });
+
   it('runs synchronously without the switch, and in a batch', async () => {
     h = await makeHarness();
     token = await h.addUser('u1');

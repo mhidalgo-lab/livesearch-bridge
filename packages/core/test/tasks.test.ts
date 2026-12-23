@@ -213,6 +213,29 @@ describe('MCP tasks', () => {
     expect(started).toBeLessThanOrEqual(TASK_MAX_RUNNING * 4);
   });
 
+  it('keeps the running cap when calls arrive together', async () => {
+    const fake = new FakeLiveSearch();
+    const { rpc } = setup(fake);
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, () => rpc('tools/call', SCAN, TASKS_CAPABILITY)),
+    );
+    const made = answers.filter((a) => a.result?.resultType === 'task');
+    expect(made).toHaveLength(TASK_MAX_RUNNING);
+  });
+
+  it('ends a wait between retries when it is cancelled', async () => {
+    const fake = new FakeLiveSearch();
+    const { rpc, events } = setup(
+      fake,
+      async () => new Response('', { status: 429, headers: { 'retry-after': '8' } }),
+    );
+    const { taskId } = (await rpc('tools/call', SCAN, TASKS_CAPABILITY)).result as { taskId: string };
+    await new Promise((r) => setTimeout(r, 50));
+    expect(events).toEqual([]);
+    await rpc('tasks/cancel', { taskId }, TASKS_CAPABILITY);
+    await expect.poll(() => events.map((e) => e.errorCode), { timeout: 1_000 }).toEqual(['LB_CANCELLED']);
+  });
+
   it('runs synchronously when the running cap is reached', async () => {
     const fake = new FakeLiveSearch();
     let release: () => void = () => undefined;

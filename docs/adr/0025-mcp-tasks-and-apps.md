@@ -29,7 +29,8 @@ Every other client gets the same `tools/list` and the same synchronous results a
   the record is given only while the caller still holds the tool and every scope it read.
 - Budgets, limits, quotas, the audit row and telemetry are those of the synchronous call. A `tasks/*` request costs
   one rate unit and writes no audit row of its own. After a cancel no further upstream request is sent.
-- A task lives 10 minutes. A caller has at most 3 working and 20 kept; past a cap, or when the record cannot be
+- A task can be read for 10 minutes; the row is deleted soon after (every 5 minutes on `serve`, with the next task made,
+  and hourly on the Worker). A caller has at most 3 working and 20 kept; past a cap, or when the record cannot be
   written, the call runs synchronously. A stored result is at most 256 KiB, else the task fails.
 - A task stopped by a cancel or a time-out is recorded as `LB_CANCELLED`, a new error code.
 - Status messages are our own words. There are no `notifications/tasks`: the SDK does not send them, so clients poll.

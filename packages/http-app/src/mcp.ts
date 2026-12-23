@@ -444,6 +444,7 @@ export function mcpRoutes(
         scopes,
         running,
         maxRunMs: deps.tasks?.maxRunMs,
+        stop: deps.tasks?.stop,
         defer: (work) =>
           defer(
             work.then(async () => {

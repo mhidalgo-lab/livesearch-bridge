@@ -14,8 +14,8 @@ import type { FetchLike } from '../outbound.ts';
 export const TASK_TTL_MS: number = 10 * 60_000;
 /** The polling interval suggested to the client. */
 export const TASK_POLL_MS: number = 2_000;
-/** Largest stored result (the JSON of the tool result), in characters. */
-export const TASK_MAX_RESULT_CHARS: number = 256 * 1024;
+/** Largest stored result (the JSON of the tool result), in UTF-8 bytes. */
+export const TASK_MAX_RESULT_BYTES: number = 256 * 1024;
 /** Tasks of one caller that may be working at once; a call beyond it runs synchronously. */
 export const TASK_MAX_RUNNING: number = 3;
 /** Tasks of one caller kept at once (working and finished); a call beyond it runs synchronously. */
@@ -89,10 +89,9 @@ export function scopesRead(input: unknown, ctx: ToolContext): string[] | undefin
 
 /** The context of a task's work: the same services, but nothing is sent once the task is not wanted. */
 export function guardedContext(ctx: ToolContext, writer: TaskWriter, abort: AbortController): ToolContext {
+  const cancelled = () => new LbError(ErrorCode.Cancelled, 'The task was cancelled or ran out of time.');
   const check = (): void => {
-    if (abort.signal.aborted) {
-      throw new LbError(ErrorCode.Cancelled, 'The task was cancelled or ran out of time.');
-    }
+    if (abort.signal.aborted) throw cancelled();
   };
   const inner = ctx.services.limiters;
   const limiters: LimiterSource = {
@@ -104,10 +103,25 @@ export function guardedContext(ctx: ToolContext, writer: TaskWriter, abort: Abor
           check();
           if (!(await writer.attempt())) abort.abort();
           check();
-          return limiter.run(() => {
+          // A call waiting in the queue of the credential leaves it at once; a started one ends through its fetch.
+          let started = false;
+          let stop: () => void = () => undefined;
+          const work = limiter.run(() => {
+            started = true;
             check();
             return task();
           });
+          const stopped = new Promise<never>((_, reject) => {
+            stop = () => {
+              if (!started) reject(cancelled());
+            };
+            abort.signal.addEventListener('abort', stop, { once: true });
+          });
+          try {
+            return await Promise.race([work, stopped]);
+          } finally {
+            abort.signal.removeEventListener('abort', stop);
+          }
         },
       };
     },
@@ -118,7 +132,7 @@ export function guardedContext(ctx: ToolContext, writer: TaskWriter, abort: Abor
       ...init,
       signal: init?.signal ? AbortSignal.any([init.signal, abort.signal]) : abort.signal,
     });
-  return Object.freeze({ ...ctx, services: { ...ctx.services, limiters, fetch } });
+  return Object.freeze({ ...ctx, stopped: abort.signal, services: { ...ctx.services, limiters, fetch } });
 }
 
 /** Runs the work of a created task to its end. Never rejects. */
@@ -135,6 +149,7 @@ async function execute(
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     const writer = backend.writer(taskId);
+    if (writer.signal?.aborted) abort.abort();
     writer.signal?.addEventListener('abort', () => abort.abort(), { once: true });
     beat = setInterval(() => {
       void quietly(writer.renew().then((working) => (working ? undefined : abort.abort())));
@@ -147,10 +162,12 @@ async function execute(
     }
     try {
       const result = await run(guardedContext(ctx, writer, abort), abort.signal);
-      // The store keeps the first outcome: after a cancel or a time-out this changes nothing.
-      await (JSON.stringify(result).length > TASK_MAX_RESULT_CHARS
-        ? writer.fail(TASK_MESSAGES.tooLarge)
-        : writer.complete(result));
+      // The store keeps the first outcome: after a cancel or a time-out this changes nothing. What is left when the
+      // work was stopped is a server that is closing.
+      if (abort.signal.aborted) await writer.fail(TASK_MESSAGES.lost);
+      else if (new TextEncoder().encode(JSON.stringify(result)).byteLength > TASK_MAX_RESULT_BYTES)
+        await writer.fail(TASK_MESSAGES.tooLarge);
+      else await writer.complete(result);
     } catch (error) {
       ctx.logger.error('task failed', { error });
       await writer.fail(TASK_MESSAGES.internal);

@@ -29,7 +29,7 @@ const client = (w: WorkerHarness, token: string) =>
 const SCAN = { name: 'scan_listing_quality', arguments: { phrase: 'tent' } };
 
 describe('worker tasks', () => {
-  it('finishes after the answer, within the Free plan', async () => {
+  it('finishes after the answer, with the Free call budget', async () => {
     await run({}, async (w, token) => {
       const rpc = client(w, token);
       const created = await rpc('tools/call', SCAN, TASKS_CAPABILITY);

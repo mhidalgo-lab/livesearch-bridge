@@ -24,6 +24,8 @@ export function createMemoryTasks(options: { now?: () => number } = {}): MemoryT
   const running = new Set<string>();
   /** Task id to the time the store forgets it. */
   const kept = new Map<string, number>();
+  /** Slots taken by tasks being created, so parallel calls cannot all pass the caps. */
+  let creating = 0;
 
   const store: TaskStore = {
     async create(params) {
@@ -32,13 +34,18 @@ export function createMemoryTasks(options: { now?: () => number } = {}): MemoryT
         kept.delete(id);
         running.delete(id);
       }
-      if (running.size >= TASK_MAX_RUNNING || kept.size >= TASK_MAX_KEPT) {
+      if (running.size + creating >= TASK_MAX_RUNNING || kept.size + creating >= TASK_MAX_KEPT) {
         throw new Error('too many tasks');
       }
-      const task = await inner.create(params);
-      running.add(task.taskId);
-      kept.set(task.taskId, now() + (params.ttlMs ?? 0));
-      return task;
+      creating++;
+      try {
+        const task = await inner.create(params);
+        running.add(task.taskId);
+        kept.set(task.taskId, now() + (params.ttlMs ?? 0));
+        return task;
+      } finally {
+        creating--;
+      }
     },
     get: (id, access) => inner.get(id, access),
     update: (id, responses, access) => inner.update(id, responses, access),

@@ -168,6 +168,8 @@ export interface Interaction {
 }
 
 export interface ToolContext {
+  /** Aborted when nobody wants the call any more (a cancelled or timed-out task, ADR-0025): waits between retries end. */
+  readonly stopped?: AbortSignal;
   readonly requestId: string;
   readonly clock: Clock;
   readonly random: Random;

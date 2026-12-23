@@ -23,6 +23,8 @@ export interface TaskHost {
   readonly defer: (c: Context<AppEnv>) => ((work: Promise<unknown>) => void) | undefined;
   /** Longest one task may run here (the platform's limit on background work); unset: none. */
   readonly maxRunMs?: number;
+  /** Aborted when the host is closing: running tasks stop and are recorded as failed. */
+  readonly stop?: AbortSignal;
   /** Called when a task's work is over (telemetry flush). */
   readonly afterTask?: () => Promise<void>;
 }

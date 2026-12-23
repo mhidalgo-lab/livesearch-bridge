@@ -21,6 +21,7 @@ import {
   FAKE_STORE,
   FakeLiveSearch,
 } from '../../../packages/core/test/harness/index.ts';
+import { modernRpc, TASKS_CAPABILITY } from '../../../packages/core/test/harness/modern.ts';
 import { main } from '../src/main.ts';
 import { startServe } from '../src/serve.ts';
 import { loadServeConfig } from '../src/serve-config.ts';
@@ -439,5 +440,57 @@ describe('doctor --remote against serve', () => {
     const gone = await check(`${base}/mcp/main`, token);
     expect(gone.code).toBe(3);
     expect(gone.err).toContain('Unreachable');
+  });
+});
+
+describe('closing serve with a task running', () => {
+  it('stops the task and writes its audit row and outcome first', async () => {
+    const db = join(dir, 'tasks-close.db');
+    const { token } = await seed(db, MASTER);
+    let sent = 0;
+    const handle = await startServe(
+      loadServeConfig({
+        LB_MASTER_KEY: MASTER.toString('base64'),
+        LB_DB_PATH: db,
+        LB_SERVE_PORT: String(await freePort()),
+        LB_TEST_ENDPOINT: upstream.endpoint,
+      }),
+      {
+        handleSignals: false,
+        logger: silentLogger,
+        // Never answers: only the stop ends it.
+        fetch: (_url, init) => {
+          sent++;
+          return new Promise((_, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          });
+        },
+      },
+    );
+    const rpc = modernRpc((request) => {
+      const headers = new Headers(request.headers);
+      headers.set('authorization', `Bearer ${token}`);
+      headers.delete('host');
+      return request
+        .text()
+        .then((body) => fetch(`http://127.0.0.1:${handle.port}/mcp/main`, { method: 'POST', headers, body }));
+    });
+    const created = await rpc(
+      'tools/call',
+      { name: 'scan_listing_quality', arguments: { phrase: 'tent' } },
+      TASKS_CAPABILITY,
+    );
+    expect(created.result).toMatchObject({ resultType: 'task' });
+    await expect.poll(() => sent).toBe(1);
+    await handle.close();
+    const driver = openSqlite(db);
+    const storage = createSqlStorage(driver);
+    try {
+      const rows = (await storage.queryAudit({ limit: 20 })).filter((r) => r.action === 'tool');
+      expect(rows).toEqual([expect.objectContaining({ outcome: 'LB_CANCELLED', upstreamRequests: 1 })]);
+      expect(await driver.all({ sql: 'SELECT status FROM mcp_tasks' })).toEqual([{ status: 'failed' }]);
+    } finally {
+      await storage.close();
+    }
   });
 });

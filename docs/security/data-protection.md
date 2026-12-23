@@ -39,7 +39,7 @@ and counters; confidential to the deployment, not secret).
 
 ## Not stored
 
-- Tool argument values, upstream responses, search phrases, catalog text (but for the result of a [task](../guide/tasks.md), kept for 10 minutes). The response cache is process memory only
+- Tool argument values, upstream responses, search phrases, catalog text (but for the result of a [task](../guide/tasks.md), readable for 10 minutes and deleted soon after). The response cache is process memory only
   (bounded to about 128 MiB of estimated heap, 30 seconds for searches and 10 minutes for metadata) and is empty after a
   restart.
 - Pass-through keys: held for one request.

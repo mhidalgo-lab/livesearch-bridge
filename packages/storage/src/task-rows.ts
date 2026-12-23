@@ -21,6 +21,8 @@ const COLUMNS = [
 
 /** Expired tasks deleted by one `purge`. */
 const PURGE_CHUNK = 1000;
+/** Expired tasks deleted when one is made: more than are made, so they never pile up. */
+const PURGE_ON_CREATE = 20;
 
 const fromRow = (r: Record<string, SqlValue>): TaskRow => ({
   id: String(r['id']),
@@ -44,35 +46,43 @@ export function createTaskStorage(driver: SqlDriver): TaskStorage {
     (await driver.run({ sql, params })).changes > 0;
   return {
     async create(row, limits) {
-      // The caps are part of the insert, so two calls cannot both pass them.
-      return changed(
-        `INSERT INTO mcp_tasks (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      // Expired results go with the next task made, not only with the scheduled purge. The caps are part of the insert,
+      // so two calls cannot both pass them.
+      const results = await driver.batch([
+        {
+          sql: 'DELETE FROM mcp_tasks WHERE id IN (SELECT id FROM mcp_tasks WHERE expires_at <= ? LIMIT ?)',
+          params: [row.createdAt, PURGE_ON_CREATE],
+        },
+        {
+          sql: `INSERT INTO mcp_tasks (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE (SELECT COUNT(*) FROM mcp_tasks WHERE user_id = ? AND status = 'working' AND lease_until >= ? AND expires_at > ?) < ?
             AND (SELECT COUNT(*) FROM mcp_tasks WHERE user_id = ? AND expires_at > ?) < ?`,
-        [
-          row.id,
-          row.userId,
-          row.workspaceId,
-          row.principal,
-          row.tool,
-          row.scopes,
-          row.status,
-          row.progress,
-          row.result,
-          row.message,
-          row.createdAt,
-          row.updatedAt,
-          row.leaseUntil,
-          row.expiresAt,
-          row.userId,
-          row.createdAt,
-          row.createdAt,
-          limits.maxRunning,
-          row.userId,
-          row.createdAt,
-          limits.maxKept,
-        ],
-      );
+          params: [
+            row.id,
+            row.userId,
+            row.workspaceId,
+            row.principal,
+            row.tool,
+            row.scopes,
+            row.status,
+            row.progress,
+            row.result,
+            row.message,
+            row.createdAt,
+            row.updatedAt,
+            row.leaseUntil,
+            row.expiresAt,
+            row.userId,
+            row.createdAt,
+            row.createdAt,
+            limits.maxRunning,
+            row.userId,
+            row.createdAt,
+            limits.maxKept,
+          ],
+        },
+      ]);
+      return (results[1]?.changes ?? 0) > 0;
     },
     async get(id, principal, now, lostMessage) {
       const read = async (): Promise<TaskRow | undefined> => {

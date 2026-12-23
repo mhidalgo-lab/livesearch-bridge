@@ -33,6 +33,8 @@ import { pinnedFetch, systemResolveHost } from './pinned-fetch.ts';
 import { isLoopbackHost, type ServeConfig } from './serve-config.ts';
 
 const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Expired tasks hold catalog text (ADR-0025), so they go sooner than the rest. */
+const TASK_PURGE_INTERVAL_MS = 5 * 60 * 1000;
 const SHUTDOWN_GRACE_MS = 5_000;
 
 export interface ServeHandle {
@@ -56,6 +58,10 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
   const storage = createSqlStorage(driver);
   let server: Server | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let taskTimer: ReturnType<typeof setInterval> | undefined;
+  /** Tasks still working (ADR-0025), and the signal that stops them. */
+  const working = new Set<Promise<unknown>>();
+  const stopTasks = new AbortController();
   const telemetry =
     config.otlp === undefined
       ? undefined
@@ -70,7 +76,8 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
           background: true,
         });
   const closeAll = async (): Promise<void> => {
-    if (timer !== undefined) clearInterval(timer);
+    clearInterval(timer);
+    clearInterval(taskTimer);
     const s = server;
     if (s !== undefined) {
       await new Promise<void>((resolve) => {
@@ -82,6 +89,18 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         });
         s.closeIdleConnections();
       });
+    }
+    // Their audit rows and outcomes are written before the database closes.
+    stopTasks.abort();
+    if (working.size > 0) {
+      let limit: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled([...working]),
+        new Promise((resolve) => {
+          limit = setTimeout(resolve, SHUTDOWN_GRACE_MS);
+        }),
+      ]);
+      clearTimeout(limit);
     }
     await telemetry?.shutdown();
     await storage.close();
@@ -149,7 +168,18 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       version: VERSION,
       adminRoutes: admin,
       ...(telemetry === undefined ? {} : { telemetry }),
-      ...(config.tasks ? { tasks: { defer: () => (work: Promise<unknown>) => void work } } : {}),
+      ...(config.tasks
+        ? {
+            tasks: {
+              stop: stopTasks.signal,
+              defer: () => (work: Promise<unknown>) => {
+                working.add(work);
+                const done = () => working.delete(work);
+                work.then(done, done);
+              },
+            },
+          }
+        : {}),
       apps: config.apps,
       ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
@@ -184,6 +214,14 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     purge();
     timer = setInterval(purge, PURGE_INTERVAL_MS);
     timer.unref();
+    taskTimer = setInterval(() => {
+      storage.tasks
+        .purge(Date.now())
+        .catch((error: unknown) =>
+          logger.error('task purge failed', { error: error instanceof Error ? error.name : typeof error }),
+        );
+    }, TASK_PURGE_INTERVAL_MS);
+    taskTimer.unref();
 
     const s = createAdaptorServer({ fetch: app.fetch }) as Server;
     server = s;

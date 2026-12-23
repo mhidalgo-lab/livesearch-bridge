@@ -13,6 +13,7 @@ import {
   targetKey,
 } from '@livesearch-bridge/core';
 import { currentVersion, migrate } from './migrations.ts';
+import { createTaskStorage } from './task-rows.ts';
 import type {
   AccessRows,
   AdminGateway,
@@ -992,6 +993,7 @@ function convertError(error: unknown): never {
 }
 
 export function createSqlStorage(driver: SqlDriver): Storage {
+  const tasks = createTaskStorage(driver);
   async function all(statement: SqlStatement): Promise<Row[]> {
     try {
       return await driver.all<Row>(statement);
@@ -1160,6 +1162,7 @@ export function createSqlStorage(driver: SqlDriver): Storage {
   }
 
   const storage: Storage = {
+    tasks,
     async migrate() {
       return migrate(driver);
     },

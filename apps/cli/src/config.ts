@@ -98,6 +98,8 @@ export const ENV_KEYS = [
   'LB_LIMITS_TIMEOUT_MS',
   'LB_LOG_LEVEL',
   'LB_CACHE',
+  'LB_TASKS',
+  'LB_APPS',
   'LB_TEST_ENDPOINT',
   'LB_OTLP_ENDPOINT',
   'LB_OTLP_HEADERS',
@@ -143,6 +145,10 @@ export interface ServerConfig {
   readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
+  /** `LB_TASKS`: long read tools run as MCP tasks for clients that support them (ADR-0025). Absent: on. */
+  readonly tasks?: boolean;
+  /** `LB_APPS`: the MCP Apps view for clients that can render it (ADR-0025). Absent: on. */
+  readonly apps?: boolean;
   /** Absent: writes are off. */
   readonly writes?: WritesConfig;
   /** Absent: telemetry is off (ADR-0023). */
@@ -1028,7 +1034,12 @@ export function loadConfig(
 ): LoadedConfig {
   const config = loadScopes(env, readFile, loadOptions);
   const otlp = otlpFrom(env);
-  return config.kind === 'ready' && otlp !== undefined ? { ...config, otlp } : config;
+  const on = (name: 'LB_TASKS' | 'LB_APPS'): boolean =>
+    oneOf(name, env[name]?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on';
+  const switches = { tasks: on('LB_TASKS'), apps: on('LB_APPS') };
+  return config.kind === 'ready'
+    ? { ...config, ...switches, ...(otlp === undefined ? {} : { otlp }) }
+    : config;
 }
 
 function loadScopes(env: Env, readFile: (path: string) => string, loadOptions: LoadOptions): LoadedConfig {

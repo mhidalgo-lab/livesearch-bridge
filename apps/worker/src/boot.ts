@@ -114,6 +114,23 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     rateLimiter,
     throttle,
     version: VERSION,
+    apps: config.apps,
+    ...(config.tasks
+      ? {
+          tasks: {
+            defer: (c) => {
+              try {
+                const platform = c.executionCtx;
+                return (work: Promise<unknown>) => platform.waitUntil(work);
+              } catch {
+                return undefined;
+              }
+            },
+            maxRunMs: TASK_MAX_RUN_MS,
+            ...(telemetry === undefined ? {} : { afterTask: () => telemetry.flush() }),
+          },
+        }
+      : {}),
     adminRoutes: adminRoutes({
       storage,
       ring,
@@ -141,6 +158,12 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
   return { app, storage, ring, config, logger, telemetry };
 }
+
+/**
+ * A task goes on in `waitUntil`, which the platform cancels 30 seconds after the response. It is stopped before that, so
+ * it is recorded as failed and its audit row is written (ADR-0025).
+ */
+export const TASK_MAX_RUN_MS = 25_000;
 
 export const BACKOFF_START_MS = 1_000;
 export const BACKOFF_MAX_MS = 60_000;

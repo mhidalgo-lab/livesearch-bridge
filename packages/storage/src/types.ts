@@ -672,7 +672,52 @@ export interface TokenListRow extends DeviceTokenRow {
  * configuration take the audit row and write both in one batch. Not found reads return `undefined`; unique
  * violations throw `StorageConflictError`.
  */
+/** A record of an MCP task (ADR-0025). Every change after creation is a compare-and-swap on `status = 'working'`. */
+export interface TaskRow {
+  readonly id: string;
+  readonly userId: string;
+  readonly workspaceId: string;
+  /** Who may read it: user, workspace and credential. */
+  readonly principal: string;
+  readonly tool: string;
+  /** JSON array of `name:fingerprint` of the scopes the call reads. */
+  readonly scopes: string;
+  readonly status: 'working' | 'completed' | 'failed' | 'cancelled';
+  /** Upstream attempts started. */
+  readonly progress: number;
+  /** JSON of the tool result of a completed task. */
+  readonly result: string | null;
+  /** Why a task failed, in our own words. */
+  readonly message: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** A working task not renewed by then is reported as failed. */
+  readonly leaseUntil: number;
+  readonly expiresAt: number;
+}
+
+export interface TaskStorage {
+  /** Stores a new task unless the user already has `maxRunning` working or `maxKept` unexpired ones. */
+  create(row: TaskRow, limits: { maxRunning: number; maxKept: number }): Promise<boolean>;
+  /** An unexpired task of this principal; a working one past its lease is first marked failed with `lostMessage`. */
+  get(id: string, principal: string, now: number, lostMessage: string): Promise<TaskRow | undefined>;
+  /** Renews the lease of a working task (and counts `attempts`); false: it is no longer working. */
+  renew(id: string, now: number, leaseUntil: number, attempts: number): Promise<boolean>;
+  /** Ends a working task within its lease; false: nothing changes. */
+  settle(
+    id: string,
+    end: { status: 'completed' | 'failed'; result: string | null; message: string | null; now: number },
+  ): Promise<boolean>;
+  /** Cancels a working task of this principal; false: nothing was working. */
+  cancel(id: string, principal: string, now: number): Promise<boolean>;
+  /** Deletes at most `limit` expired tasks. */
+  purge(now: number, limit?: number): Promise<number>;
+}
+
 export interface Storage {
+  /** MCP tasks (ADR-0025). */
+  readonly tasks: TaskStorage;
+
   /** Applies pending migrations (forward only) and returns the schema version. */
   migrate(): Promise<number>;
   schemaVersion(): Promise<number>;

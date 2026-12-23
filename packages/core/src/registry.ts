@@ -87,6 +87,9 @@ export class ToolRegistry {
     if (!(TOOL_GROUPS as readonly string[]).includes(def.group)) {
       throw new RegistryError(`Tool "${def.name}" has an unknown group "${String(def.group)}".`);
     }
+    if (def.task === true && def.kind !== 'read') {
+      throw new RegistryError(`Tool "${def.name}": only read tools may run as tasks (ADR-0025).`);
+    }
     if (def.kind !== 'read') {
       if (def.group !== 'writes')
         throw new RegistryError(

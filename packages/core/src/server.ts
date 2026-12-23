@@ -10,13 +10,16 @@ import {
   type ServerContext,
   type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server';
+import { declaresTasksExtension, TasksExtension } from '@modelcontextprotocol/server/ext/tasks';
 import { z } from 'zod';
+import { registerViews } from './apps/apps.ts';
 import { type Completer, createCompleters } from './completion.ts';
 import { freezeContext, type Interaction, type ToolContext } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, LbError, toProtocolError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
 import { availablePrompts, type CompletionKind, type PromptDefinition } from './prompts.ts';
 import { RESOURCES, registerLiveResources } from './resources.ts';
+import { startTask, type TaskBackend } from './tasks/tasks.ts';
 import { annotationsFor, type ToolDefinition, type ToolOutput } from './tool.ts';
 import { VERSION } from './version.ts';
 
@@ -66,6 +69,15 @@ export interface BuildServerOptions {
    * is validated or sent, and completion suggests nothing.
    */
   readonly notConfigured?: LbError;
+  /**
+   * Offers the long read tools as MCP tasks to a client that declares the extension, and serves `tasks/*` (ADR-0025).
+   * Unset: every call is synchronous.
+   */
+  readonly tasks?: TaskBackend | undefined;
+  /** Serves the MCP Apps view to a client that declares it can render one (ADR-0025). Default false. */
+  readonly apps?: boolean | undefined;
+  /** Register no tool, prompt or resource: for a request that holds only `tasks/*`. */
+  readonly bare?: boolean;
 }
 
 type JsonSchemaOptions = Parameters<StandardSchemaWithJSON['~standard']['jsonSchema']['input']>[0];
@@ -245,11 +257,21 @@ export function buildMcpServer({
   callOnly,
   completion = true,
   notConfigured,
+  tasks,
+  apps = false,
+  bare = false,
 }: BuildServerOptions): McpServer {
+  const extension =
+    tasks === undefined ? undefined : new TasksExtension(tasks.store, { principal: () => tasks.principal });
   const server = new McpServer(
     { name: info.name, version: info.version },
-    { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: { tools: { listChanged: false } },
+      instructions: SERVER_INSTRUCTIONS,
+      ...(extension === undefined ? {} : { extensions: [extension] }),
+    },
   );
+  if (bare) return server;
   const granted = tools.map((t) => t.name);
   const called = callOnly === undefined ? undefined : tools.filter((t) => callOnly.has(t.name));
   const slim = called !== undefined && called.length > 0;
@@ -264,54 +286,88 @@ export function buildMcpServer({
       },
       async (input: unknown, mcp: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
         const base = contextFor();
-        const call = base.services.telemetry?.call(def.name, base.clock.now());
-        const ctx = freezeContext({
-          ...base,
-          ...(call === undefined ? {} : { telemetry: call }),
-          grantedTools: granted,
-          ...(def.kind === 'read' ? {} : { interaction: interactionOf(server, mcp) }),
-        });
-        const logger = ctx.logger.child({ requestId: ctx.requestId, tool: def.name });
-        const started = ctx.clock.now();
-        const observe = (status: 'ok' | 'error', errorCode: string | null) => {
-          call?.end({
-            endMs: ctx.clock.now(),
-            errorCode,
-            upstreamRequests: ctx.admittedRequests?.() ?? ctx.budget.used,
-            cacheHits: ctx.budget.cacheHits,
-            budgetUsed: ctx.budget.used,
-            budgetLimit: ctx.budget.limit,
+        const run = async (from: ToolContext, stopped?: AbortSignal) => {
+          const task = stopped !== undefined;
+          const call = from.services.telemetry?.call(def.name, from.clock.now());
+          const ctx = freezeContext({
+            ...from,
+            ...(call === undefined ? {} : { telemetry: call }),
+            grantedTools: granted,
+            ...(def.kind === 'read' ? {} : { interaction: interactionOf(server, mcp) }),
           });
-          try {
-            onToolCall?.({
-              tool: def.name,
-              status,
+          const logger = ctx.logger.child({ requestId: ctx.requestId, tool: def.name });
+          const started = ctx.clock.now();
+          const observe = (outcome: 'ok' | 'error', code: string | null) => {
+            // A cancelled or timed-out task is recorded as such, whatever its partial answer said.
+            const status = stopped?.aborted ? 'error' : outcome;
+            const errorCode = stopped?.aborted ? ErrorCode.Cancelled : code;
+            call?.end({
+              endMs: ctx.clock.now(),
               errorCode,
-              durationMs: Math.max(0, ctx.clock.now() - started),
               upstreamRequests: ctx.admittedRequests?.() ?? ctx.budget.used,
+              cacheHits: ctx.budget.cacheHits,
+              budgetUsed: ctx.budget.used,
+              budgetLimit: ctx.budget.limit,
+              ...(task ? { task } : {}),
             });
-          } catch {
-            // An observer never changes a tool result.
+            try {
+              onToolCall?.({
+                tool: def.name,
+                status,
+                errorCode,
+                durationMs: Math.max(0, ctx.clock.now() - started),
+                upstreamRequests: ctx.admittedRequests?.() ?? ctx.budget.used,
+              });
+            } catch {
+              // An observer never changes a tool result.
+            }
+          };
+          try {
+            if (notConfigured !== undefined) throw notConfigured;
+            const out = await def.handler(parseInput(def, input), ctx);
+            logger.debug('tool ok', { ms: ctx.clock.now() - started, requests: ctx.budget.used });
+            observe('ok', null);
+            return out.approval === undefined ? toCallToolResult(out) : approvalRequest(out.approval);
+          } catch (error) {
+            const result = toToolErrorResult(error, ctx.requestId, {
+              renderUntrusted: envelopeRenderer(newEnvelopeId(ctx.random)),
+            });
+            const code = (result._meta?.[ERROR_META_KEY] as { code?: string } | undefined)?.code ?? null;
+            logger.warn('tool error', { ms: ctx.clock.now() - started, code, error });
+            observe('error', code);
+            return result;
           }
         };
-        try {
-          if (notConfigured !== undefined) throw notConfigured;
-          const out = await def.handler(parseInput(def, input), ctx);
-          logger.debug('tool ok', { ms: ctx.clock.now() - started, requests: ctx.budget.used });
-          observe('ok', null);
-          return out.approval === undefined ? toCallToolResult(out) : approvalRequest(out.approval);
-        } catch (error) {
-          const result = toToolErrorResult(error, ctx.requestId, {
-            renderUntrusted: envelopeRenderer(newEnvelopeId(ctx.random)),
-          });
-          const code = (result._meta?.[ERROR_META_KEY] as { code?: string } | undefined)?.code ?? null;
-          logger.warn('tool error', { ms: ctx.clock.now() - started, code, error });
-          observe('error', code);
-          return result;
+        if (
+          tasks !== undefined &&
+          extension !== undefined &&
+          def.task === true &&
+          def.kind === 'read' &&
+          notConfigured === undefined &&
+          declaresTasksExtension(mcp)
+        ) {
+          // Invalid arguments are refused now, not inside a task.
+          const parsed = def.inputSchema.safeParse(input ?? {});
+          if (parsed.success) {
+            const handle = await startTask({
+              extension,
+              backend: tasks,
+              mcp,
+              tool: def.name,
+              input: parsed.data,
+              ctx: base,
+              // A read tool never asks for approval, so the result is always a tool result.
+              run: (ctx, stopped) => run(ctx, stopped) as Promise<CallToolResult>,
+            });
+            if (handle !== undefined) return handle;
+          }
         }
+        return run(base);
       },
     );
   }
+  const views = new Set(tools.filter((t) => t.view === true).map((t) => t.name));
+  if (apps && views.size > 0 && !slim) registerViews(server, views);
   if (slim) return server;
   const completers = notConfigured === undefined ? createCompleters(contextFor, granted) : NO_COMPLETERS;
   const prompts = availablePrompts(granted);

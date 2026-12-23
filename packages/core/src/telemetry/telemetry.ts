@@ -25,6 +25,8 @@ export interface CallRecord {
   readonly cacheHits: number;
   readonly budgetUsed: number;
   readonly budgetLimit: number;
+  /** The call ran as an MCP task (ADR-0025). */
+  readonly task?: boolean;
 }
 
 /** One tool call in progress. No method throws. */

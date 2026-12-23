@@ -460,6 +460,33 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX grant_usage_day ON grant_usage (day)`,
     ],
   },
+  {
+    version: 12,
+    name: 'mcp-tasks',
+    statements: [
+      // ADR-0025: short-lived records of MCP tasks. `result` holds catalog text, capped in size and purged when the
+      // task expires. A removed person or workspace takes its tasks with it.
+      `CREATE TABLE mcp_tasks (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        principal TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('working', 'completed', 'failed', 'cancelled')),
+        progress INTEGER NOT NULL,
+        result TEXT,
+        message TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        lease_until INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX mcp_tasks_user ON mcp_tasks (user_id, status)`,
+      `CREATE INDEX mcp_tasks_expires ON mcp_tasks (expires_at)`,
+      `CREATE INDEX mcp_tasks_workspace ON mcp_tasks (workspace_id)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

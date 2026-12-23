@@ -39,6 +39,8 @@ export const WORKER_ENV_KEYS = [
   'LB_WRITES_PER_HOUR',
   'LB_CONCURRENCY',
   'LB_CACHE',
+  'LB_TASKS',
+  'LB_APPS',
   'LB_CACHE_MAX_BYTES',
   'LB_LOG_LEVEL',
   'LB_LIMITS_DEFAULT_ROWS',
@@ -76,6 +78,9 @@ export interface WorkerConfig {
   /** Writes claimed per hour over the whole deployment (ADR-0021). */
   readonly writesPerHour: number;
   readonly cache: boolean;
+  /** `LB_TASKS` and `LB_APPS` (ADR-0025). */
+  readonly tasks: boolean;
+  readonly apps: boolean;
   /** Most estimated heap bytes of the response cache: the plan preset, or `LB_CACHE_MAX_BYTES` when lower. */
   readonly cacheMaxBytes: number;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -198,6 +203,8 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     ),
     writesPerHour: int('LB_WRITES_PER_HOUR', env['LB_WRITES_PER_HOUR'], DEFAULT_WRITES_PER_HOUR, 1_000),
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    tasks: oneOf('LB_TASKS', env['LB_TASKS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
+    apps: oneOf('LB_APPS', env['LB_APPS']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     identity,
     otlp: otlpFrom(env),

@@ -26,6 +26,7 @@ type AttributeKey =
   | 'lb.operation'
   | 'lb.signal'
   | 'lb.status'
+  | 'lb.task'
   | 'lb.upstream_requests'
   | 'mcp.method.name'
   | 'service.instance.id'
@@ -47,6 +48,7 @@ export const TELEMETRY_ATTRIBUTES: readonly AttributeKey[] = Object.freeze([
   'lb.operation',
   'lb.signal',
   'lb.status',
+  'lb.task',
   'lb.upstream_requests',
   'mcp.method.name',
   'service.instance.id',
@@ -490,6 +492,7 @@ export function createOtlpTelemetry(options: OtlpOptions): OtlpTelemetry {
               'lb.upstream_requests': r.upstreamRequests,
               'lb.cache_hits': r.cacheHits,
               'lb.call_budget': r.budgetLimit,
+              ...(r.task === true ? { 'lb.task': true } : {}),
             }),
             status: error === undefined ? {} : { code: STATUS_ERROR },
           });

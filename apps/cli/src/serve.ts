@@ -149,6 +149,8 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
       version: VERSION,
       adminRoutes: admin,
       ...(telemetry === undefined ? {} : { telemetry }),
+      ...(config.tasks ? { tasks: { defer: () => (work: Promise<unknown>) => void work } } : {}),
+      apps: config.apps,
       ...(config.identity === undefined ? {} : { identity: config.identity }),
       ...(config.endpointOverride === undefined ? {} : { endpointOverride: config.endpointOverride }),
       // Client metadata documents (ADR-0019, T51): every address of the host is vetted (public only) and the
@@ -162,7 +164,10 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
     const purge = (): void => {
       purgeStaleState(storage, Date.now(), config.auditRetentionDays).then(
         (r) => {
-          if (r.usage + r.toolUsage + r.sessions + r.loginTransactions + r.setupCodes + r.changes > 0)
+          if (
+            r.usage + r.toolUsage + r.sessions + r.loginTransactions + r.setupCodes + r.changes + r.tasks >
+            0
+          )
             logger.info('stale rows purged', { ...r });
         },
         (error: unknown) =>

@@ -17,6 +17,16 @@ import type { AuthPageRenderer } from './identity-pages.ts';
 import type { RateLimiter } from './ratelimit.ts';
 import type { AuthFailureThrottle } from './throttle.ts';
 
+/** How this host runs MCP tasks (ADR-0025): work that goes on after the response. */
+export interface TaskHost {
+  /** Keeps work running for this request; undefined: this request cannot, so it runs synchronously. */
+  readonly defer: (c: Context<AppEnv>) => ((work: Promise<unknown>) => void) | undefined;
+  /** Longest one task may run here (the platform's limit on background work); unset: none. */
+  readonly maxRunMs?: number;
+  /** Called when a task's work is over (telemetry flush). */
+  readonly afterTask?: () => Promise<void>;
+}
+
 /** Everything `createApp` needs. The host (Node today, Workers in phase 4) supplies the platform pieces. */
 export interface AppDeps {
   readonly storage: Storage;
@@ -97,6 +107,10 @@ export interface AppDeps {
   readonly authPages?: AuthPageRenderer;
   /** Records tool calls and upstream requests (ADR-0023); the host owns the exporter and flushes it. */
   readonly telemetry?: Telemetry;
+  /** MCP tasks for the long read tools (ADR-0025). Unset (`LB_TASKS=off`): every call is synchronous. */
+  readonly tasks?: TaskHost;
+  /** The MCP Apps view (ADR-0025; `LB_APPS`). */
+  readonly apps?: boolean;
   /** Test-only upstream override (loopback), copied into every tool context. */
   readonly endpointOverride?: string;
 }

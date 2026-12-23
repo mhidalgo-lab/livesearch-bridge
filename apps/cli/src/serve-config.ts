@@ -17,7 +17,7 @@ import {
   type Limits,
   type OtlpSettings,
 } from '@livesearch-bridge/core';
-import { identityFrom, otlpFrom } from '@livesearch-bridge/http-app';
+import { identityFrom, otlpFrom, webhookHostsFrom } from '@livesearch-bridge/http-app';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -55,6 +55,7 @@ export const SERVE_ENV_KEYS = [
   'LB_TEST_ENDPOINT',
   'LB_OTLP_ENDPOINT',
   'LB_OTLP_HEADERS',
+  'LB_WEBHOOK_HOSTS',
   // Sign-in and the panel (ADR-0017): the settings, and the three client secrets that also come from a file.
   ...(IDENTITY_SETTING_NAMES as readonly string[]),
   ...(IDENTITY_SECRET_NAMES as readonly string[]).map((n) => `${n}_FILE`),
@@ -86,6 +87,8 @@ export interface ServeConfig {
   readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
+  /** `LB_WEBHOOK_HOSTS` (ADR-0022); empty: monitor webhooks are off. */
+  readonly webhookHosts: readonly string[];
   /** Absent: telemetry is off (ADR-0023). */
   readonly otlp?: OtlpSettings | undefined;
   /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
@@ -244,6 +247,7 @@ export function loadServeConfig(
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     endpointOverride: endpointOverrideFrom(env),
     otlp: otlpFrom(env),
+    webhookHosts: webhookHostsFrom(env),
     identity,
     identitySecretFileOpen: ident.open,
   };

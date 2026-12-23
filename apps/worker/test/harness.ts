@@ -72,7 +72,7 @@ export interface WorkerHarness {
   /** Console lines the Worker wrote (the platform's own lines included). */
   readonly logLines: string[];
   /** Triggers the cron handler through the platform, as a cron trigger would. */
-  scheduled(): Promise<{ outcome: string }>;
+  scheduled(cron?: string): Promise<{ outcome: string }>;
   /** Variables and secrets this instance was started with. */
   readonly vars: Record<string, string>;
   request(path: string, init?: RequestInit & { token?: string }): Promise<Response>;
@@ -175,9 +175,9 @@ export async function startWorker(
     },
     upstreamKeys,
     logLines,
-    async scheduled() {
+    async scheduled(cron = '0 * * * *') {
       const worker = await mf.getWorker();
-      return worker.scheduled({ scheduledTime: new Date(), cron: '0 * * * *' });
+      return worker.scheduled({ scheduledTime: new Date(), cron });
     },
     vars: all,
     request,

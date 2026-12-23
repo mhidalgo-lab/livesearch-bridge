@@ -325,7 +325,7 @@ describe('serve', () => {
           requestInit: { headers: { authorization: `Bearer ${token}` } },
         }),
       );
-      expect((await client.listTools()).tools.length).toBe(13);
+      expect((await client.listTools()).tools.length).toBe(15);
       const r = (await client.callTool({ name: 'search_products', arguments: { phrase: 'tent' } })) as {
         content: Array<{ text: string }>;
       };
@@ -415,7 +415,7 @@ describe('doctor --remote against serve', () => {
       expect(ok.err).toBe('');
       expect(ok.code).toBe(0);
       expect(ok.out).toContain('Token accepted.');
-      expect(ok.out).toMatch(/Tools granted \(13\): .*search_products/);
+      expect(ok.out).toMatch(/Tools granted \(15\): .*search_products/);
       expect(ok.out).toMatch(/Workspace: main \(call budget 20/);
       expect(ok.out).toMatch(/main: production, catalog-service, store view .*\(default\)/);
       expect(ok.out).toContain('Connection check of the default scope: ok');

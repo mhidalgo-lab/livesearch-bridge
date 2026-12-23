@@ -20,6 +20,7 @@ import {
   list,
   oneOf,
   otlpFrom,
+  webhookHostsFrom,
 } from '@livesearch-bridge/http-app';
 import { PLAN_NAMES, PLAN_PRESETS, type PlanPreset } from './plan.ts';
 
@@ -48,6 +49,8 @@ export const WORKER_ENV_KEYS = [
   // Telemetry (ADR-0023). LB_OTLP_HEADERS is a Worker secret.
   'LB_OTLP_ENDPOINT',
   'LB_OTLP_HEADERS',
+  // Search quality monitors (ADR-0022).
+  'LB_WEBHOOK_HOSTS',
   // Sign-in and the panel (ADR-0017). The client secrets are Worker secrets, like LB_MASTER_KEY; there are no `_FILE` forms.
   ...(IDENTITY_SETTING_NAMES as readonly string[]),
 ] as readonly string[];
@@ -81,6 +84,8 @@ export interface WorkerConfig {
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
   readonly identity: IdentitySettings | undefined;
+  /** `LB_WEBHOOK_HOSTS` (ADR-0022); empty: monitor webhooks are off. */
+  readonly webhookHosts: readonly string[];
   /** Absent: telemetry is off (ADR-0023). */
   readonly otlp?: OtlpSettings | undefined;
 }
@@ -201,5 +206,6 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     identity,
     otlp: otlpFrom(env),
+    webhookHosts: webhookHostsFrom(env),
   };
 }

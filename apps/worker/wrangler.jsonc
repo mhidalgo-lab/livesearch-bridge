@@ -28,8 +28,9 @@
       "binding": "DB"
     }
   ],
-  // One cron trigger (hourly) runs both scheduled jobs (audit purge, master-key re-seal; ADR-0016, P4-07).
-  "triggers": { "crons": ["0 * * * *"] },
+  // Two cron triggers (a Free account allows 5). Hourly: the maintenance jobs (audit purge, master-key re-seal;
+  // ADR-0016). Every 5 minutes: the due search quality monitors, in invocations of their own (ADR-0022).
+  "triggers": { "crons": ["0 * * * *", "*/5 * * * *"] },
   // Plain variables (not secret). Defaults are the Free plan preset; see docs/adr/0016-worker-host.md for the table.
   "vars": {
     "LB_PLAN": "free"

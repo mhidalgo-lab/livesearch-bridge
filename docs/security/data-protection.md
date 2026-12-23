@@ -32,6 +32,9 @@ and counters; confidential to the deployment, not secret).
 | `device_tokens` | `prefix` (public), `hash` | **secret-derived**: SHA-256 of a 256-bit random value, not reversible, but whoever has the hash cannot use it as a token | Revoked and expired tokens stay until the user is deleted (nothing purges them) | With the user |
 | | `scope` (`mcp` or `admin`), `name` (free text the creator chose), `created_at`, `expires_at`, `last_used_at`, `revoked_at` | **personal** (a name such as "Ada's laptop"; last-used reveals when a person worked) | | |
 | `changes` (ADR-0021) | the item before and after (synonym terms, rule content), a preview of search results, scope, tool, `requester_id`, `decided_by`, times, status, outcome, `nonce_hash` (SHA-256) | operational; it links a person to what they changed; the hash is **secret-derived** | 90 days; 7 when nobody approved it | The purge job, and with the workspace. On stdio the same table is in the user's own file (`LB_WRITES_DB`) |
+| `monitors` (ADR-0022) | name, scope, schedule, saved queries (phrases, category paths, expected SKUs), rules, rule state (counts, broken rules and SKUs), `paused_reason`, `created_by` | operational; holds text a manager typed, which may name catalog items | Until deleted | `admin monitors delete`, and with the workspace |
+| | `sealed` (webhook URL and signing secret), `webhook_host` | **secret** (sealed, bound to the monitor); operational (host) | Until replaced or removed | As above |
+| `monitor_runs` (ADR-0022) | time, status, error code, request count, result counts and ranks, transitions (rules, query positions, expected SKUs), delivery status | operational | At most 200 per monitor, and none older than `LB_AUDIT_RETENTION_DAYS` | The purge job, and with the monitor |
 | `audit` | `at`, `request_id`, `user_id`, `token_id`, `connection_id` (the OAuth connection of a tool call, ADR-0019), `workspace_id`, `scopes` (names), `action`, `name` (tool or admin action), `target` (record id), `arg_names`, `upstream_requests`, `duration_ms`, `outcome`, `key_fingerprint` (8 hex characters, pass-through only), `session_id` (the panel session that made the request, null for a device token) | **personal** (it says who used what, when) and operational. Holds no argument value, key, search phrase or catalog text | `LB_AUDIT_RETENTION_DAYS` (default 90, at most 3650): purged at start-up and every 6 hours; `admin audit purge --older-than-days N` by hand | Rows have no foreign keys: deleting a user, token or workspace leaves its rows with the old id. With the user's row gone nothing in the database maps that id to a name or email |
 | `usage` | `workspace_id`, `day`, `calls`, `upstream_requests` | operational | One row per workspace and day; purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`) by the same job | With the workspace |
 | `tool_usage` | `workspace_id`, `day`, `tool`, `calls`, `upstream_requests` | operational (counts only, no user, no argument) | Purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`) by the same scheduled job, in bounded chunks | With the workspace |
@@ -59,6 +62,9 @@ and counters; confidential to the deployment, not secret).
 - Every admin deletion writes its own audit row first, in the same transaction.
 
 ## Moving a database (transfer bundle)
+
+Monitors and their history are not copied (ADR-0022): create them again on the target, which also makes new webhook
+secrets.
 
 `admin export` copies users (personal: name, email), their sign-in identities (provider and subject: personal, not secret; never sessions, logins in flight, setup codes or any OAuth table: clients connect again after a move), credentials (storefront keys and admin key pairs) and members' personal scopes (secret: opened and sealed inside the bundle), scopes,
 workspaces, grants and device-token hashes into one encrypted file. It does not copy the audit log, usage counters or

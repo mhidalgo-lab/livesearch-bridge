@@ -48,7 +48,7 @@ The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridg
 More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
 stores, views and customer groups, group names, storefront links), [admin tools](docs/guide/admin-tools.md) (opt-in:
 merchandising rules, synonyms, facets, search analytics; read the risk first), [writes](docs/guide/writes.md) (opt-in:
-approved changes to synonyms and rules), [telemetry](docs/guide/telemetry.md) (opt-in OpenTelemetry),
+approved changes to synonyms and rules), [search quality monitors](docs/guide/monitors.md), [telemetry](docs/guide/telemetry.md) (opt-in OpenTelemetry),
 [troubleshooting](docs/guide/troubleshooting.md).
 For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
 [managing it](docs/guide/admin.md).
@@ -89,6 +89,14 @@ Opt-in **admin** group (`LB_GROUPS=…,admin`, needs the Commerce Services Conne
 `get_merchandising_rule`, `explain_query_rules` (why is this SKU pinned, buried or hidden for this phrase?),
 `get_facet_config` and `get_search_performance`. It also lets the two diagnostic tools read rules and facet
 configuration. All read-only.
+
+On a team server with [search quality monitors](docs/guide/monitors.md) (scheduled query checks with regression alerts),
+two more read tools are in the `search` group:
+
+| Tool | Answers |
+|---|---|
+| `list_monitors` | Which saved query checks run on a schedule here, how did the last runs go and what is broken now? |
+| `get_monitor_history` | When did a query start or stop failing, and with which counts and ranks? |
 
 Opt-in **writes** group (four switches, off by default; see the [writes guide](docs/guide/writes.md)):
 `create_synonym_group`, `update_synonym_group`, `delete_synonym_group`, `create_search_rule`, `update_search_rule`,

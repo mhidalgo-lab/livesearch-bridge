@@ -23,6 +23,7 @@ description: How to answer questions about an Adobe Live Search storefront catal
 | "Do these search phrases still return the right products?" (up to 20, with expected SKUs and ranks) | `check_search_queries` |
 | "Why does a wholesale buyer see different results?" | `compare_search_scopes` |
 | "Do these queries return what we expect?" | `check_search_queries` (if the server has it; `/ls-audit`) |
+| "Did search quality change?", "what is the monitor saying?" | `list_monitors`, then `get_monitor_history` (team servers only) |
 | "Why is this facet or filter value missing or wrong?" | `diagnose_facet` (if the server has it; `/ls-facet`) |
 | "Why is SKU X pinned, buried or hidden for *phrase*?" | `explain_query_rules` (admin group; `/ls-merch`) |
 | "Which merchandising rules are active, and until when?" | `list_merchandising_rules`, then `get_merchandising_rule` (admin group) |

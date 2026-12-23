@@ -55,6 +55,8 @@ export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown
   readonly group: ToolGroup;
   /** Worst-case upstream requests per call, retries excluded (each retry spends the call budget too). */
   readonly cost: number;
+  /** A host feature the tool needs: it is offered only by a host that has it (ADR-0022). */
+  readonly requires?: 'monitors';
   readonly inputSchema: I;
   /** Open output schema (extra properties allowed, ADR-0008). */
   readonly outputSchema?: z.ZodType<O>;

@@ -2,6 +2,7 @@
 // Hostile upstream: catalog text carrying instructions and fake envelope markers. Every occurrence of the canary
 // must sit inside an envelope on every output path, and the markers must not be forgeable.
 import { describe, expect, it } from 'vitest';
+import type { MonitorHost, MonitorInfo } from '../src/index.ts';
 import { CORE_TOOLS } from '../src/tools/index.ts';
 import { FakeLiveSearch, testAdminScope, testOptimizerScope, testWriteHost } from './harness/index.ts';
 import { connect } from './helpers.ts';
@@ -301,14 +302,70 @@ describe('hostile text in the write tools', () => {
   });
 });
 
+/** Monitors (ADR-0022): every stored string a host hands the two read tools, hostile. */
+const MONITOR_CALLS: Array<[string, Record<string, unknown>]> = [
+  ['list_monitors', {}],
+  ['get_monitor_history', { id: 'mon-1' }],
+];
+
+function hostileMonitors(): MonitorHost {
+  const monitor: MonitorInfo = {
+    id: 'mon-1',
+    name: POISON,
+    scope: POISON,
+    interval: '1h',
+    enabled: true,
+    pausedReason: POISON,
+    lastStatus: 'regressed',
+    lastRunAt: 1,
+    nextRunAt: 2,
+    queries: [{ phrase: POISON, categoryPath: POISON, expectSkus: [POISON], maxRank: 3 }],
+    regressions: [{ query: 0, rule: 'expected_sku', sku: POISON }],
+  };
+  return {
+    list: async () => [monitor],
+    history: async () => ({
+      monitor,
+      runs: [
+        {
+          at: 1,
+          status: 'regressed',
+          errorCode: POISON,
+          requests: 1,
+          currentQueries: true,
+          queries: [{ query: 0, status: 'fail', total: 1, ranks: [null] }],
+          transitions: [{ query: 0, rule: 'expected_sku', sku: POISON, state: 'regressed' }],
+        },
+      ],
+    }),
+  };
+}
+
+describe('hostile text in the monitor tools', () => {
+  for (const [tool, args] of MONITOR_CALLS) {
+    it(`${tool} keeps the canary inside the envelope`, async () => {
+      const t = await connect(new FakeLiveSearch(), { monitors: hostileMonitors() });
+      const r = await t.call(tool, args);
+      expect(r.isError).toBe(false);
+      expect(r.text).toContain(CANARY);
+      expect(outside(r.text)).not.toContain(CANARY);
+      expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
+      expect(JSON.stringify(r.structured ?? {})).not.toContain('untrusted-data id=');
+      expect(t.fake.requests).toHaveLength(0);
+    });
+  }
+});
+
 describe('hostile catalog text', () => {
   it('covers every tool', () => {
-    const calls = [...CALLS, ...ADMIN_CALLS, ...FACET_CALLS, ...WRITE_CALLS];
+    const calls = [...CALLS, ...ADMIN_CALLS, ...FACET_CALLS, ...WRITE_CALLS, ...MONITOR_CALLS];
     const covered = new Set([...calls.map(([tool]) => tool), ...AFTER_A_CHANGE]);
     expect(CORE_TOOLS.map((t) => t.name).filter((n) => !covered.has(n))).toEqual([]);
   });
   it('covers every reading tool with hostile catalog text', () => {
-    const covered = new Set([...CALLS, ...ADMIN_CALLS, ...FACET_CALLS].map(([tool]) => tool));
+    const covered = new Set(
+      [...CALLS, ...ADMIN_CALLS, ...FACET_CALLS, ...MONITOR_CALLS].map(([tool]) => tool),
+    );
     const reading = CORE_TOOLS.filter((t) => t.group !== 'writes');
     expect(reading.map((t) => t.name).filter((n) => !covered.has(n))).toEqual([]);
   });

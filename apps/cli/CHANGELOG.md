@@ -1,5 +1,44 @@
 # livesearch-bridge
 
+## 0.9.0
+
+### Minor Changes
+
+- b695a48: Search quality monitors on the team server (`serve` and the Worker): a saved `check_search_queries` input runs on a
+  schedule in one workspace scope, reports when a query starts or stops failing, and can call a signed webhook on a host
+  listed in `LB_WEBHOOK_HOSTS`. Managed with `admin monitors`, the panel or `/admin/v1/monitors`; read with the new
+  `list_monitors` and `get_monitor_history` tools. The Worker configuration gains a second cron trigger (every 5 minutes), and one HTTP request on the Free
+  plan may make 28 upstream requests in total (30 before).
+- c733459: `admin scopes export` and `admin scopes import` move scopes between a YAML file, `serve` and a Worker. Keys leave only
+  from the local database, in a bundle encrypted with a passphrase; a server never returns one. Imports are all or
+  nothing, refuse existing names without `--replace`, and never allow writes (ADR-0026).
+- 92eb7dc: Without credentials, stdio now lists every tool, prompt and resource your settings select, so clients and registries can
+  inspect the server; each call answers `LB_CONFIG_MISSING` with what to set, and nothing is sent. Before, only `whoami`
+  was listed. A malformed setting now stops the start even when a credential is missing.
+- 86a89e4: `doctor --remote <workspace URL>` checks a team server with the token in `LB_REMOTE_TOKEN`: reachability, the token, and
+  the tools and scopes it is granted, with a different exit code for each kind of failure.
+- 0a6d6f5: `check_search_queries`, `scan_listing_quality` and `compare_search_scopes` run as MCP tasks for clients that declare the
+  Tasks extension: progress by polling, cancel, and the same result, limits and audit row as a plain call. `LB_TASKS=off`
+  turns it off. Adds a database migration on `serve` and the Worker.
+- 92eb7dc: stdio can read the storefront and admin API keys from the OS keychain (`LB_API_KEY_KEYCHAIN`,
+  `LB_ADMIN_API_KEY_KEYCHAIN`, or `apiKeyKeychain` in `LB_CONFIG`), with `secret-tool`, `security` or Windows PowerShell,
+  falling back to the environment. `doctor` says where each key came from.
+- c8444bf: Team server: a grant can carry its own daily upstream-request quota, next to the workspace's. Usage is shown per person:
+  everybody sees their own, owners and administrators everyone's (panel, `GET /admin/v1/usage/users`, `admin usage`).
+  `whoami` shows the grant quota. Database migration 11 (ADR-0026).
+- 4b8a0aa: Opt-in OpenTelemetry: set `LB_OTLP_ENDPOINT` (and `LB_OTLP_HEADERS` for authorization) to send traces, metrics and logs
+  of tool calls and upstream requests over OTLP/HTTP, from stdio, `serve` and the Worker. Off by default; the standard
+  `OTEL_*` variables are not read, and no arguments, catalog text, keys or names of your deployment are sent. See
+  `docs/guide/telemetry.md`.
+- d0fac43: Clients that render MCP Apps can show facet counts, rank comparisons and query check reports as accessible charts.
+  `LB_APPS=off` turns it off; other clients see no change.
+
+### Patch Changes
+
+- 3f19bee: Releases run in the workflow shared by the bridge servers. The Docker image and the release files are now signed by
+  `mhidalgo-lab/bridge-release`: verify them with the commands in the Docker guide. A GitHub Release also carries an SBOM,
+  checksums and its provenance.
+
 ## 0.8.0
 
 ### Minor Changes

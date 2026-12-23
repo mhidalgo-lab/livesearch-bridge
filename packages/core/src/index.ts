@@ -88,6 +88,22 @@ export {
   toCallToolResult,
 } from './server.ts';
 export {
+  createOtlpTelemetry,
+  OTLP_DEFAULTS,
+  type OtlpOptions,
+  type OtlpTelemetry,
+  TELEMETRY_ATTRIBUTES,
+  type TelemetryHost,
+} from './telemetry/otlp.ts';
+export {
+  OTLP_SETTING_NAMES,
+  OtlpSettingError,
+  type OtlpSettings,
+  otlpSettingsFrom,
+  parseOtlpHeaders,
+} from './telemetry/settings.ts';
+export type { CallRecord, CallTelemetry, Telemetry, UpstreamRecord } from './telemetry/telemetry.ts';
+export {
   annotationsFor,
   DEFAULT_GROUPS,
   defineTool,

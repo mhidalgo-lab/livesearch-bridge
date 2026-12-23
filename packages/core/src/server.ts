@@ -248,14 +248,25 @@ export function buildMcpServer({
         annotations: annotationsFor(def),
       },
       async (input: unknown, mcp: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
+        const base = contextFor();
+        const call = base.services.telemetry?.call(def.name, base.clock.now());
         const ctx = freezeContext({
-          ...contextFor(),
+          ...base,
+          ...(call === undefined ? {} : { telemetry: call }),
           grantedTools: granted,
           ...(def.kind === 'read' ? {} : { interaction: interactionOf(server, mcp) }),
         });
         const logger = ctx.logger.child({ requestId: ctx.requestId, tool: def.name });
         const started = ctx.clock.now();
         const observe = (status: 'ok' | 'error', errorCode: string | null) => {
+          call?.end({
+            endMs: ctx.clock.now(),
+            errorCode,
+            upstreamRequests: ctx.admittedRequests?.() ?? ctx.budget.used,
+            cacheHits: ctx.budget.cacheHits,
+            budgetUsed: ctx.budget.used,
+            budgetLimit: ctx.budget.limit,
+          });
           try {
             onToolCall?.({
               tool: def.name,

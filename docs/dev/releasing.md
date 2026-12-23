@@ -1,72 +1,69 @@
 # Releasing
 
-Releases are automated by `.github/workflows/release.yml` and **off** until the repository variable
-`LB_RELEASE_ENABLED` is `true`.
+Releases run in the workflow the bridge servers share,
+[mhidalgo-lab/bridge-release](https://github.com/mhidalgo-lab/bridge-release) (called from `.github/workflows/release.yml`,
+pinned by commit; Renovate updates the pin). Nothing is published until the repository variable `LB_RELEASE_ENABLED` is
+`true`.
 
 ## Flow
 
-1. Changes that users would notice carry a changeset (`pnpm changeset`).
-2. On `main`, `plan` sees pending changesets and opens a "version packages" PR (`changeset version`, then
-   `node scripts/release.ts sync-version`, which writes the version into `packages/core/src/version.ts`,
-   `server.json`, both `plugin.json` files and both `.mcp.json` files).
-   Renovate's pull requests carry no changeset. So when the version is already released (on npm, in a GitHub
-   Release and in the MCP Registry), `plan` also compares what the package ships with the tag `v<version>`, read
-   from the local git history (`git show`; both jobs check out the full history with its tags). What ships means:
-   - the third-party `dependencies` of `apps/cli`;
-   - those of the workspace packages tsdown bundles into it (`BUNDLED_PACKAGES` in `scripts/release-deps.ts`, kept in
-     step with `apps/cli/tsdown.config.ts` by a test);
-   - the runtime base image (the last `FROM` of `docker/Dockerfile`).
+Changes that users would notice carry a changeset (`pnpm changeset`). Then a release takes three actions:
 
-   If any of these differs, the mode is `version` and a notice names the changes. The version job then runs
-   `node scripts/release.ts dependency-changeset`, which writes `.changeset/dependency-updates.md` (a patch of
-   `livesearch-bridge` listing the changes) before `pnpm version-packages`. The file is consumed in the same run and
-   never lands on `main`.
+1. **Merge the version PR** (`chore(release): version packages`). It opens by itself while changesets wait on `main`.
+2. **Approve the `release` environment** on the *Release* run that the merge started. By then the package and the image
+   are built, tested and scanned.
+3. **Approve the staged version on npmjs.com** with 2FA. The run waits for it, up to an hour.
 
-   These do not count: dev tooling, `apps/worker` (not published), the build stage image, and transitive-only
-   updates. Those still need a changeset by hand when users would notice them. Nothing publishes on its own: the
-   version PR still has to be merged, and the release still needs its approvals.
-3. Merging that PR makes the version unpublished: `plan` says `publish`. `build` runs every check, packs the CLI and
-   records checksums. `publish` (environment `release`, needs approval) verifies the checksums, attests provenance
-   and **stages** the tarball on npm with provenance (npm trusted publishing). A maintainer approves it on npmjs.com
-   with 2FA.
-4. Run the workflow again (Actions → Release → Run workflow, or rerun the last run). `plan` says `publish` until
-   the version is on npm, in a GitHub Release and in the MCP Registry, and every step skips what is already done.
-   This run attaches npm's own tarball (checked against its integrity) to the GitHub Release, and `registry`
-   publishes `server.json` to the MCP Registry, signed in with GitHub OIDC. If a step fails, run it again the same
-   way.
-5. The `image` job (after `publish`, same environment) needs the version live on npm: it waits a few minutes and
-   then **fails** (visibly) when npm does not serve it yet, e.g. a staged version awaiting approval; approve it on
-   npmjs.com and re-run the job. It builds
-   `docker/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/mhidalgo-lab/livesearch-bridge` with an
-   SBOM and max-mode provenance, signs the digest with cosign (keyless, GitHub OIDC) and attests it. Tags come from
-   `scripts/docker-tags.ts` from `npm view livesearch-bridge versions --json`: `X.Y.Z` always, `X.Y` and `latest` only
-   when no higher version is published on npm (git tags are not consulted), so an old line's patch never moves them
-   backwards; prereleases get their exact tag only. Rerunning is safe: the same tags are
-   pushed again, from a fresh build, so they may move to a new digest (each digest is signed and attested). The job
-   can reach only the hosts in its harden-runner allowlist; a new source in the Dockerfile goes there and in the
-   `docker` job of `ci.yml`. See `docs/guide/docker.md` for how users verify it.
+The same run then creates the GitHub Release, publishes the Docker image (`X.Y.Z`, `X.Y` and `latest`; amd64 and arm64;
+signed, with SBOM and provenance) and lists the version in the MCP Registry. **Verify every channel** fails the run
+unless npm, the GitHub Release, the image and the MCP Registry all have the version. There is no second run and no
+separate Docker step.
 
-Approving the staged version while the first run is still going is fine: `image` picks it up, but the GitHub
-Release and the MCP Registry listing were skipped earlier in that run, so step 4 is still needed (rerunning
-`publish` also reruns `registry` and `image`).
+If a run is red, *Re-run failed jobs*, or run *Release* again on `main` (`gh workflow run release.yml`). Both are safe:
+what is already published is skipped. The
+[shared README](https://github.com/mhidalgo-lab/bridge-release#when-a-run-is-red) lists the cases.
 
-## One-time setup
+**Dependency updates release themselves.** Renovate pull requests carry no changeset. Once a version is released
+everywhere, the workflow compares what the package ships with its tag: the third-party `dependencies` of `apps/cli` and
+of the workspace packages bundled into it, and the Docker runtime image (the last `FROM` of `docker/Dockerfile`). On a
+difference it opens the version PR with a patch that lists the changes. Dev tooling, `apps/worker`, `e2e/`, the build
+stage's image and transitive-only updates do not count: write a changeset by hand for one that matters.
 
-- npm: create the package, configure trusted publishing for this repository and `release.yml`, require 2FA.
-- GitHub: environment `release` (required reviewers), then the variable `LB_RELEASE_ENABLED=true` (only after the
-  spike: pending decision 3). The `live` environment (secrets `LB_LIVE_ENVIRONMENT_ID`, `LB_LIVE_API_KEY`) waits for a
-  dedicated demo sandbox; never put a client's sandbox there (pending decision 1).
-- GHCR: after the first push, make the package public (Packages → livesearch-bridge → Package settings) and link it
-  to the repository so `GITHUB_TOKEN` keeps write access.
-- Before releasing, review merged contributions for private terms: CI does not run the denylist (pending decision 6).
+## What this repository provides
+
+- `pnpm version-packages`: `changeset version`, then `node scripts/release.ts sync-version`, which writes the version into
+  `packages/core/src/version.ts`, `server.json`, both `plugin.json` files, the plugin's `.mcp.json` and `mcp.json`.
+  `pnpm lint` checks them.
+- `pnpm release:check`: what must pass before the package is packed.
+- `pnpm smoke:docker --image <tag>`: the test of the built image.
+- `docker/Dockerfile`: the build stage runs on the builder's platform and the last stage only copies files, so arm64
+  needs no emulation.
+
+Pull requests build the package and the image with the same shared build (`docker.yml`) and report the vulnerability
+scan. The weekly run, and a release, fail on a fixable HIGH or CRITICAL one: update the base image digest first.
+
+## Settings
+
+1. npm (package `livesearch-bridge`, **Settings**):
+   - **Trusted publisher**, GitHub Actions: `mhidalgo-lab`, `livesearch-bridge`, workflow filename `release.yml` (the calling
+     workflow, not the shared one), environment `release`; staged publishing only.
+   - **Publishing access**: require two-factor authentication and disallow tokens.
+2. GitHub: environment `release` with a required reviewer, limited to `main`; the variable `LB_RELEASE_ENABLED=true`.
+3. The GHCR package is public, linked to this repository, with Actions write access from it.
+4. The MCP Registry needs no setup: GitHub OIDC grants the `io.github.mhidalgo-lab/*` namespace.
+
+The `live` environment (secrets `LB_LIVE_ENVIRONMENT_ID`, `LB_LIVE_API_KEY`) waits for a dedicated demo sandbox; never
+put a client's sandbox there (pending decision 1).
+
+Before releasing, review merged contributions for private terms: CI does not run the denylist (pending decision 6).
 
 ## Checks you can run locally
 
 ```sh
-node scripts/release.ts sync-version --check
-GH_TOKEN=$(gh auth token) node scripts/release.ts plan   # without a token GitHub may rate-limit the check
-node scripts/release.ts dependency-changeset   # writes the changeset if shipped deps changed (needs the tags: git fetch --tags)
-pnpm build && pnpm check:package && pnpm smoke:stdio
-docker build -f docker/Dockerfile -t livesearch-bridge . && docker run --rm --read-only livesearch-bridge version
-echo -e 'v0.2.0\nv0.3.0' | node scripts/docker-tags.ts 0.2.1   # the tags a release would get
+pnpm release:check
+pnpm smoke:docker          # builds docker/Dockerfile and tests it
 ```
+
+The base images in `docker/Dockerfile` are pinned by digest (Renovate proposes new digests). To update one by hand,
+read the digest with `docker buildx imagetools inspect <image>:<tag>`, change the `FROM` line and its comment, and run
+`pnpm smoke:docker`.

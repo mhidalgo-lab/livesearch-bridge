@@ -243,6 +243,13 @@ the hourly limit, the store and, on the team server, the address of the approval
 file; on `serve` and the Worker it is the `changes` table. `undo_change` proposes the opposite of an applied change
 through the same steps. Guide: [writes](guide/writes.md).
 
+## Telemetry (ADR-0023)
+
+Off unless `LB_OTLP_ENDPOINT` is set. Core has a small `Telemetry` interface (`telemetry/telemetry.ts`) reached through
+`SharedServices` and, per tool call, `ToolContext`; the MCP server opens and ends the call, the upstream client records
+each attempt and cache hit. The OTLP/HTTP JSON exporter (`telemetry/otlp.ts`) is web-runtime code every host uses: timers
+on Node, `waitUntil` on the Worker. Guide: [telemetry](guide/telemetry.md).
+
 ## What later phases add without touching core
 
 `serve` and the Worker provide another `contextFor` (per-user scopes from storage, per-tenant budgets), an HTTP

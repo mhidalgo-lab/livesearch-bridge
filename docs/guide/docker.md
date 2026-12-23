@@ -55,18 +55,25 @@ Other commands work too, for example `docker run --rm --read-only ghcr.io/mhidal
 
 ## Verify before you run
 
-Images are signed keyless with cosign from the release workflow, and carry an SBOM and SLSA provenance:
+From 0.8.1, images are signed keyless with Sigstore by the release workflow the bridge servers share,
+`mhidalgo-lab/bridge-release`, and carry SLSA provenance and an SBOM as attestations:
 
 ```sh
-cosign verify ghcr.io/mhidalgo-lab/livesearch-bridge:0.3.0 \
-  --certificate-identity 'https://github.com/mhidalgo-lab/livesearch-bridge/.github/workflows/release.yml@refs/heads/main' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-
-docker buildx imagetools inspect ghcr.io/mhidalgo-lab/livesearch-bridge:0.3.0 --format '{{ json .SBOM }}'
-docker buildx imagetools inspect ghcr.io/mhidalgo-lab/livesearch-bridge:0.3.0 --format '{{ json .Provenance }}'
+cosign verify ghcr.io/mhidalgo-lab/livesearch-bridge:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/mhidalgo-lab/bridge-release/\.github/workflows/release\.yml@' \
+  --certificate-github-workflow-repository mhidalgo-lab/livesearch-bridge
+gh attestation verify oci://ghcr.io/mhidalgo-lab/livesearch-bridge:<version> --repo mhidalgo-lab/livesearch-bridge \
+  --signer-workflow mhidalgo-lab/bridge-release/.github/workflows/release.yml
 ```
 
-The identity is exact: only the release workflow on `main` (the only ref that triggers a release) signs images.
+Both checks matter: the first names the workflow that signed, the second the repository it signed for. Add
+`--predicate-type https://cyclonedx.org/bom --format json` to the second command to read the SBOM.
+
+Images up to 0.8.0 were signed by this repository's own workflow. Verify them with
+`--certificate-identity https://github.com/mhidalgo-lab/livesearch-bridge/.github/workflows/release.yml@refs/heads/main`
+instead of the last two `cosign` options, and without `--signer-workflow`.
+
 For production, pin by digest (`image@sha256:...`) after verifying.
 
 ## Build it yourself

@@ -2,14 +2,14 @@
 # livesearch-bridge image (docs/guide/docker.md). Build from the repository root:
 #   docker build -f docker/Dockerfile -t livesearch-bridge .
 # Both base images are pinned by digest; Renovate keeps the digests and tags current.
-# CI and release builds may reach only the hosts allowlisted in the `docker` job (ci.yml) and the `image` job
-# (release.yml): docker.io and gcr.io for the base images, registry.npmjs.org for pnpm and packages. A new source goes in both.
+# The build stage runs on the builder's own platform and the last stage only copies files (the dependencies are pure
+# JavaScript), so arm64 needs no emulation. The shared release build has none: a RUN in the last stage fails there.
 
 # ---- build: install from the lockfile, build, and deploy the CLI with only its production dependencies. The runtime
 # tree comes from pnpm-lock.yaml (every version and integrity hash pinned there), never from a fresh resolution. The CLI
 # bundles the workspace packages, so /app holds its built dist/ and the third-party packages it imports at runtime.
 # node:24-bookworm-slim
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 # Keep in step with "packageManager" in the root package.json.
 ARG PNPM_VERSION=12.26.0
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true

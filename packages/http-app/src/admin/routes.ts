@@ -239,6 +239,7 @@ const grantView = (g: GrantRow): z.infer<typeof S.grantView> => ({
   groups: g.groups === null ? null : [...g.groups],
   tools: g.tools === null ? null : [...g.tools],
   callBudget: g.callBudget,
+  dailyQuota: g.dailyQuota ?? null,
   createdAt: g.createdAt,
 });
 
@@ -2048,6 +2049,7 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
           groups: body.groups === null ? null : [...new Set(body.groups)],
           tools: body.tools === null ? null : [...new Set(body.tools)],
           callBudget: body.callBudget,
+          dailyQuota: body.dailyQuota,
           createdAt: now,
         };
         await st.createGrant(row, audited('grant.create', row.id, { workspaceId: w.id }));
@@ -2097,12 +2099,24 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         if (namesWrites(g.groups) || namesWrites(nextGroups)) {
           requireOwnerForWrites(principal, 'change a grant that has the writes group');
         }
+        // The quota of somebody who holds writes or admin anywhere is the owner's too (ADR-0021, ADR-0026).
+        if (
+          body.dailyQuota !== undefined &&
+          body.dailyQuota !== (g.dailyQuota ?? null) &&
+          principal.user.role !== 'owner' &&
+          (await st.holdsManagedGrant(g.userId))
+        ) {
+          throw forbidden(
+            'This person has the writes or admin group in a grant: only an owner changes their daily quota (ADR-0021).',
+          );
+        }
         await checkNarrowing(w, body);
         const patch: Parameters<Storage['updateGrant']>[1] = {
           ...(body.scopes === undefined ? {} : { scopes: body.scopes }),
           ...(body.groups === undefined ? {} : { groups: body.groups }),
           ...(body.tools === undefined ? {} : { tools: body.tools }),
           ...(body.callBudget === undefined ? {} : { callBudget: body.callBudget }),
+          ...(body.dailyQuota === undefined ? {} : { dailyQuota: body.dailyQuota }),
         };
         await st.updateGrant(g.id, patch, audited('grant.update', g.id, { workspaceId: g.workspaceId }), {
           expectGroups: g.groups,
@@ -2393,6 +2407,60 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
         requireAdmin(principal);
         const range = usageRange(query, now);
         return { from: range.fromDay, to: range.toDay, items: await st.listToolUsage(range) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/usage/users',
+      id: 'getUserUsage',
+      summary: 'Calls and upstream requests per workspace, user and day',
+      description:
+        'Same range rules as `/usage`. Compare `upstreamRequests` with the `dailyQuota` of the grant. Counts started when per-grant counting was introduced.',
+      access: 'owner or admin',
+      status: 200,
+      query: S.usageQuery,
+      response: S.userUsagePage,
+      async handle({ principal, query, now, storage: st }) {
+        requireAdmin(principal);
+        const range = usageRange(query, now);
+        return { from: range.fromDay, to: range.toDay, items: await st.listGrantUsage(range) };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/me/usage',
+      id: 'getMyUsage',
+      summary: 'Your own usage and quota per workspace',
+      description:
+        'Your calls of the last 30 days (UTC) in every workspace you have a grant on, with the quota of your grant and of the workspace. Never anybody else.',
+      audience: 'any',
+      access: 'any role; only your own usage',
+      status: 200,
+      response: S.myUsagePage,
+      async handle({ principal, now, storage: st }) {
+        const range = usageRange({}, now);
+        const userId = principal.user.id;
+        // Two queries whatever the number of grants (ADR-0016).
+        const accesses = await st.loadAllAccess(userId, 50);
+        const rows = await st.listGrantUsage({ ...range, userId });
+        const names = new Map(accesses.map((a) => [a.workspace.id, a.workspace.name]));
+        const today = new Map(rows.filter((r) => r.day === range.toDay).map((r) => [r.workspaceId, r]));
+        return {
+          from: range.fromDay,
+          to: range.toDay,
+          workspaces: accesses.map((a) => ({
+            workspace: a.workspace.name,
+            dailyQuota: a.grant.dailyQuota ?? null,
+            workspaceDailyQuota: a.workspace.dailyQuota,
+            usedToday: today.get(a.workspace.id)?.upstreamRequests ?? 0,
+          })),
+          items: rows.flatMap((r) => {
+            const workspace = names.get(r.workspaceId);
+            return workspace === undefined
+              ? []
+              : [{ workspace, day: r.day, calls: r.calls, upstreamRequests: r.upstreamRequests }];
+          }),
+        };
       },
     }),
   );

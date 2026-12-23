@@ -39,6 +39,15 @@ interface UsageItem {
 interface ToolItem extends UsageItem {
   readonly tool: string;
 }
+interface UserItem extends UsageItem {
+  readonly userId: string;
+  readonly userName: string;
+}
+interface GrantItem {
+  readonly workspaceId: string;
+  readonly userId: string;
+  readonly dailyQuota: number | null;
+}
 
 const asItems = <T,>(body: unknown): T[] => {
   const items = (body as { items?: unknown } | null)?.items;
@@ -82,11 +91,14 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
       const unknown = wanted !== '' && selected === undefined;
       const query = new URLSearchParams({ from, to: today });
       if (selected !== undefined) query.set('workspace', selected.id);
-      const [daily, tools] = await Promise.all([
+      const [daily, tools, users, grants] = await Promise.all([
         kit.api(c, 'GET', `/admin/v1/usage?${query}`),
         kit.api(c, 'GET', `/admin/v1/usage/tools?${query}`),
+        kit.api(c, 'GET', `/admin/v1/usage/users?${query}`),
+        kit.api(c, 'GET', `/admin/v1/grants${selected === undefined ? '' : `?workspaceId=${selected.id}`}`),
       ]);
-      for (const r of [daily, tools]) if (r.status === 401 || r.status === 403) return kit.fail(c, r, USAGE);
+      for (const r of [daily, tools, users, grants])
+        if (r.status === 401 || r.status === 403) return kit.fail(c, r, USAGE);
       const picker = (
         <QueryForm action={USAGE} label="Choose a workspace">
           <SelectField
@@ -102,7 +114,7 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
           <Button>Show</Button>
         </QueryForm>
       );
-      if (daily.status !== 200 || tools.status !== 200) {
+      if ([daily, tools, users, grants].some((r) => r.status !== 200)) {
         return page.html(
           <Layout title="Usage" panel={page.panel} current={USAGE} flash={page.flash}>
             {picker}
@@ -116,6 +128,17 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
       const label = (id: string): string => name.get(id) ?? `${id} (deleted)`;
       const dayItems = asItems<UsageItem>(daily.body);
       const toolItems = asItems<ToolItem>(tools.body);
+      const userItems = asItems<UserItem>(users.body);
+      const grantQuota = new Map(
+        asItems<GrantItem>(grants.body).map((g) => [`${g.workspaceId}/${g.userId}`, g.dailyQuota]),
+      );
+      // Newest day first, then by workspace and person.
+      const userRows = [...userItems].sort(
+        (a, b) =>
+          b.day.localeCompare(a.day) ||
+          label(a.workspaceId).localeCompare(label(b.workspaceId)) ||
+          a.userName.localeCompare(b.userName),
+      );
       const shown = selected === undefined ? list : [selected];
       const todayOf = new Map(dayItems.filter((u) => u.day === today).map((u) => [u.workspaceId, u]));
 
@@ -182,6 +205,33 @@ export function registerUsage(ui: Hono, kit: UiKit): void {
               ]}
             />
             {rows.length > MAX_ROWS ? (
+              <p>{`Showing the newest ${MAX_ROWS} rows. Choose a workspace to narrow it.`}</p>
+            ) : null}
+          </Card>
+          <Card id="usage-people" title="Per person">
+            <DataTable
+              caption="Calls and upstream requests per person and day"
+              rows={userRows.slice(0, MAX_ROWS)}
+              empty="No calls in this range. Per-person counts start from the day this version was installed."
+              columns={[
+                { header: 'Day', cell: (u) => u.day },
+                ...(selected === undefined
+                  ? [{ header: 'Workspace', cell: (u: UserItem) => label(u.workspaceId) }]
+                  : []),
+                { header: 'Person', cell: (u) => u.userName },
+                { header: 'Calls', cell: (u) => String(u.calls) },
+                {
+                  header: 'Upstream requests',
+                  cell: (u) => (
+                    <Quota
+                      used={u.upstreamRequests}
+                      quota={grantQuota.get(`${u.workspaceId}/${u.userId}`) ?? null}
+                    />
+                  ),
+                },
+              ]}
+            />
+            {userRows.length > MAX_ROWS ? (
               <p>{`Showing the newest ${MAX_ROWS} rows. Choose a workspace to narrow it.`}</p>
             ) : null}
           </Card>

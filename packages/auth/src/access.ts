@@ -65,6 +65,8 @@ export interface EffectiveAccess {
   readonly hiddenWithoutAdmin: readonly string[];
   readonly callBudget: number;
   readonly dailyQuota: number | null;
+  /** The grant's own daily quota (ADR-0026), counted next to the workspace's; null = none. */
+  readonly grantDailyQuota: number | null;
   /** The workspace's write policy (ADR-0021). */
   readonly writePolicy: WritePolicy;
   /**
@@ -261,6 +263,7 @@ export function resolveAccess(rows: AccessRows | undefined, deps: AccessDeps): A
       hiddenWithoutAdmin: Object.freeze(hiddenWithoutAdmin),
       callBudget: budget,
       dailyQuota: workspace.dailyQuota,
+      grantDailyQuota: grant.dailyQuota ?? null,
       writePolicy,
       writesAvailable,
       resolvedAt: deps.now,

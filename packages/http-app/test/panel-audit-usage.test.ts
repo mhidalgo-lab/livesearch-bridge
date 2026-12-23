@@ -238,6 +238,50 @@ describe('the usage screen', () => {
   });
 });
 
+describe('usage per person', () => {
+  it('a member sees their own on "my access" and nobody else; an owner sees everyone', async () => {
+    const w = await world();
+    await w.h.addUser('zed-other');
+    await w.h.addWorkspace('main', 'zed-other');
+    await w.h.storage.createGrant(
+      {
+        id: 'gr_member',
+        workspaceId: 'ws_main',
+        userId: 'member',
+        scopes: null,
+        groups: null,
+        tools: null,
+        callBudget: null,
+        dailyQuota: 40,
+        createdAt: w.h.clock.now(),
+      },
+      noAudit(),
+    );
+    const use = (userId: string, n: number) =>
+      w.h.storage.recordToolCall(row(n, { at: w.h.clock.now(), userId, workspaceId: 'ws_main' }), {
+        workspaceId: 'ws_main',
+        day: w.day,
+        calls: 1,
+        upstreamRequests: n,
+        grant: { userId, upstreamRequests: n },
+      });
+    await use('member', 7);
+    await use('zed-other', 913);
+    const me = await (await page(w, '/admin/me', 'member')).text();
+    expect(me).toContain('My daily quota');
+    // Their 7 upstream requests of today and their quota of 40; nothing of the other person.
+    expect(me).toContain('<td>7</td>');
+    expect(me).toContain('<td>40</td>');
+    expect(me).not.toContain('913');
+    expect(me).not.toContain('zed-other');
+    expect((await page(w, '/admin/usage', 'member')).status).toBe(403);
+    const all = await (await page(w, '/admin/usage')).text();
+    expect(all).toContain('zed-other');
+    expect(all).toContain('913');
+    expect(all).toContain('7 of 40 (18%)');
+  });
+});
+
 describe('the usage and audit API', () => {
   it('refuses members and validates ranges and filters', async () => {
     const w = await world();

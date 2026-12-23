@@ -334,6 +334,7 @@ livesearch-bridge admin workspaces create --name team --groups core,search,catal
 livesearch-bridge admin workspaces update team --tools whoami,search_products     # allow-list; --tools all clears it
 livesearch-bridge admin grants create --workspace team --user bo@example.com --scopes shop --call-budget 10
 livesearch-bridge admin grants update <grant id> --reset scopes
+livesearch-bridge admin grants update <grant id> --daily-quota 500                # this person's share; none clears it
 ```
 
 Groups are `core`, `search`, `catalog`, `diagnostics` and `admin` (`writes` is reserved). `admin` is opt-in, owner only, and not for pass-through workspaces (see Admin key pairs). A grant with no groups gets every group of its workspace except `admin`: name `admin` in the grant to give it (owner only). Tool names must exist, the
@@ -371,6 +372,13 @@ workspace per day next to its daily quota (a bar and the percentage), today's us
 day). Choose one workspace or all of them. The numbers come from `GET /admin/v1/usage` and `GET /admin/v1/usage/tools`
 (`workspace`, `from`, `to`; at most 90 days). Per-tool counts start from the day the server was upgraded to this version;
 earlier days only have the totals. Per-tool rows are purged with the audit retention (`LB_AUDIT_RETENTION_DAYS`).
+
+**Per person.** The same screen lists each person's calls and upstream requests per workspace and day next to the quota
+of their grant (`GET /admin/v1/usage/users`, or `livesearch-bridge admin usage users [--workspace w] [--from d] [--to d]`).
+Everybody, members included, sees their own under **My access** (`/admin/me`): today's use against their quota and the
+last 30 days, and nobody else's (`GET /admin/v1/me/usage`, `admin usage me`). Per-person rows are purged with the audit
+retention and counted from the day of the upgrade. Changing the daily quota of somebody who holds `writes` or `admin` in
+a grant is the owner's, as their other access is.
 
 ![Usage per workspace, day and tool](img/admin/usage.png)
 

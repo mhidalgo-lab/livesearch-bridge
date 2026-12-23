@@ -441,6 +441,25 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX changes_created ON changes (created_at)`,
     ],
   },
+  {
+    version: 11,
+    name: 'grant-quotas',
+    statements: [
+      // ADR-0026: a daily upstream-request quota of one grant; NULL: none.
+      `ALTER TABLE grants ADD COLUMN daily_quota INTEGER`,
+      // Keyed by workspace and user, not by grant: a grant removed and given again the same day keeps its count.
+      `CREATE TABLE grant_usage (
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        upstream_requests INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (workspace_id, user_id, day)
+      )`,
+      `CREATE INDEX grant_usage_user ON grant_usage (user_id, day)`,
+      `CREATE INDEX grant_usage_day ON grant_usage (day)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

@@ -591,15 +591,16 @@ const COMMANDS: Record<string, Command> = {
           'groups',
           'tools',
           'callBudget',
+          'dailyQuota',
         ]),
       );
       return undefined;
     },
   },
   'grants create': {
-    flags: ['workspace', 'user', 'scopes', 'groups', 'tools', 'call-budget'],
+    flags: ['workspace', 'user', 'scopes', 'groups', 'tools', 'call-budget', 'daily-quota'],
     usage:
-      'grants create --workspace <name|id> --user <id|email> [--scopes a,b] [--groups a,b] [--tools a,b] [--call-budget N]',
+      'grants create --workspace <name|id> --user <id|email> [--scopes a,b] [--groups a,b] [--tools a,b] [--call-budget N] [--daily-quota N|none]',
     async run(p, ctx) {
       if (str(p, 'workspace') === undefined || str(p, 'user') === undefined)
         throw new UsageError('--workspace and --user are required.');
@@ -614,17 +615,22 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   'grants update': {
-    flags: ['scopes', 'groups', 'tools', 'call-budget', 'reset'],
+    flags: ['scopes', 'groups', 'tools', 'call-budget', 'daily-quota', 'reset'],
     usage:
-      'grants update <id> [--scopes a,b] [--groups a,b] [--tools a,b] [--call-budget N] [--reset scopes,groups,tools,call-budget]',
+      'grants update <id> [--scopes a,b] [--groups a,b] [--tools a,b] [--call-budget N] [--daily-quota N|none] [--reset scopes,groups,tools,call-budget,daily-quota]',
     async run(p, ctx) {
       const id = oneArg(p, 'grant id');
       const body: Record<string, unknown> = narrowing(p);
       for (const name of listFlag(p, 'reset') ?? []) {
-        const field = { scopes: 'scopes', groups: 'groups', tools: 'tools', 'call-budget': 'callBudget' }[
-          name
-        ];
-        if (field === undefined) throw new UsageError('--reset takes scopes, groups, tools or call-budget.');
+        const field = {
+          scopes: 'scopes',
+          groups: 'groups',
+          tools: 'tools',
+          'call-budget': 'callBudget',
+          'daily-quota': 'dailyQuota',
+        }[name];
+        if (field === undefined)
+          throw new UsageError('--reset takes scopes, groups, tools, call-budget or daily-quota.');
         body[field] = null;
       }
       if (Object.keys(body).length === 0) throw new UsageError('Nothing to change.');
@@ -750,6 +756,8 @@ function narrowing(p: Parsed): Record<string, unknown> {
   if (groups !== undefined) body['groups'] = groups;
   if (tools !== undefined) body['tools'] = tools;
   if (budget !== undefined) body['callBudget'] = budget;
+  const quota = orNone(str(p, 'daily-quota'), () => intFlag(p, 'daily-quota', 1, 100_000_000));
+  if (quota !== undefined) body['dailyQuota'] = quota;
   return body;
 }
 

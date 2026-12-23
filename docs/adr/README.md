@@ -25,3 +25,4 @@ See ADR-0001 for when an ADR is needed.
 | [0019](0019-oauth-authorization-server.md) | OAuth 2.1 authorization server for MCP clients |
 | [0020](0020-admin-read-tier.md) | Admin read tier |
 | [0021](0021-write-pipeline.md) | Write pipeline |
+| [0026](0026-grant-quotas-and-config-bundle.md) | Per-grant quotas and the encrypted config bundle |

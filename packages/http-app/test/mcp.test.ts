@@ -279,6 +279,8 @@ describe('whoami in a workspace', () => {
       callBudget: 12,
       dailyQuota: 500,
       usedToday: used,
+      grantDailyQuota: null,
+      grantUsedToday: used,
     });
     expect(result.structuredContent?.['callBudget']).toBe(12);
   });

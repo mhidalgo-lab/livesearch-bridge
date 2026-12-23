@@ -87,6 +87,8 @@ const SAMPLES: Record<string, Sample> = {
   queryAudit: { query: '?limit=5' },
   getUsage: {},
   getToolUsage: {},
+  getUserUsage: {},
+  getMyUsage: {},
   listChanges: {},
   // A change is visible only to people with the writes group and its scope, administrators included (ADR-0021).
   getChange: { params: () => ({ id: 'chg-none' }), expected: 404 },

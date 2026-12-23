@@ -116,6 +116,8 @@ export const whoami: ToolDefinition = defineTool({
             ['callBudget', String(tenant.callBudget)],
             ['dailyQuota', tenant.dailyQuota === null ? 'none' : String(tenant.dailyQuota)],
             ['usedToday', String(tenant.usedToday)],
+            ['grantDailyQuota', tenant.grantDailyQuota == null ? 'none' : String(tenant.grantDailyQuota)],
+            ['grantUsedToday', String(tenant.grantUsedToday ?? 0)],
           ]),
       ...(hidden.length === 0 ? [] : [['hiddenByBudget', hidden.join(', ')]]),
       ...(noAdmin.length === 0 ? [] : [['hiddenWithoutAdmin', noAdmin.join(', ')]]),

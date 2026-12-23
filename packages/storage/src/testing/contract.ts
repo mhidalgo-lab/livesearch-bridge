@@ -262,6 +262,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
           await expect(migrate(d)).rejects.toThrow(/newer/);
         }));
 
+      // Every version upgrades through every later one, so the work grows with the square of the versions.
       it('upgrades from every previous schema version to the latest, keeping data', async () => {
         for (let from = 0; from < LATEST_VERSION; from++) {
           await withStorage(
@@ -350,7 +351,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             { migrated: false },
           );
         }
-      });
+      }, 60_000);
     });
 
     describe('basics', () => {

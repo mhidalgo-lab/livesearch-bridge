@@ -42,4 +42,6 @@ jobs:
           LB_LIVE_ADMIN_API_KEY: ${{ secrets.LB_LIVE_ADMIN_API_KEY }}
           LB_LIVE_ADMIN_PRIVATE_KEY: ${{ secrets.LB_LIVE_ADMIN_PRIVATE_KEY }}
           LB_LIVE_ADMIN_GATEWAY: ${{ vars.LB_LIVE_ADMIN_GATEWAY }}
-        run: pnpm schema:drift
+        # `shell: bash` sets pipefail, so the exit code is that of the check.
+        shell: bash
+        run: node scripts/schema-drift.ts | tee -a "$GITHUB_STEP_SUMMARY"

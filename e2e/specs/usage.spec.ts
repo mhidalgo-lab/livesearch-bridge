@@ -76,7 +76,7 @@ test('choose one workspace: its rows only, and the workspace column goes away', 
 
   await page.getByLabel('Workspace', { exact: true }).selectOption({ label: 'trail-guides' });
   await page.getByRole('button', { name: 'Show' }).click();
-  await expect(page.getByText('No calls in this range.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'No calls in this range.', exact: true })).toBeVisible();
   await expect(page.getByText(/No tool calls in this range\. Per-tool counts/)).toBeVisible();
 
   // A workspace id that does not exist falls back to all of them instead of failing.

@@ -149,6 +149,15 @@ function folded(nodes: readonly CategoryNode[]): { name: string[]; path: string[
 /** Longest value compared loosely: names are short, and folding a long value over every node costs CPU. */
 const MAX_LOOSE_CHARS = 64;
 
+/** Without the slashes at both ends, in linear time whatever the text. */
+export function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '/') start++;
+  while (end > start && value[end - 1] === '/') end--;
+  return value.slice(start, end);
+}
+
 /**
  * Pure resolution over a tree: exact path, then case-insensitive path, then exact name, then a unique partial match
  * (a path ending in the value; for a value without a slash, also a name or path containing it).
@@ -159,7 +168,7 @@ export function resolveInTree(nodes: readonly CategoryNode[], value: string): Re
   const exact = nodes.find((n) => n.path !== '' && n.path === value);
   if (exact) return { path: exact.path, how: 'path', match: { path: exact.path, name: exact.name } };
   const pathShaped = CATEGORY_PATH_RE.test(value);
-  const lower = value.toLowerCase().replace(/^\/+|\/+$/g, '');
+  const lower = trimSlashes(value.toLowerCase());
   const f = folded(nodes);
   const fv = fold(value.slice(0, 4 * MAX_LOOSE_CHARS)).slice(0, MAX_LOOSE_CHARS);
   const steps: Array<[ResolvedCategory['how'], (n: CategoryNode, i: number) => boolean]> = [

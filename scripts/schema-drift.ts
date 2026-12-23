@@ -5,7 +5,7 @@
 //   LB_LIVE_ENVIRONMENT_ID, LB_LIVE_API_KEY (+ LB_LIVE_ENVIRONMENT, LB_LIVE_*_CODE)   Catalog Service and search
 //   LB_LIVE_ADMIN_API_KEY, LB_LIVE_ADMIN_PRIVATE_KEY_FILE or _KEY (+ LB_LIVE_ADMIN_GATEWAY)   also the admin API
 // Exit: 0 nothing breaking (or nothing configured), 1 a breaking change, 2 a schema could not be read.
-import { appendFileSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { liveSettings } from '../live/env.ts';
 import { readonlyFetch } from '../live/readonly-fetch.ts';
 import {
@@ -147,9 +147,5 @@ export async function runDrift(env: Env, fetchImpl: FetchLike, out: (text: strin
 }
 
 if (import.meta.main) {
-  const summary = process.env['GITHUB_STEP_SUMMARY'];
-  process.exitCode = await runDrift(process.env, outboundFetch, (text) => {
-    console.log(text);
-    if (summary) appendFileSync(summary, `${text}\n`);
-  });
+  process.exitCode = await runDrift(process.env, outboundFetch, (text) => console.log(text));
 }

@@ -10824,18 +10824,16 @@
                     ]
                   },
                   "rules": {
+                    "description": "Rules left out stay as they are.",
                     "type": "object",
                     "properties": {
                       "minResults": {
-                        "default": true,
                         "type": "boolean"
                       },
                       "expectedSkus": {
-                        "default": true,
                         "type": "boolean"
                       },
                       "countChangePercent": {
-                        "default": null,
                         "anyOf": [
                           {
                             "type": "integer",

@@ -192,15 +192,16 @@ describe('MCP tasks', () => {
       const created = (await rpc('tools/call', many, TASKS_CAPABILITY)).result;
       ids.push(created?.taskId as string);
     }
-    await new Promise((r) => setTimeout(r, 30));
-    const working = (await rpc('tasks/get', { taskId: ids[0] }, TASKS_CAPABILITY)).result;
-    expect(working).toMatchObject({ status: 'working' });
-    expect(working?.statusMessage).toMatch(/^Working: \d+ upstream request\(s\) started\.$/);
+    const status = async () => (await rpc('tasks/get', { taskId: ids[0] }, TASKS_CAPABILITY)).result;
+    await expect
+      .poll(async () => (await status())?.statusMessage)
+      .toMatch(/^Working: \d+ upstream request\(s\) started\.$/);
+    expect(await status()).toMatchObject({ status: 'working' });
     for (const taskId of ids) {
       expect((await rpc('tasks/cancel', { taskId }, TASKS_CAPABILITY)).error).toBeUndefined();
     }
     release();
-    await new Promise((r) => setTimeout(r, 30));
+    await expect.poll(() => events.length).toBe(TASK_MAX_RUNNING);
     const done = (await rpc('tasks/get', { taskId: ids[0] }, TASKS_CAPABILITY)).result;
     expect(done?.status).toBe('cancelled');
     expect(done).not.toHaveProperty('result');

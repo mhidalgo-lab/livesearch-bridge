@@ -53,8 +53,21 @@ const STRING_FLAGS = [
   'minutes',
   'write-policy',
   'admin-writes',
+  'every',
+  'count-change',
 ] as const;
-const BOOLEAN_FLAGS = ['json', 'key-stdin', 'disable', 'enable', 'no-credential', 'local', 'help'] as const;
+const BOOLEAN_FLAGS = [
+  'json',
+  'key-stdin',
+  'disable',
+  'enable',
+  'no-credential',
+  'local',
+  'help',
+  'webhook-url-stdin',
+  'no-webhook',
+  'reset-baseline',
+] as const;
 const ALWAYS = ['json', 'server', 'as', 'help'];
 
 /** Flags that look like a secret. A secret on the command line lands in shell history and the process list. */

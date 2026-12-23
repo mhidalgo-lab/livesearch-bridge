@@ -5,6 +5,7 @@ import type { Io } from '../main.ts';
 import { bool, intFlag, listFlag, oneArg, type Parsed, str, UsageError } from './args.ts';
 import { type AdminClient, ApiError, call } from './client.ts';
 import type { LocalContext } from './local.ts';
+import { monitorCommands } from './monitors.ts';
 import { fields, type Printer, plain, table } from './output.ts';
 import { readKey, type SecretSource } from './secret-input.ts';
 
@@ -645,6 +646,11 @@ const COMMANDS: Record<string, Command> = {
       return undefined;
     },
   },
+
+  ...monitorCommands({
+    workspaceId: async (ctx, ref) => (await findWorkspace(ctx, ref)).id,
+    fileJson,
+  }),
 
   'audit list': {
     flags: ['user', 'workspace', 'action', 'since', 'until', 'limit', 'before-id'],

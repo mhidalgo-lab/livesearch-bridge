@@ -10,7 +10,13 @@ import {
   VERSION,
   webCryptoRandom,
 } from '@livesearch-bridge/core';
-import { AlreadyInitialisedError, createFirstOwner, parseOwnerInput } from '@livesearch-bridge/http-app';
+import {
+  AlreadyInitialisedError,
+  ConfigError,
+  createFirstOwner,
+  parseOwnerInput,
+  webhookHostsFrom,
+} from '@livesearch-bridge/http-app';
 import type { Io } from '../main.ts';
 import { checkFlags, intFlag, parseAll, str, UsageError } from './args.ts';
 import { ApiError, localClient, remoteClient } from './client.ts';
@@ -150,6 +156,7 @@ async function run(
       operator,
       tools: CORE_TOOLS,
       logger: createLogger({ level: 'error' }),
+      webhookHosts: webhookHostsFrom(io.env),
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     });
     return await command.run(args, { client: localClient(app), out, io, secrets, readFile, local, operator });
@@ -167,7 +174,7 @@ function report(error: unknown, io: Io, json: boolean): number {
     fail(io, json, error.code, error.message);
     return 1;
   }
-  if (error instanceof LocalError) {
+  if (error instanceof LocalError || error instanceof ConfigError) {
     fail(io, json, 'LB_CONFIG_MISSING', error.message);
     return 1;
   }

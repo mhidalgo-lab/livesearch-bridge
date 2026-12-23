@@ -205,6 +205,7 @@ describe('navigation', () => {
       'Credentials',
       'Scopes',
       'Workspaces',
+      'Monitors',
       'Users',
       'Tokens',
       'Audit',

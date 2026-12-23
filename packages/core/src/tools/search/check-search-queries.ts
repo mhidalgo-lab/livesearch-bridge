@@ -135,6 +135,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
   group: 'search',
   // One request per query; a category name read from the tree (once for the whole call) takes one of the same 20.
   cost: MAX_REQUESTS,
+  task: true,
   inputSchema: input,
   async handler(args, ctx) {
     const scope = resolveCommerceScope(ctx, args, 'check_search_queries');

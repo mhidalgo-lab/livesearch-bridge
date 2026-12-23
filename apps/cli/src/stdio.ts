@@ -7,6 +7,7 @@ import {
   CORE_TOOLS,
   createBudget,
   createLogger,
+  createMemoryTasks,
   createOtlpTelemetry,
   ErrorCode,
   type FetchLike,
@@ -221,18 +222,22 @@ export function startStdio(
     writes,
     telemetry,
   });
+  // One store for the process: a task outlives the request that created it (ADR-0025).
+  const tasks = config.tasks === false ? undefined : createMemoryTasks();
   const handle = serveStdio(() =>
     buildMcpServer({
       tools,
       contextFor,
+      tasks,
       onToolCall: (e) => logger.info('tool call', { ...e }),
     }),
   );
   const stopFlushing = telemetry === undefined ? undefined : flushOnExit(telemetry);
-  if (writes === undefined && telemetry === undefined) return handle;
+  if (writes === undefined && telemetry === undefined && tasks === undefined) return handle;
   return {
     async close() {
       stopFlushing?.();
+      tasks?.close();
       await handle.close();
       await telemetry?.shutdown();
       await writes?.close();

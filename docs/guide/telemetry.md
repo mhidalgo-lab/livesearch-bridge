@@ -56,7 +56,7 @@ isolate), `lb.host` (`stdio`, `serve` or `worker`).
 
 | Signal | Content |
 |---|---|
-| Span `tools/call <tool>` | One per tool call: `gen_ai.tool.name`, `lb.status`, `error.type` (the `LB_` code), `lb.upstream_requests`, `lb.cache_hits`, `lb.call_budget`. |
+| Span `tools/call <tool>` | One per tool call: `gen_ai.tool.name`, `lb.status`, `error.type` (the `LB_` code), `lb.upstream_requests`, `lb.cache_hits`, `lb.call_budget`, and `lb.task` on a call that ran as an MCP task. |
 | Span `upstream <operation>` | A child for each attempt, retries included, with `lb.attempt`, `http.response.status_code` and `error.type`; a cache hit has `lb.cache_hit=true`. A request outside a tool call (a resource, a credential check) is its own trace. |
 | Log record | One for each failed call: `tool call failed`, the tool, the code, `lb.fault` (`caller`, `upstream` or `server`), trace ids. Severity `WARN` for the caller's fault, else `ERROR`. No error message. |
 | `lb.tool.calls` | Counter by tool, `lb.status`, `error.type`. |

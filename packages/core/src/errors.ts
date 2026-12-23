@@ -27,6 +27,7 @@ export const ErrorCode = {
   WriteRefused: 'LB_WRITE_REFUSED',
   WriteLimit: 'LB_WRITE_LIMIT',
   ApprovalInvalid: 'LB_APPROVAL_INVALID',
+  Cancelled: 'LB_CANCELLED',
   Internal: 'LB_INTERNAL',
 } as const;
 
@@ -56,6 +57,7 @@ const FAULT: Readonly<Record<ErrorCode, FaultClass>> = {
   LB_WRITE_REFUSED: 'caller',
   LB_WRITE_LIMIT: 'caller',
   LB_APPROVAL_INVALID: 'caller',
+  LB_CANCELLED: 'caller',
   LB_INTERNAL: 'server',
 };
 

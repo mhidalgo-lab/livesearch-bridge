@@ -87,6 +87,18 @@ export {
   type ToolCallEvent,
   toCallToolResult,
 } from './server.ts';
+export { createMemoryTasks, type MemoryTaskBackend } from './tasks/memory.ts';
+export {
+  TASK_LEASE_MS,
+  TASK_MAX_KEPT,
+  TASK_MAX_RUNNING,
+  TASK_MESSAGES,
+  TASK_POLL_MS,
+  TASK_TTL_MS,
+  type TaskBackend,
+  type TaskContext,
+  type TaskWriter,
+} from './tasks/tasks.ts';
 export {
   createOtlpTelemetry,
   OTLP_DEFAULTS,

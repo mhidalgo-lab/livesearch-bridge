@@ -13,6 +13,7 @@ import {
   buildMcpServer,
   isScopeName,
   ScopeSet,
+  type TaskBackend,
   type ToolCallEvent,
   type ToolDefinition,
   type WriteHost,
@@ -26,6 +27,7 @@ import { MAX_BODY_BYTES } from './deps.ts';
 import type { AppEnv, Principal } from './env.ts';
 import { httpError } from './http.ts';
 import { parsePassThrough } from './passthrough.ts';
+import { requestTasks } from './tasks.ts';
 import { type CountingLimiterSource, createRequestBudget, tenantLimiters } from './tenant.ts';
 
 export type { SharedMcpServices } from './call-context.ts';
@@ -60,6 +62,10 @@ interface RequestState {
   readonly callOnly: ReadonlySet<string> | undefined;
   /** The body holds a `completion/complete` request: only then are the prompt arguments built with completion. */
   readonly completion: boolean;
+  /** Set when this request may create or read tasks (ADR-0025). */
+  tasks?: TaskBackend;
+  /** The body is one `tasks/*` message: nothing else needs to be registered. */
+  readonly bare: boolean;
 }
 
 /** Most JSON-RPC messages one HTTP request may carry (ADR-0015). */
@@ -102,6 +108,12 @@ function asksForCompletion(body: unknown): boolean {
   );
 }
 
+/** True for one `tasks/get`, `tasks/update` or `tasks/cancel` message. */
+function asksForTask(body: unknown): boolean {
+  const method = (body as { method?: unknown } | null)?.method;
+  return typeof method === 'string' && method.startsWith('tasks/');
+}
+
 /** The groups this credential never carries, whatever the grant says (ADR-0021). */
 function withheldGroups(principal: Exclude<Principal, { via: 'session' }>): readonly string[] {
   if (principal.via === 'token') return principal.issuerTrusted ? [] : UNTRUSTED_ISSUER_WITHHOLDS;
@@ -123,6 +135,8 @@ export function mcpRoutes(
   challenge?: (path: string) => string,
 ): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
+  /** Tasks running in this process (ids and abort handles only). */
+  const running = new Map<string, AbortController>();
 
   /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
   const observe = (state: RequestState, event: ToolCallEvent): void => {
@@ -177,6 +191,8 @@ export function mcpRoutes(
         onToolCall: (event) => observe(state, event),
         ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
         completion: state.completion,
+        tasks: state.tasks,
+        bare: state.bare,
       });
     },
     {
@@ -401,7 +417,39 @@ export function mcpRoutes(
       // An unreadable body is built in full; the SDK then answers the parse error as before.
       completion: !parsedOk || asksForCompletion(body),
       callOnly: parsedOk && onlyToolCalls(body, calls) ? new Set(calls.map((x) => x.tool)) : undefined,
+      bare: parsedOk && deps.tasks !== undefined && asksForTask(body),
     };
+
+    // Tasks need one message per request (the current protocol has no batches) and a host that can keep working.
+    const defer = parsedOk && !Array.isArray(body) ? deps.tasks?.defer(c) : undefined;
+    if (defer !== undefined) {
+      state.tasks = requestTasks({
+        storage: deps.storage,
+        clock: deps.clock,
+        random: deps.random,
+        logger: deps.logger,
+        userId: user.id,
+        workspaceId: access.workspace.id,
+        principal: JSON.stringify([
+          user.id,
+          access.workspace.id,
+          connection === null ? `token:${tokenId}` : `connection:${connection.id}`,
+          keyFingerprint,
+        ]),
+        tools: new Set(tools.map((t) => t.name)),
+        scopes,
+        running,
+        maxRunMs: deps.tasks?.maxRunMs,
+        defer: (work) =>
+          defer(
+            work.then(async () => {
+              // The audit row and counters of the finished call, then whatever the host sends.
+              await Promise.allSettled(state.pending);
+              await deps.tasks?.afterTask?.().catch(() => undefined);
+            }),
+          ),
+      });
+    }
 
     const request = new Request(c.req.url, { method: 'POST', headers: c.req.raw.headers, body: text });
     const response = await handler.fetch(request, {

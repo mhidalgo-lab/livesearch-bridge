@@ -81,6 +81,10 @@ export interface HarnessOptions {
   /** The upstream (default a read-only fake); the write tests pass a writable one. */
   readonly fake?: FakeLiveSearch;
   readonly writesPerHour?: number;
+  /** MCP tasks (ADR-0025) as `serve` runs them, with this limit per task; default off. */
+  readonly tasks?: { readonly maxRunMs?: number };
+  /** Awaited before an upstream request is answered; it sees the request's signal. */
+  readonly upstreamGate?: (signal: AbortSignal | undefined) => Promise<void>;
 }
 
 export interface Harness extends Seeders {
@@ -127,6 +131,7 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
   const fetchImpl: FetchLike = async (url, init) => {
     const headers = new Headers(init.headers);
     upstreamKeys.push(headers.get('x-api-key') ?? '');
+    await options.upstreamGate?.(init.signal ?? undefined);
     if (upstreamKey !== undefined && headers.has('x-api-key')) headers.set('x-api-key', upstreamKey);
     return fake.fetch(url, { ...init, headers });
   };
@@ -189,6 +194,14 @@ export async function makeHarness(options: HarnessOptions = {}): Promise<Harness
     version: 'test',
     ...(options.writesPerHour === undefined ? {} : { writesPerHour: options.writesPerHour }),
     ...(admin === undefined ? {} : { adminRoutes: admin }),
+    ...(options.tasks === undefined
+      ? {}
+      : {
+          tasks: {
+            defer: () => (work: Promise<unknown>) => void work,
+            ...(options.tasks.maxRunMs === undefined ? {} : { maxRunMs: options.tasks.maxRunMs }),
+          },
+        }),
     ...(identity === undefined ? {} : { identity }),
     ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
     ...(options.oauthFetch === undefined ? {} : { oauthFetch: options.oauthFetch }),

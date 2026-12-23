@@ -67,8 +67,11 @@ export function createWorker(options: WorkerOptions = {}): Handler {
         );
       }
       const { app, telemetry } = state.booted;
-      if (telemetry === undefined || ctx === undefined) return app.fetch(request);
-      return flushAfter(await app.fetch(request), ctx, () => telemetry.flush());
+      if (ctx === undefined) return app.fetch(request);
+      // The context lets a task keep working after the response (ADR-0025).
+      const response = await app.fetch(request, {}, ctx as Parameters<typeof app.fetch>[2]);
+      if (telemetry === undefined) return response;
+      return flushAfter(response, ctx, () => telemetry.flush());
     },
 
     async scheduled(_controller, env, ctx) {

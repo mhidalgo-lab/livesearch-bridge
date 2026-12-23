@@ -69,6 +69,7 @@ export const compareSearchScopes: ToolDefinition = defineTool({
   group: 'diagnostics',
   // One search per target (at most 3) and the category tree when cold.
   cost: 4,
+  task: true,
   inputSchema: input,
   async handler(args, ctx) {
     if ((args.compare === undefined) === (args.customer_groups === undefined)) {

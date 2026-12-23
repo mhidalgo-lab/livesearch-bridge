@@ -23,7 +23,8 @@ import {
 
 const NOW = 1_800_000_000_000;
 const HARD = 8;
-const deps = { now: NOW, tools: CORE_TOOLS, hardCallBudget: HARD };
+// With monitors on (ADR-0022), so the matrix covers every tool; without them is a case of its own below.
+const deps = { now: NOW, tools: CORE_TOOLS, hardCallBudget: HARD, monitors: true };
 
 const user: UserRow = { id: 'u1', email: null, name: 'Ana', role: 'member', disabledAt: null, createdAt: 0 };
 const commerceConfig = {
@@ -200,6 +201,16 @@ describe('resolveAccess narrowing (every combination)', () => {
 });
 
 describe('resolveAccess other rules', () => {
+  it('offers the monitor tools only on a host with monitors, to a stored workspace', () => {
+    const names = (mode: 'stored' | 'pass-through', monitors: boolean) => {
+      const r = resolveAccess(rows(workspace({ mode }), grant()), { ...deps, monitors });
+      return r.ok ? r.access.toolNames.filter((n) => n.includes('monitor')).sort() : [];
+    };
+    expect(names('stored', true)).toEqual(['get_monitor_history', 'list_monitors']);
+    expect(names('stored', false)).toEqual([]);
+    expect(names('pass-through', true)).toEqual([]);
+  });
+
   const base = () => rows(workspace(), grant());
 
   it('denies with one shape when nothing was loaded', () => {

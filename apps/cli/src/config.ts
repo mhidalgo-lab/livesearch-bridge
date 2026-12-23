@@ -17,6 +17,7 @@ import {
   isApiKey,
   type Limits,
   OPTIMIZER_REGIONS,
+  type OtlpSettings,
   PEM_PROBLEM_TEXT,
   parseAdminUrl,
   parseGroupNames,
@@ -43,6 +44,7 @@ import {
   limitsFrom,
   list,
   oneOf,
+  otlpFrom,
 } from '@livesearch-bridge/http-app';
 import { parse as parseYaml } from 'yaml';
 import { defaultWritesDbPath } from './writes.ts';
@@ -87,6 +89,8 @@ export const ENV_KEYS = [
   'LB_LOG_LEVEL',
   'LB_CACHE',
   'LB_TEST_ENDPOINT',
+  'LB_OTLP_ENDPOINT',
+  'LB_OTLP_HEADERS',
 ] as const;
 
 export {
@@ -131,6 +135,8 @@ export interface ServerConfig {
   readonly endpointOverride: string | undefined;
   /** Absent: writes are off. */
   readonly writes?: WritesConfig;
+  /** Absent: telemetry is off (ADR-0023). */
+  readonly otlp?: OtlpSettings;
 }
 
 /** No data space configured: the server starts and its only tool explains what to set. */
@@ -859,6 +865,12 @@ export function loadConfig(
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
   loadOptions: LoadOptions = {},
 ): LoadedConfig {
+  const config = loadScopes(env, readFile, loadOptions);
+  const otlp = otlpFrom(env);
+  return config.kind === 'ready' && otlp !== undefined ? { ...config, otlp } : config;
+}
+
+function loadScopes(env: Env, readFile: (path: string) => string, loadOptions: LoadOptions): LoadedConfig {
   const opts = resolveOptions(loadOptions);
   checkUnknownEnv(env);
   const logLevel = oneOf(

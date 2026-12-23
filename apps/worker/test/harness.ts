@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KeyRing, parseMasterKeys } from '@livesearch-bridge/auth';
+import type { FetchLike } from '@livesearch-bridge/core';
 import { createSqlStorage, type Storage } from '@livesearch-bridge/storage';
 import { createD1Driver } from '@livesearch-bridge/storage-d1';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -55,6 +56,8 @@ export interface StartOptions {
    * throttle keys on the client address, and the matrix sends thousands of refusals; the throttle has its own tests.
    */
   readonly distinctClients?: boolean;
+  /** Requests for this host go here instead of to the fake Live Search (a telemetry collector). */
+  readonly collector?: { readonly host: string; readonly fetch: FetchLike };
 }
 
 export interface WorkerHarness {
@@ -124,6 +127,13 @@ export async function startWorker(
       bindings: all,
       // Every upstream request goes to the fake, whatever host the Worker asked for.
       outboundService: async (request: Request) => {
+        if (options.collector !== undefined && new URL(request.url).host === options.collector.host) {
+          return options.collector.fetch(request.url, {
+            method: request.method,
+            headers: new Headers(request.headers),
+            body: await request.text(),
+          });
+        }
         const headers = new Headers(request.headers);
         upstreamKeys.push(headers.get('x-api-key') ?? '');
         if (options.rewriteKeys === true && headers.has('x-api-key')) headers.set('x-api-key', FAKE_API_KEY);

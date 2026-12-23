@@ -7,7 +7,15 @@ import {
   type IdentitySettings,
   identitySettingsFromEnv,
 } from '@livesearch-bridge/auth';
-import { DEFAULT_LIMITS, HARD_LIMITS, isLoopbackEndpoint, type Limits } from '@livesearch-bridge/core';
+import {
+  DEFAULT_LIMITS,
+  HARD_LIMITS,
+  isLoopbackEndpoint,
+  type Limits,
+  OtlpSettingError,
+  type OtlpSettings,
+  otlpSettingsFrom,
+} from '@livesearch-bridge/core';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -93,6 +101,16 @@ export function endpointOverrideFrom(env: Env): string | undefined {
     );
   }
   return v;
+}
+
+/** The telemetry settings (ADR-0023), or `undefined` when telemetry is off. */
+export function otlpFrom(env: Env): OtlpSettings | undefined {
+  try {
+    return otlpSettingsFrom(env);
+  } catch (error) {
+    if (error instanceof OtlpSettingError) throw new ConfigError(error.message);
+    throw error;
+  }
 }
 
 /** Names the live test suite reads; ignored here so one environment can hold both. */

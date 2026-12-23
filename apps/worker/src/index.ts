@@ -18,12 +18,32 @@ export interface WorkerOptions extends BootOptions {
 }
 
 interface Handler {
-  fetch(request: Request, env: BootEnv): Promise<Response>;
+  fetch(request: Request, env: BootEnv, ctx?: WaitUntil): Promise<Response>;
   scheduled(controller: { readonly scheduledTime: number }, env: BootEnv, ctx: WaitUntil): Promise<void>;
 }
 
 interface WaitUntil {
   waitUntil(promise: Promise<unknown>): void;
+}
+
+/**
+ * Runs `flush` in `waitUntil` once the response body has been sent. Not when `fetch` resolves: the answer of a
+ * 2025-era MCP client is a stream, and the tool call may still be running then (ADR-0023).
+ */
+function flushAfter(response: Response, ctx: WaitUntil, flush: () => Promise<void>): Response {
+  if (response.body === null) {
+    ctx.waitUntil(flush());
+    return response;
+  }
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  ctx.waitUntil(
+    response.body
+      .pipeTo(writable)
+      // A client that went away: what is recorded is still sent.
+      .catch(() => undefined)
+      .then(flush),
+  );
+  return new Response(readable, response);
 }
 
 /**
@@ -33,7 +53,7 @@ interface WaitUntil {
 export function createWorker(options: WorkerOptions = {}): Handler {
   let booter: Booter | undefined;
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       // The environment is fixed for the life of an isolate; a changed secret or variable is a new deployment.
       booter ??= createBooter(env, options);
       const state = await booter();
@@ -46,7 +66,9 @@ export function createWorker(options: WorkerOptions = {}): Handler {
           },
         );
       }
-      return state.booted.app.fetch(request);
+      const { app, telemetry } = state.booted;
+      if (telemetry === undefined || ctx === undefined) return app.fetch(request);
+      return flushAfter(await app.fetch(request), ctx, () => telemetry.flush());
     },
 
     async scheduled(_controller, env, ctx) {

@@ -55,6 +55,7 @@ export function toolContext(deps: AppDeps, shared: SharedMcpServices, state: Cal
       }),
       ...(shared.responseCache === undefined ? {} : { responseCache: shared.responseCache }),
       adminTokens: shared.adminTokens,
+      ...(deps.telemetry === undefined ? {} : { telemetry: deps.telemetry }),
     },
     grantedTools: [],
     hiddenByBudget: state.access.hiddenByBudget,

@@ -8,6 +8,7 @@ import { ErrorCode, LbError } from './errors.ts';
 import type { ScopeSet } from './livesearch/scope.ts';
 import type { Logger } from './logger.ts';
 import type { FetchLike } from './outbound.ts';
+import type { CallTelemetry, Telemetry } from './telemetry/telemetry.ts';
 import type { WriteHost } from './writes/types.ts';
 
 export interface Clock {
@@ -137,6 +138,8 @@ export interface SharedServices {
    * and signs for itself, which is correct and slower.
    */
   readonly adminTokens?: AdminTokenCache;
+  /** Set when the operator configured an OTLP endpoint (ADR-0023). */
+  readonly telemetry?: Telemetry;
 }
 
 /** What `whoami` reports about the workspace a team-server call runs in. Our own configuration, never upstream text. */
@@ -188,6 +191,8 @@ export interface ToolContext {
   readonly writes?: WriteHost;
   /** What this request's client can do and answered; set by the MCP server, never by a host or a tool argument. */
   readonly interaction?: Interaction;
+  /** This tool call's telemetry; set by the MCP server from `services.telemetry`. */
+  readonly telemetry?: CallTelemetry;
   /** Test-only upstream override (loopback only, checked by the host). */
   readonly endpointOverride?: string;
   /**

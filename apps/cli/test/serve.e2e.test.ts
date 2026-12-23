@@ -13,13 +13,14 @@ import { createSqlStorage, type NewAuditRow } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FakeCollector } from '../../../packages/core/test/harness/fake-collector.ts';
 import {
   FAKE_API_KEY,
   FAKE_ENVIRONMENT_ID,
   FAKE_STORE,
   FakeLiveSearch,
 } from '../../../packages/core/test/harness/index.ts';
-import { type FakeHttpServer, serveFake } from './fake-server.ts';
+import { type FakeHttpServer, serveCollector, serveFake } from './fake-server.ts';
 
 const ENTRY = fileURLToPath(new URL('../src/index.ts', import.meta.url));
 const MASTER = Buffer.alloc(32, 42);
@@ -226,6 +227,49 @@ async function waitHealthy(port: number, running: Running): Promise<void> {
 }
 
 describe('serve', () => {
+  it('sends telemetry to the configured collector and flushes it on SIGTERM', async () => {
+    const db = join(dir, 'telemetry.db');
+    const { token } = await seed(db, MASTER);
+    const port = await freePort();
+    const collector = new FakeCollector();
+    const otlp = await serveCollector(collector);
+    const running = run({
+      LB_MASTER_KEY: MASTER.toString('base64'),
+      LB_DB_PATH: db,
+      LB_SERVE_PORT: String(port),
+      LB_TEST_ENDPOINT: upstream.endpoint,
+      LB_OTLP_ENDPOINT: otlp.endpoint,
+      LB_OTLP_HEADERS: 'x-collector-token=zq-collector-token',
+    });
+    try {
+      await waitHealthy(port, running);
+      const client = new Client({ name: 'e2e', version: '0.0.0' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/main`), {
+          requestInit: { headers: { authorization: `Bearer ${token}` } },
+        }),
+      );
+      await client.callTool({ name: 'search_products', arguments: { phrase: 'tent' } });
+      await client.close();
+      running.child.kill('SIGTERM');
+      await running.exited();
+      // Windows has no signals: kill() ends the process at once, so nothing is flushed there.
+      if (process.platform !== 'win32') {
+        const span = collector.spans().find((x) => x.name === 'tools/call search_products');
+        expect(collector.spans().some((x) => x.parentSpanId === span?.spanId)).toBe(true);
+        expect(collector.total('lb.tool.calls', { 'gen_ai.tool.name': 'search_products' })).toBe(1);
+        expect(collector.requests[0]?.headers['x-collector-token']).toBe('zq-collector-token');
+        for (const canary of [token, 'u1', 'main', FAKE_API_KEY, FAKE_ENVIRONMENT_ID, '127.0.0.1:9']) {
+          expect(collector.requests.map((x) => x.body).join(), canary).not.toContain(`"${canary}"`);
+        }
+      }
+      expect(running.stderr()).not.toContain('zq-collector-token');
+    } finally {
+      running.child.kill('SIGKILL');
+      await otlp.close();
+    }
+  }, 30_000);
+
   it('serves /healthz and one MCP tool over HTTP with a device token, then shuts down on SIGTERM', async () => {
     const db = join(dir, 'ok.db');
     const { token, adminToken } = await seed(db, MASTER);

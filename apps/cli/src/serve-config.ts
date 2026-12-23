@@ -11,8 +11,13 @@ import {
   MasterKeyError,
   parseMasterKeys,
 } from '@livesearch-bridge/auth';
-import { DEFAULT_WRITES_PER_HOUR, HARD_LIMITS, type Limits } from '@livesearch-bridge/core';
-import { identityFrom } from '@livesearch-bridge/http-app';
+import {
+  DEFAULT_WRITES_PER_HOUR,
+  HARD_LIMITS,
+  type Limits,
+  type OtlpSettings,
+} from '@livesearch-bridge/core';
+import { identityFrom, otlpFrom } from '@livesearch-bridge/http-app';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -48,6 +53,8 @@ export const SERVE_ENV_KEYS = [
   'LB_LIMITS_RESPONSE_BYTES',
   'LB_LIMITS_TIMEOUT_MS',
   'LB_TEST_ENDPOINT',
+  'LB_OTLP_ENDPOINT',
+  'LB_OTLP_HEADERS',
   // Sign-in and the panel (ADR-0017): the settings, and the three client secrets that also come from a file.
   ...(IDENTITY_SETTING_NAMES as readonly string[]),
   ...(IDENTITY_SECRET_NAMES as readonly string[]).map((n) => `${n}_FILE`),
@@ -79,6 +86,8 @@ export interface ServeConfig {
   readonly cache: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly endpointOverride: string | undefined;
+  /** Absent: telemetry is off (ADR-0023). */
+  readonly otlp?: OtlpSettings | undefined;
   /** Sign-in and the panel (ADR-0017); `undefined` when no provider and no token sign-in is configured. */
   readonly identity: IdentitySettings | undefined;
   /** True when a `LB_*_CLIENT_SECRET_FILE` is readable by group or other (POSIX); `serve` warns. */
@@ -234,6 +243,7 @@ export function loadServeConfig(
     cache: oneOf('LB_CACHE', env['LB_CACHE']?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on',
     logLevel: oneOf('LB_LOG_LEVEL', env['LB_LOG_LEVEL'], ['debug', 'info', 'warn', 'error'] as const, 'info'),
     endpointOverride: endpointOverrideFrom(env),
+    otlp: otlpFrom(env),
     identity,
     identitySecretFileOpen: ident.open,
   };

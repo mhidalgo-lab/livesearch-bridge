@@ -25,6 +25,7 @@ import { StorageConflictError, StorageGuardError, StorageNotFoundError } from '.
 import { changesContract } from './contract-changes.ts';
 import { oauthContract } from './contract-oauth.ts';
 import { pagingContract } from './contract-paging.ts';
+import { tasksContract } from './contract-tasks.ts';
 
 export interface ContractTarget {
   /** A storage over a fresh, EMPTY (not migrated) database. */
@@ -323,6 +324,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'grants',
                   'identities',
                   'login_transactions',
+                  'mcp_tasks',
                   'member_scopes',
                   'oauth_clients',
                   'oauth_codes',
@@ -2206,5 +2208,6 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
     pagingContract(withStorage);
     oauthContract(withStorage);
     changesContract(withStorage);
+    tasksContract(withStorage);
   });
 }

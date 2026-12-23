@@ -425,5 +425,28 @@ livesearch-bridge admin --server https://livesearch.example.com credentials list
 The token is sent in an `Authorization` header only to the URL you give, never followed through a redirect. Use a
 token with the least role you need and revoke it when the job is done.
 
+### Checking a workspace with an MCP token
+
+`doctor --remote` checks what a person's client would get: that the server answers, that the token is accepted, and
+which tools and scopes it is granted. It needs an `mcp` token, from the environment only:
+
+```sh
+export LB_REMOTE_TOKEN=lbt_...
+livesearch-bridge doctor --remote https://livesearch.example.com/mcp/main
+```
+
+It sends `initialize`, `tools/list` and `whoami` (which runs one search, so it counts against rate limits and quota),
+over https only (http for localhost), follows no redirect and prints the server's text with control characters removed.
+
+| Exit | Meaning |
+|---|---|
+| 0 | OK |
+| 1 | The server refused or failed (403, 429, 5xx), or its connection to Live Search does not work |
+| 2 | Usage: no URL, no token, or a URL that is not allowed |
+| 3 | Unreachable (DNS, connection, TLS, timeout) |
+| 4 | Not a livesearch-bridge at this URL (or a redirect) |
+| 5 | 401: the token is wrong, expired, revoked or an admin token |
+| 6 | 404: no workspace of that name for this token, or a wrong path |
+
 The API itself is documented in [`admin-api.openapi.json`](../reference/admin-api.openapi.json) (also served, to
 authenticated callers, at `/admin/v1/openapi.json`); regenerate it with `pnpm docs:admin-api`.

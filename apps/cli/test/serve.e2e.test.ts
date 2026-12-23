@@ -13,12 +13,16 @@ import { createSqlStorage, type NewAuditRow } from '@livesearch-bridge/storage';
 import { openSqlite } from '@livesearch-bridge/storage-sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { silentLogger } from '../../../packages/core/src/index.ts';
 import {
   FAKE_API_KEY,
   FAKE_ENVIRONMENT_ID,
   FAKE_STORE,
   FakeLiveSearch,
 } from '../../../packages/core/test/harness/index.ts';
+import { main } from '../src/main.ts';
+import { startServe } from '../src/serve.ts';
+import { loadServeConfig } from '../src/serve-config.ts';
 import { type FakeHttpServer, serveFake } from './fake-server.ts';
 
 const ENTRY = fileURLToPath(new URL('../src/index.ts', import.meta.url));
@@ -334,5 +338,62 @@ describe('serve', () => {
     expect(await b.exited()).toBe(1);
     expect(b.stderr()).toMatch(/Unknown setting LB_API_KEY/);
     expect(b.stderr()).not.toContain('x'.repeat(20));
+  });
+});
+
+describe('doctor --remote against serve', () => {
+  const check = async (url: string, token: string) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await main(['doctor', '--remote', url], {
+      env: { LB_REMOTE_TOKEN: token },
+      out: (t) => out.push(t),
+      err: (t) => err.push(t),
+    });
+    return { code, out: out.join('\n'), err: err.join('\n') };
+  };
+
+  it('reports the server, the tools and the scopes, and tells a bad token and a bad workspace apart', async () => {
+    const db = join(dir, 'doctor.db');
+    const { token, adminToken } = await seed(db, MASTER);
+    const handle = await startServe(
+      loadServeConfig({
+        LB_MASTER_KEY: MASTER.toString('base64'),
+        LB_DB_PATH: db,
+        LB_SERVE_PORT: String(await freePort()),
+        LB_TEST_ENDPOINT: upstream.endpoint,
+      }),
+      { handleSignals: false, logger: silentLogger },
+    );
+    const base = `http://127.0.0.1:${handle.port}`;
+    try {
+      const ok = await check(`${base}/mcp/main`, token);
+      expect(ok.err).toBe('');
+      expect(ok.code).toBe(0);
+      expect(ok.out).toContain('Token accepted.');
+      expect(ok.out).toMatch(/Tools granted \(13\): .*search_products/);
+      expect(ok.out).toMatch(/Workspace: main \(call budget 20/);
+      expect(ok.out).toMatch(/main: production, catalog-service, store view .*\(default\)/);
+      expect(ok.out).toContain('Connection check of the default scope: ok');
+      expect(ok.out).not.toContain(token);
+      expect(ok.out).not.toContain(FAKE_API_KEY);
+
+      for (const bad of ['lbt_aaaaaaaa_wrong', adminToken]) {
+        const refused = await check(`${base}/mcp/main`, bad);
+        expect(refused.code).toBe(5);
+        expect(refused.err).toContain('Unauthorized');
+        expect(refused.err).not.toContain(bad);
+      }
+      const unknown = await check(`${base}/mcp/other`, token);
+      expect(unknown.code).toBe(6);
+      expect(unknown.err).toContain('Not found');
+      const wrongPath = await check(`${base}/healthz`, token);
+      expect(wrongPath.code).not.toBe(0);
+    } finally {
+      await handle.close();
+    }
+    const gone = await check(`${base}/mcp/main`, token);
+    expect(gone.code).toBe(3);
+    expect(gone.err).toContain('Unreachable');
   });
 });

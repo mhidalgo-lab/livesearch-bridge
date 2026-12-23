@@ -3,6 +3,7 @@ import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
 import { ConfigError, loadConfig, verifyAdminKeys } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
+import { doctorRemote } from './doctor-remote.ts';
 import { healthcheck } from './healthcheck.ts';
 import { loadServeConfig } from './serve-config.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
@@ -20,6 +21,8 @@ Usage:
   livesearch-bridge [stdio]              Serve MCP over stdio (default)
   livesearch-bridge serve                Run the team server over HTTP (LB_MASTER_KEY, LB_DB_PATH, LB_SERVE_HOST, LB_SERVE_PORT; see docs/guide/configuration.md)
   livesearch-bridge doctor               Check client config files, the plugin version and the connection (read-only)
+  livesearch-bridge doctor --remote <url>
+                                         Check a team server workspace with the token in LB_REMOTE_TOKEN
   livesearch-bridge config snippet <client>
                                          Print a client configuration (${CLIENTS.join(', ')})
   livesearch-bridge healthcheck          Exit 0 if a local serve answers /healthz (the container HEALTHCHECK; reads LB_SERVE_PORT only)
@@ -57,13 +60,15 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
         return 0;
       }
       case 'doctor': {
+        if (rest.some((a) => a === '--remote' || a.startsWith('--remote=')))
+          return await doctorRemote(rest, io);
         const local = checkLocal(nodeFs, nodeEnv(io.env), VERSION);
         for (const line of local.lines) io.out(line);
         io.out('');
         const config = loadConfig(io.env);
         if (config.kind === 'setup') {
           io.err(
-            'Not configured: set LB_ENVIRONMENT_ID and LB_API_KEY (or LB_CONFIG). See docs/guide/configuration.md.',
+            `Not configured: missing ${config.missing.join(', ')} (or use LB_CONFIG). See docs/guide/configuration.md.`,
           );
           return 1;
         }

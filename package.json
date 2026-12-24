@@ -27,6 +27,7 @@
     "contract:update": "node scripts/contract-update.ts",
     "docs:tools": "node scripts/tool-reference.ts",
     "docs:admin-api": "node --conditions=source scripts/admin-openapi.ts",
+    "docs:reference": "node --conditions=source scripts/reference-docs.ts",
     "eval:router": "node scripts/evals/run-router.ts",
     "eval:llm": "node scripts/eval-llm.ts",
     "bench:cpu": "node --conditions=source scripts/bench-cpu.ts",

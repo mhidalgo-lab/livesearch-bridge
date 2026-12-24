@@ -9,8 +9,8 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  // admin-openapi.ts and the benchmark run with --conditions=source against the web-runtime packages, which are
+  // admin-openapi.ts, reference-docs.ts and the benchmark run with --conditions=source against the web-runtime packages, which are
   // type-checked by their own projects (the DOM-free scripts project has no WebCrypto types).
   "include": [".", "../live", "../spikes/livesearch-api", "../spikes/livesearch-admin"],
-  "exclude": ["admin-openapi.ts", "bench-cpu.ts", "bench/world.ts"]
+  "exclude": ["admin-openapi.ts", "reference-docs.ts", "bench-cpu.ts", "bench/world.ts"]
 }

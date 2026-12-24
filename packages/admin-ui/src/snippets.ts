@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Client configuration snippets for a workspace's MCP URL. Pure text, no markup: the screen puts each snippet in a
 // `<pre><code>` through JSX, which escapes it. Formats were checked against each client's documentation (see
-// docs/guide/admin.md); where a client cannot send a bearer header from its config file, the snippet says what to do.
+// docs/guide/clients.md); where a client cannot send a bearer header from its config file, the snippet says what to do.
 
 export type SnippetClient = 'claude-code' | 'claude-desktop' | 'vscode' | 'cursor' | 'windsurf' | 'generic';
 

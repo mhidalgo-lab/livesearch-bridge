@@ -16,7 +16,7 @@ the [threat model](../THREAT_MODEL.md).
 ## Turning it on
 
 OAuth needs the panel. Configure sign-in first: `LB_PUBLIC_URL` must be set together with an identity provider or token
-sign-in ([sign-in settings](configuration.md#sign-in-and-the-panel-serve-and-the-worker)). Then add these variables:
+sign-in ([sign-in settings](identity-providers.md#settings)). Then add these variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -136,39 +136,9 @@ As for sign-in, put a WAF or rate rule in front of `/oauth/*` on a public deploy
 
 ## Client compatibility (P6-08)
 
-**What the repository's tests check.** Each row below is exercised by a test that runs in CI.
-
-| Client | Auth | `serve` (Node) | Worker | Status |
-|---|---|---|---|---|
-| MCP TypeScript SDK client (`@modelcontextprotocol/client` 2.5) | OAuth, CIMD | verified | not tested | `packages/http-app/test/oauth-sdk-client.test.ts`: discovery from the workspace URL, consent, PKCE, the code exchange with `iss`, tool calls through the transport's auth provider, and a refresh |
-| MCP TypeScript SDK client (`@modelcontextprotocol/client` 2.5) | OAuth, DCR | verified | not tested | Same file: dynamic registration while the switch is on, then the same flow |
-| A spec-following client (raw HTTP) | OAuth, CIMD and DCR | verified | verified (DCR) | `packages/http-app/test/oauth*.test.ts`; `apps/worker/test/oauth.e2e.test.ts` (workerd and D1: metadata, registration, PKCE flow, an MCP call, rotation, revocation) |
-| Any client with a static header | Device token (`Authorization: Bearer lbt_…`) | verified | verified | The device-token suites of phases 3 and 4 |
-
-The "verified" cells cover the protocol as this server implements it. They do not show how a named third-party client
-behaves.
-
-**Named clients, not yet verified against a reachable deployment.** Each of these rows needs someone to connect the
-real client to an `https:` deployment and record the result here.
-
-| Client | Expected auth | `serve` (Node) | Worker | Status |
-|---|---|---|---|---|
-| claude.ai (web) | OAuth (CIMD or DCR, whichever the client uses) | not yet verified | not yet verified | needs a reachable deployment |
-| Claude mobile apps | OAuth, through connectors added on claude.ai | not yet verified | not yet verified | needs a reachable deployment |
-| Claude Desktop | OAuth, or a device token in a local configuration | not yet verified | not yet verified | needs a reachable deployment |
-| Claude Code | OAuth, or a device token in an `Authorization` header | not yet verified | not yet verified | needs a reachable deployment |
-| VS Code | OAuth, or a device token header | not yet verified | not yet verified | needs a reachable deployment |
-| Cursor | OAuth, or a device token header | not yet verified | not yet verified | needs a reachable deployment |
-
-To verify a client:
-
-1. Deploy with `LB_OAUTH=on`.
-2. Either list the client's metadata host or turn registration on.
-3. Add `{LB_PUBLIC_URL}/mcp/{workspace}` in the client, consent, and call `whoami`.
-4. Wait more than an hour, so that the access token expires, and call again. This exercises the refresh.
-5. Disconnect in Connected apps and check that the client is refused.
-6. Record which registration it used. The audit log shows `oauth.register` for DCR; a CIMD client's id is its URL on
-   the OAuth screen.
+Which clients have been checked, with which sign-in, and how to check one yourself:
+[client compatibility](../reference/client-compatibility.md). claude.ai and the phone apps, step by step:
+[phones and claude.ai](oauth-phone.md).
 
 ## Troubleshooting
 

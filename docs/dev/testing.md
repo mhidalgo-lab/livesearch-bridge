@@ -23,7 +23,7 @@
 | Per-request ceiling, tools hidden by the budget, D1 queries of one request (counted) | `packages/http-app/test/budget.test.ts`, `apps/worker/test/plan.test.ts` (presets, the arithmetic of ADR-0016, a counting D1 binding), `apps/cli/test/config.test.ts` | `pnpm test` |
 | CPU per tool call and cold start against a baseline | `scripts/bench-cpu.ts`, rule in `scripts/bench/compare.ts` (unit tests in `scripts/test/bench.test.ts`) | `pnpm build && pnpm bench:cpu` (CI `check` job, Node 24) |
 | Property-based tests of every parser of outside input ([Fuzzing](#fuzzing)) | `fuzz*.test.ts` in `packages/{core,auth,http-app}/test` and `apps/{cli,worker}/test` | `pnpm test`; alone: `pnpm test:fuzz` |
-| Repository scripts | `scripts/test` | `pnpm test` |
+| Repository scripts; the generated reference pages are current (`pnpm docs:tools`, `docs:admin-api`, `docs:reference`) | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
 | Packed tarball installs and runs | `scripts/check-package.ts` | `pnpm check:package` |

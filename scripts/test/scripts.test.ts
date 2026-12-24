@@ -35,7 +35,7 @@ describe('check-denylist', () => {
 });
 
 describe('repository checks pass', () => {
-  it('runtime imports, SPDX headers, workflows, version sync, tool reference', () => {
+  it('runtime imports, SPDX headers, workflows, version sync, generated reference pages', () => {
     for (const s of [
       'scripts/check-runtime-imports.ts',
       'scripts/check-spdx.ts',
@@ -44,10 +44,8 @@ describe('repository checks pass', () => {
       node(s);
     node('scripts/release.ts', 'sync-version', '--check');
     node('scripts/tool-reference.ts', '--check');
-    execFileSync(process.execPath, ['--conditions=source', 'scripts/admin-openapi.ts', '--check'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    });
+    for (const s of ['scripts/admin-openapi.ts', 'scripts/reference-docs.ts'])
+      node('--conditions=source', s, '--check');
   });
 });
 

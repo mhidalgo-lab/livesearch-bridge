@@ -8,9 +8,8 @@ Tags: `X.Y.Z` (exact), `X.Y` and `latest`. `latest` is only ever the highest ver
 
 ## Run
 
-The image runs `serve` by default. **`serve` is available from 0.3.0**; the image is first published with that
-release. Until then the stdio server (`npx livesearch-bridge`) is the way to run it
-([quick start](quickstart-local.md)).
+The image runs `serve` by default. To use the bridge on one machine you do not need it: see the
+[quick start](quickstart-local.md).
 
 The master key goes in a file that the container can read, not in an environment variable (`LB_MASTER_KEY` shows in
 `docker inspect` and in the process environment). Mount it read-only; with Compose or Swarm use a Docker secret
@@ -55,26 +54,8 @@ Other commands work too, for example `docker run --rm --read-only ghcr.io/mhidal
 
 ## Verify before you run
 
-From 0.8.1, images are signed keyless with Sigstore by the release workflow the bridge servers share,
-`mhidalgo-lab/bridge-release`, and carry SLSA provenance and an SBOM as attestations:
-
-```sh
-cosign verify ghcr.io/mhidalgo-lab/livesearch-bridge:<version> \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/mhidalgo-lab/bridge-release/\.github/workflows/release\.yml@' \
-  --certificate-github-workflow-repository mhidalgo-lab/livesearch-bridge
-gh attestation verify oci://ghcr.io/mhidalgo-lab/livesearch-bridge:<version> --repo mhidalgo-lab/livesearch-bridge \
-  --signer-workflow mhidalgo-lab/bridge-release/.github/workflows/release.yml
-```
-
-Both checks matter: the first names the workflow that signed, the second the repository it signed for. Add
-`--predicate-type https://cyclonedx.org/bom --format json` to the second command to read the SBOM.
-
-Images up to 0.8.0 were signed by this repository's own workflow. Verify them with
-`--certificate-identity https://github.com/mhidalgo-lab/livesearch-bridge/.github/workflows/release.yml@refs/heads/main`
-instead of the last two `cosign` options, and without `--signer-workflow`.
-
-For production, pin by digest (`image@sha256:...`) after verifying.
+Images are signed and carry provenance and an SBOM. Check them with the commands in
+[verify a release](verify-release.md#container-image), then pin by digest (`image@sha256:...`).
 
 ## Build it yourself
 

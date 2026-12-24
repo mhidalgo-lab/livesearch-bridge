@@ -23,6 +23,7 @@ pnpm test          # unit + in-memory MCP + stdio e2e, against the fake Live Sea
 pnpm build && pnpm smoke:stdio && pnpm check:package
 pnpm eval:router   # free, deterministic; pnpm eval:llm is paid and manual
 pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
+pnpm docs:admin-api && pnpm docs:reference   # the other generated pages: admin API, CLI, prompts, resources, snippets
 ```
 
 ## Hard rules

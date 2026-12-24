@@ -55,8 +55,8 @@ const ID = '0123456789abcdef';
 /** What rendered catalog text may never hold: controls, bidi and zero-width characters, tag characters. */
 const UNSAFE_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
-  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/u;
-const MARKER_RE = /untrusted[\s_-]*data/i;
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\uFFF9-\uFFFB]|(?![\uFE0E\uFE0F\u{E0100}-\u{E0103}\u{E0062}-\u{E007F}])\p{Default_Ignorable_Code_Point}/u;
+const MARKER_RE = /untrusted[\s_\p{Pd}]*data/iu;
 
 describe('text and envelope', () => {
   it('cleaned text is well formed and has nothing invisible, once and for all', () => {

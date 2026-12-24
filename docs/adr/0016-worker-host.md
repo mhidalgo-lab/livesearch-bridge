@@ -29,8 +29,7 @@ and the Paid figure in the platform's own message is 1 000. The CPU limit is not
 results below.
 
 *Update, 2026-12-24:* the D1 limits page now gives 1 000 queries per invocation on Free and 10 000 on Paid. The presets
-stay as they are: the Workers limits page names D1 among the services whose requests count as subrequests (50 on Free)
-without saying how they are counted, and CPU is the tighter limit on Free anyway.
+stay as they are: CPU is the tighter limit on Free, and a higher request ceiling would only let a call run out of it.
 
 The Rate Limiting binding counts calls to `limit({ key })` per Cloudflare location, over a period of 10 or 60 seconds
 set in the Wrangler configuration. It has no cost argument and no refund, and its counts are eventually consistent.

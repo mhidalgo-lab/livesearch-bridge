@@ -68,9 +68,15 @@ export function cleanDeep(value: unknown, clean: (text: string) => string = clea
   if (value === null || typeof value !== 'object') return value;
   if (depth > 16) return null;
   if (Array.isArray(value)) return value.map((v) => cleanDeep(v, clean, depth + 1));
-  return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [clean(k), cleanDeep(v, clean, depth + 1)]),
-  );
+  const out = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(value)) {
+    // Two keys that differ only by what was removed: both values stay, and the second says so.
+    const key = clean(k);
+    let name = key;
+    for (let n = 2; out.has(name); n++) name = `${key} (${n})`;
+    out.set(name, cleanDeep(v, clean, depth + 1));
+  }
+  return Object.fromEntries(out);
 }
 
 /** Any value as one line of text: cleaned, newlines flattened, cut at `max` with an ellipsis. */
@@ -81,7 +87,8 @@ export function cell(value: unknown, max: number): { text: string; cut: boolean 
   else if (typeof value === 'number' || typeof value === 'boolean') text = String(value);
   else if (Array.isArray(value)) text = value.map((v) => cell(v, max).text).join(', ');
   else text = JSON.stringify(cleanDeep(value));
-  text = cleanText(text).replace(/\s*\n\s*/g, ' ');
+  // One match per run of spaces: `\s*\n\s*` takes quadratic time on a long run without a line break.
+  text = cleanText(text).replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run));
   if (text.length <= max) return { text, cut: false };
   return { text: `${cutText(text, max - 1)}…`, cut: true };
 }

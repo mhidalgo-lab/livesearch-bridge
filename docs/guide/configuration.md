@@ -312,7 +312,7 @@ an unknown `LB_*` name stops the server from starting.
 | `LB_SERVE_ALLOWED_ORIGINS` | none | Browser origins accepted (`https://app.example`). A request with any other `Origin` header gets `403`. No CORS headers are ever sent. |
 | `LB_TRUST_PROXY` | `false` | `true`: the client address (for the failed-login throttle) is the last `X-Forwarded-For` hop, if that is a valid IP address (otherwise the connection address is used). IPv6 clients are counted by their /64. **Never set it without a proxy in front** that sets the header: a client could then choose its own address. |
 | `LB_AUDIT_RETENTION_DAYS` | `90` | Audit rows, daily usage counters and per-tool counters older than this are deleted at startup and every 6 hours, together with sessions, login transactions and setup codes that can no longer be used (on a Cloudflare Worker, every hour, until none are left or the run's budget is spent; see ADR-0016 for how this relates to D1's limits). |
-| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per `tools/call` when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
+| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per tool call, resource read or completion when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
 | `LB_CALL_BUDGET` | `100` | Server ceiling on the upstream requests of one tool call. It defaults to the core hard limit (100) and this variable can only lower it. A workspace (default 20) or grant can be set up to the ceiling and never above it. |
 | `LB_CONCURRENCY`, `LB_CACHE`, `LB_TASKS`, `LB_APPS`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
@@ -346,8 +346,7 @@ fails the boot instead of being clamped.
 | `LB_LIMITS_TIMEOUT_MS` ceiling | 15000 | 20000 |
 | Response cache size (`LB_CACHE_MAX_BYTES` may only lower it; at least 1 MiB) | 16 MiB | 32 MiB |
 
-The first row is lower than the platform's external subrequest limit because the server also queries D1 in the same invocation, and
-the preset keeps the total within 50 on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
+The first row is lower than the platform's external subrequest limit because CPU runs out first on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
 the limit fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request; send big checks
 (`check_search_queries` with many phrases) one per request on Free. The two
 tools whose cost is above Free's ceiling of 8 are not offered there; `whoami` names them.

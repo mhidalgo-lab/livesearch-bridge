@@ -1742,18 +1742,22 @@
     "object"
    ],
    "items[].default/g0": [
+    "absent",
     "number"
    ],
    "items[].group 0": [
+    "absent",
     "number"
    ],
    "items[].group 2": [
+    "absent",
     "number"
    ],
    "items[].sku": [
     "string"
    ],
    "items[].wholesale/g2": [
+    "absent",
     "number"
    ],
    "notes": [
@@ -1763,6 +1767,7 @@
     "string"
    ],
    "scope": [
+    "absent",
     "string"
    ],
    "targets": [
@@ -1789,9 +1794,11 @@
   },
   "create_search_rule": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -1807,6 +1814,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -1816,9 +1824,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -1857,9 +1867,11 @@
   },
   "create_synonym_group": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -1875,6 +1887,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -1884,9 +1897,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -1959,9 +1974,11 @@
   },
   "delete_synonym_group": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -1977,6 +1994,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -1986,9 +2004,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -2645,6 +2665,7 @@
   },
   "get_product": {
    "attributes": [
+    "absent",
     "array"
    ],
    "attributes[]": [
@@ -2663,6 +2684,7 @@
     "boolean"
    ],
    "images": [
+    "absent",
     "array"
    ],
    "images[]": [
@@ -2684,30 +2706,37 @@
     "object"
    ],
    "items[].available": [
+    "absent",
     "string"
    ],
    "items[].group": [
+    "absent",
     "string"
    ],
    "items[].inStock": [
+    "absent",
     "string"
    ],
    "items[].name": [
     "string"
    ],
    "items[].position": [
+    "absent",
     "number"
    ],
    "items[].price": [
     "string"
    ],
    "items[].sku": [
+    "absent",
     "string"
    ],
    "items[].type": [
+    "absent",
     "string"
    ],
    "items[].url": [
+    "absent",
     "string"
    ],
    "notes": [
@@ -2717,6 +2746,7 @@
     "string"
    ],
    "options": [
+    "absent",
     "array"
    ],
    "options[]": [
@@ -2738,6 +2768,7 @@
     "object"
    ],
    "scope.admin": [
+    "absent",
     "string"
    ],
    "scope.api": [
@@ -2747,44 +2778,55 @@
     "string"
    ],
    "scope.customerGroup": [
+    "absent",
     "string"
    ],
    "scope.environment": [
     "string"
    ],
    "scope.environmentId": [
+    "absent",
     "string"
    ],
    "scope.policies": [
+    "absent",
     "string"
    ],
    "scope.priceBookId": [
+    "absent",
     "string"
    ],
    "scope.region": [
+    "absent",
     "string"
    ],
    "scope.scope": [
     "string"
    ],
    "scope.storeCode": [
+    "absent",
     "string"
    ],
    "scope.storeViewCode": [
+    "absent",
     "string"
    ],
    "scope.tenantId": [
+    "absent",
     "string"
    ],
    "scope.viewId": [
+    "absent",
     "string"
    ],
    "scope.websiteCode": [
+    "absent",
     "string"
    ]
   },
   "get_product_variants": {
    "attributes": [
+    "absent",
     "array"
    ],
    "items": [
@@ -2794,9 +2836,11 @@
     "object"
    ],
    "items[].addToCartAllowed": [
+    "absent",
     "boolean"
    ],
    "items[].inStock": [
+    "absent",
     "boolean"
    ],
    "items[].name": [
@@ -2809,6 +2853,7 @@
     "string"
    ],
    "items[].selections": [
+    "absent",
     "string"
    ],
    "items[].sku": [
@@ -2818,15 +2863,18 @@
     "string"
    ],
    "notes": [
+    "absent",
     "array"
    ],
    "notes[]": [
     "string"
    ],
    "remainingOptionCount": [
+    "absent",
     "number"
    ],
    "remainingOptions": [
+    "absent",
     "array"
    ],
    "remainingOptions[]": [
@@ -2848,6 +2896,7 @@
     "string"
    ],
    "resolved": [
+    "absent",
     "boolean"
    ],
    "scope": [
@@ -3115,6 +3164,7 @@
     "string"
    ],
    "nextCursor": [
+    "absent",
     "string"
    ],
    "notes": [
@@ -3206,6 +3256,7 @@
     "array"
    ],
    "items[].actionsNotRead": [
+    "absent",
     "boolean"
    ],
    "items[].actions[]": [
@@ -3224,6 +3275,7 @@
     "string"
    ],
    "items[].applyToSubcategories": [
+    "absent",
     "boolean"
    ],
    "items[].conditions": [
@@ -3239,12 +3291,14 @@
     "string"
    ],
    "items[].description": [
+    "absent",
     "string"
    ],
    "items[].id": [
     "string"
    ],
    "items[].join": [
+    "absent",
     "string"
    ],
    "items[].kind": [
@@ -3257,15 +3311,18 @@
     "string"
    ],
    "items[].path": [
+    "absent",
     "string"
    ],
    "items[].preview": [
+    "absent",
     "boolean"
    ],
    "items[].rankingType": [
     "string"
    ],
    "items[].ruleType": [
+    "absent",
     "string"
    ],
    "items[].schedule": [
@@ -3604,6 +3661,7 @@
   },
   "search_products": {
    "facets": [
+    "absent",
     "array"
    ],
    "facets[]": [
@@ -3628,6 +3686,7 @@
     "object"
    ],
    "items[].matched": [
+    "absent",
     "string"
    ],
    "items[].name": [
@@ -3649,6 +3708,7 @@
     "string"
    ],
    "nextCursor": [
+    "absent",
     "string"
    ],
    "page": [
@@ -3658,6 +3718,7 @@
     "object"
    ],
    "scope.admin": [
+    "absent",
     "string"
    ],
    "scope.api": [
@@ -3667,39 +3728,49 @@
     "string"
    ],
    "scope.customerGroup": [
+    "absent",
     "string"
    ],
    "scope.environment": [
     "string"
    ],
    "scope.environmentId": [
+    "absent",
     "string"
    ],
    "scope.policies": [
+    "absent",
     "string"
    ],
    "scope.priceBookId": [
+    "absent",
     "string"
    ],
    "scope.region": [
+    "absent",
     "string"
    ],
    "scope.scope": [
     "string"
    ],
    "scope.storeCode": [
+    "absent",
     "string"
    ],
    "scope.storeViewCode": [
+    "absent",
     "string"
    ],
    "scope.tenantId": [
+    "absent",
     "string"
    ],
    "scope.viewId": [
+    "absent",
     "string"
    ],
    "scope.websiteCode": [
+    "absent",
     "string"
    ],
    "totalCount": [
@@ -3708,9 +3779,11 @@
   },
   "set_category_rule": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -3726,6 +3799,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -3735,9 +3809,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -3776,9 +3852,11 @@
   },
   "set_search_rule_status": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -3794,6 +3872,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -3803,9 +3882,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -3861,9 +3942,11 @@
   },
   "update_search_rule": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -3879,6 +3962,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -3888,9 +3972,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -3929,9 +4015,11 @@
   },
   "update_synonym_group": {
    "change_id": [
+    "absent",
     "string"
    ],
    "changes": [
+    "absent",
     "array"
    ],
    "changes[]": [
@@ -3947,6 +4035,7 @@
     "string"
    ],
    "live": [
+    "absent",
     "boolean"
    ],
    "notes": [
@@ -3956,9 +4045,11 @@
     "string"
    ],
    "outcome": [
+    "absent",
     "string"
    ],
    "scope": [
+    "absent",
     "object"
    ],
    "scope.admin": [
@@ -4024,6 +4115,7 @@
     "object"
    ],
    "scope.admin": [
+    "absent",
     "string"
    ],
    "scope.api": [
@@ -4033,9 +4125,11 @@
     "string"
    ],
    "scope.customerGroup": [
+    "absent",
     "string"
    ],
    "scope.customerGroupHash": [
+    "absent",
     "string"
    ],
    "scope.endpoint": [
@@ -4045,33 +4139,42 @@
     "string"
    ],
    "scope.environmentId": [
+    "absent",
     "string"
    ],
    "scope.policies": [
+    "absent",
     "string"
    ],
    "scope.priceBookId": [
+    "absent",
     "string"
    ],
    "scope.region": [
+    "absent",
     "string"
    ],
    "scope.scope": [
     "string"
    ],
    "scope.storeCode": [
+    "absent",
     "string"
    ],
    "scope.storeViewCode": [
+    "absent",
     "string"
    ],
    "scope.tenantId": [
+    "absent",
     "string"
    ],
    "scope.viewId": [
+    "absent",
     "string"
    ],
    "scope.websiteCode": [
+    "absent",
     "string"
    ],
    "scopes": [
@@ -4087,6 +4190,7 @@
     "string"
    ],
    "scopes[].customerGroup": [
+    "absent",
     "string"
    ],
    "scopes[].customerGroupLabel": [
@@ -4102,9 +4206,11 @@
     "string"
    ],
    "scopes[].storeViewCode": [
+    "absent",
     "string"
    ],
    "scopes[].viewId": [
+    "absent",
     "string"
    ],
    "tools": [
@@ -4135,6 +4241,7 @@
    "object"
   ],
   "livesearch-bridge/result.partial": [
+   "absent",
    "boolean"
   ],
   "livesearch-bridge/result.requestId": [

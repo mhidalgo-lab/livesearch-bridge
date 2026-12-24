@@ -216,6 +216,9 @@ describe('link builders', () => {
       'https://shop.example.test/tent.html',
     );
     expect(productLink(SF, { url: '/tent.html' })).toBe('https://shop.example.test/tent.html');
+    expect(productLink({ url: 'http://[::1]:8080/eu' }, { url: 'http://[::1]:8080/eu/a(b).html?q#h' })).toBe(
+      'http://[::1]:8080/eu/a%28b%29.html',
+    );
     expect(productLink(SF, { url: 'https://evil.test/tent.html', urlKey: 'tent' })).toBe(
       'https://shop.example.test/tent.html',
     );

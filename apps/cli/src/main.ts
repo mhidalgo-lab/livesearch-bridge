@@ -73,7 +73,11 @@ export async function main(
     return 2;
   }
   // The management commands read their settings where they use them; the others report theirs with the configuration.
-  const managing = command === 'admin' || command === 'rotate-keys';
+  // `doctor --remote` never loads the configuration, so it is one of them.
+  const managing =
+    command === 'admin' ||
+    command === 'rotate-keys' ||
+    (command === 'doctor' && rest.some((a) => /^--remote(=|$)/.test(a)));
   for (const line of deprecationWarnings({ argv, ...(managing ? { env: io.env } : {}) }, deprecated))
     io.err(`Warning: ${line}`);
   try {

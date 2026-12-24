@@ -27,6 +27,10 @@ There is no way back: an older version refuses a newer database, so your backup 
 
 Only what can need your attention. Versions that are not listed have none.
 
+### To 0.10.0
+
+- **Storefront path patterns with an encoded dot segment (`%2e`) stop the start.** Write the path without dot segments.
+
 ### To 0.9.0
 
 - **A malformed setting stops the start even when a credential is missing.** Before, the setup mode hid it.

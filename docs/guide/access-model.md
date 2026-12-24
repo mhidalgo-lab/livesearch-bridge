@@ -61,7 +61,8 @@ There is one grant per user and workspace. A grant may name a subset of the work
 call budget and its own daily quota. What it leaves out is as the workspace has it.
 
 A person without a grant, a disabled workspace and a workspace that does not exist all get the same `404`, so nobody can
-probe for names. Changes apply to the next request, also for connected apps.
+probe for names. The one exception is an app connected with OAuth: on the workspace its own connection names, it gets
+`403` with `insufficient_scope`, so that the app can ask the person to connect again. Changes apply to the next request, also for connected apps.
 
 ## Budgets and quotas
 

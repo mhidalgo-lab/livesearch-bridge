@@ -106,6 +106,14 @@ function onlyToolCalls(body: unknown, calls: readonly unknown[]): boolean {
   return calls.length > 0 && calls.length === count;
 }
 
+/** Messages of a body that can reach the upstream: each is one unit of the rate limit. */
+const BILLED_METHODS: ReadonlySet<unknown> = new Set(['tools/call', 'resources/read', 'completion/complete']);
+function billedMessages(body: unknown): number {
+  return (Array.isArray(body) ? body : [body]).filter(
+    (m) => m !== null && typeof m === 'object' && BILLED_METHODS.has((m as { method?: unknown }).method),
+  ).length;
+}
+
 function asksForCompletion(body: unknown): boolean {
   return (Array.isArray(body) ? body : [body]).some(
     (m) =>
@@ -220,8 +228,8 @@ export function mcpRoutes(
     const requestId = c.get('requestId');
     const now = deps.clock.now();
 
-    // Every request costs one unit; a request carrying several `tools/call` messages (a JSON-RPC batch) is charged one
-    // unit each, once the body is read (below). Both buckets are debited together or not at all. An OAuth connection
+    // Every request costs one unit; a batch with several messages that can reach the upstream (calls, resource reads,
+    // completions) is charged one unit each, once the body is read (below). Both buckets are debited together or not at all. An OAuth connection
     // has its own bucket, as a device token has.
     const rateKeys = [
       connection === null ? `token:${tokenId}` : `connection:${connection.id}`,
@@ -255,8 +263,9 @@ export function mcpRoutes(
       );
     }
     const calls = parsedOk ? toolCalls(body) : [];
-    if (calls.length > 1) {
-      const more = await deps.rateLimiter.takeAll(rateKeys, calls.length - 1, now);
+    const billed = parsedOk ? billedMessages(body) : 0;
+    if (billed > 1) {
+      const more = await deps.rateLimiter.takeAll(rateKeys, billed - 1, now);
       if (!more.ok) return refused(more.retryAfterSeconds);
     }
     const name = c.req.param('workspace');

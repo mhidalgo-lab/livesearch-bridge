@@ -20,9 +20,13 @@ interface Workflow {
   readonly on?: unknown;
   readonly jobs?: Readonly<Record<string, Job>>;
 }
-/** Names of the checks that report on every pull request. A job of a called workflow is known by its `caller / ` prefix. */
+/** Names of the checks that report on every pull request. */
 const always = new Set<string>();
-const callers: string[] = [];
+/**
+ * The jobs the shared release build reports, as seen on pull requests: they live in another repository, so a rename there
+ * has to be repeated here and in the ruleset when the pin moves (docs/dev/releasing.md).
+ */
+const CALLED_JOBS = ['Package', 'Image (amd64 + arm64)'];
 
 function collect(workflow: Workflow): void {
   const on = workflow.on;
@@ -34,8 +38,9 @@ function collect(workflow: Workflow): void {
     let names = [job.name ?? id];
     for (const [key, values] of Object.entries(job.strategy?.matrix ?? {}))
       names = names.flatMap((n) => values.map((v) => n.replaceAll(`\${{ matrix.${key} }}`, String(v))));
-    if (job.uses !== undefined) callers.push(...names.map((n) => `${n} / `));
-    else for (const n of names) always.add(n);
+    if (job.uses !== undefined) {
+      for (const n of names) for (const called of CALLED_JOBS) always.add(`${n} / ${called}`);
+    } else for (const n of names) always.add(n);
   }
 }
 
@@ -64,6 +69,5 @@ interface Ruleset {
 }
 const ruleset = JSON.parse(readFileSync(join(ROOT, '.github', 'rulesets', 'main.json'), 'utf8')) as Ruleset;
 for (const { context } of ruleset.rules.flatMap((r) => r.parameters?.required_status_checks ?? []))
-  if (!always.has(context) && !callers.some((prefix) => context.startsWith(prefix)))
-    fail(`rulesets/main.json: no job reports "${context}" on every pull request`);
+  if (!always.has(context)) fail(`rulesets/main.json: no job reports "${context}" on every pull request`);
 process.exitCode = failures === 0 ? 0 : 1;

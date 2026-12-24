@@ -151,10 +151,12 @@ describe('tools', () => {
       fc.asyncProperty(
         fc.constantFrom(...Object.keys(SAMPLES)),
         fc.integer({ min: 1, max: 6 }),
-        async (name, every) => {
+        fc.boolean(),
+        async (name, every, filtered) => {
           let n = 0;
           mutate = (v) => (++n % every === 0 ? null : v);
-          const r = await call(name, SAMPLES[name] ?? {});
+          const args = { ...SAMPLES[name], ...(filtered && name === 'list_synonyms' ? { term: 'a' } : {}) };
+          const r = await call(name, args);
           expect(r?.text, name).not.toContain('LB_INTERNAL');
         },
       ),

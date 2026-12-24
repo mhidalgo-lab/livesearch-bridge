@@ -87,7 +87,10 @@ describe('configuration readers', () => {
           if (c?.kind !== 'ready') return;
           expect(JSON.stringify(c)).not.toContain(CANARY);
           for (const s of c.scopes)
-            if ('storefront' in s && s.storefront) expect(s.storefront.url).toMatch(/^https:\/\//);
+            if ('storefront' in s && s.storefront)
+              expect(s.storefront.url).toMatch(
+                /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]?)/,
+              );
         },
       ),
       runs(500),

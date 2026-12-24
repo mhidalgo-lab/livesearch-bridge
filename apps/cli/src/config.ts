@@ -634,12 +634,27 @@ export const SCOPE_KEYS = [
 ];
 const ENV_REF_RE = /^\$\{([A-Z][A-Z0-9_]{0,63})\}$/;
 
+/**
+ * Unknown keys for a message. A key pasted on the wrong side of a colon becomes a name, so only what looks like a
+ * mistyped setting is quoted (short words of letters); the rest is counted.
+ */
+function unknownKeys(unknown: readonly string[]): string {
+  const shown = unknown.filter((k) => /^[A-Za-z]{1,24}$/.test(k));
+  const hidden = unknown.length - shown.length;
+  return [
+    ...shown,
+    ...(hidden === 0
+      ? []
+      : [`${hidden} not shown because it could hold a pasted value (is a space missing after a colon?)`]),
+  ].join(', ');
+}
+
 function checkKeys(obj: Record<string, unknown>, allowed: readonly string[], where: string): void {
   const unknown = Object.keys(obj).filter((k) => !allowed.includes(k));
   if (unknown.some((k) => /token|jwt|private|signing|secret/i.test(k)))
     throw new ConfigError(`${where}: ${PRIVATE_VIEW_MESSAGE}.`);
   if (unknown.length > 0)
-    throw new ConfigError(`${where}: unknown key(s) ${unknown.join(', ')}. Valid: ${allowed.join(', ')}.`);
+    throw new ConfigError(`${where}: unknown key(s) ${unknownKeys(unknown)}. Valid: ${allowed.join(', ')}.`);
 }
 
 function str(obj: Record<string, unknown>, key: string, where: string): string | undefined {
@@ -721,7 +736,9 @@ function adminFromFile(
       `${where}: the private key is never a configuration value: give privateKeyFile, the path of its PEM file.`,
     );
   if (unknown.length > 0)
-    throw new ConfigError(`${where}: unknown key(s) ${unknown.join(', ')}. Valid: ${ADMIN_KEYS.join(', ')}.`);
+    throw new ConfigError(
+      `${where}: unknown key(s) ${unknownKeys(unknown)}. Valid: ${ADMIN_KEYS.join(', ')}.`,
+    );
   const text = (k: string): string | undefined => {
     const v = a[k];
     if (v === undefined || v === null) return undefined;
@@ -748,6 +765,8 @@ function adminFromFile(
 
 /** Where and what, in the parser's error code. Its message is left out: it can quote the file, and so a pasted key. */
 function yamlProblem(error: unknown): string {
+  // The parser throws a plain ReferenceError for an alias it cannot resolve or refuses to expand.
+  if (error instanceof ReferenceError) return ': it uses a YAML alias (*name) that cannot be resolved';
   if (!(error instanceof YAMLParseError)) return '';
   const at = error.linePos?.[0];
   return `: ${error.code}${at === undefined ? '' : ` at line ${at.line}, column ${at.col}`}`;

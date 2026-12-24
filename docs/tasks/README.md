@@ -117,3 +117,4 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P10-07: MCP Registry publishing and directory listings](phase-10/P10-07-mcp-registry-publishing-and-directory-listings.md) | done |
 | [P10-08: 1.0 launch](phase-10/P10-08-1-0-launch.md) | todo |
 | [P10-09: Version PR for shipped dependency updates](phase-10/P10-09-dependency-changesets.md) | done |
+| [P10-10: Resource reads in the audit log and usage](phase-10/P10-10-audit-resource-reads.md) | todo |

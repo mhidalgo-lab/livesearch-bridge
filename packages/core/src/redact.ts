@@ -7,14 +7,18 @@ export const REDACTED = '[REDACTED]';
 const VALUE_PATTERNS: ReadonlyArray<[RegExp, (match: string, ...groups: string[]) => string]> = [
   // Bearer credentials in headers or messages.
   [/\b(Bearer)\s+[A-Za-z0-9._~+/=:-]{8,}/gi, (_m, scheme) => `${scheme} ${REDACTED}`],
-  // Other `Authorization` schemes (Basic): the scheme stays, the credentials go.
+  // Other `Authorization` headers: after a known scheme anything, without one only what is long enough to be a credential.
   [
-    /(authorization"?\s{0,4}[:=]\s{0,4}"?[A-Za-z][A-Za-z0-9-]{0,30})\s{1,4}[^\s",;}]+/gi,
+    /(authorization\\?"?\s{0,4}[:=]\s{0,4}\\?"?(?:basic|digest|token|api-?key))\s{1,4}[^\s",;}]+/gi,
     (_m, head) => `${head} ${REDACTED}`,
+  ],
+  [
+    /(authorization\\?"?\s{0,4}[:=]\s{0,4}\\?"?)[A-Za-z0-9._~+/=:-]{16,}/gi,
+    (_m, head) => `${head}${REDACTED}`,
   ],
   // key/value assignments: x-api-key: v, apiKey=v, LB_API_KEY=v, private_key=v, x-gw-signature: v.
   [
-    /([A-Za-z0-9_.-]{0,40}?(?:api[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|credentials?|signature|cookie))("?\s*[:=]\s*"?)([^\s",;}&]+)/gi,
+    /([A-Za-z0-9_.-]{0,40}?(?:api[_-]?key|private[_-]?key|master[_-]?keys?|passw(?:or)?d|secret|token|credentials?|signature|cookie))(\\?"?\s*[:=]\s*\\?"?)([^\s",;}&]+)/gi,
     (_m, name, sep) => `${name}${sep}${REDACTED}`,
   ],
 ];
@@ -36,8 +40,8 @@ const FREE_TEXT_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,20}PRIVATE KEY-----|$)/g,
     '[REDACTED_PEM]',
   ],
-  // Credentials in URLs: scheme://user:password@host.
-  [/([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@]+:[^\s/@]+@/gi, '$1[REDACTED]@'],
+  // Credentials in URLs: scheme://user:password@host, the user optional.
+  [/([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@]*:[^\s/@]+@/gi, '$1[REDACTED]@'],
 ];
 
 /** Removes secrets from free text. Values registered with `withKnownSecrets` are removed wherever they appear. */
@@ -52,7 +56,7 @@ export function redact(text: string, known: readonly string[] = []): string {
 }
 
 const SECRET_KEY_RE =
-  /api[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|authorization|signature|cookie/i;
+  /api[_-]?key|private[_-]?key|master[_-]?key|passw(?:or)?d|secret|token|authorization|signature|cookie/i;
 
 /** Redacts a structured value: secret-looking keys lose their value, strings are redacted, depth is bounded. */
 export function redactValue(value: unknown, depth = 0): unknown {

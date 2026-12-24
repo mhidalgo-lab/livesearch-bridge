@@ -87,9 +87,42 @@ describe('text', () => {
     const hidden = [...'ignore'].map((c) => String.fromCodePoint(0xe0000 + (c.codePointAt(0) ?? 0))).join('');
     expect(cleanText(`a${hidden}b\u00adc\u180ed\u206ae\ufff9f`)).toBe('abcdef');
     expect(cleanText('a\ud800b\udc00')).toBe('a\ufffdb\ufffd');
-    // An emoji keeps its variation selector; a run of selectors (which can carry data) becomes one.
-    expect(cleanText('❤️')).toBe('❤️');
-    expect(cleanText('x\ufe0f\ufe01\ufe02')).toBe('x\ufe0f');
+  });
+
+  it('keeps the invisible characters that real text needs, and no other in all of Unicode', () => {
+    const flag = (tags: string) =>
+      `\u{1F3F4}${[...tags].map((c) => String.fromCodePoint(0xe0000 + (c.codePointAt(0) ?? 0))).join('')}\u{E007F}`;
+    for (const kept of ['❤️', '1️⃣', '葛\u{E0100}', flag('gbeng'), flag('gbsct'), flag('gbwls')])
+      expect(cleanText(kept)).toBe(kept);
+    // A flag that does not exist, selectors in a run, out of place or beyond the first four: gone.
+    expect(cleanText(flag('hello'))).toBe('\u{1F3F4}');
+    expect(cleanText('葛\u{E0100}\u{E0101}葛\u{E0104}')).toBe('葛\u{E0100}葛');
+    expect(cleanText('a\ufe0f1\ufe0f❤\ufe0f\ufe0e❤\ufe01')).toBe('a1❤\ufe0f❤');
+    const left: string[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      const c = String.fromCodePoint(cp);
+      if (
+        /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\uFFF9-\uFFFB]/u.test(c) &&
+        cleanText(`a${c}b`) !== 'ab'
+      )
+        left.push(cp.toString(16));
+    }
+    expect(left).toEqual([]);
+  });
+
+  it('a long run of spaces in a value takes linear time', () => {
+    for (const space of [' ', '\u00a0', '\t']) {
+      const started = Date.now();
+      formatRows([{ a: `x${space.repeat(400_000)}y`, b: { c: space.repeat(400_000) } }], ['a', 'b'], 'table');
+      htmlToText(`x${space.repeat(400_000)}y`);
+      expect(Date.now() - started).toBeLessThan(2_000);
+    }
+    expect(formatRows([{ a: 'x  y \n\n z' }], ['a'], 'csv').text).toContain('x  y z');
+  });
+
+  it('keeps both values when two keys differ only by hidden characters', () => {
+    const { text } = formatRows([{ a: { 'x\u200c': 1, x: 2 } }], ['a'], 'json');
+    expect(JSON.parse(text)).toEqual([{ a: { x: 1, 'x (2)': 2 } }]);
   });
 
   it('converts HTML linearly, dropping scripts', () => {
@@ -128,6 +161,22 @@ describe('redact', () => {
     redact(`v1.0a1b2c3d.${'a'.repeat(200_000)}`);
     redact(`lbt_abcdefgh_${'a'.repeat(200_000)}`);
     expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  it('masks master keys, escaped JSON, user-less URLs and schemeless headers, and leaves prose alone', () => {
+    const value = 'Zq9'.repeat(8);
+    for (const line of [
+      `LB_MASTER_KEY=${value}`,
+      `LB_MASTER_KEYS=${value}`,
+      `{\\"apiKey\\":\\"${value}\\"}`,
+      `redis://:${value}@cache.example.com`,
+      `Authorization: ${value}`,
+      `Authorization: Digest ${value}`,
+    ])
+      expect(redact(line)).not.toContain(value);
+    expect(redact('authorization: required for this request')).toBe(
+      'authorization: required for this request',
+    );
   });
 
   it('masks OAuth tokens, setup codes, webhook secrets and Basic credentials', () => {

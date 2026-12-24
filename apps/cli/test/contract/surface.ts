@@ -168,6 +168,9 @@ const MONITORS: MonitorHost = {
   }),
 };
 
+/** Per recording, the fields seen so far in the objects at each path. */
+const shapes = new WeakMap<Map<string, Set<string>>, Map<string, Set<string>>>();
+
 function record(into: Map<string, Set<string>>, value: unknown, path: string): void {
   const type = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
   if (path !== '') {
@@ -176,9 +179,26 @@ function record(into: Map<string, Set<string>>, value: unknown, path: string): v
     into.set(path, seen);
   }
   if (Array.isArray(value)) for (const v of value) record(into, v, `${path}[]`);
-  else if (value !== null && typeof value === 'object')
-    for (const [k, v] of Object.entries(value))
-      if (v !== undefined) record(into, v, path === '' ? k : `${path}.${k}`);
+  else if (value !== null && typeof value === 'object') {
+    // A field that some objects at this place have and others lack is `absent` too: becoming optional is a break.
+    const at = (k: string) => (path === '' ? k : `${path}.${k}`);
+    const present = Object.entries(value).filter(([, v]) => v !== undefined);
+    const keys = new Set(present.map(([k]) => k));
+    const known = shapes.get(into) ?? new Map<string, Set<string>>();
+    shapes.set(into, known);
+    const before = known.get(path);
+    if (before === undefined) known.set(path, keys);
+    else {
+      for (const k of before) if (!keys.has(k)) absent(into, at(k));
+      for (const k of keys) if (!before.has(k)) absent(into, at(k));
+      for (const k of keys) before.add(k);
+    }
+    for (const [k, v] of present) record(into, v, at(k));
+  }
+}
+
+function absent(into: Map<string, Set<string>>, path: string): void {
+  into.set(path, (into.get(path) ?? new Set<string>()).add('absent'));
 }
 
 const observed = (m: ReadonlyMap<string, ReadonlySet<string>>): Observed =>

@@ -96,6 +96,9 @@ describe('deprecated settings', () => {
     expect(err.join()).not.toContain('is deprecated');
     expect(await main(['doctor', '--remote'], { ...io, env: {} }, deprecated)).toBe(2);
     expect(err.join('\n')).toContain('Warning: The option --remote is deprecated');
+    err.length = 0;
+    await main(['doctor', '--remote'], io, deprecated);
+    expect(err.join('\n')).toContain('LB_API_KEY is deprecated');
     expect([...out, ...err].join('\n')).not.toContain(BASE.LB_API_KEY);
   });
 

@@ -70,6 +70,10 @@
             "integration_id": 15368
           },
           {
+            "context": "Build and check links",
+            "integration_id": 15368
+          },
+          {
             "context": "Release build / Package",
             "integration_id": 15368
           },

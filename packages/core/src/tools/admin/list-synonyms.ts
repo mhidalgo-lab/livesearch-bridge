@@ -79,7 +79,7 @@ export const listSynonyms: ToolDefinition = defineTool({
         kind: synonymKind(g.type, g.anchor),
         type: g.type ?? '',
         anchor: g.anchor ?? '',
-        terms: g.terms ?? [],
+        terms: (g.terms ?? []).filter((t) => typeof t === 'string'),
       }))
       .filter(
         (g) =>

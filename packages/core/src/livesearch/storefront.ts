@@ -165,10 +165,8 @@ function sameOrigin(sf: Storefront, raw: string | null | undefined): string | un
     // Under the configured base path too, when the storefront lives below the origin's root.
     const prefix = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
     if (prefix !== '/' && !`${u.pathname}/`.startsWith(prefix)) return undefined;
-    u.hash = '';
-    u.search = '';
     // The URL parser leaves some punctuation as it is; none of it may end or break a Markdown link.
-    return u.href.replace(/[^A-Za-z0-9\-._~/%@:+,;=&$]/g, percent);
+    return `${u.origin}${u.pathname.replace(/[^A-Za-z0-9\-._~/%@:+,;=&$]/g, percent)}`;
   } catch {
     return undefined;
   }

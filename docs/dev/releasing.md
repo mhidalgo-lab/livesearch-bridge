@@ -108,6 +108,7 @@ is linked in its job log.
 | E2E: ZAP | block | 36 | |
 | E2E: browser | audit | 35 | The Ubuntu mirror differs between runners |
 | Scorecard | audit | 0 | New, and it publishes through Sigstore; move it to block once some runs are recorded |
+| Docs site | audit | 0 | New; move it to block once some runs are recorded |
 | Live, Schema drift | audit | 0 | Never run in CI yet |
 | CI: macOS and Windows | none | | Not monitored |
 | Release, Docker | in the shared workflow | | The jobs that sign or publish block already |

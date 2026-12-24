@@ -163,6 +163,26 @@ defaultScope: guest
     );
     expect(() => parseConfigFile(`${yaml}\nextra: 1`, env)).toThrow(/unknown key/);
     expect(() => parseConfigFile(yaml, {})).toThrow(/not set/);
+    expect(() => parseConfigFile('scopes: *nothing', env)).toThrow(/YAML alias/);
+  });
+
+  it('never quotes a key that was pasted where a name belongs', () => {
+    const pasted = 'Zq9'.repeat(10);
+    for (const text of [
+      `${yaml}\n${pasted}:`,
+      `defaults: {apiKey:${pasted}}`,
+      `scopes:\n  a:\n    ${pasted}:`,
+    ]) {
+      let message = '';
+      try {
+        parseConfigFile(text, env);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toMatch(/not shown/);
+      expect(message).not.toContain(pasted);
+    }
+    expect(() => parseConfigFile(`${yaml}\nextras: 1`, env)).toThrow(/unknown key\(s\) extras/);
   });
 
   it('loads through LB_CONFIG and lets LB_SCOPE pick the default', () => {

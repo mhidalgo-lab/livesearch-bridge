@@ -1,5 +1,26 @@
 # livesearch-bridge
 
+## 0.10.0
+
+### Minor Changes
+
+- b564a3f: Versioning, support and deprecation policy (`docs/guide/versioning.md`): what applies before 1.0 and what 1.0 will promise, with upgrade notes (`docs/guide/upgrading.md`). A
+  deprecated setting, configuration key or option is now announced when stdio, `serve` or a Worker starts and by
+  `doctor`, by name and never with its value. Nothing is deprecated yet.
+
+### Patch Changes
+
+- d677ff2: Security: a very long run of spaces in a catalog value no longer slows the server down (the formatting took quadratic time,
+  so one value could hold a team server for seconds or more). Upgrade team servers. Text from the catalog now loses every
+  invisible character except the few that flags, emoji and Japanese names need. A key pasted in the wrong place of
+  `LB_CONFIG` is no longer quoted in the error, log redaction covers master keys and more header forms, and each resource
+  read or completion in a batch counts against the rate limit. `list_synonyms` with `term` no longer fails on an empty term,
+  and storefront links work for IPv6 hosts.
+- 707b80b: Hardening from property-based tests of every parser. Text from the catalog is cleaned inside nested JSON values too and is always well-formed Unicode. A malformed cursor, a half character in a search phrase and an empty synonym term no longer end in an internal
+  error. A YAML error in `LB_CONFIG` names the line and the problem without quoting the file. Storefront path patterns with
+  an encoded dot segment (`%2e`) are refused at startup. Log redaction also covers OAuth tokens, setup codes, webhook
+  secrets and `Basic` credentials.
+
 ## 0.9.0
 
 ### Minor Changes

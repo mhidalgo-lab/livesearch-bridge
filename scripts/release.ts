@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Release helpers (docs/dev/releasing.md).
-//   sync-version [--check]  write (or check) the published version everywhere it is repeated
+//   sync-version [--check]  write (or check) the published version everywhere it is repeated, and the settings that
+//                           server.json lists (server-environment.ts)
 // Everything else about a release is in the shared workflow, mhidalgo-lab/bridge-release.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { agentPluginMcpJson, PLUGIN_PATH, pluginMcpJson } from '../apps/cli/src/plugin-mcp.ts';
+import { SERVER_ENVIRONMENT } from './server-environment.ts';
 
 const root = new URL('../', import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, root), 'utf8');
@@ -28,7 +30,10 @@ function expectedFiles(): Map<string, string> {
   };
   json('server.json', (d) => {
     d['version'] = version;
-    for (const p of (d['packages'] ?? []) as Array<Record<string, unknown>>) p['version'] = version;
+    for (const p of (d['packages'] ?? []) as Array<Record<string, unknown>>) {
+      p['version'] = version;
+      p['environmentVariables'] = SERVER_ENVIRONMENT;
+    }
   });
   json('plugin.json', (d) => {
     d['version'] = version;
@@ -56,7 +61,7 @@ function syncVersion(check: boolean): number {
   }
   if (check && stale.length > 0) {
     console.error(
-      `Version ${version} is not synced in: ${stale.join(', ')}. Run: node scripts/release.ts sync-version`,
+      `Not in sync with version ${version} or its settings: ${stale.join(', ')}. Run: node scripts/release.ts sync-version`,
     );
     return 1;
   }

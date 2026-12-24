@@ -58,7 +58,9 @@ export function optimizerEndpoint(region: string, environment: EnvironmentType, 
 
 /** The endpoint of one of the two fixed APIs. Commerce Optimizer scopes use `optimizerEndpoint`. */
 export function endpointFor(api: ApiKind, environment: EnvironmentType): string {
-  const url = (ENDPOINTS as Partial<Record<string, Record<string, string>>>)[api]?.[environment];
+  const known =
+    (FIXED_API_KINDS as readonly string[]).includes(api) && ENVIRONMENT_TYPES.includes(environment);
+  const url = known ? ENDPOINTS[api as FixedApiKind][environment] : undefined;
   // Configuration validates both values; this guards callers that skip it, so nothing ever sends to "undefined".
   if (url === undefined) {
     throw new Error(
@@ -81,7 +83,7 @@ const ADMIN_ENDPOINTS: Readonly<Record<AdminGateway, string>> = Object.freeze({
 });
 
 export function adminEndpointFor(gateway: AdminGateway): string {
-  const url = (ADMIN_ENDPOINTS as Partial<Record<string, string>>)[gateway];
+  const url = ENVIRONMENT_TYPES.includes(gateway) ? ADMIN_ENDPOINTS[gateway] : undefined;
   if (url === undefined) throw new Error(`No Live Search admin endpoint for gateway "${String(gateway)}".`);
   return url;
 }

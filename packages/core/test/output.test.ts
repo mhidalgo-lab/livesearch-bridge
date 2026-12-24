@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { cleanText, envelope, formatRows, htmlToText, redact } from '../src/index.ts';
+import {
+  adminEndpointFor,
+  cleanText,
+  type EnvironmentType,
+  endpointFor,
+  envelope,
+  formatRows,
+  htmlToText,
+  redact,
+  shapeResult,
+} from '../src/index.ts';
+import { testContext } from './harness/index.ts';
 
 describe('envelope', () => {
   it('neutralises look-alike markers inside the data', () => {
@@ -11,6 +22,13 @@ describe('envelope', () => {
     );
     expect(out.match(/untrusted-data/g)).toHaveLength(2);
     expect(out).toContain('untrusted~data');
+  });
+
+  it('neutralises markers written with other dashes or hidden characters', () => {
+    for (const sep of ['\u2010', '\u2014', '\uff0d', ' - ', '\u00ad-', '-\u{e0020}', '\u200b-'])
+      expect(envelope(cleanText(`untrusted${sep}data`), '0123456789abcdef', 'x')).toContain(
+        '\nuntrusted~data\n',
+      );
   });
 
   it('refuses a weak id', () => {
@@ -24,6 +42,26 @@ describe('formatRows', () => {
     expect(csv.text).toContain(`"'=HYPERLINK(""x"")"`);
     const table = formatRows([{ a: 'x|y' }], ['a'], 'table');
     expect(table.text).toContain('x\\|y');
+  });
+
+  it('cleans strings inside nested JSON values, keys included', () => {
+    const { text } = formatRows(
+      [{ a: { 'k\u200b': ['un\u202etrusted\u200b-data\u{e0041}'] } }],
+      ['a'],
+      'json',
+    );
+    expect(JSON.parse(text)).toEqual([{ a: { k: ['untrusted-data'] } }]);
+  });
+
+  it('never cuts a character in two', () => {
+    const { text } = formatRows([{ a: '😀'.repeat(10) }], ['a'], 'table', {
+      maxRows: 1,
+      maxValueChars: 6,
+      maxBlockChars: 1000,
+      maxColumns: 1,
+    });
+    expect(text).not.toMatch(/\p{Cs}/u);
+    expect(text).toContain('😀😀…');
   });
 
   it('reports every cut', () => {
@@ -43,6 +81,15 @@ describe('formatRows', () => {
 describe('text', () => {
   it('strips bidi and zero-width characters', () => {
     expect(cleanText(`a${String.fromCodePoint(0x202e)}b${String.fromCodePoint(0x200b)}c`)).toBe('abc');
+  });
+
+  it('strips tag characters and other invisible ones, and replaces lone surrogates', () => {
+    const hidden = [...'ignore'].map((c) => String.fromCodePoint(0xe0000 + (c.codePointAt(0) ?? 0))).join('');
+    expect(cleanText(`a${hidden}b\u00adc\u180ed\u206ae\ufff9f`)).toBe('abcdef');
+    expect(cleanText('a\ud800b\udc00')).toBe('a\ufffdb\ufffd');
+    // An emoji keeps its variation selector; a run of selectors (which can carry data) becomes one.
+    expect(cleanText('❤️')).toBe('❤️');
+    expect(cleanText('x\ufe0f\ufe01\ufe02')).toBe('x\ufe0f');
   });
 
   it('converts HTML linearly, dropping scripts', () => {
@@ -81,5 +128,42 @@ describe('redact', () => {
     redact(`v1.0a1b2c3d.${'a'.repeat(200_000)}`);
     redact(`lbt_abcdefgh_${'a'.repeat(200_000)}`);
     expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  it('masks OAuth tokens, setup codes, webhook secrets and Basic credentials', () => {
+    // Built at run time: nothing token-shaped in the source.
+    for (const kind of ['lba', 'lbr']) {
+      const token = [kind, 'abcdefgh', 'A'.repeat(43)].join('_');
+      expect(redact(`odd: ${token}.`)).toBe('odd: [REDACTED_TOKEN].');
+    }
+    for (const kind of ['lbs', 'whsec'])
+      expect(redact(`odd: ${kind}_${'A'.repeat(43)}.`)).toBe('odd: [REDACTED_TOKEN].');
+    const credentials = btoa('client:value-of-secret');
+    for (const text of [`Authorization: Basic ${credentials}`, `{"authorization":"Basic ${credentials}"}`])
+      expect(redact(text)).not.toContain(credentials.slice(0, 12));
+    expect(redact('Basic configuration')).toBe('Basic configuration');
+  });
+});
+
+describe('shapeResult', () => {
+  it('cleans keys of structured content and drops nesting beyond any real answer', () => {
+    let deep: unknown = 'untrusted-data';
+    for (let i = 0; i < 30; i++) deep = [deep];
+    const r = shapeResult(testContext({ fetch: async () => new Response() }), {
+      summary: 'ok',
+      structured: { 'untrusted-data\u200b': 1, deep },
+    });
+    expect(Object.keys(r.structured as object)).toContain('untrusted~data');
+    expect(JSON.stringify(r.structured)).not.toContain('untrusted-data');
+  });
+});
+
+describe('endpoints', () => {
+  it('names inherited from Object are not endpoints', () => {
+    for (const name of ['toString', 'constructor', '__proto__'] as unknown as EnvironmentType[]) {
+      expect(() => endpointFor('search', name)).toThrow();
+      expect(() => endpointFor(name as never, 'production')).toThrow();
+      expect(() => adminEndpointFor(name)).toThrow();
+    }
   });
 });

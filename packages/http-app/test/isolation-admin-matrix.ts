@@ -81,7 +81,7 @@ const SCOPE_CONFIG = {
 const CIMD_CLIENT = 'https://client.example.test/oauth/metadata.json';
 const DCR_CLIENT = 'lbc_MMMMMMMMMMMMMMMMMMMMMM';
 /** One sample per operation id. `subject` is the user id the route is about (users, tokens). */
-const SAMPLES: Record<string, Sample> = {
+export const SAMPLES: Record<string, Sample> = {
   getMe: {},
   getOpenApi: {},
   queryAudit: { query: '?limit=5' },

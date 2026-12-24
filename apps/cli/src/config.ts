@@ -46,7 +46,7 @@ import {
   oneOf,
   otlpFrom,
 } from '@livesearch-bridge/http-app';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, YAMLParseError } from 'yaml';
 import {
   type CommandRunner,
   KEYCHAIN_NAME_RE,
@@ -736,6 +736,13 @@ function adminFromFile(
   );
 }
 
+/** Where and what, in the parser's error code. Its message is left out: it can quote the file, and so a pasted key. */
+function yamlProblem(error: unknown): string {
+  if (!(error instanceof YAMLParseError)) return '';
+  const at = error.linePos?.[0];
+  return `: ${error.code}${at === undefined ? '' : ` at line ${at.line}, column ${at.col}`}`;
+}
+
 export function parseConfigFile(
   text: string,
   env: Env,
@@ -767,11 +774,10 @@ export function parseConfigFile(
   };
   let doc: unknown;
   try {
-    doc = parseYaml(text, { maxAliasCount: 0 });
+    // The parser's own warnings quote the file, so they are off.
+    doc = parseYaml(text, { maxAliasCount: 0, logLevel: 'error' });
   } catch (e) {
-    throw new ConfigError(
-      `LB_CONFIG is not valid YAML: ${e instanceof Error ? e.message.split('\n')[0] : 'parse error'}.`,
-    );
+    throw new ConfigError(`LB_CONFIG is not valid YAML${yamlProblem(e)}.`);
   }
   if (doc === null || typeof doc !== 'object' || Array.isArray(doc))
     throw new ConfigError('LB_CONFIG must be a YAML mapping.');

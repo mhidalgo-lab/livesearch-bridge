@@ -297,6 +297,7 @@ export async function startServe(config: ServeConfig, options: ServeOptions = {}
         'a LB_*_CLIENT_SECRET_FILE is readable by group or other users; restrict it with chmod 600',
       );
     }
+    for (const warning of config.deprecations ?? []) logger.warn(warning);
     for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
     if (config.identity !== undefined) {
       logger.info('sign-in is on', {

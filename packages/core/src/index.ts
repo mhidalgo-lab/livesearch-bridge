@@ -33,6 +33,14 @@ export {
   MAX_COMPLETIONS,
 } from './completion.ts';
 export * from './context.ts';
+export {
+  type ConfigInUse,
+  DEPRECATED_CONFIG,
+  type DeprecatedConfig,
+  type DeprecatedConfigKind,
+  deprecationProblems,
+  deprecationWarnings,
+} from './deprecations.ts';
 export * from './errors.ts';
 export { adminHeaders, queryAdmin } from './graphql/admin-client.ts';
 export {

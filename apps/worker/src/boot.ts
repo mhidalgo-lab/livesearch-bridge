@@ -8,6 +8,7 @@ import {
   CORE_TOOLS,
   createLogger,
   createOtlpTelemetry,
+  type DeprecatedConfig,
   type FetchLike,
   LimiterPool,
   type Logger,
@@ -52,6 +53,8 @@ export interface BootOptions {
   /** Upstream fetch (default `outboundFetch`; tests route it to the fake through Miniflare's outbound service). */
   readonly fetch?: FetchLike;
   readonly clock?: Clock;
+  /** Test hook: the deprecated settings (default: the registry of core). */
+  readonly deprecated?: readonly DeprecatedConfig[];
 }
 
 const env_has = (settings: Record<string, string | undefined>, name: string): boolean =>
@@ -59,7 +62,7 @@ const env_has = (settings: Record<string, string | undefined>, name: string): bo
 
 /** Builds the app for one environment. Throws `ConfigError` (own text, no key material) or a storage error. */
 export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Booted> {
-  const config = loadWorkerConfig(settingsOf(env));
+  const config = loadWorkerConfig(settingsOf(env), options.deprecated);
   const logger = createLogger({ level: config.logLevel });
   if (env.DB === undefined) throw new ConfigError('The D1 binding DB is missing.');
   const storage = createSqlStorage(createD1Driver(env.DB));
@@ -167,6 +170,7 @@ export async function boot(env: BootEnv, options: BootOptions = {}): Promise<Boo
     ...(config.bootstrapSecret === undefined ? {} : { bootstrapSecret: config.bootstrapSecret }),
     ...(config.identity === undefined ? {} : { identity: config.identity }),
   });
+  for (const warning of config.deprecations) logger.warn(warning);
   for (const warning of config.identity?.warnings ?? []) logger.warn(warning);
   logger.info('booted', { version: VERSION, plan: config.plan.name, tools: CORE_TOOLS.length });
   const runMonitors = (): Promise<TickReport> =>

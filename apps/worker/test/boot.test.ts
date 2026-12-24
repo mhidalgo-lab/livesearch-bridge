@@ -6,7 +6,7 @@ import { createSqlStorage } from '@livesearch-bridge/storage';
 import type { D1DatabaseLike } from '@livesearch-bridge/storage-d1';
 import { createD1Driver } from '@livesearch-bridge/storage-d1';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BACKOFF_MAX_MS, BACKOFF_START_MS, boot, createBooter } from '../src/boot.ts';
 import { randomKey } from './keys.ts';
 
@@ -88,6 +88,33 @@ describe('boot', () => {
       /none of the configured keys/,
     );
     await expect(boot({ DB, ...bindings, LB_MASTER_KEY: key } as never)).rejects.not.toThrow(key);
+  });
+
+  it('warns about a deprecated setting once per isolate, by name (ADR-0027)', async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((l: string) => void lines.push(l));
+    try {
+      const key = randomKey();
+      const deprecated = [
+        {
+          kind: 'env',
+          name: 'LB_MASTER_KEY',
+          replacement: 'LB_NEW',
+          deprecatedIn: '1.1.0',
+          removedIn: '2.0.0',
+          docs: 'docs/guide/upgrading.md',
+        },
+      ] as const;
+      const get = createBooter({ DB: await freshDb(), ...bindings, LB_MASTER_KEY: key } as never, {
+        deprecated,
+      });
+      expect((await Promise.all([get(), get()])).map((s) => s.kind)).toEqual(['ready', 'ready']);
+      await get();
+      expect(lines.filter((l) => l.includes('LB_MASTER_KEY is deprecated'))).toHaveLength(1);
+      expect(lines.join()).not.toContain(key);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('needs the D1 binding', async () => {

@@ -180,6 +180,7 @@ export function startStdio(
   options: { fetch?: FetchLike; logger?: Logger } = {},
 ): StdioHandle {
   const logger = options.logger ?? createLogger({ level: config.logLevel });
+  for (const warning of config.deprecations ?? []) logger.warn(warning);
   if (config.kind === 'setup') {
     logger.warn('not configured: tools are listed, every call fails', {
       missing: config.missing,

@@ -7,7 +7,13 @@ import {
   MasterKeyError,
   parseMasterKeys,
 } from '@livesearch-bridge/auth';
-import { DEFAULT_WRITES_PER_HOUR, type Limits, type OtlpSettings } from '@livesearch-bridge/core';
+import {
+  DEFAULT_WRITES_PER_HOUR,
+  type DeprecatedConfig,
+  deprecationWarnings,
+  type Limits,
+  type OtlpSettings,
+} from '@livesearch-bridge/core';
 import {
   allowedHostsFrom,
   allowedOriginsFrom,
@@ -93,6 +99,8 @@ export interface WorkerConfig {
   readonly webhookHosts: readonly string[];
   /** Absent: telemetry is off (ADR-0023). */
   readonly otlp?: OtlpSettings | undefined;
+  /** One line for each deprecated setting in use (names only); logged when the isolate has booted. */
+  readonly deprecations: readonly string[];
 }
 
 function masterKeysFrom(env: Env): Uint8Array[] {
@@ -129,7 +137,7 @@ export function settingsOf(env: object): Env {
   return out;
 }
 
-export function loadWorkerConfig(env: Env): WorkerConfig {
+export function loadWorkerConfig(env: Env, deprecated?: readonly DeprecatedConfig[]): WorkerConfig {
   const unknown = Object.keys(env).filter(
     (k) =>
       k.startsWith('LB_') && !WORKER_ENV_KEYS.includes(k) && !IGNORED_PREFIXES.some((p) => k.startsWith(p)),
@@ -214,5 +222,6 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     identity,
     otlp: otlpFrom(env),
     webhookHosts: webhookHostsFrom(env),
+    deprecations: deprecationWarnings({ env }, deprecated),
   };
 }

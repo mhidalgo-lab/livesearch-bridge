@@ -11,6 +11,9 @@ import {
   API_KINDS,
   DEFAULT_GROUPS,
   DEFAULT_WRITES_PER_HOUR,
+  DEPRECATED_CONFIG,
+  type DeprecatedConfig,
+  deprecationWarnings,
   ENVIRONMENT_TYPES,
   groupNameProblems,
   importAdminPrivateKey,
@@ -155,6 +158,8 @@ export interface ServerConfig {
   readonly otlp?: OtlpSettings;
   /** Where each configured key was read from (`doctor` prints it). Names of settings and entries, never a key. */
   readonly keySources?: readonly KeySource[];
+  /** One line for each deprecated setting in use (names only). */
+  readonly deprecations?: readonly string[];
 }
 
 export interface KeySource {
@@ -177,6 +182,8 @@ export interface SetupConfig {
    * used to send a request, and the host offers no admin or write tool from it.
    */
   readonly preview: ServerConfig;
+  /** As in `ServerConfig`. */
+  readonly deprecations?: readonly string[];
 }
 
 /** Stands for a missing id in a preview; the server never sends anything while in setup mode. */
@@ -452,6 +459,8 @@ export interface LoadOptions {
   readonly platform?: NodeJS.Platform;
   /** Runs the keychain tool (tests); default: the system's, with no shell. */
   readonly runCommand?: CommandRunner;
+  /** The deprecated names (tests); default: the registry of core. */
+  readonly deprecated?: readonly DeprecatedConfig[];
 }
 
 const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
@@ -459,6 +468,7 @@ const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
   warn: o.warn ?? ((m) => process.stderr.write(`livesearch-bridge: warning: ${m}\n`)),
   platform: o.platform ?? process.platform,
   runCommand: o.runCommand ?? systemRunner,
+  deprecated: o.deprecated ?? DEPRECATED_CONFIG,
 });
 
 // ---- Keychain (ADR-0024) -------------------------------------------------------------------------------------------
@@ -521,7 +531,7 @@ function resolveKey(
   return { key: fallback.key, source: `${fallback.source}, because of the ${problem}` };
 }
 
-const ADMIN_KEYS = ['apiKey', 'apiKeyKeychain', 'privateKeyFile', 'gateway', 'writes'] as const;
+export const ADMIN_KEYS = ['apiKey', 'apiKeyKeychain', 'privateKeyFile', 'gateway', 'writes'] as const;
 
 interface AdminSettings {
   readonly apiKey: Secret | undefined;
@@ -598,8 +608,8 @@ export async function verifyAdminKeys(config: LoadedConfig): Promise<void> {
 
 // ---- YAML file -----------------------------------------------------------------------------------------------------
 
-const FILE_KEYS = ['defaults', 'scopes', 'defaultScope', 'tools', 'groups', 'callBudget'];
-const SCOPE_KEYS = [
+export const FILE_KEYS = ['defaults', 'scopes', 'defaultScope', 'tools', 'groups', 'callBudget'];
+export const SCOPE_KEYS = [
   'apiKeyKeychain',
   'region',
   'tenantId',
@@ -749,6 +759,8 @@ export function parseConfigFile(
   /** A scope's admin block says `writes: true`. */
   writesRequested?: true;
   keySources: KeySource[];
+  /** Warnings for the deprecated keys the file uses. */
+  deprecations: string[];
 } {
   let writesRequested = false;
   const keySources: KeySource[] = [];
@@ -945,6 +957,7 @@ export function parseConfigFile(
     ...(typeof budget === 'number' ? { callBudget: budget } : {}),
     ...(writesRequested ? { writesRequested: true as const } : {}),
     keySources,
+    deprecations: deprecationWarnings({ yaml: root }, opts.deprecated),
   };
 }
 
@@ -1037,9 +1050,13 @@ export function loadConfig(
   const on = (name: 'LB_TASKS' | 'LB_APPS'): boolean =>
     oneOf(name, env[name]?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on';
   const switches = { tasks: on('LB_TASKS'), apps: on('LB_APPS') };
+  const deprecations = [
+    ...deprecationWarnings({ env }, loadOptions.deprecated),
+    ...(config.deprecations ?? []),
+  ];
   return config.kind === 'ready'
-    ? { ...config, ...switches, ...(otlp === undefined ? {} : { otlp }) }
-    : config;
+    ? { ...config, ...switches, ...(otlp === undefined ? {} : { otlp }), deprecations }
+    : { ...config, deprecations };
 }
 
 function loadScopes(env: Env, readFile: (path: string) => string, loadOptions: LoadOptions): LoadedConfig {
@@ -1091,6 +1108,7 @@ function loadScopes(env: Env, readFile: (path: string) => string, loadOptions: L
       endpointOverride,
       ...writesFrom(env, file.writesRequested === true, opts.platform),
       keySources: file.keySources,
+      deprecations: file.deprecations,
     };
   }
   const api = oneOf('LB_API', env['LB_API'], API_KINDS, SCOPE_DEFAULTS.api);

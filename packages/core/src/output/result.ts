@@ -8,8 +8,8 @@
 import type { ToolContext } from '../context.ts';
 import type { ToolOutput } from '../tool.ts';
 import { envelope, neutralise, newEnvelopeId } from './envelope.ts';
-import { formatRows, type OutputFormat, type Row, resolveCaps } from './format.ts';
-import { cleanText } from './text.ts';
+import { cleanDeep, formatRows, type OutputFormat, type Row, resolveCaps } from './format.ts';
+import { cleanText, cutText } from './text.ts';
 
 export const RESULT_META_KEY = 'livesearch-bridge/result';
 
@@ -50,12 +50,7 @@ const isRows = (b: Block): b is RowsBlock => 'rows' in b;
  * get the same cleaning as envelope text (control, bidi and zero-width characters, marker look-alikes), and `_meta`
  * says the values are untrusted data (THREAT_MODEL T1).
  */
-function cleanStructured(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return neutralise(cleanText(value));
-  if (depth > 16 || value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((v) => cleanStructured(v, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanStructured(v, depth + 1)]));
-}
+const cleanStructured = (value: unknown): unknown => cleanDeep(value, (text) => neutralise(cleanText(text)));
 
 export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Record<string, unknown>> {
   const id = newEnvelopeId(ctx.random);
@@ -82,7 +77,7 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
         truncated = true;
         notes.push(`Truncated: ${block.source} cut at ${max} characters.`);
       }
-      parts.push(envelope(text.length > max ? `${text.slice(0, max)}…` : text, id, block.source));
+      parts.push(envelope(text.length > max ? `${cutText(text, max)}…` : text, id, block.source));
     }
   }
   const text = [spec.summary, ...notes.map((n) => `Note: ${n}`), ...parts].join('\n');

@@ -6,13 +6,34 @@
 // C0 controls except tab, line feed and carriage return; DEL and C1 controls.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
 const CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
-// Bidirectional marks, embeddings, overrides and isolates (Trojan Source), and zero-width characters.
-const INVISIBLE_RE = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+// Bidirectional marks, embeddings, overrides and isolates (Trojan Source), zero-width and other format characters, and
+// plane 14: tag characters and supplementary variation selectors can spell out text that only a model sees.
+const INVISIBLE_RE =
+  /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
+/** A second variation selector in a row changes no glyph; a run of them can carry hidden data. */
+const SELECTOR_RUN_RE = /([\uFE00-\uFE0F])[\uFE00-\uFE0F]+/g;
+/** Half a surrogate pair: not text, and some clients and model APIs refuse a message that holds one. */
+const LONE_SURROGATE_RE = /\p{Cs}/gu;
 const LINE_SEPARATOR_RE = /\r\n?|[\u2028\u2029]/g;
 
-/** Strips control, bidi and zero-width characters and normalises line breaks to `\n`. */
+/** Lone surrogates become U+FFFD, so the text can be encoded (`encodeURIComponent` throws on one). */
+export function wellFormed(text: string): string {
+  return text.replace(LONE_SURROGATE_RE, '\uFFFD');
+}
+
+/** Strips control, bidi, zero-width and other invisible characters and normalises line breaks to `\n`. */
 export function cleanText(text: string): string {
-  return text.replace(LINE_SEPARATOR_RE, '\n').replace(CONTROL_RE, '').replace(INVISIBLE_RE, '');
+  return wellFormed(text)
+    .replace(LINE_SEPARATOR_RE, '\n')
+    .replace(CONTROL_RE, '')
+    .replace(INVISIBLE_RE, '')
+    .replace(SELECTOR_RUN_RE, '$1');
+}
+
+/** The first `max` UTF-16 units of a text, without leaving half a surrogate pair at the end. */
+export function cutText(text: string, max: number): string {
+  const end = max > 0 && max < text.length && /[\uD800-\uDBFF]/.test(text[max - 1] ?? '') ? max - 1 : max;
+  return text.slice(0, Math.max(0, end));
 }
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {

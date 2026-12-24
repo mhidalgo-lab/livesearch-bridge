@@ -179,6 +179,15 @@ describe('storefront URL and patterns', () => {
     }
   });
 
+  it('an encoded dot segment is refused like a plain one', () => {
+    for (const p of ['.%2e/{url_key}', '%2E%2e/{url_key}'])
+      expect(patternProblem('product', p)).toBeDefined();
+  });
+
+  it('text that is not well formed still gives a link', () => {
+    expect(searchLink(SF, 'tent\ud800')).toContain('tent%EF%BF%BD');
+  });
+
   it('checks path patterns', () => {
     expect(patternProblem('search', 'search?q={phrase}')).toBeUndefined();
     expect(patternProblem('search', 'search')).toMatch(/must contain \{phrase\}/);

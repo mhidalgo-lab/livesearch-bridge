@@ -22,10 +22,10 @@ export { judgeRule, matchRule, normalisePhrase };
 interface SynonymsData {
   synonyms: {
     synonymsGroups: Array<{
-      id: string;
+      id: string | null;
       type: string | null;
       anchor: string | null;
-      terms: string[] | null;
+      terms: Array<string | null> | null;
     } | null> | null;
   } | null;
 }
@@ -164,14 +164,14 @@ export const explainQueryRules: ToolDefinition = defineTool({
     );
     const synonymRows: Array<Record<string, string>> = [];
     for (const g of groups) {
-      const terms = g.terms ?? [];
+      const terms = (g.terms ?? []).filter((term): term is string => typeof term === 'string');
       const kind = synonymKind(g.type, g.anchor);
       const anchor = g.anchor ?? '';
       const atAnchor = anchor !== '' && normalisePhrase(anchor) === phrase;
       const atTerm = kind === 'equivalent' && terms.some((t) => normalisePhrase(t) === phrase);
       if (!atAnchor && !atTerm) continue;
       synonymRows.push({
-        id: g.id,
+        id: g.id ?? '',
         kind,
         anchor,
         terms: terms.join(', '),

@@ -6,6 +6,28 @@ import { contextFactory, hiddenTools, selectTools } from '../src/stdio.ts';
 
 const BASE = { LB_ENVIRONMENT_ID: 'lb-test-0000-env', LB_API_KEY: 'lb-test-public-api-key-0001' };
 
+describe('parseConfigFile on broken YAML', () => {
+  it('says where, without quoting the file', () => {
+    const pasted = 'pasted-secret-value';
+    for (const text of [
+      `a: b\n${pasted}\nc: d`,
+      `scopes:\n  a: {apiKey: *${pasted}}`,
+      `a: @${pasted}`,
+      `a: 1\n "${pasted}`,
+    ]) {
+      let message = '';
+      try {
+        parseConfigFile(text, BASE);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain('LB_CONFIG');
+      expect(message).not.toContain(pasted);
+    }
+    expect(() => parseConfigFile('a: "x', BASE)).toThrow(/not valid YAML: [A-Z_]+ at line 1/);
+  });
+});
+
 describe('loadConfig (env)', () => {
   it('builds one default scope with storefront defaults', () => {
     const c = loadConfig(BASE);

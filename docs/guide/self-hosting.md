@@ -68,7 +68,7 @@ curl -fsS "http://127.0.0.1:${LB_SERVE_PORT:-8787}/readyz"; echo
 `/healthz` says the process is up; `/readyz` also checks the database, the schema version and that every stored key
 opens with the configured master keys (`503` with `reason` `storage`, `schema` or `keys` otherwise). Clients connect to
 `https://livesearch.example.com/mcp/team` with the header `Authorization: Bearer <mcp device token>` (an `admin` token
-is refused there, and an `mcp` token is refused by `/admin`). Every request needs a token, also for [pass-through workspaces](configuration.md#pass-through-workspaces).
+is refused there, and an `mcp` token is refused by `/admin`). Every request needs a token, also for [pass-through workspaces](access-model.md#pass-through-workspaces).
 
 ```sh ci
 kill "$SERVER_PID"
@@ -129,7 +129,7 @@ printf '%s' "$STOREFRONT_KEY" | docker compose run --rm -T livesearch-bridge adm
 docker compose run --rm livesearch-bridge admin users list
 ```
 
-`-T` is needed when piping a key in. Verify the image signature first ([docker](docker.md#verify-before-you-run)).
+`-T` is needed when piping a key in. Verify the image signature first ([how](verify-release.md#container-image)).
 
 ## systemd
 
@@ -290,7 +290,7 @@ the port, gets `403`.
 
 To let people sign in with a browser, put the server behind TLS (see above), set `LB_PUBLIC_URL` to the public origin,
 register `{LB_PUBLIC_URL}/auth/callback/{provider}` at the provider, and set the provider's variables
-([settings](configuration.md#sign-in-and-the-panel-serve-and-the-worker)). The public host is accepted automatically
+([settings](identity-providers.md#settings)). The public host is accepted automatically
 (you do not need it in `LB_SERVE_ALLOWED_HOSTS`). Keep client secrets in files:
 
 ```
@@ -300,7 +300,7 @@ LB_GITHUB_CLIENT_SECRET_FILE=/run/secrets/lb-github-secret   # mode 0600
 ```
 
 Then bind the first owner with `livesearch-bridge admin setup-code` and `/auth/setup`
-([how](admin.md#signing-in-to-the-panel)). The panel and the sign-in pages send their own security headers; a reverse
+([how](identity-providers.md#the-first-owner)). The panel and the sign-in pages send their own security headers; a reverse
 proxy must not add `Cache-Control` or CSP changes to `/admin` and `/auth`, and must forward `Host` and `Origin` as the
 browser sent them.
 
@@ -442,7 +442,7 @@ shop-key --key-stdin`.
 Migrations run when `serve` starts and only move forward; there is no downgrade. A database written by a newer version
 makes an older build refuse to start. So:
 
-1. Read the release notes (`apps/cli/CHANGELOG.md`).
+1. Read the [upgrade notes](upgrading.md) and the release notes (`apps/cli/CHANGELOG.md`).
 2. **Back up.** That backup is your rollback.
 3. Install the new version (`npm install -g livesearch-bridge@X.Y.Z`, or change the image tag, ideally by digest after
    `cosign verify`) and restart. Stop the old process first: two servers must not share one database file.

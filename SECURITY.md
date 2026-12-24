@@ -2,15 +2,21 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately through GitHub's **Report a vulnerability** button on the repository's
-Security tab (private vulnerability reporting). Do not open a public issue.
+Please report vulnerabilities privately through GitHub's
+[Report a vulnerability](https://github.com/mhidalgo-lab/livesearch-bridge/security/advisories/new) form (also a button on
+the repository's Security tab). Do not open a public issue.
 
 Include what you found, how to reproduce it and what an attacker could do with it. You will get an answer within
 7 days. Fixes for confirmed issues are released as soon as they are ready, with credit if you want it.
 
 ## Supported versions
 
-Only the latest released version receives security fixes while the project is below 1.0.
+| Version | Security fixes |
+|---|---|
+| Below 1.0 (today) | The latest released version only |
+| From 1.0 (not released yet) | The latest minor version, and the previous one for 3 months after a new minor is released |
+
+The [versioning policy](docs/guide/versioning.md) says what else a version promises.
 
 ## Scope
 

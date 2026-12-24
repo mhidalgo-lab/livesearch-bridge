@@ -11,6 +11,9 @@ import {
   API_KINDS,
   DEFAULT_GROUPS,
   DEFAULT_WRITES_PER_HOUR,
+  DEPRECATED_CONFIG,
+  type DeprecatedConfig,
+  deprecationWarnings,
   ENVIRONMENT_TYPES,
   groupNameProblems,
   importAdminPrivateKey,
@@ -46,7 +49,7 @@ import {
   oneOf,
   otlpFrom,
 } from '@livesearch-bridge/http-app';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, YAMLParseError } from 'yaml';
 import {
   type CommandRunner,
   KEYCHAIN_NAME_RE,
@@ -155,6 +158,8 @@ export interface ServerConfig {
   readonly otlp?: OtlpSettings;
   /** Where each configured key was read from (`doctor` prints it). Names of settings and entries, never a key. */
   readonly keySources?: readonly KeySource[];
+  /** One line for each deprecated setting in use (names only). */
+  readonly deprecations?: readonly string[];
 }
 
 export interface KeySource {
@@ -177,6 +182,8 @@ export interface SetupConfig {
    * used to send a request, and the host offers no admin or write tool from it.
    */
   readonly preview: ServerConfig;
+  /** As in `ServerConfig`. */
+  readonly deprecations?: readonly string[];
 }
 
 /** Stands for a missing id in a preview; the server never sends anything while in setup mode. */
@@ -452,6 +459,8 @@ export interface LoadOptions {
   readonly platform?: NodeJS.Platform;
   /** Runs the keychain tool (tests); default: the system's, with no shell. */
   readonly runCommand?: CommandRunner;
+  /** The deprecated names (tests); default: the registry of core. */
+  readonly deprecated?: readonly DeprecatedConfig[];
 }
 
 const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
@@ -459,6 +468,7 @@ const resolveOptions = (o: LoadOptions): Required<LoadOptions> => ({
   warn: o.warn ?? ((m) => process.stderr.write(`livesearch-bridge: warning: ${m}\n`)),
   platform: o.platform ?? process.platform,
   runCommand: o.runCommand ?? systemRunner,
+  deprecated: o.deprecated ?? DEPRECATED_CONFIG,
 });
 
 // ---- Keychain (ADR-0024) -------------------------------------------------------------------------------------------
@@ -521,7 +531,7 @@ function resolveKey(
   return { key: fallback.key, source: `${fallback.source}, because of the ${problem}` };
 }
 
-const ADMIN_KEYS = ['apiKey', 'apiKeyKeychain', 'privateKeyFile', 'gateway', 'writes'] as const;
+export const ADMIN_KEYS = ['apiKey', 'apiKeyKeychain', 'privateKeyFile', 'gateway', 'writes'] as const;
 
 interface AdminSettings {
   readonly apiKey: Secret | undefined;
@@ -598,8 +608,8 @@ export async function verifyAdminKeys(config: LoadedConfig): Promise<void> {
 
 // ---- YAML file -----------------------------------------------------------------------------------------------------
 
-const FILE_KEYS = ['defaults', 'scopes', 'defaultScope', 'tools', 'groups', 'callBudget'];
-const SCOPE_KEYS = [
+export const FILE_KEYS = ['defaults', 'scopes', 'defaultScope', 'tools', 'groups', 'callBudget'];
+export const SCOPE_KEYS = [
   'apiKeyKeychain',
   'region',
   'tenantId',
@@ -624,12 +634,27 @@ const SCOPE_KEYS = [
 ];
 const ENV_REF_RE = /^\$\{([A-Z][A-Z0-9_]{0,63})\}$/;
 
+/**
+ * Unknown keys for a message. A key pasted on the wrong side of a colon becomes a name, so only what looks like a
+ * mistyped setting is quoted (short words of letters); the rest is counted.
+ */
+function unknownKeys(unknown: readonly string[]): string {
+  const shown = unknown.filter((k) => /^[A-Za-z]{1,24}$/.test(k));
+  const hidden = unknown.length - shown.length;
+  return [
+    ...shown,
+    ...(hidden === 0
+      ? []
+      : [`${hidden} not shown because it could hold a pasted value (is a space missing after a colon?)`]),
+  ].join(', ');
+}
+
 function checkKeys(obj: Record<string, unknown>, allowed: readonly string[], where: string): void {
   const unknown = Object.keys(obj).filter((k) => !allowed.includes(k));
   if (unknown.some((k) => /token|jwt|private|signing|secret/i.test(k)))
     throw new ConfigError(`${where}: ${PRIVATE_VIEW_MESSAGE}.`);
   if (unknown.length > 0)
-    throw new ConfigError(`${where}: unknown key(s) ${unknown.join(', ')}. Valid: ${allowed.join(', ')}.`);
+    throw new ConfigError(`${where}: unknown key(s) ${unknownKeys(unknown)}. Valid: ${allowed.join(', ')}.`);
 }
 
 function str(obj: Record<string, unknown>, key: string, where: string): string | undefined {
@@ -711,7 +736,9 @@ function adminFromFile(
       `${where}: the private key is never a configuration value: give privateKeyFile, the path of its PEM file.`,
     );
   if (unknown.length > 0)
-    throw new ConfigError(`${where}: unknown key(s) ${unknown.join(', ')}. Valid: ${ADMIN_KEYS.join(', ')}.`);
+    throw new ConfigError(
+      `${where}: unknown key(s) ${unknownKeys(unknown)}. Valid: ${ADMIN_KEYS.join(', ')}.`,
+    );
   const text = (k: string): string | undefined => {
     const v = a[k];
     if (v === undefined || v === null) return undefined;
@@ -736,6 +763,15 @@ function adminFromFile(
   );
 }
 
+/** Where and what, in the parser's error code. Its message is left out: it can quote the file, and so a pasted key. */
+function yamlProblem(error: unknown): string {
+  // The parser throws a plain ReferenceError for an alias it cannot resolve or refuses to expand.
+  if (error instanceof ReferenceError) return ': it uses a YAML alias (*name) that cannot be resolved';
+  if (!(error instanceof YAMLParseError)) return '';
+  const at = error.linePos?.[0];
+  return `: ${error.code}${at === undefined ? '' : ` at line ${at.line}, column ${at.col}`}`;
+}
+
 export function parseConfigFile(
   text: string,
   env: Env,
@@ -749,6 +785,8 @@ export function parseConfigFile(
   /** A scope's admin block says `writes: true`. */
   writesRequested?: true;
   keySources: KeySource[];
+  /** Warnings for the deprecated keys the file uses. */
+  deprecations: string[];
 } {
   let writesRequested = false;
   const keySources: KeySource[] = [];
@@ -767,11 +805,10 @@ export function parseConfigFile(
   };
   let doc: unknown;
   try {
-    doc = parseYaml(text, { maxAliasCount: 0 });
+    // The parser's own warnings quote the file, so they are off.
+    doc = parseYaml(text, { maxAliasCount: 0, logLevel: 'error' });
   } catch (e) {
-    throw new ConfigError(
-      `LB_CONFIG is not valid YAML: ${e instanceof Error ? e.message.split('\n')[0] : 'parse error'}.`,
-    );
+    throw new ConfigError(`LB_CONFIG is not valid YAML${yamlProblem(e)}.`);
   }
   if (doc === null || typeof doc !== 'object' || Array.isArray(doc))
     throw new ConfigError('LB_CONFIG must be a YAML mapping.');
@@ -945,6 +982,7 @@ export function parseConfigFile(
     ...(typeof budget === 'number' ? { callBudget: budget } : {}),
     ...(writesRequested ? { writesRequested: true as const } : {}),
     keySources,
+    deprecations: deprecationWarnings({ yaml: root }, opts.deprecated),
   };
 }
 
@@ -1037,9 +1075,13 @@ export function loadConfig(
   const on = (name: 'LB_TASKS' | 'LB_APPS'): boolean =>
     oneOf(name, env[name]?.trim().toLowerCase(), ['on', 'off'] as const, 'on') === 'on';
   const switches = { tasks: on('LB_TASKS'), apps: on('LB_APPS') };
+  const deprecations = [
+    ...deprecationWarnings({ env }, loadOptions.deprecated),
+    ...(config.deprecations ?? []),
+  ];
   return config.kind === 'ready'
-    ? { ...config, ...switches, ...(otlp === undefined ? {} : { otlp }) }
-    : config;
+    ? { ...config, ...switches, ...(otlp === undefined ? {} : { otlp }), deprecations }
+    : { ...config, deprecations };
 }
 
 function loadScopes(env: Env, readFile: (path: string) => string, loadOptions: LoadOptions): LoadedConfig {
@@ -1091,6 +1133,7 @@ function loadScopes(env: Env, readFile: (path: string) => string, loadOptions: L
       endpointOverride,
       ...writesFrom(env, file.writesRequested === true, opts.platform),
       keySources: file.keySources,
+      deprecations: file.deprecations,
     };
   }
   const api = oneOf('LB_API', env['LB_API'], API_KINDS, SCOPE_DEFAULTS.api);

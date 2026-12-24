@@ -4,6 +4,8 @@
 |---|---|---|
 | Unit: documents, scope, client, output, paging | `packages/core/test/*.test.ts` | `pnpm test` |
 | Tools over in-memory MCP | `packages/core/test/tools.test.ts`, `catalogue.test.ts`, `hostile.test.ts` | `pnpm test` |
+| Public contract (ADR-0027): this build against `apps/cli/test/fixtures/contract.json`; `pnpm contract:update` records additions | `apps/cli/test/contract` | `pnpm test` |
+| Released migrations: checksums, and a released database ends with today's schema | `packages/storage-sqlite/test/released-migrations.test.ts` | `pnpm test` |
 | CLI: config, snippets, stdio e2e (child process) | `apps/cli/test` | `pnpm test` |
 | Team server: storage contract (SQLite), auth (sealing, tokens, access resolver) | `packages/storage*/test`, `packages/auth/test` | `pnpm test` |
 | Team server over the real app: SQLite `:memory:`, the fake behind a loopback fetch, the SDK client, a controllable clock | `packages/http-app/test/{basics,mcp,passthrough,ratelimit}.test.ts` (harness in `harness.ts`) | `pnpm test` |
@@ -20,8 +22,11 @@
 | Scheduled jobs (audit purge, master-key re-seal) triggered through the platform's scheduled event | `apps/worker/test/scheduled.test.ts`; the retry of a failed boot in `scheduled-retry.test.ts`; the purge budget in `packages/http-app/test/jobs.test.ts` | `pnpm test` |
 | Per-request ceiling, tools hidden by the budget, D1 queries of one request (counted) | `packages/http-app/test/budget.test.ts`, `apps/worker/test/plan.test.ts` (presets, the arithmetic of ADR-0016, a counting D1 binding), `apps/cli/test/config.test.ts` | `pnpm test` |
 | CPU per tool call and cold start against a baseline | `scripts/bench-cpu.ts`, rule in `scripts/bench/compare.ts` (unit tests in `scripts/test/bench.test.ts`) | `pnpm build && pnpm bench:cpu` (CI `check` job, Node 24) |
-| Repository scripts | `scripts/test` | `pnpm test` |
+| Published latency, memory, throughput and cost of stdio, `serve` and the Worker | `scripts/bench-hosts.ts` | `pnpm bench:hosts` (manual, on a quiet machine) |
+| Property-based tests of every parser of outside input ([Fuzzing](#fuzzing)) | `fuzz*.test.ts` in `packages/{core,auth,http-app}/test` and `apps/{cli,worker}/test` | `pnpm test`; alone: `pnpm test:fuzz` |
+| Repository scripts; the generated reference pages are current (`pnpm docs:tools`, `docs:admin-api`, `docs:reference`) | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
+| Documentation site: broken links and anchors, nothing loaded from another origin | `scripts/docs-site`, rules in `scripts/test/docs-site.test.ts` | `pnpm docs:check` (*Docs site* workflow) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
 | Packed tarball installs and runs | `scripts/check-package.ts` | `pnpm check:package` |
 | Live sandbox, read-only | `live/*.live.test.ts` | `pnpm test:live` (manual) |
@@ -98,7 +103,7 @@ same runtime, the figure includes the fake's own work and SQLite instead of D1 r
 cannot be reproduced locally. Cold start and bundle size are measured on the real bundle: the script builds it with
 `wrangler deploy --dry-run` (as the Worker tests do), starts it in Miniflare (workerd) five times on an empty D1
 database and five times on a migrated one, and times the first request (wall clock, so it includes Miniflare's own
-overhead); the bundle is measured raw and gzipped (Free allows 3 MiB compressed).
+overhead); the bundle is measured raw and gzipped (the platform allows 64 MiB uncompressed).
 
 The output lists every tool's median CPU and its share of Free's 10 ms. CI runners are noisy and differ in speed, so
 the rule (`scripts/bench/compare.ts`) is built to flag only clear regressions: every figure is a median of several
@@ -107,6 +112,15 @@ and the margins are wide: a tool fails above `1.75 x baseline x scale + 4 ms` an
 `2 x baseline x scale + 400 ms`, the compressed bundle above `1.2 x baseline + 20 KiB`. A case missing from the
 baseline is reported, not failed. Update the baseline in the same change that deliberately makes something more
 expensive, and say why in the commit.
+
+## Host benchmark
+
+`pnpm bench:hosts` builds, measures the three hosts and rewrites `scripts/bench/hosts.json` and the generated part of
+`docs/guide/benchmarks.md` (a few minutes; `node --conditions=source scripts/bench-hosts.ts --quick` only checks that
+it works and writes nothing). It is not a gate and does not run in CI: run it on a quiet machine before a release that
+changes the request path. `scripts/test/hosts-report.test.ts` fails when the page does not match the figures or a tool's
+declared cost changed; `node --conditions=source scripts/bench-hosts.ts --render` then renders the page again from the
+committed figures, without measuring.
 
 ## Isolation matrix
 
@@ -166,8 +180,8 @@ that throwaway server only: `/`, `/auth/login` and `/admin` without a session, t
 session (cookie obtained through the redirect flow, sent by ZAP's replacer; the spider is told to skip `/auth/logout`
 and not to post forms). The run fails on any alert of risk Medium or High that `.zap/rules.tsv` does not list with a
 reason, or if a report contains a secret of the run. Reports land in `zap-reports/` (gitignored). On Docker Desktop
-(Windows, macOS, WSL) the script starts a small relay container so the container's `localhost` reaches the server. To
-update ZAP, pull `ghcr.io/zaproxy/zaproxy:stable` and copy its digest into `ZAP_IMAGE`.
+(Windows, macOS, WSL) the script starts a small relay container so the container's `localhost` reaches the server. Renovate
+proposes new digests of `ZAP_IMAGE`.
 
 CI (`.github/workflows/e2e.yml`, not a required check because it is path-filtered): on pull requests that touch
 `packages/admin-ui`, `packages/http-app`, `packages/auth`, `packages/storage*`, `apps/cli`, `e2e`, `.zap` or the workflow,
@@ -190,6 +204,23 @@ tests the extraction.
 `hostile.test.ts` poisons every product string with a canary and a forged envelope marker, calls every tool, and
 asserts that the canary only appears inside envelope blocks and that the forged marker was neutralised. A new tool
 must be added to its list.
+
+## Fuzzing
+
+The `fuzz*.test.ts` files state what must hold for any input and let [fast-check](https://fast-check.dev) look for a
+counterexample: a parser answers a value or its own error, no text forges an envelope marker, no message repeats a
+secret, no request ends in a 5xx. Generators and settings are in `packages/core/test/harness/fuzz.ts`.
+
+- **Same run everywhere.** The seed is fixed and the number of cases bounded, so CI does not fail by chance.
+- **On a failure** fast-check prints the seed, the path and the smallest input it found. Run the test again with that
+  seed (`FUZZ_SEED=123 pnpm test:fuzz`) and, once fixed, add the input to an ordinary test next to the code.
+- **A longer search:** `FUZZ_SEED=$RANDOM FUZZ_SCALE=50 pnpm test:fuzz` runs fifty times the cases from a new seed. Do it
+  after changing a parser.
+
+A new parser of outside input (a setting, header, body, cursor, document or upstream field) gets a property here: valid
+input nearby (change one field of a good value), arbitrary input, and the check that matters for security. Check also
+that some cases are accepted: a property over input that is always refused proves little. Keep one property
+under two seconds or so.
 
 ## Live suite
 

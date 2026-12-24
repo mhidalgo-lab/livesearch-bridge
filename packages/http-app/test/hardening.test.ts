@@ -46,6 +46,22 @@ describe('JSON-RPC batches', () => {
     expect((await post(token, batch(1))).status).toBe(429);
   });
 
+  it('charges resource reads and completions of a batch one by one too', async () => {
+    h = await makeHarness({
+      rateLimiter: createTokenBucketLimiter({ perMinute: { token: 10, user: 100, credential: 100 } }),
+    });
+    const token = await h.addUser('u1');
+    await h.addWorkspace('main', 'u1');
+    const reads = Array.from({ length: 6 }, (_, i) => ({
+      jsonrpc: '2.0',
+      id: i + 1,
+      method: 'resources/read',
+      params: { uri: 'livesearch://scopes' },
+    }));
+    expect((await post(token, reads)).status).toBe(200);
+    expect((await post(token, reads)).status).toBe(429);
+  });
+
   it('refuses a batch over the message cap with our own message', async () => {
     h = await makeHarness();
     const token = await h.addUser('u1');

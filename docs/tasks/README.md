@@ -108,12 +108,13 @@ One file per deliverable, with YAML front matter (`id`, `title`, `status: todo|d
 | [P9-08: Tool discovery without credentials](phase-9/P9-08-tool-discovery-without-credentials.md) | done |
 | [P9-09: Upstream schema drift watch](phase-9/P9-09-upstream-schema-drift-watch.md) | done |
 | [P9-10: doctor for remote servers](phase-9/P9-10-doctor-for-remote-servers.md) | done |
-| [P10-01: Threat model final review and fuzzing](phase-10/P10-01-threat-model-final-review-and-fuzzing.md) | todo |
+| [P10-01: Threat model final review and fuzzing](phase-10/P10-01-threat-model-final-review-and-fuzzing.md) | done |
 | [P10-02: Independent security review](phase-10/P10-02-independent-security-review.md) | todo |
-| [P10-03: Performance and cost benchmarks](phase-10/P10-03-performance-and-cost-benchmarks.md) | todo |
-| [P10-04: Documentation site](phase-10/P10-04-documentation-site.md) | todo |
-| [P10-05: Versioning, support and deprecation policy](phase-10/P10-05-versioning-support-and-deprecation-policy.md) | todo |
-| [P10-06: Supply-chain hardening](phase-10/P10-06-supply-chain-hardening.md) | todo |
-| [P10-07: MCP Registry publishing and directory listings](phase-10/P10-07-mcp-registry-publishing-and-directory-listings.md) | todo |
+| [P10-03: Performance and cost benchmarks](phase-10/P10-03-performance-and-cost-benchmarks.md) | done |
+| [P10-04: Documentation site](phase-10/P10-04-documentation-site.md) | done |
+| [P10-05: Versioning, support and deprecation policy](phase-10/P10-05-versioning-support-and-deprecation-policy.md) | done |
+| [P10-06: Supply-chain hardening](phase-10/P10-06-supply-chain-hardening.md) | doing |
+| [P10-07: MCP Registry publishing and directory listings](phase-10/P10-07-mcp-registry-publishing-and-directory-listings.md) | done |
 | [P10-08: 1.0 launch](phase-10/P10-08-1-0-launch.md) | todo |
 | [P10-09: Version PR for shipped dependency updates](phase-10/P10-09-dependency-changesets.md) | done |
+| [P10-10: Resource reads in the audit log and usage](phase-10/P10-10-audit-resource-reads.md) | todo |

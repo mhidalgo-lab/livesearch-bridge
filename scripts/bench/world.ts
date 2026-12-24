@@ -15,7 +15,7 @@ import {
   createTokenBucketLimiter,
   memoryFailureThrottle,
 } from '../../packages/http-app/src/index.ts';
-import { createSqlStorage } from '../../packages/storage/src/index.ts';
+import { createSqlStorage, type Storage } from '../../packages/storage/src/index.ts';
 import { openSqlite } from '../../packages/storage-sqlite/src/index.ts';
 
 export interface BenchWorld {
@@ -26,11 +26,8 @@ export interface BenchWorld {
   close(): Promise<void>;
 }
 
-export async function makeWorld(): Promise<BenchWorld> {
-  const storage = createSqlStorage(openSqlite(':memory:'));
-  await storage.migrate();
-  const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
-  const fake = new FakeLiveSearch();
+/** One user, one device token and one stored workspace `main`, in a migrated database. Returns the token. */
+export async function seedWorld(storage: Storage, ring: KeyRing): Promise<string> {
   const now = Date.now();
   const audit = {
     audit: {
@@ -50,28 +47,6 @@ export async function makeWorld(): Promise<BenchWorld> {
       keyFingerprint: null,
     },
   };
-  const app = createApp({
-    storage,
-    ring,
-    fetch: (url, init) => fake.fetch(url, init),
-    clock: { now: () => now },
-    random: webCryptoRandom,
-    logger: createLogger({ level: 'error', sink: () => undefined }),
-    tools: CORE_TOOLS,
-    limits: { ...DEFAULT_LIMITS, callBudget: 20 },
-    concurrency: 5,
-    cache: false,
-    allowedHosts: ['bench.test'],
-    allowedOrigins: [],
-    trustProxy: false,
-    // A benchmark is not a rate limit test: lift the buckets so a long run is never refused.
-    rateLimiter: createTokenBucketLimiter({
-      perMinute: { token: 10_000_000, user: 10_000_000, credential: 10_000_000 },
-    }),
-    throttle: memoryFailureThrottle(new FailureThrottle()),
-    version: 'bench',
-  });
-
   await storage.createUser(
     { id: 'u1', email: null, name: 'u1', role: 'member', disabledAt: null, createdAt: now },
     audit,
@@ -134,6 +109,7 @@ export async function makeWorld(): Promise<BenchWorld> {
       callBudget: 20,
       dailyQuota: null,
       defaultScope: null,
+      memberScopes: false,
       disabledAt: null,
       createdAt: now,
       updatedAt: now,
@@ -154,16 +130,48 @@ export async function makeWorld(): Promise<BenchWorld> {
     },
     audit,
   );
+  return gen.token;
+}
+
+export async function makeWorld(): Promise<BenchWorld> {
+  const storage = createSqlStorage(openSqlite(':memory:'));
+  await storage.migrate();
+  const ring = await KeyRing.fromKeys([crypto.getRandomValues(new Uint8Array(32))]);
+  const fake = new FakeLiveSearch();
+  const now = Date.now();
+  const app = createApp({
+    storage,
+    ring,
+    fetch: (url, init) => fake.fetch(url, init),
+    clock: { now: () => now },
+    random: webCryptoRandom,
+    logger: createLogger({ level: 'error', sink: () => undefined }),
+    tools: CORE_TOOLS,
+    limits: { ...DEFAULT_LIMITS, callBudget: 20 },
+    concurrency: 5,
+    cache: false,
+    allowedHosts: ['bench.test'],
+    allowedOrigins: [],
+    trustProxy: false,
+    // A benchmark is not a rate limit test: lift the buckets so a long run is never refused.
+    rateLimiter: createTokenBucketLimiter({
+      perMinute: { token: 10_000_000, user: 10_000_000, credential: 10_000_000 },
+    }),
+    throttle: memoryFailureThrottle(new FailureThrottle()),
+    version: 'bench',
+  });
+
+  const token = await seedWorld(storage, ring);
   return {
     fake,
-    token: gen.token,
+    token,
     async post(body) {
       const res = await app.fetch(
         new Request('http://bench.test/mcp/main', {
           method: 'POST',
           headers: {
             host: 'bench.test',
-            authorization: `Bearer ${gen.token}`,
+            authorization: `Bearer ${token}`,
             'content-type': 'application/json',
             accept: 'application/json, text/event-stream',
           },

@@ -351,7 +351,8 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
             { migrated: false },
           );
         }
-      }, 60_000);
+        // About 20 s alone on D1; the margin is for a machine that runs every project at once.
+      }, 180_000);
     });
 
     describe('basics', () => {

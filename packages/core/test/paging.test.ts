@@ -15,6 +15,11 @@ describe('cursor', () => {
     expect(bindingHash({ a: 1, b: 2 })).toBe(bindingHash({ b: 2, a: 1 }));
   });
 
+  it('refuses a cursor that holds JSON but not a cursor', () => {
+    for (const body of ['null', '1', '"x"', '[]', 'true'])
+      expect(() => decodeCursor(btoa(body).replaceAll('=', ''), 'x')).toThrow(LbError);
+  });
+
   it('refuses arbitrary strings without throwing anything but LbError', () => {
     fc.assert(
       fc.property(fc.string({ maxLength: 200 }), (s) => {

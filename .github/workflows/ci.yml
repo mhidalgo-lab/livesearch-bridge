@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The weekly run and manual runs also cover macOS and Windows, which pull requests skip.
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,7 +29,13 @@ jobs:
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          # Hosts seen on every monitored run (docs/dev/releasing.md, "Outbound hosts of the workflows"); the third
+          # is Miniflare in the benchmark.
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            workers.cloudflare.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -51,8 +61,11 @@ jobs:
       - run: pnpm eval:router
       - run: pnpm check:package
 
+  # Not on pull requests: macOS runners are scarce, and a queued job would hold a pull request back. Pushes to main, the
+  # weekly run and manual runs (gh workflow run ci.yml --ref <branch>) cover both systems.
   os:
     name: CLI on ${{ matrix.os }} (Node 24)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -80,7 +93,9 @@ jobs:
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

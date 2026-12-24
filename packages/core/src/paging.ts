@@ -63,6 +63,7 @@ export function decodeCursor(cursor: string, binding: string): { page: number | 
   } catch {
     throw invalid('malformed');
   }
+  if (body === null || typeof body !== 'object') throw invalid('malformed');
   const c = body as Partial<CursorBody>;
   if (c.v !== 1 || typeof c.b !== 'string' || typeof c.s !== 'number') throw invalid('malformed');
   if (c.b !== binding) throw invalid('it belongs to a different question (tool, scope or filters changed)');

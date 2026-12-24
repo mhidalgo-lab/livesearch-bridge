@@ -168,7 +168,7 @@ function tokenLines(t: Record<string, unknown>): string[] {
 }
 
 // ---- command table
-const COMMANDS: Record<string, Command> = {
+export const COMMANDS: Readonly<Record<string, Command>> = {
   'users list': {
     flags: [],
     usage: 'users list',

@@ -75,7 +75,8 @@ const BOOLEAN_FLAGS = [
   'no-webhook',
   'reset-baseline',
 ] as const;
-const ALWAYS = ['json', 'server', 'as', 'help'];
+/** Flags every admin command takes. */
+export const ALWAYS = ['json', 'server', 'as', 'help'];
 
 /** Flags that look like a secret. A secret on the command line lands in shell history and the process list. */
 const SECRET_FLAG =

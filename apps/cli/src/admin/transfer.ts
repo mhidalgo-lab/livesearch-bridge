@@ -89,13 +89,16 @@ export const EXPORT_USAGE =
 export const IMPORT_USAGE =
   '  livesearch-bridge admin import --bundle <file> --key-file <file> (--url <worker url> | --local)';
 
+export const EXPORT_FLAGS = ['out', 'key-file'] as const;
+export const IMPORT_FLAGS = ['bundle', 'key-file', 'url', 'bootstrap-secret-file', 'local'] as const;
+
 export async function exportCommand(
   args: Parsed,
   io: Io,
   options: TransferOptions,
   warn: (t: string) => void,
 ): Promise<number> {
-  checkFlags(args, ['out', 'key-file']);
+  checkFlags(args, EXPORT_FLAGS);
   if (str(args, 'server') !== undefined || str(args, 'as') !== undefined) {
     throw new UsageError('admin export works on the local database only.');
   }
@@ -209,7 +212,7 @@ export async function importCommand(
   options: TransferOptions,
   warn: (t: string) => void,
 ): Promise<number> {
-  checkFlags(args, ['bundle', 'key-file', 'url', 'bootstrap-secret-file', 'local']);
+  checkFlags(args, IMPORT_FLAGS);
   if (str(args, 'server') !== undefined || str(args, 'as') !== undefined) {
     throw new UsageError('admin import takes --url (a Worker) or --local, not --server or --as.');
   }

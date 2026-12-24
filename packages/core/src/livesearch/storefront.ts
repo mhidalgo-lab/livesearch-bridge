@@ -2,6 +2,7 @@
 // Storefront deep links (P2-09). A link is text we build and hand back; it is never fetched (hard rule 7). It comes
 // from the configured base URL plus values that are encoded segment by segment, so no value can add a host, a
 // scheme, markup or a line break. An upstream URL is used only when its origin is the configured origin.
+import { wellFormed } from '../output/text.ts';
 import type { ProductSearchItem } from './documents.ts';
 
 export interface Storefront {
@@ -80,7 +81,8 @@ export function patternProblem(kind: PatternKind, pattern: string): string | und
   const name = `${kind} path`;
   if (!PATTERN_CHARS.test(pattern))
     return `the ${name} must be 1-200 characters of letters, digits and . _ ~ - / ? = & % { }`;
-  if (pattern.startsWith('/') || pattern.includes('//') || pattern.includes('..'))
+  // `%2e` is a dot to a URL parser, so an encoded dot segment climbs like a plain one.
+  if (pattern.startsWith('/') || pattern.includes('//') || /\.\.|%2e/i.test(pattern))
     return `the ${name} must be relative to the storefront URL (no leading /, no // and no ..)`;
   if (pattern.includes('#')) return `the ${name} must not have a fragment`;
   const found = [...pattern.matchAll(PLACEHOLDER)].map((m) => m[1] as string);
@@ -109,15 +111,14 @@ export function storefrontProblems(sf: Storefront): string[] {
   return problems;
 }
 
-/** One path segment run: encoded per segment, never a dot segment. Undefined when it cannot be made safe. */
+const percent = (c: string): string => `%${c.charCodeAt(0).toString(16).toUpperCase()}`;
+
 /** `encodeURIComponent`, plus the characters it leaves that end or break a Markdown link: ' ( ) * ! */
 export function encodeSegment(value: string): string {
-  return encodeURIComponent(value).replace(
-    /['()*!]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
+  return encodeURIComponent(wellFormed(value)).replace(/['()*!]/g, percent);
 }
 
+/** One path segment run: encoded per segment, never a dot segment. Undefined when it cannot be made safe. */
 function encodePath(value: string): string | undefined {
   if (value === '' || value.length > 512) return undefined;
   const segments = value.split('/').filter((s) => s !== '');
@@ -164,9 +165,8 @@ function sameOrigin(sf: Storefront, raw: string | null | undefined): string | un
     // Under the configured base path too, when the storefront lives below the origin's root.
     const prefix = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
     if (prefix !== '/' && !`${u.pathname}/`.startsWith(prefix)) return undefined;
-    u.hash = '';
-    u.search = '';
-    return u.href;
+    // The URL parser leaves some punctuation as it is; none of it may end or break a Markdown link.
+    return `${u.origin}${u.pathname.replace(/[^A-Za-z0-9\-._~/%@:+,;=&$]/g, percent)}`;
   } catch {
     return undefined;
   }

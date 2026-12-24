@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Rows to text (ADR-0008): a Markdown table, CSV or JSON, with caps on rows, value length, columns and total size.
 // Every cut is reported, so an agent never mistakes a truncated answer for a complete one.
-import { cleanText } from './text.ts';
+import { cleanText, cutText } from './text.ts';
 
 export type OutputFormat = 'auto' | 'table' | 'csv' | 'json';
 export type RenderedFormat = Exclude<OutputFormat, 'auto'>;
@@ -62,6 +62,29 @@ export interface FormattedRows {
   readonly blockCut: boolean;
 }
 
+/** Every string inside a value, keys included, cleaned; nesting beyond any answer we read is dropped. */
+export function cleanDeep(value: unknown, clean: (text: string) => string = cleanText, depth = 0): unknown {
+  if (typeof value === 'string') return clean(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (depth > 16) return null;
+  if (Array.isArray(value)) return value.map((v) => cleanDeep(v, clean, depth + 1));
+  const out = new Map<string, unknown>();
+  const next = new Map<string, number>();
+  for (const [k, v] of Object.entries(value)) {
+    // Two keys that differ only by what was removed: both values stay, and the second says so.
+    const key = clean(k);
+    let name = key;
+    if (out.has(name)) {
+      let n = next.get(key) ?? 2;
+      while (out.has(`${key} (${n})`)) n++;
+      name = `${key} (${n})`;
+      next.set(key, n + 1);
+    }
+    out.set(name, cleanDeep(v, clean, depth + 1));
+  }
+  return Object.fromEntries(out);
+}
+
 /** Any value as one line of text: cleaned, newlines flattened, cut at `max` with an ellipsis. */
 export function cell(value: unknown, max: number): { text: string; cut: boolean } {
   let text: string;
@@ -69,10 +92,11 @@ export function cell(value: unknown, max: number): { text: string; cut: boolean 
   else if (typeof value === 'string') text = value;
   else if (typeof value === 'number' || typeof value === 'boolean') text = String(value);
   else if (Array.isArray(value)) text = value.map((v) => cell(v, max).text).join(', ');
-  else text = JSON.stringify(value);
-  text = cleanText(text).replace(/\s*\n\s*/g, ' ');
+  else text = JSON.stringify(cleanDeep(value));
+  // One match per run of spaces: `\s*\n\s*` takes quadratic time on a long run without a line break.
+  text = cleanText(text).replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run));
   if (text.length <= max) return { text, cut: false };
-  return { text: `${text.slice(0, Math.max(0, max - 1))}…`, cut: true };
+  return { text: `${cutText(text, max - 1)}…`, cut: true };
 }
 
 /** CSV injection: a value a spreadsheet would run as a formula gets a leading apostrophe. */
@@ -116,7 +140,7 @@ export function formatRows(
           const r = cell(v, caps.maxValueChars);
           if (r.cut) valuesCut++;
           obj[c] = r.text;
-        } else obj[c] = v;
+        } else obj[c] = cleanDeep(v);
       }
       line = JSON.stringify(obj);
     } else {

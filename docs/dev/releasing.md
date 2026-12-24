@@ -69,3 +69,82 @@ pnpm smoke:docker          # builds docker/Dockerfile and tests it
 The base images in `docker/Dockerfile` are pinned by digest (Renovate proposes new digests). To update one by hand,
 read the digest with `docker buildx imagetools inspect <image>:<tag>`, change the `FROM` line and its comment, and run
 `pnpm smoke:docker`.
+
+## Verify a release
+
+What a user can check, run for 0.9.0 on 2026-12-24 with every command passing. `gh` needs a signed-in account.
+
+```sh
+v=0.9.0
+signer=mhidalgo-lab/bridge-release/.github/workflows/release.yml
+gh release download "v$v" --repo mhidalgo-lab/livesearch-bridge && sha256sum -c SHA256SUMS
+
+# Provenance of each asset: from GitHub, or from the bundle attached to the release
+gh attestation verify "livesearch-bridge-$v.tgz" --repo mhidalgo-lab/livesearch-bridge --signer-workflow "$signer"
+gh attestation verify "livesearch-bridge-$v.tgz" --repo mhidalgo-lab/livesearch-bridge --signer-workflow "$signer" \
+  --bundle "livesearch-bridge-$v.intoto.jsonl"
+# The SBOM (CycloneDX) of the tarball
+gh attestation verify "livesearch-bridge-$v.tgz" --repo mhidalgo-lab/livesearch-bridge --signer-workflow "$signer" \
+  --predicate-type https://cyclonedx.org/bom
+
+# npm: registry signatures and provenance of the installed packages
+npm install "livesearch-bridge@$v" && npm audit signatures
+```
+
+The tarball on the GitHub Release is npm's own file: its SHA-512 equals `npm view livesearch-bridge@$v dist.integrity`.
+The image is verified as the [Docker guide](../guide/docker.md#verify-before-you-run) says. GitHub Releases up to 0.8.0
+have no provenance attached, and it is not added afterwards: an attestation made now would not describe that build.
+
+## Outbound hosts of the workflows
+
+Jobs run behind harden-runner. Where the hosts a job needs are known, anything else is blocked (`egress-policy: block`).
+The lists come from what harden-runner recorded in the 161 runs from December 2026, not from guesses; the recording of a run
+is linked in its job log.
+
+| Job | Policy | Runs seen | Notes |
+|---|---|---|---|
+| CI: check, DCO | block | 77, 25 | |
+| Security: CodeQL, gitleaks, audit, dependency review | block | 44, 44, 44, 27 | CodeQL also gets `release-assets.githubusercontent.com`, not seen yet: a new CodeQL bundle that the runner does not carry comes from there |
+| E2E: ZAP | block | 36 | |
+| E2E: browser | audit | 35 | The Ubuntu mirror differs between runners |
+| Scorecard | audit | 0 | New, and it publishes through Sigstore; move it to block once some runs are recorded |
+| Docs site | audit | 0 | New; move it to block once some runs are recorded |
+| Live, Schema drift | audit | 0 | Never run in CI yet |
+| CI: macOS and Windows | none | | Not monitored. Runs on `main`, weekly and by hand, not on pull requests, so it is not a required check |
+| Release, Docker | in the shared workflow | | The jobs that sign or publish block already |
+
+A blocked host shows in the job's harden-runner summary. Add it only when you can say which step needs it.
+
+## Pinned tools
+
+Renovate proposes every update, and nothing is repeated by hand: actions and the shared workflow by commit, npm packages,
+base images by digest, and through `customManagers` in `renovate.json` the gitleaks archive (version and checksum in one pull
+request) and the ZAP image. The Docker build takes pnpm's version from `packageManager`.
+
+## Branch rules for main
+
+`.github/rulesets/main.json` is the ruleset for `main`: a pull request is required (with no approval, since there is one
+maintainer), the checks below must pass, and nobody can force-push or delete the branch. The file is the source; GitHub does
+not read it, so an owner applies it:
+
+```sh
+gh api --method POST repos/mhidalgo-lab/livesearch-bridge/rulesets --input .github/rulesets/main.json
+# later changes: find the id with `gh api repos/mhidalgo-lab/livesearch-bridge/rulesets`, then
+gh api --method PUT repos/mhidalgo-lab/livesearch-bridge/rulesets/<id> --input .github/rulesets/main.json
+```
+
+A required check that never reports blocks every pull request, so:
+
+- **Only workflows without a path filter are required.** The browser and ZAP jobs are not, nor is any job of another
+  path-filtered workflow, nor Scorecard, which runs only on `main`.
+- **`pnpm lint` compares the names.** It fails when a required check matches no job that runs on every pull request, for
+  example after a job is renamed or a Node version leaves the matrix. The rules themselves still have to be updated: apply
+  the new file before merging that pull request.
+- **The version PR needs one click.** `github-actions[bot]` opens and updates it, so its runs wait as *action required*. Use
+  **Approve workflows to run** on the pull request; the same runs then start and report to its head commit, as they did for
+  0.9.0. A new push by the bot needs the approval again. If the button is missing, close and reopen the pull request: runs
+  started by a person need no approval.
+- **Branches need not be up to date** with `main` before merging, so pull requests do not queue behind each other.
+
+There is no bypass list. In an emergency an owner sets the ruleset to *Disabled* and back; both are in the audit log. The
+release itself needs no exception: it pushes a tag and its own branch, never `main`.

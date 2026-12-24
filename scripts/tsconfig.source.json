@@ -1,0 +1,12 @@
+{
+  // The scripts that run with --conditions=source against the web-runtime packages: they need WebCrypto and fetch types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "customConditions": ["source"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx"
+  },
+  "include": ["admin-openapi.ts", "reference-docs.ts", "bench-cpu.ts", "bench-hosts.ts", "bench/world.ts"],
+  "exclude": []
+}

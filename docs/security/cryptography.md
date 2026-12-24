@@ -1,8 +1,9 @@
 # Cryptographic inventory
 
-Everything in `serve` that encrypts, hashes, signs or draws random numbers. All primitives come from WebCrypto
-(`crypto.subtle`, `crypto.getRandomValues`), which Node, Workers and browsers share (ADR-0004); no cryptographic
-dependency is bundled. The server does **not** terminate TLS: put a reverse proxy in front
+Everything in the team server and the command line that encrypts, hashes, signs or draws random numbers. The primitives
+come from WebCrypto (`crypto.subtle`, `crypto.getRandomValues`), which Node, Workers and browsers share (ADR-0004), with
+one exception: the command line uses Node's scrypt for config bundles (C24). `jose` (C18) verifies tokens on top of
+WebCrypto. The server does **not** terminate TLS: put a reverse proxy in front
 ([self-hosting guide](../guide/self-hosting.md)). Outbound requests to Live Search use HTTPS through the platform.
 
 ## Algorithms and keys
@@ -33,6 +34,9 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 | C21 | PKCE (clients of this server) | `S256` only: the SHA-256 of the 43 to 128 character verifier, base64url, compared with the stored challenge | WebCrypto digest | `packages/auth/src/oauth/pkce.ts` | Per authorization |
 | C22 | OAuth client secret (DCR confidential clients) | 32 random bytes in base64url, shown once in the registration answer; only its SHA-256 is stored (`oauth_clients.secret_hash`), compared in constant time on the digests (HTTP Basic or `client_secret` form field) | WebCrypto random | `packages/auth/src/oauth/client-auth.ts` | Until the client is deleted |
 | C23 | Monitor webhook (ADR-0022) | Secret: `whsec_` plus 32 random bytes in base64url, shown once. Signature: HMAC-SHA-256, keyed by that text, over `{timestamp}.{body}`, hex, `v1=`. URL and secret are sealed together (C1, kind `monitor-webhook`, bound to the monitor id) | WebCrypto random, master key | `packages/http-app/src/monitors/webhook.ts`, `packages/http-app/src/admin/monitors.ts` | The manager replaces the secret; `rotate-keys` and the scheduled job re-seal |
+| C24 | Config bundle with keys (ADR-0026) | AES-256-GCM, fresh 96-bit nonce, the whole header as associated data; the key is scrypt (N 2^17, r 8, p 1; on opening N 2^15 to 2^18, r 8, p at most 2, checked before anything is derived) of the passphrase in NFKC with a fresh random salt | A passphrase of at least 12 characters | `packages/auth/src/transfer.ts`, `apps/cli/src/admin/passphrase.ts` | One use: delete the bundle after the import |
+| C25 | Admin API request token (ADR-0020) | JWT signed with RS256 (RSASSA-PKCS1-v1_5, SHA-256), claims `iat` and `exp` only, 5 minutes; the private key is imported as a non-extractable `CryptoKey` | The RSA private key of the Services Connector key pair | `packages/core/src/admin/signer.ts` | Key and token are cached in memory per credential and key fingerprint; replace the key pair in the Commerce admin |
+| C26 | Approval of a write (ADR-0021) | A 16-byte random nonce; the change keeps its SHA-256. The list a change was made for is compared by SHA-256 before the write | `Random.bytes` of the host | `packages/core/src/writes/` | With the change, 30 minutes |
 
 ## Random sources
 
@@ -74,7 +78,8 @@ dependency is bundled. The server does **not** terminate TLS: put a reverse prox
 - **Session**: sign out (or `DELETE /admin/v1/sessions/{id}`); disabling a user or changing a role ends every session of the user.
 - **Identity-provider client secret**: replace it at the provider and in the environment, restart.
 - **OAuth connection**: revoke it in "Connected apps" (the person) or on the OAuth screen (owners and admins), or the client calls `/oauth/revoke`; disabling the user revokes all of theirs. Deleting a registered client revokes its connections. There is no signing key: OAuth tokens are random values looked up by hash.
-- **No other key exists**: no signing key and no TLS key in this process. Sessions are random values looked up by hash, not signed cookies, so there is no session signing key to rotate.
+- **Admin key pair**: replace it in the Commerce admin, then store the new one (the panel or `PUT /admin/v1/admin-credentials/{id}/key` on the team server, the file on stdio). It is the only signing key this process uses (C25).
+- **No other key exists**: no signing key of our own and no TLS key in this process. Sessions are random values looked up by hash, not signed cookies, so there is no session signing key to rotate.
 
 ## Limits worth knowing
 

@@ -386,6 +386,15 @@ describe('explain_query_rules', () => {
     expect(fake.admin.requests).toHaveLength(2);
   });
 
+  it('skips null terms of a synonym group instead of failing', async () => {
+    const { fake, ctx } = await setup([rule('a')]);
+    fake.admin.answers['synonyms'] = {
+      synonymsGroups: [{ id: null, type: 'EQUIVALENT', anchor: null, terms: [null, 'lamp'] }],
+    } as never;
+    const r = await run(explainQueryRules as never, ctx, { phrase: 'lamp' });
+    expect(r.structured).toMatchObject({ synonyms: [{ id: '', terms: 'lamp' }] });
+  });
+
   it('shows the pinned SKU with its live rank and the rule that acts on it', async () => {
     const { ctx } = await setup([
       rule('pin', {

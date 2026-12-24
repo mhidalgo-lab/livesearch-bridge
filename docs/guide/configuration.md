@@ -294,7 +294,7 @@ scopes:
 ## Client snippets
 
 `npx -y livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a ready block with
-placeholders. VS Code's snippet prompts for the key as a password input.
+placeholders. The blocks, and those for a team server, are in [client setup](clients.md).
 
 ## Team server (`livesearch-bridge serve`)
 
@@ -312,7 +312,7 @@ an unknown `LB_*` name stops the server from starting.
 | `LB_SERVE_ALLOWED_ORIGINS` | none | Browser origins accepted (`https://app.example`). A request with any other `Origin` header gets `403`. No CORS headers are ever sent. |
 | `LB_TRUST_PROXY` | `false` | `true`: the client address (for the failed-login throttle) is the last `X-Forwarded-For` hop, if that is a valid IP address (otherwise the connection address is used). IPv6 clients are counted by their /64. **Never set it without a proxy in front** that sets the header: a client could then choose its own address. |
 | `LB_AUDIT_RETENTION_DAYS` | `90` | Audit rows, daily usage counters and per-tool counters older than this are deleted at startup and every 6 hours, together with sessions, login transactions and setup codes that can no longer be used (on a Cloudflare Worker, every hour, until none are left or the run's budget is spent; see ADR-0016 for how this relates to D1's limits). |
-| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per `tools/call` when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
+| `LB_RATE_LIMIT_PER_MINUTE` | `120` | MCP requests per minute per device token (a burst up to one minute's worth is allowed); per user it is twice this. A request costs one unit, or one per tool call, resource read or completion when it carries more (a JSON-RPC batch); a batch of more than 10 messages gets `400`. Over the limit: `429` with `Retry-After`. |
 | `LB_CREDENTIAL_RATE_LIMIT_PER_MINUTE` | `600` | Upstream requests per minute per storefront key (stored credential, or the key of a pass-through request), counted over every user of it. Over the limit the tool call fails with `LB_UPSTREAM_RATE_LIMITED` and a hint with the seconds to wait. |
 | `LB_CALL_BUDGET` | `100` | Server ceiling on the upstream requests of one tool call. It defaults to the core hard limit (100) and this variable can only lower it. A workspace (default 20) or grant can be set up to the ceiling and never above it. |
 | `LB_CONCURRENCY`, `LB_CACHE`, `LB_TASKS`, `LB_APPS`, `LB_LOG_LEVEL`, `LB_LIMITS_*` | as above | Same meaning as on stdio. Logs go to stderr as JSON lines. |
@@ -324,65 +324,32 @@ that the stored keys really open with the master keys (not only that their key i
 
 ### Sign-in and the panel (`serve` and the Worker)
 
-Browser sign-in (ADR-0017) is **off** until `LB_PUBLIC_URL` and at least one provider (or token sign-in) are set. Without
-them there is no `/auth` and no `/admin` page: only the device-token surfaces exist. The same names work on `serve`
-(environment) and on a Worker (variables and secrets). The three client secrets are secrets: use a Worker secret on
-Cloudflare, and on `serve` either the variable or a file with `LB_..._CLIENT_SECRET_FILE` (mode 0600; never both). A
-wrong or half-set group fails the start and names the setting, never its value.
+Browser sign-in (ADR-0017) is **off** until `LB_PUBLIC_URL` and at least one provider (or token sign-in) are set. Every
+sign-in and session variable (`LB_PUBLIC_URL`, `LB_GOOGLE_*`, `LB_GITHUB_*`, `LB_CF_ACCESS_*`, `LB_OIDC_*`, `LB_LOGIN_*`,
+`LB_PANEL_TOKEN_SIGNIN`, `LB_SESSION_*`) is described in [sign-in providers](identity-providers.md#settings), and
+`LB_OAUTH` and `LB_OAUTH_CLIENT_METADATA_HOSTS` in [OAuth](oauth.md#turning-it-on). The same names work on `serve`
+(environment) and on a Worker (variables and secrets).
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `LB_PUBLIC_URL` | unset | The origin browsers use, such as `https://bridge.example.com` (`http:` only for `localhost`, `127.0.0.1` or `[::1]`). Redirect URIs are `{LB_PUBLIC_URL}/auth/callback/{provider}`; it is the only `Origin` accepted for panel writes. On `serve` its host is added to the accepted `Host` values. |
-| `LB_GOOGLE_CLIENT_ID`, `LB_GOOGLE_CLIENT_SECRET` | unset | Google (OIDC with PKCE). Callback `/auth/callback/google`. |
-| `LB_GOOGLE_HOSTED_DOMAIN` | unset | Only accounts of this Google Workspace domain (the `hd` claim is checked, not only sent). |
-| `LB_GITHUB_CLIENT_ID`, `LB_GITHUB_CLIENT_SECRET` | unset | GitHub (OAuth app). The signed-in person is the numeric GitHub user id; the primary verified email is used to match a user. Callback `/auth/callback/github`. |
-| `LB_CF_ACCESS_TEAM`, `LB_CF_ACCESS_AUD` | unset | Cloudflare Access in front of the server: the signed assertion header is verified against `{team}.cloudflareaccess.com`. Both are needed. |
-| `LB_OIDC_ISSUER`, `LB_OIDC_CLIENT_ID`, `LB_OIDC_CLIENT_SECRET`, `LB_OIDC_LABEL` | unset | One generic OpenID Connect provider (discovery from the issuer, `https:` only). The label is the button text (default "Single sign-on"). Callback `/auth/callback/oidc`. |
-| `LB_LOGIN_ALLOW_EMAILS`, `LB_LOGIN_ALLOW_DOMAINS` | unset | Comma separated. Who may be *admitted*: bound to an existing user by email, or provisioned. A person who is already bound keeps signing in; disable the user to stop them. |
-| `LB_LOGIN_AUTO_PROVISION` | `off` | `member`: an allowed email with no user gets a new `member`. Needs an allowlist (otherwise the start fails). |
-| `LB_PANEL_TOKEN_SIGNIN` | `off` | `on`: an owner or admin can sign in by pasting an admin-scope device token. Failures count against the authentication throttle. |
-| `LB_SESSION_IDLE_MINUTES`, `LB_SESSION_MAX_HOURS` | `30`, `12` | Session idle timeout and absolute lifetime. |
-| `LB_OAUTH` | `off` | `on`: serve the OAuth 2.1 authorization server for MCP clients (ADR-0019). Needs `LB_PUBLIC_URL` and a sign-in method. See [OAuth](oauth.md). |
-| `LB_OAUTH_CLIENT_METADATA_HOSTS` | empty | Hosts allowed to serve client ID metadata documents: comma-separated exact host names (optional `:port`), or `*` (any public host; on `serve` a host resolving to a private address is refused). Empty: CIMD off. Refused while `LB_OAUTH` is off. |
+Budgets and quotas of workspaces and grants, and why a tool can be hidden, are in the
+[access model](access-model.md#budgets-and-quotas).
 
-Callback URLs to register at the provider are the ones in the table. See [Managing the team server](admin.md#signing-in-to-the-panel)
-for the first owner and the setup code, and [OAuth](oauth.md) for connecting claude.ai, the mobile apps and other OAuth
-clients. Dynamic client registration is not a variable: an owner switches it in the panel.
+### On a Cloudflare Worker
 
-**Workspace limits.** A workspace has a per-call budget and an optional daily quota of upstream requests (UTC day,
-counted in the database, and enforced atomically). When the quota is used up a tool call fails with `LB_BUDGET_EXHAUSTED`;
-`whoami` shows the workspace, the effective call budget, the quota and today's use, the environment id and store codes,
-but not the storefront key's hint.
-
-**Grant quotas.** A grant can carry its own daily quota (`--daily-quota N`, or the grant's page), counted next to the
-workspace's: a request must fit both, and a request one of them refuses counts against neither. Without a grant quota the
-use of tool calls is still counted, so one set in the afternoon includes the morning's calls (resource reads and
-argument completion count for the person only while a grant quota is set). The count belongs to the person in that
-workspace, not to the grant: removing a grant and giving it again does not restart the day. `whoami` shows the grant
-quota and your use today next to the workspace's.
-
-**Tools the budget hides.** A tool whose declared cost (the most upstream requests one call can make) is above the
-effective call budget is not offered. `whoami` lists those tools by name (`hiddenByBudget`, and a note), on stdio and on
-the team server alike, so a missing tool has a stated reason. The effective budget is the smallest of the workspace
-budget, the grant budget and the server's `LB_CALL_BUDGET`, and on a Cloudflare Worker also of what one HTTP request may
-spend (below).
-
-**On a Cloudflare Worker** (`LB_PLAN`, ADR-0016; the Cloudflare guide of P4-10 will absorb this). `LB_PLAN=free` (the
-default) or `paid` sets the ceilings of every per-call setting; a larger value fails the boot instead of being clamped.
+`LB_PLAN=free` (the default) or `paid` sets the ceilings of every per-call setting; a larger value
+fails the boot instead of being clamped.
 
 | | `free` | `paid` |
 |---|---|---|
-| Upstream requests per HTTP request, shared by all the calls of a JSON-RPC batch | 30 | 900 |
+| Upstream requests per HTTP request, shared by all the calls of a JSON-RPC batch | 28 | 900 |
 | `LB_CALL_BUDGET` ceiling (the default is the ceiling; Free's 8 hides `check_search_queries` and `diagnose_product_visibility`) | 8 | 100 |
 | `LB_CONCURRENCY` ceiling (default 5, or the ceiling if lower) | 4 | 6 |
 | `LB_LIMITS_TIMEOUT_MS` ceiling | 15000 | 20000 |
 | Response cache size (`LB_CACHE_MAX_BYTES` may only lower it; at least 1 MiB) | 16 MiB | 32 MiB |
 
-The first row is lower than the platform's external subrequest limit because the server also writes to D1 and D1 allows
-50 queries per invocation on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
+The first row is lower than the platform's external subrequest limit because CPU runs out first on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
 the limit fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request; send big checks
-(`check_search_queries` with many phrases) one per request on Free. Every tool fits the Free preset, so none is hidden
-on a default Free Worker.
+(`check_search_queries` with many phrases) one per request on Free. The two
+tools whose cost is above Free's ceiling of 8 are not offered there; `whoami` names them.
 
 The response cache lives for the life of a Worker isolate, which has 128 MB in all; that is why its size is a fraction
 of it and can be lowered with `LB_CACHE_MAX_BYTES` (a number of bytes). `serve` keeps 128 MiB. Values in Wrangler
@@ -392,23 +359,12 @@ boot. The cron trigger runs hourly: it purges the audit log (until none is left 
 credentials after a master key rotation. To rotate the key on a Worker: put the new key first, deploy, wait for the
 old versions to drain, let the cron re-seal (`job.rotate-keys remaining=0`), and only then remove the old key.
 
-**Audit.** One row per tool call: time, request id, user, token, workspace, scope names, tool, the names of the
+### Audit
+
+One row per tool call: time, request id, user, token, workspace, scope names, tool, the names of the
 arguments that were given (never values), upstream requests, duration and outcome. See ADR-0015.
 
 ### Pass-through workspaces
 
-A workspace in `pass-through` mode stores no key: each request carries its own, and nothing is stored or logged. A device
-token is still required. The request headers are checked like configuration; a bad one gets `400` naming the header (never
-its value):
-
-| Header | Required | Default |
-|---|---|---|
-| `LB-Api-Key` | yes | storefront API key, 8 to 512 visible ASCII characters |
-| `LB-Environment-Id` | yes | data space id |
-| `LB-Environment` | no | `production` (or `sandbox`) |
-| `LB-Api` | no | `catalog-service` (or `search`; Commerce Optimizer is not available this way) |
-| `LB-Website-Code` / `LB-Store-Code` / `LB-Store-View-Code` | no | `base` / `main_website_store` / `default` |
-| `LB-Customer-Group` | no | `0` |
-
-The audit row keeps only the first 8 hex characters of the key's fingerprint. The response cache never shares an entry
-between two keys. A stored workspace ignores these headers.
+A workspace in `pass-through` mode stores no key: each request brings its own in headers. See
+[pass-through workspaces](access-model.md#pass-through-workspaces) for the headers.

@@ -1,5 +1,7 @@
 # livesearch-bridge
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mhidalgo-lab/livesearch-bridge/badge)](https://scorecard.dev/viewer/?uri=github.com/mhidalgo-lab/livesearch-bridge)
+
 An MCP server that lets AI assistants search, inspect and diagnose an **Adobe Live Search** storefront catalog:
 what shoppers see for a phrase or category, which facets and filters exist, what a product looks like to a given
 store view and customer group, and **why a product does not show up**.
@@ -45,14 +47,22 @@ Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=â€¦ LB_API_KEY=â
 The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, commands
 (`/ls-search`, `/ls-diagnose`, `/ls-status`, `/ls-audit`, `/ls-facet`, `/ls-merch`) and skills; it asks for the settings once and keeps the key in the system keychain.
 
-More: [local quick start](docs/guide/quickstart-local.md), [configuration](docs/guide/configuration.md) (several
-stores, views and customer groups, group names, storefront links), [admin tools](docs/guide/admin-tools.md) (opt-in:
-merchandising rules, synonyms, facets, search analytics; read the risk first), [writes](docs/guide/writes.md) (opt-in:
-approved changes to synonyms and rules), [search quality monitors](docs/guide/monitors.md), [telemetry](docs/guide/telemetry.md) (opt-in OpenTelemetry),
-[tasks](docs/guide/tasks.md) and [the result view](docs/guide/apps.md) (for clients that support them),
-[troubleshooting](docs/guide/troubleshooting.md).
-For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
-[managing it](docs/guide/admin.md).
+Install it with `claude plugin marketplace add mhidalgo-lab/livesearch-bridge` and
+`claude plugin install livesearch-bridge@livesearch-bridge` ([plugin guide](docs/guide/claude-code-plugin.md)).
+
+### Documentation
+
+On the web: <https://mhidalgo-lab.github.io/livesearch-bridge/>.
+
+| For | Read |
+|---|---|
+| Your own machine | [Quick start](docs/guide/quickstart-local.md), [client setup](docs/guide/clients.md), [configuration](docs/guide/configuration.md), [troubleshooting](docs/guide/troubleshooting.md) |
+| A team | [Self-hosting](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation), [Cloudflare Workers](docs/guide/cloudflare.md), [managing the server](docs/guide/admin.md), [access model](docs/guide/access-model.md), [sign-in providers](docs/guide/identity-providers.md) |
+| claude.ai and phones | [OAuth](docs/guide/oauth.md), [phones and claude.ai](docs/guide/oauth-phone.md) |
+| Opt-in features | [Admin tools](docs/guide/admin-tools.md) (rules, synonyms, facets, analytics; read the risk first), [writes](docs/guide/writes.md), [monitors](docs/guide/monitors.md), [telemetry](docs/guide/telemetry.md), [tasks](docs/guide/tasks.md), [the result view](docs/guide/apps.md) |
+| Upgrades and support | [Upgrading](docs/guide/upgrading.md), [versioning and support policy](docs/guide/versioning.md) |
+| Security | [Security basics](docs/guide/security-basics.md), [verify a release](docs/guide/verify-release.md) |
+| Reference | [Tools](docs/reference/tools.md), [CLI](docs/reference/cli.md), [prompts](docs/reference/prompts.md), [resources](docs/reference/resources.md), [admin API](docs/reference/admin-api.md), [client compatibility](docs/reference/client-compatibility.md) |
 
 ### Team server on Cloudflare Workers
 
@@ -118,8 +128,8 @@ Resources: `livesearch://scopes` (configured scopes, no keys), `livesearch://sco
 
 ## Status and roadmap
 
-The local stdio server, a self-hosted team server (Node/Docker), a Cloudflare Worker, sign-in and OAuth are built, and
-the opt-in admin read group and opt-in, human-approved writes for synonyms and rules are built and await a release:
+The local stdio server, the team server (Node, Docker or Cloudflare Workers), sign-in, OAuth, the opt-in admin tools and
+the opt-in, human-approved writes are released. What comes next:
 see [docs/ROADMAP.md](docs/ROADMAP.md). Feed ingestion is out of scope.
 
 ## Contributing and security

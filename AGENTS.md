@@ -11,6 +11,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 | `plugins/livesearch-bridge` | Claude Code plugin: `.mcp.json` (generated), commands, skills. |
 | `live/`, `spikes/` | Read-only checks against a real sandbox (`LB_LIVE_*`), run by people with access. |
 | `scripts/` | Repository checks, release, evals, smoke test. |
+| `site/` | The documentation site (Starlight), built from `docs/` (`docs/dev/docs-site.md`). Not in any package or image. |
 | `docs/` | Roadmap, architecture, ADRs, research, threat model, guides, task files. |
 
 ## Commands
@@ -22,7 +23,9 @@ pnpm typecheck
 pnpm test          # unit + in-memory MCP + stdio e2e, against the fake Live Search
 pnpm build && pnpm smoke:stdio && pnpm check:package
 pnpm eval:router   # free, deterministic; pnpm eval:llm is paid and manual
+pnpm docs:check    # build the documentation site from docs/ and check its links
 pnpm docs:tools    # regenerate docs/reference/tools.md after changing a tool
+pnpm docs:admin-api && pnpm docs:reference   # the other generated pages: admin API, CLI, prompts, resources, snippets
 ```
 
 ## Hard rules

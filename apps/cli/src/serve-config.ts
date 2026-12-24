@@ -13,6 +13,8 @@ import {
 } from '@livesearch-bridge/auth';
 import {
   DEFAULT_WRITES_PER_HOUR,
+  type DeprecatedConfig,
+  deprecationWarnings,
   HARD_LIMITS,
   type Limits,
   type OtlpSettings,
@@ -100,6 +102,8 @@ export interface ServeConfig {
   readonly identity: IdentitySettings | undefined;
   /** True when a `LB_*_CLIENT_SECRET_FILE` is readable by group or other (POSIX); `serve` warns. */
   readonly identitySecretFileOpen: boolean;
+  /** One line for each deprecated setting in use (names only); `serve` warns. */
+  readonly deprecations?: readonly string[];
 }
 
 const HOST_RE = /^[A-Za-z0-9.:[\]-]{1,255}$/;
@@ -204,6 +208,7 @@ export function loadServeConfig(
   env: Env,
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8').trim(),
   modeOf: (path: string) => number | undefined = fileMode,
+  deprecated?: readonly DeprecatedConfig[],
 ): ServeConfig {
   checkUnknownEnv(env);
   const host = (env['LB_SERVE_HOST'] ?? '').trim() || '127.0.0.1';
@@ -257,5 +262,6 @@ export function loadServeConfig(
     webhookHosts: webhookHostsFrom(env),
     identity,
     identitySecretFileOpen: ident.open,
+    deprecations: deprecationWarnings({ env }, deprecated),
   };
 }

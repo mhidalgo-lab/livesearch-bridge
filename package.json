@@ -23,6 +23,7 @@
     "prepare": "lefthook install || true",
     "check:package": "node scripts/check-package.ts",
     "ui:assets": "node scripts/gen-admin-assets.ts",
+    "contract:update": "node scripts/contract-update.ts",
     "docs:tools": "node scripts/tool-reference.ts",
     "docs:admin-api": "node --conditions=source scripts/admin-openapi.ts",
     "eval:router": "node scripts/evals/run-router.ts",

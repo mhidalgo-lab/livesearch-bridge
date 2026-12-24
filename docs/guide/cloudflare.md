@@ -20,7 +20,7 @@ invocation; a setting above its ceiling fails the boot, naming the setting.
 
 | | `free` | `paid` |
 |---|---|---|
-| Upstream requests per HTTP request (shared by all calls of a JSON-RPC batch) | 30 | 900 |
+| Upstream requests per HTTP request (shared by all calls of a JSON-RPC batch) | 28 | 900 |
 | Call budget ceiling (`LB_CALL_BUDGET`) | 8 | 100 |
 | Concurrency per credential | 4 | 6 |
 | Upstream timeout | 15 s | 20 s |
@@ -42,7 +42,7 @@ median and a boot (the first request of an isolate) 30 to 120 ms, against Free's
 that occasionally runs over; one that does so consistently is stopped (error 1102). Nothing failed in testing, but there is
 no headroom. **Use `paid` for a team**: Free suits trying the server out and a few users (the measurements are in the ADR).
 So that Free stays inside what it can do, its call budget ceiling is 8, which **hides two tools there**:
-`check_search_queries` (cost 20) and `diagnose_product_visibility` (cost 9). `whoami` names them ("Not offered because one
+`check_search_queries` (cost 20) and `diagnose_product_visibility` (cost 10). `whoami` names them ("Not offered because one
 call may spend at most 8 upstream requests"), and they appear with `LB_PLAN=paid`. The other composites
 (`scan_listing_quality`, `diagnose_facet`, `compare_search_scopes`) stay.
 
@@ -158,7 +158,7 @@ Rotating it later is described under [key rotation](#key-rotation).
 variables `LB_PUBLIC_URL` (your custom domain, `https:`) and the provider's id, and the secrets
 (`npx wrangler secret put LB_GITHUB_CLIENT_SECRET --name <worker>`, likewise `LB_GOOGLE_CLIENT_SECRET` and
 `LB_OIDC_CLIENT_SECRET`), then open `<LB_PUBLIC_URL>/auth/setup` and use the code
-([details](admin.md#signing-in-to-the-panel), [settings](configuration.md#sign-in-and-the-panel-serve-and-the-worker)).
+([details](identity-providers.md)).
 Redeploy with `--keep-vars` (the script does when the Worker exists) so these variables stay. A code that expired:
 `livesearch-bridge admin setup-code --server <url>` with an admin token in `LB_ADMIN_TOKEN`. With Cloudflare Access in
 front, use `LB_CF_ACCESS_TEAM` and `LB_CF_ACCESS_AUD` instead of a client secret.

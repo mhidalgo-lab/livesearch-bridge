@@ -28,6 +28,7 @@
     "eval:router": "node scripts/evals/run-router.ts",
     "eval:llm": "node scripts/eval-llm.ts",
     "bench:cpu": "node --conditions=source scripts/bench-cpu.ts",
+    "bench:hosts": "node --conditions=source scripts/bench-hosts.ts",
     "smoke:stdio": "node scripts/smoke-stdio.ts",
     "smoke:docker": "node scripts/docker-smoke.ts",
     "cf:setup": "node scripts/cf-setup.ts",

@@ -1,0 +1,345 @@
+{
+  "environment": {
+    "date": "2026-12-24",
+    "version": "0.9.0",
+    "node": "24.16.0",
+    "cpu": "Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz",
+    "cores": 3,
+    "memoryGiB": 12,
+    "system": "linux x64 (WSL2)",
+    "load": {
+      "before": 2.17,
+      "after": 6.79
+    }
+  },
+  "samples": 100,
+  "stdio": {
+    "startupMs": {
+      "p50": 319.63,
+      "p95": 716.6
+    },
+    "idleRssMiB": 94,
+    "peakRssMiB": 316,
+    "cachedMs": {
+      "tools/list": {
+        "p50": 0.55,
+        "p95": 1.49
+      },
+      "whoami": {
+        "p50": 2.72,
+        "p95": 4.54
+      },
+      "search_products": {
+        "p50": 0.64,
+        "p95": 0.89
+      },
+      "get_search_suggestions": {
+        "p50": 2,
+        "p95": 3.24
+      },
+      "get_facets": {
+        "p50": 0.53,
+        "p95": 0.83
+      },
+      "list_search_attributes": {
+        "p50": 0.42,
+        "p95": 0.67
+      },
+      "list_categories": {
+        "p50": 0.62,
+        "p95": 1.07
+      },
+      "get_product": {
+        "p50": 0.51,
+        "p95": 0.75
+      },
+      "get_product_variants": {
+        "p50": 0.41,
+        "p95": 0.81
+      },
+      "compare_search_scopes": {
+        "p50": 0.62,
+        "p95": 1
+      },
+      "check_search_queries (8 phrases)": {
+        "p50": 0.62,
+        "p95": 0.96
+      },
+      "check_search_queries (20 phrases)": {
+        "p50": 0.77,
+        "p95": 1.03
+      },
+      "scan_listing_quality": {
+        "p50": 0.49,
+        "p95": 0.91
+      },
+      "diagnose_facet": {
+        "p50": 0.49,
+        "p95": 0.71
+      },
+      "diagnose_product_visibility": {
+        "p50": 0.93,
+        "p95": 1.24
+      }
+    },
+    "latencyMs": {
+      "tools/list": {
+        "p50": 0.76,
+        "p95": 5.36
+      },
+      "whoami": {
+        "p50": 6.67,
+        "p95": 16.9
+      },
+      "search_products": {
+        "p50": 3.44,
+        "p95": 9.5
+      },
+      "get_search_suggestions": {
+        "p50": 3.38,
+        "p95": 7.73
+      },
+      "get_facets": {
+        "p50": 2.86,
+        "p95": 8.36
+      },
+      "list_search_attributes": {
+        "p50": 2.21,
+        "p95": 5.58
+      },
+      "list_categories": {
+        "p50": 2.2,
+        "p95": 5.84
+      },
+      "get_product": {
+        "p50": 1.81,
+        "p95": 3.55
+      },
+      "get_product_variants": {
+        "p50": 1.94,
+        "p95": 4.44
+      },
+      "compare_search_scopes": {
+        "p50": 3.54,
+        "p95": 7.06
+      },
+      "check_search_queries (8 phrases)": {
+        "p50": 7.77,
+        "p95": 18.42
+      },
+      "check_search_queries (20 phrases)": {
+        "p50": 12.53,
+        "p95": 23.44
+      },
+      "scan_listing_quality": {
+        "p50": 1.7,
+        "p95": 3.44
+      },
+      "diagnose_facet": {
+        "p50": 2.95,
+        "p95": 5.46
+      },
+      "diagnose_product_visibility": {
+        "p50": 5.35,
+        "p95": 9.84
+      }
+    },
+    "resultBytes": {
+      "tools/list": 24035,
+      "whoami": 2401,
+      "search_products": 1427,
+      "get_search_suggestions": 4439,
+      "get_facets": 1343,
+      "list_search_attributes": 1695,
+      "list_categories": 2750,
+      "get_product": 2654,
+      "get_product_variants": 1171,
+      "compare_search_scopes": 1101,
+      "check_search_queries (8 phrases)": 2883,
+      "check_search_queries (20 phrases)": 5412,
+      "scan_listing_quality": 2253,
+      "diagnose_facet": 3284,
+      "diagnose_product_visibility": 2434
+    }
+  },
+  "serve": {
+    "startupMs": 333,
+    "idleRssMiB": 115,
+    "peakRssMiB": 357,
+    "latencyMs": {
+      "tools/list": {
+        "p50": 3.28,
+        "p95": 4.86
+      },
+      "whoami": {
+        "p50": 4.52,
+        "p95": 6.21
+      },
+      "search_products": {
+        "p50": 4.42,
+        "p95": 8.79
+      },
+      "get_search_suggestions": {
+        "p50": 4.74,
+        "p95": 9.84
+      },
+      "get_facets": {
+        "p50": 5.42,
+        "p95": 13.95
+      },
+      "list_search_attributes": {
+        "p50": 7.74,
+        "p95": 18.64
+      },
+      "list_categories": {
+        "p50": 6.93,
+        "p95": 22.58
+      },
+      "get_product": {
+        "p50": 6.44,
+        "p95": 15.96
+      },
+      "get_product_variants": {
+        "p50": 9.12,
+        "p95": 70.61
+      },
+      "compare_search_scopes": {
+        "p50": 8.91,
+        "p95": 25.51
+      },
+      "check_search_queries (8 phrases)": {
+        "p50": 18.45,
+        "p95": 42.14
+      },
+      "check_search_queries (20 phrases)": {
+        "p50": 29.07,
+        "p95": 91.19
+      },
+      "scan_listing_quality": {
+        "p50": 11.25,
+        "p95": 29.15
+      },
+      "diagnose_facet": {
+        "p50": 12.76,
+        "p95": 46.77
+      },
+      "diagnose_product_visibility": {
+        "p50": 35.01,
+        "p95": 69.96
+      }
+    },
+    "load": [
+      {
+        "clients": 1,
+        "perSecond": 167,
+        "latencyMs": {
+          "p50": 4.71,
+          "p95": 12.36
+        }
+      },
+      {
+        "clients": 4,
+        "perSecond": 296,
+        "latencyMs": {
+          "p50": 11.65,
+          "p95": 24.39
+        }
+      },
+      {
+        "clients": 16,
+        "perSecond": 197,
+        "latencyMs": {
+          "p50": 65.97,
+          "p95": 154.35
+        }
+      }
+    ]
+  },
+  "worker": {
+    "bundleBytes": 2897522,
+    "bundleGzipBytes": 593139,
+    "coldStartMs": {
+      "freshDatabase": 414,
+      "migratedDatabase": 346
+    },
+    "latencyMs": {
+      "tools/list": {
+        "p50": 17.55,
+        "p95": 32.32
+      },
+      "whoami": {
+        "p50": 20.77,
+        "p95": 33.78
+      },
+      "search_products": {
+        "p50": 18.69,
+        "p95": 27.8
+      },
+      "get_search_suggestions": {
+        "p50": 19.75,
+        "p95": 29.41
+      },
+      "get_facets": {
+        "p50": 17.74,
+        "p95": 26.93
+      },
+      "list_search_attributes": {
+        "p50": 15.09,
+        "p95": 19.7
+      },
+      "list_categories": {
+        "p50": 16.34,
+        "p95": 24.99
+      },
+      "get_product": {
+        "p50": 15.91,
+        "p95": 22.91
+      },
+      "get_product_variants": {
+        "p50": 17.36,
+        "p95": 25.49
+      },
+      "compare_search_scopes": {
+        "p50": 21.36,
+        "p95": 32.3
+      },
+      "check_search_queries (8 phrases)": {
+        "p50": 32.31,
+        "p95": 47.91
+      },
+      "check_search_queries (20 phrases)": {
+        "p50": 73.72,
+        "p95": 108.92
+      },
+      "scan_listing_quality": {
+        "p50": 19.43,
+        "p95": 29.18
+      },
+      "diagnose_facet": {
+        "p50": 39.45,
+        "p95": 86.36
+      },
+      "diagnose_product_visibility": {
+        "p50": 110.98,
+        "p95": 195.05
+      }
+    },
+    "upstream": {
+      "tools/list": 0,
+      "whoami": 1,
+      "search_products": 1,
+      "get_search_suggestions": 1,
+      "get_facets": 1,
+      "list_search_attributes": 1,
+      "list_categories": 1,
+      "get_product": 1,
+      "get_product_variants": 1,
+      "compare_search_scopes": 2,
+      "check_search_queries (8 phrases)": 8,
+      "check_search_queries (20 phrases)": 20,
+      "scan_listing_quality": 1,
+      "diagnose_facet": 2,
+      "diagnose_product_visibility": 6
+    }
+  }
+}

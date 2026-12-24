@@ -20,6 +20,7 @@
 | Scheduled jobs (audit purge, master-key re-seal) triggered through the platform's scheduled event | `apps/worker/test/scheduled.test.ts`; the retry of a failed boot in `scheduled-retry.test.ts`; the purge budget in `packages/http-app/test/jobs.test.ts` | `pnpm test` |
 | Per-request ceiling, tools hidden by the budget, D1 queries of one request (counted) | `packages/http-app/test/budget.test.ts`, `apps/worker/test/plan.test.ts` (presets, the arithmetic of ADR-0016, a counting D1 binding), `apps/cli/test/config.test.ts` | `pnpm test` |
 | CPU per tool call and cold start against a baseline | `scripts/bench-cpu.ts`, rule in `scripts/bench/compare.ts` (unit tests in `scripts/test/bench.test.ts`) | `pnpm build && pnpm bench:cpu` (CI `check` job, Node 24) |
+| Published latency, memory, throughput and cost of stdio, `serve` and the Worker | `scripts/bench-hosts.ts` | `pnpm bench:hosts` (manual, on a quiet machine) |
 | Repository scripts | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
@@ -98,7 +99,7 @@ same runtime, the figure includes the fake's own work and SQLite instead of D1 r
 cannot be reproduced locally. Cold start and bundle size are measured on the real bundle: the script builds it with
 `wrangler deploy --dry-run` (as the Worker tests do), starts it in Miniflare (workerd) five times on an empty D1
 database and five times on a migrated one, and times the first request (wall clock, so it includes Miniflare's own
-overhead); the bundle is measured raw and gzipped (Free allows 3 MiB compressed).
+overhead); the bundle is measured raw and gzipped (the platform allows 64 MiB uncompressed).
 
 The output lists every tool's median CPU and its share of Free's 10 ms. CI runners are noisy and differ in speed, so
 the rule (`scripts/bench/compare.ts`) is built to flag only clear regressions: every figure is a median of several
@@ -107,6 +108,15 @@ and the margins are wide: a tool fails above `1.75 x baseline x scale + 4 ms` an
 `2 x baseline x scale + 400 ms`, the compressed bundle above `1.2 x baseline + 20 KiB`. A case missing from the
 baseline is reported, not failed. Update the baseline in the same change that deliberately makes something more
 expensive, and say why in the commit.
+
+## Host benchmark
+
+`pnpm bench:hosts` builds, measures the three hosts and rewrites `scripts/bench/hosts.json` and the generated part of
+`docs/guide/benchmarks.md` (a few minutes; `node --conditions=source scripts/bench-hosts.ts --quick` only checks that
+it works and writes nothing). It is not a gate and does not run in CI: run it on a quiet machine before a release that
+changes the request path. `scripts/test/hosts-report.test.ts` fails when the page does not match the figures or a tool's
+declared cost changed; `node --conditions=source scripts/bench-hosts.ts --render` then renders the page again from the
+committed figures, without measuring.
 
 ## Isolation matrix
 

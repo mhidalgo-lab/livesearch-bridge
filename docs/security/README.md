@@ -9,6 +9,8 @@ audit it. They describe the code as it is; the [threat model](../THREAT_MODEL.md
 | [Logging](logging.md) | Which log lines exist, which fields they carry, what is never logged and where it goes |
 | [Data protection](data-protection.md) | Which table and column holds which class of data, how long it stays, how to back it up, what deletion does |
 
+Beside them, [OpenSSF Best Practices](best-practices.md) holds the prepared answers for the badge and the Scorecard result.
+
 Keeping them true: a change that adds a cipher, a hash, a random source, a log line, a table or a column updates the
 matching inventory in the same pull request (the checklist in `docs/dev/` and `AGENTS.md` already asks for a threat
 model update when a change adds risk). Each entry names the file to read, so a reviewer can check it in a minute.

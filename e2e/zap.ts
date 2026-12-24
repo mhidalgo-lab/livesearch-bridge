@@ -16,9 +16,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer, type TestServer } from './server.ts';
 
-/** Pinned by digest (the `stable` tag moves). Update with `docker pull ghcr.io/zaproxy/zaproxy:stable`, then copy the digest. */
+/** Pinned by digest (the `stable` tag moves); Renovate proposes new digests (customManagers in renovate.json). */
 export const ZAP_IMAGE =
-  'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef';
+  'ghcr.io/zaproxy/zaproxy:stable@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'zap-reports');

@@ -29,6 +29,26 @@
       "dependencyDashboardApproval": true
     }
   ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Release archives pinned by tag and sha256 in workflows (gitleaks): both change in one pull request.",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>[\\w.-]+/[\\w.-]+)\\n\\s*[A-Z0-9_]+_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n\\s*[A-Z0-9_]+_SHA256: (?<currentDigest>[a-f0-9]{64})\\n"
+      ],
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "The container image of the ZAP scan, pinned by digest.",
+      "managerFilePatterns": ["/^e2e/zap\\.ts$/"],
+      "matchStrings": [
+        "'(?<depName>ghcr\\.io/zaproxy/zaproxy):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})'"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["security"],

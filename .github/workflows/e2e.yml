@@ -98,7 +98,18 @@ jobs:
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          # ZAP checks for add-on updates when it starts (the zaproxy.org hosts, raw and release-assets).
+          egress-policy: block
+          allowed-endpoints: >
+            cfu.zaproxy.org:443
+            ghcr.io:443
+            github.com:443
+            news.zaproxy.org:443
+            pkg-containers.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+            tel.zaproxy.org:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

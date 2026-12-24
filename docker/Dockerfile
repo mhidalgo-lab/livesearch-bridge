@@ -10,10 +10,9 @@
 # bundles the workspace packages, so /app holds its built dist/ and the third-party packages it imports at runtime.
 # node:24-bookworm-slim
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
-# Keep in step with "packageManager" in the root package.json.
-ARG PNPM_VERSION=12.26.0
+# corepack runs the pnpm version that "packageManager" in the root package.json names; nothing repeats it here.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
-RUN corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
+RUN corepack enable
 WORKDIR /src
 COPY . .
 RUN pnpm install --frozen-lockfile \

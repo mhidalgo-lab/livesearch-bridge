@@ -35,7 +35,7 @@ the bridge does. So:
 3. The private key is shown **once**, when the pair is created. Save it to a file straight away. If you did not, you
    cannot read it again: create a new pair, and remember that anything else using the old one must switch.
 4. The file must be an RSA key in **PKCS#8** form: its first line names a `PRIVATE KEY` (and not an `RSA PRIVATE KEY`
-   or `ENCRYPTED PRIVATE KEY`). If the first line has `RSA` in it, convert it:
+   or `ENCRYPTED PRIVATE KEY`). If the first line has `RSA` in it, convert it. The key must have at least 2048 bits:
 
 ```sh
 openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem
@@ -130,7 +130,7 @@ all. Check, in this order:
 
 Other symptoms: admin tools missing from the tool list (`whoami` says why: group off, no credential on any scope,
 Optimizer scope, or a tool whose cost is above the call budget); `LB_INPUT_INVALID` naming a scope with no credential
-(pass another `scope`, or add one); startup refusing the private key (not PKCS#8, encrypted, or not RSA).
+(pass another `scope`, or add one); startup refusing the private key (not PKCS#8, encrypted, not RSA, or fewer than 2048 bits).
 
 ## Rotating a leaked key pair
 

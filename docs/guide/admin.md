@@ -226,7 +226,7 @@ Commerce project, so the team server treats it more strictly than a storefront k
   name, kind, gateway, the last four characters of the API key and the status, never a secret.
 - The private key must be an RSA key in **PKCS#8** PEM form (its first line names a `PRIVATE KEY`, with no `RSA` and no
   `ENCRYPTED`). A PKCS#1 key (first line names an `RSA PRIVATE KEY`) is refused with the fix:
-  `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. An encrypted key is refused too.
+  `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. An encrypted key is refused too, and so is one of fewer than 2048 bits.
 - A scope has at most one, attached after creation. Commerce Optimizer scopes cannot have one; personal scopes (ADR-0018)
   never do. Admin tools are offered to a caller only when the workspace enables the `admin` group and a scope the caller
   reaches has an admin key pair.

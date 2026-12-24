@@ -12,6 +12,7 @@ import {
   sealAdminKeyPair,
 } from '@livesearch-bridge/auth';
 import {
+  AdminKeyTooSmallError,
   type Clock,
   importAdminPrivateKey,
   PEM_PROBLEM_TEXT,
@@ -292,7 +293,8 @@ export async function importScopes(
       if (!pem.ok) throw invalid(`Credential "${c.name}": ${PEM_PROBLEM_TEXT[pem.problem]}.`);
       try {
         await importAdminPrivateKey(pem.der);
-      } catch {
+      } catch (err) {
+        if (err instanceof AdminKeyTooSmallError) throw invalid(`Credential "${c.name}": ${err.message}.`);
         throw invalid(`Credential "${c.name}": the private key is not an RSA key that can sign with RS256.`);
       }
       sealed = await sealAdminKeyPair(deps.ring, id, { apiKey: secret, privateKey: c.privateKey as string });

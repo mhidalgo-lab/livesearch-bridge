@@ -2,6 +2,7 @@
 // Admin key pairs on the team server (ADR-0020): owner-only API, sealed storage bound to the row, no secret in any
 // answer or audit row, kind separation, tool selection with and without a credential, the pass-through and
 // personal-scope refusals, and one signed request through the server to the fake admin API.
+import { generateKeyPairSync } from 'node:crypto';
 import { KeyRing, open, openAdminKeyPair, rotate, sealAdminKeyPair } from '@livesearch-bridge/auth';
 import {
   ADMIN_PROBE,
@@ -210,7 +211,12 @@ describe('the admin API for admin key pairs', () => {
     let bin = '';
     for (const b of ecDer) bin += String.fromCharCode(b);
     const ecPem = `${dashes}BEGIN PRIVATE KEY${dashes}\n${btoa(bin)}\n${dashes}END PRIVATE KEY${dashes}\n`;
+    const small = generateKeyPairSync('rsa', { modulusLength: 1024 }).privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+    }) as string;
     const cases: Array<[string, string, RegExp]> = [
+      ['a 1024-bit key', small, /fewer than 2048 bits/],
       ['pkcs1', pkcs1, /openssl pkcs8 -topk8 -nocrypt/],
       ['encrypted', encrypted, /passphrase/],
       ['garbage', 'x'.repeat(200), /PKCS#8/],

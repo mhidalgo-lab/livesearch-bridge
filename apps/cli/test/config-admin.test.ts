@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The admin credential in stdio configuration (ADR-0020): env and file forms, the private key as a file only, PKCS#1
 // refusal, partial settings, the permission warning, and the start-time WebCrypto check.
+import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -311,5 +312,14 @@ describe('the key file and the start check', () => {
     );
     await expect(verifyAdminKeys(bad)).rejects.toThrow(/Scope "default".*RS256/);
     await expect(verifyAdminKeys(loadConfig({}))).resolves.toBeUndefined();
+    const small = generateKeyPairSync('rsa', { modulusLength: 1024 }).privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+    }) as string;
+    const weak = run(
+      { LB_ADMIN_API_KEY: ADMIN_KEY, LB_ADMIN_PRIVATE_KEY_FILE: '/k.pem' },
+      reader(() => small),
+    );
+    await expect(verifyAdminKeys(weak)).rejects.toThrow(/Scope "default".*fewer than 2048 bits/);
   });
 });

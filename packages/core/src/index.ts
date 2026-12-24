@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 export {
+  ADMIN_KEY_TOO_SMALL_TEXT,
   type AdminCredential,
+  AdminKeyTooSmallError,
   adminProblems,
   importAdminPrivateKey,
+  MIN_ADMIN_KEY_BITS,
   PEM_PROBLEM_TEXT,
   type PemProblem,
   type PemResult,

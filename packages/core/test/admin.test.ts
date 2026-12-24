@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   ADMIN_TOKEN_RENEW_MARGIN_S,
+  AdminKeyTooSmallError,
   AdminTokenCache,
   adminHeaders,
   adminProblems,
@@ -15,6 +16,7 @@ import {
   describeScope,
   documents,
   ErrorCode,
+  importAdminPrivateKey,
   LbError,
   type Limiter,
   type LimiterSource,
@@ -211,6 +213,33 @@ describe('admin credential and scope', () => {
     expect(scopeProblems({ ...optimizer, admin } as never)).toEqual([
       expect.stringMatching(/Optimizer.*admin/),
     ]);
+  });
+
+  it('refuses to sign with an RSA key below 2048 bits, which WebCrypto would import', async () => {
+    const pair = (await crypto.subtle.generateKey(
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 1024,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
+      true,
+      ['sign', 'verify'],
+    )) as unknown as { privateKey: never };
+    const der = new Uint8Array((await crypto.subtle.exportKey('pkcs8', pair.privateKey)) as ArrayBuffer);
+    await expect(importAdminPrivateKey(der)).rejects.toBeInstanceOf(AdminKeyTooSmallError);
+
+    const dashes = '-'.repeat(5);
+    const body = btoa(String.fromCharCode(...der));
+    const pem = `${dashes}BEGIN PRIVATE KEY${dashes}\n${body}\n${dashes}END PRIVATE KEY${dashes}\n`;
+    const scope = await testAdminScope();
+    const admin = { ...(scope.admin as NonNullable<typeof scope.admin>), privateKey: new Secret(pem) };
+    const error = await new AdminTokenCache().token('small', admin, systemClock).catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      code: ErrorCode.ConfigMissing,
+      hint: expect.stringMatching(/fewer than 2048 bits/),
+    });
+    expect(JSON.stringify(error)).not.toContain(body.slice(0, 40));
   });
 
   it('ScopeSet.hasAdmin is true only when a commerce scope has a credential', async () => {

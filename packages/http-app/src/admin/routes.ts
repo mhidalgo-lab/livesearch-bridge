@@ -22,6 +22,7 @@ import {
   WRITES_GROUP,
 } from '@livesearch-bridge/auth';
 import {
+  AdminKeyTooSmallError,
   type ChangeRecord,
   type Clock,
   ErrorCode,
@@ -1156,7 +1157,8 @@ export function adminRoutes(deps: AdminDeps): Hono<AppEnv> {
     if (!pem.ok) throw invalid(`The private key was refused: ${PEM_PROBLEM_TEXT[pem.problem]}.`);
     try {
       await importAdminPrivateKey(pem.der);
-    } catch {
+    } catch (err) {
+      if (err instanceof AdminKeyTooSmallError) throw invalid(`The private key was refused: ${err.message}.`);
       throw invalid(
         'The private key was refused: it is a PKCS#8 PEM, but not an RSA private key this server can sign with (RS256).',
       );

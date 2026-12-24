@@ -26,6 +26,7 @@
 | Property-based tests of every parser of outside input ([Fuzzing](#fuzzing)) | `fuzz*.test.ts` in `packages/{core,auth,http-app}/test` and `apps/{cli,worker}/test` | `pnpm test`; alone: `pnpm test:fuzz` |
 | Repository scripts; the generated reference pages are current (`pnpm docs:tools`, `docs:admin-api`, `docs:reference`) | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
+| Documentation site: broken links and anchors, nothing loaded from another origin | `scripts/docs-site`, rules in `scripts/test/docs-site.test.ts` | `pnpm docs:check` (*Docs site* workflow) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
 | Packed tarball installs and runs | `scripts/check-package.ts` | `pnpm check:package` |
 | Live sandbox, read-only | `live/*.live.test.ts` | `pnpm test:live` (manual) |

@@ -8,6 +8,7 @@
 # ---- build: install from the lockfile, build, and deploy the CLI with only its production dependencies. The runtime
 # tree comes from pnpm-lock.yaml (every version and integrity hash pinned there), never from a fresh resolution. The CLI
 # bundles the workspace packages, so /app holds its built dist/ and the third-party packages it imports at runtime.
+# The documentation site (site/) is not installed.
 # node:24-bookworm-slim
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 # corepack runs the pnpm version that "packageManager" in the root package.json names; nothing repeats it here.
@@ -15,7 +16,7 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
 RUN corepack enable
 WORKDIR /src
 COPY . .
-RUN pnpm install --frozen-lockfile \
+RUN pnpm install --frozen-lockfile --filter '!livesearch-bridge-docs-site' \
  && pnpm build \
  && pnpm --filter livesearch-bridge deploy --prod /app \
  && mkdir -p /data \

@@ -34,3 +34,8 @@ zap-reports/
 spikes/**/*.local.json
 spikes/**/*.local.md
 spikes/**/*.local.graphql
+
+# Documentation site: pages copied from docs/ by scripts/docs-site/sync.ts, and Astro's generated types
+site/.astro/
+site/src/content/docs/*
+!site/src/content/docs/index.mdx

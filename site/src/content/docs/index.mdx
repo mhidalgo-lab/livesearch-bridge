@@ -1,0 +1,38 @@
+---
+title: livesearch-bridge documentation
+description: Guides, references and design documents for livesearch-bridge, an unofficial MCP server for Adobe Live Search and Catalog Service.
+template: splash
+hero:
+  tagline: An unofficial MCP server for Adobe Live Search and Catalog Service. Run it locally over stdio, or host it for your team on Node, Docker or Cloudflare Workers.
+  actions:
+    - text: Quickstart
+      link: guide/quickstart-local/
+      icon: right-arrow
+    - text: Self-host a server
+      link: guide/self-hosting/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="Get started" icon="rocket">
+    Run it on your machine with [local stdio](guide/quickstart-local/), then
+    [configure](guide/configuration/) stores, views and customer groups.
+  </Card>
+  <Card title="Host it for a team" icon="setting">
+    [Self-hosting](guide/self-hosting/), [Docker](guide/docker/), [Cloudflare Workers](guide/cloudflare/) and
+    [managing the server](guide/admin/).
+  </Card>
+  <Card title="Security" icon="approve-check">
+    The [threat model](design/threat-model/), the [security inventories](design/security/) and
+    [approval for writes](guide/writes/).
+  </Card>
+  <Card title="Reference" icon="open-book">
+    Every [tool](reference/tools/) with its arguments and cost, the [architecture](design/architecture/) and the
+    [decision records](adr/).
+  </Card>
+</CardGrid>
+
+livesearch-bridge is not affiliated with or endorsed by Adobe. This site is built from the Markdown in the
+repository's `docs/` folder; use the "Edit page" link to propose a change.

@@ -1,0 +1,24 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Shown on every page: the site is built from `main`, so it can be ahead of the published version. Starlight's own
+// `banner` is set page by page, hence the component override.
+---
+
+<div class="lb-banner" role="note">
+  This documentation is built from <code>main</code> and can describe changes that are not released yet. For a released
+  version, open <code>docs/</code> at its <a href="https://github.com/mhidalgo-lab/livesearch-bridge/tags">tag on GitHub</a>.
+</div>
+
+<style>
+  .lb-banner {
+    padding: 0.5rem var(--sl-content-pad-x, 1rem);
+    background-color: var(--sl-color-bg-inline-code);
+    border-bottom: 1px solid var(--sl-color-hairline);
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+    text-align: center;
+  }
+  .lb-banner a {
+    color: var(--sl-color-text-accent);
+  }
+</style>

@@ -1,0 +1,15 @@
+{
+  "name": "livesearch-bridge-docs-site",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Documentation site (Astro Starlight), built from ../docs. Not published to npm.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "devDependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

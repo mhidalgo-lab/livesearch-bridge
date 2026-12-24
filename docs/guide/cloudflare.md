@@ -192,7 +192,7 @@ your temporary folder protects it, and the script warns.
 
 ## Deploy to Cloudflare button
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mhidalgo-lab/livesearch-bridge/tree/main/apps/worker)
+[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/mhidalgo-lab/livesearch-bridge/tree/main/apps/worker)
 
 The button copies the repository to your GitHub account and builds the `apps/worker` subdirectory on Cloudflare. What
 it does and does not do:

@@ -2,7 +2,8 @@
 
 `serve` writes **JSON lines to stderr** and nothing else (stdout is not used by the server). Every line has `ts`
 (ISO time), `level` and `msg`; the logger drops lines below `LB_LOG_LEVEL` (default `info`). In the container, stderr is
-the container log; under systemd it goes to the journal. The server keeps no log file and ships nothing anywhere. The
+the container log; under systemd it goes to the journal. The server keeps no log file and ships no log line anywhere;
+telemetry (ADR-0023) is separate, off by default and holds names from closed lists, counts and times. The
 audit log is a separate thing, stored in the database ([data protection](data-protection.md)).
 
 ## What every line goes through
@@ -13,8 +14,8 @@ throws into a request:
 - field names that look like secrets (`apiKey`, `token`, `authorization`, `password`, `secret`, `signature`,
   `cookie`, `private key`) lose their value;
 - text is scrubbed of `Bearer ...` credentials, `name=value` and `name: value` pairs for those same names, JWTs, PEM
-  private keys, credentials in URLs, bare device tokens (`lbt_{prefix}_{secret}`) and sealed values
-  (`v1.{kid}.{nonce}.{ciphertext}`);
+  private keys, credentials in URLs, the credentials of an `Authorization` header of any scheme, bare tokens (`lbt_`,
+  `lba_`, `lbr_`), setup codes (`lbs_`), webhook secrets (`whsec_`) and sealed values (`v1.{kid}.{nonce}.{ciphertext}`);
 - an `Error` is reduced to its name and a redacted message; depth and array length are bounded;
 - the reserved names `ts`, `level` and `msg` cannot be overwritten by a field.
 
@@ -66,6 +67,19 @@ Any of these appearing in a log line is a bug.
 | `monitor webhook not delivered` / `monitor webhook failed` | warn | `monitor` (id), `code` (our own) or `error` (class name), `workspace`. Never the URL | `monitors/runner.ts` |
 | `monitor tick` | info | `ran`, `paused`, `failed` (counts) | `apps/worker/src/index.ts` |
 | `monitor history purge failed` | error | `error` (class name) | `serve.ts` |
+| `stale rows purged` / `stale purge failed` | info / error | counts / `error` (class name) | `serve.ts` |
+| `task purge failed` | error | `error` (class name) | `serve.ts` |
+| `task failed` / `task store failed` | error | `error` (name and redacted message) | `core/src/tasks/tasks.ts` |
+| `task not created, running the call now` | warn | `tool`, `error` | `tasks.ts` |
+| `admin credential check failed` | error | `error` (class name) | `http-app/src/admin/validate.ts` |
+| `admin credential skipped` / `personal scope skipped` | warn | `requestId`, `workspace`, `scope` (admin only), `reason` (our own) | `mcp.ts`, `approvals.ts` |
+| `admin panel module failed to load` | error | `error` (class name) | `http-app/src/identity.ts` |
+| `auth audit failed` | error | `requestId`, `error` (class name) | `identity.ts` |
+| `oauth client registration refused: ...` | warn | `requestId` | `oauth/routes.ts` |
+| `telemetry export failed` | warn | `signal`, `reason` (our own or an error name), `droppedSpans`, `droppedLogs` | `core/src/telemetry/otlp.ts` |
+| `rate limit binding failed; allowing`, `rate limit object failed; allowing`, `auth failure binding failed; allowing` | warn | `error` (class name), `class` | `apps/worker/src/limiters.ts` |
+| `booted` | info | `version`, `plan`, `tools` (count) | `apps/worker/src/boot.ts` |
+| `LB_MASTER_KEY_FILE is readable ...` | warn | none | `serve.ts` |
 | `shutting down` | info | `signal` | `serve.ts` |
 
 Lines inside a tool call also carry `requestId` (the tool call's own id, shown to the caller in errors), `tool`,

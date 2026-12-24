@@ -13,5 +13,6 @@ Keeping them true: a change that adds a cipher, a hash, a random source, a log l
 matching inventory in the same pull request (the checklist in `docs/dev/` and `AGENTS.md` already asks for a threat
 model update when a change adds risk). Each entry names the file to read, so a reviewer can check it in a minute.
 
-Scope: the stdio server keeps no state and has no inventory of its own; its single secret, the storefront key, is
-covered by T2 in the threat model.
+Scope: the stdio server has no inventory of its own. Its secrets are the storefront key (T2) and, when configured, an
+admin key pair (T56), read from the environment, a file or the OS keychain (T69). It stores something only when writes
+are on: the changes, in a file of the user (T66).

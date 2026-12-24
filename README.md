@@ -1,6 +1,12 @@
 # livesearch-bridge
 
+[![npm](https://img.shields.io/npm/v/livesearch-bridge)](https://www.npmjs.com/package/livesearch-bridge)
+[![CI](https://github.com/mhidalgo-lab/livesearch-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/mhidalgo-lab/livesearch-bridge/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mhidalgo-lab/livesearch-bridge/badge)](https://scorecard.dev/viewer/?uri=github.com/mhidalgo-lab/livesearch-bridge)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18680/badge)](https://www.bestpractices.dev/projects/18680)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![M8ven Score](https://m8ven.ai/badge/mcp/mhidalgo-lab/livesearch-bridge)](https://m8ven.ai/mcp/mhidalgo-lab/livesearch-bridge?s=readme)
+[![Livesearch Bridge MCP on mcprush](https://mcprush.com/badge/livesearch-bridge-mcp/score.svg)](https://mcprush.com/to/livesearch-bridge-mcp?ref=badge)
 
 An MCP server that lets AI assistants search, inspect and diagnose an **Adobe Live Search** storefront catalog:
 what shoppers see for a phrase or category, which facets and filters exist, what a product looks like to a given

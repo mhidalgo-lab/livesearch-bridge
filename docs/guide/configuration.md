@@ -156,7 +156,7 @@ setup on the team server, the tools and troubleshooting, is [admin tools](admin-
 | Setting (env / YAML `admin:` per scope) | Meaning |
 |---|---|
 | `LB_ADMIN_API_KEY` / `apiKey`, or `LB_ADMIN_API_KEY_KEYCHAIN` / `apiKeyKeychain` ([keychain](#os-keychain)) | The Services Connector API key. In YAML it must be an environment reference such as `${LB_ADMIN_API_KEY}`, like the storefront key. |
-| `LB_ADMIN_PRIVATE_KEY_FILE` / `privateKeyFile` | Path of the private key, a PKCS#8 PEM (`BEGIN PRIVATE KEY`). The key itself is never a setting. The file is read once at start; a warning goes to stderr when group or others can read it (`chmod 600`). A PKCS#1 key (`BEGIN RSA PRIVATE KEY`) is refused: convert it with `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. |
+| `LB_ADMIN_PRIVATE_KEY_FILE` / `privateKeyFile` | Path of the private key, a PKCS#8 PEM (`BEGIN PRIVATE KEY`). The key itself is never a setting. The file is read once at start; a warning goes to stderr when group or others can read it (`chmod 600`). A PKCS#1 key (`BEGIN RSA PRIVATE KEY`) is refused: convert it with `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key.pkcs8.pem`. A key of fewer than 2048 bits is refused. |
 | `LB_ADMIN_WRITES` / `writes` | `on`, or `writes: true` in YAML: allow [writes](#writes) on this scope. Off by default. |
 | `LB_ADMIN_GATEWAY` / `gateway` | `production` (default) or `sandbox`: the gateway of the key pair the data space was registered with, not the type of the data space. A wrong choice answers `Authorization failed`; try the other one. |
 

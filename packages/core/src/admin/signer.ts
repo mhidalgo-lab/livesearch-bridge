@@ -6,7 +6,13 @@
 import type { Clock } from '../context.ts';
 import { ErrorCode, LbError } from '../errors.ts';
 import type { AdminCredential } from './credential.ts';
-import { importAdminPrivateKey, PEM_PROBLEM_TEXT, parsePkcs8Pem, type SigningKey } from './credential.ts';
+import {
+  AdminKeyTooSmallError,
+  importAdminPrivateKey,
+  PEM_PROBLEM_TEXT,
+  parsePkcs8Pem,
+  type SigningKey,
+} from './credential.ts';
 
 /** Lifetime of a token, seconds. */
 export const ADMIN_TOKEN_TTL_S = 300;
@@ -97,7 +103,12 @@ export class AdminTokenCache {
     }
     try {
       return await importAdminPrivateKey(pem.der);
-    } catch {
+    } catch (err) {
+      if (err instanceof AdminKeyTooSmallError) {
+        throw new LbError(ErrorCode.ConfigMissing, 'The admin private key cannot be used.', {
+          hint: `Fix the admin credential: ${err.message}.`,
+        });
+      }
       // The runtime's message is not echoed: it is not ours.
       throw new LbError(ErrorCode.ConfigMissing, 'The admin private key is not an RSA PKCS#8 key.', {
         hint: 'Use the private key of the Services Connector key pair as an RSA PKCS#8 PEM (openssl pkcs8 -topk8 -nocrypt).',

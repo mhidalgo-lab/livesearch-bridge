@@ -94,6 +94,33 @@ describe('config export and import', () => {
     expect(r.text).not.toContain('has spaces secret');
   });
 
+  it('refuses an admin key pair of fewer than 2048 bits and stores nothing', async () => {
+    const privateKey = generateKeyPairSync('rsa', { modulusLength: 1024 }).privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+    }) as string;
+    const before = await h.storage.listScopes();
+    const r = await post(owner, '/config/import', {
+      withAdminKeys: true,
+      document: doc(
+        [{ ...scope('second', 'k'), adminCredential: 'small' }],
+        [
+          { name: 'k', kind: 'storefront-key', key: 'lb-test-second-key-0001' },
+          {
+            name: 'small',
+            kind: 'admin-key-pair',
+            gateway: 'sandbox',
+            apiKey: 'lb-test-admin-key-0002',
+            privateKey,
+          },
+        ],
+      ),
+    });
+    expect(r.status).toBe(400);
+    expect(r.text).toMatch(/fewer than 2048 bits/);
+    expect(await h.storage.listScopes()).toEqual(before);
+  });
+
   it('turns writes off when the pair a scope keeps is replaced through another scope', async () => {
     const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
       type: 'pkcs8',

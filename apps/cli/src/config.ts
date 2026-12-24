@@ -8,6 +8,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { posix, win32 } from 'node:path';
 import {
   type AdminCredential,
+  AdminKeyTooSmallError,
   API_KINDS,
   DEFAULT_GROUPS,
   DEFAULT_WRITES_PER_HOUR,
@@ -598,7 +599,9 @@ export async function verifyAdminKeys(config: LoadedConfig): Promise<void> {
     try {
       if (!pem.ok) throw new Error('not PKCS#8');
       await importAdminPrivateKey(pem.der);
-    } catch {
+    } catch (err) {
+      if (err instanceof AdminKeyTooSmallError)
+        throw new ConfigError(`Scope "${scope.name}": ${err.message}.`);
       throw new ConfigError(
         `Scope "${scope.name}": the admin private key is not an RSA key that can sign with RS256 (RSASSA-PKCS1-v1_5, SHA-256). Use the private key of the Services Connector key pair as a PKCS#8 PEM.`,
       );

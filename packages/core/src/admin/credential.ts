@@ -64,15 +64,36 @@ export function parsePkcs8Pem(pem: string): PemResult {
 /** The WebCrypto key type (core's lib has the runtime object but not the DOM type name). */
 export type SigningKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 
-/** Imports the key as WebCrypto does for signing; non-extractable. Throws when the key is not an RSA PKCS#8 key. */
+/** Smallest RSA key accepted, bits: what RS256 requires (RFC 7518, section 3.3). WebCrypto itself imports smaller ones. */
+export const MIN_ADMIN_KEY_BITS = 2048;
+
+/** Our words for a key below the minimum (never a value). */
+export const ADMIN_KEY_TOO_SMALL_TEXT: string = `the private key is an RSA key of fewer than ${MIN_ADMIN_KEY_BITS} bits; create a new Services Connector key pair`;
+
+/** The key is RSA but below `MIN_ADMIN_KEY_BITS`. */
+export class AdminKeyTooSmallError extends Error {
+  override readonly name = 'AdminKeyTooSmallError';
+  constructor() {
+    super(ADMIN_KEY_TOO_SMALL_TEXT);
+  }
+}
+
+/**
+ * Imports the key as WebCrypto does for signing; non-extractable. Throws `AdminKeyTooSmallError` for a small RSA key,
+ * and the runtime's error when the key is not an RSA PKCS#8 key.
+ */
 export async function importAdminPrivateKey(der: Uint8Array): Promise<SigningKey> {
-  return crypto.subtle.importKey(
+  const key = await crypto.subtle.importKey(
     'pkcs8',
     der as never,
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
     false,
     ['sign'],
   );
+  const { modulusLength } = key.algorithm as { readonly modulusLength?: number };
+  // An unknown size is refused too.
+  if (modulusLength === undefined || modulusLength < MIN_ADMIN_KEY_BITS) throw new AdminKeyTooSmallError();
+  return key;
 }
 
 const API_KEY_RE = /^[\x21-\x7e]{8,512}$/;

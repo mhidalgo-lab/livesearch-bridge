@@ -166,8 +166,8 @@ that throwaway server only: `/`, `/auth/login` and `/admin` without a session, t
 session (cookie obtained through the redirect flow, sent by ZAP's replacer; the spider is told to skip `/auth/logout`
 and not to post forms). The run fails on any alert of risk Medium or High that `.zap/rules.tsv` does not list with a
 reason, or if a report contains a secret of the run. Reports land in `zap-reports/` (gitignored). On Docker Desktop
-(Windows, macOS, WSL) the script starts a small relay container so the container's `localhost` reaches the server. To
-update ZAP, pull `ghcr.io/zaproxy/zaproxy:stable` and copy its digest into `ZAP_IMAGE`.
+(Windows, macOS, WSL) the script starts a small relay container so the container's `localhost` reaches the server. Renovate
+proposes new digests of `ZAP_IMAGE`.
 
 CI (`.github/workflows/e2e.yml`, not a required check because it is path-filtered): on pull requests that touch
 `packages/admin-ui`, `packages/http-app`, `packages/auth`, `packages/storage*`, `apps/cli`, `e2e`, `.zap` or the workflow,

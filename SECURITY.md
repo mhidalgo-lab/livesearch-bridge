@@ -2,8 +2,9 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately through GitHub's **Report a vulnerability** button on the repository's
-Security tab (private vulnerability reporting). Do not open a public issue.
+Please report vulnerabilities privately through GitHub's
+[Report a vulnerability](https://github.com/mhidalgo-lab/livesearch-bridge/security/advisories/new) form (also a button on
+the repository's Security tab). Do not open a public issue.
 
 Include what you found, how to reproduce it and what an attacker could do with it. You will get an answer within
 7 days. Fixes for confirmed issues are released as soon as they are ready, with credit if you want it.

@@ -1,5 +1,7 @@
 # livesearch-bridge
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mhidalgo-lab/livesearch-bridge/badge)](https://scorecard.dev/viewer/?uri=github.com/mhidalgo-lab/livesearch-bridge)
+
 An MCP server that lets AI assistants search, inspect and diagnose an **Adobe Live Search** storefront catalog:
 what shoppers see for a phrase or category, which facets and filters exist, what a product looks like to a given
 store view and customer group, and **why a product does not show up**.

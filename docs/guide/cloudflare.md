@@ -26,12 +26,13 @@ invocation; a setting above its ceiling fails the boot, naming the setting.
 | Upstream timeout | 15 s | 20 s |
 | Response cache | 16 MiB | 32 MiB |
 | Platform: CPU per invocation | 10 ms | 30 s by default |
-| Platform: D1 queries per invocation (a batch counts as one) | 50 | 1 000 |
+| Platform: D1 queries per invocation (a batch counts as one; read 2026-12-24) | 1 000 | 10 000 by default |
 | Platform: external subrequests per invocation | 50 | 10 000 |
 | Platform: cron triggers per account | 5 | 1 000 |
 
 The ceiling of 28 upstream requests on Free is below the platform's 50 because the same invocation also makes D1
-queries, and 50 is the limit that binds: a request that authenticates (2 queries), resolves access (1), may read the
+queries. Cloudflare raised D1's own limit from 50 to 1 000 queries on Free, but its limits page also counts requests to D1
+among the 50 subrequests of an invocation, so the preset still keeps the total within 50: a request that authenticates (2 queries), resolves access (1), may read the
 day's usage for `whoami` (1), writes one audit batch per call (at most 10 calls), reads monitors for some of them and takes the daily
 quota once per upstream attempt is at most 50. A test keeps this arithmetic true. When a batch runs out of budget the
 remaining calls fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request. A tool whose cost is above

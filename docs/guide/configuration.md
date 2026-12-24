@@ -346,8 +346,8 @@ fails the boot instead of being clamped.
 | `LB_LIMITS_TIMEOUT_MS` ceiling | 15000 | 20000 |
 | Response cache size (`LB_CACHE_MAX_BYTES` may only lower it; at least 1 MiB) | 16 MiB | 32 MiB |
 
-The first row is lower than the platform's external subrequest limit because the server also writes to D1 and D1 allows
-50 queries per invocation on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
+The first row is lower than the platform's external subrequest limit because the server also queries D1 in the same invocation, and
+the preset keeps the total within 50 on the Free plan (the arithmetic is in ADR-0016). When a batch asks for more, the calls after
 the limit fail with `LB_BUDGET_EXHAUSTED` and a hint to send them in another request; send big checks
 (`check_search_queries` with many phrases) one per request on Free. The two
 tools whose cost is above Free's ceiling of 8 are not offered there; `whoami` names them.

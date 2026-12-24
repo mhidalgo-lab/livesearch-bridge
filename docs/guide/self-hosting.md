@@ -442,7 +442,7 @@ shop-key --key-stdin`.
 Migrations run when `serve` starts and only move forward; there is no downgrade. A database written by a newer version
 makes an older build refuse to start. So:
 
-1. Read the release notes (`apps/cli/CHANGELOG.md`).
+1. Read the [upgrade notes](upgrading.md) and the release notes (`apps/cli/CHANGELOG.md`).
 2. **Back up.** That backup is your rollback.
 3. Install the new version (`npm install -g livesearch-bridge@X.Y.Z`, or change the image tag, ideally by digest after
    `cosign verify`) and restart. Stop the old process first: two servers must not share one database file.

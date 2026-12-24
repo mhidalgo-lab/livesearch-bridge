@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { ROOT } from '../files.ts';
 import { BASE } from './pages.ts';
 
-const decode = (s: string) => s.replaceAll('&#38;', '&').replaceAll('&amp;', '&');
+const decode = (s: string) => s.replace(/&(?:#38|amp);/g, '&');
 const LOADS = /<(?:script|img|iframe|source|video|audio|embed)\b[^>]*?\s(?:src|srcset)="([^"]*)"/gi;
 
 /** Problems in the pages under `dist`, one line each. */

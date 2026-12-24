@@ -110,7 +110,7 @@ is linked in its job log.
 | Scorecard | audit | 0 | New, and it publishes through Sigstore; move it to block once some runs are recorded |
 | Docs site | audit | 0 | New; move it to block once some runs are recorded |
 | Live, Schema drift | audit | 0 | Never run in CI yet |
-| CI: macOS and Windows | none | | Not monitored |
+| CI: macOS and Windows | none | | Not monitored. Runs on `main`, weekly and by hand, not on pull requests, so it is not a required check |
 | Release, Docker | in the shared workflow | | The jobs that sign or publish block already |
 
 A blocked host shows in the job's harden-runner summary. Add it only when you can say which step needs it.

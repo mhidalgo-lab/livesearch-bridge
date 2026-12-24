@@ -42,14 +42,6 @@
             "integration_id": 15368
           },
           {
-            "context": "CLI on macos-latest (Node 24)",
-            "integration_id": 15368
-          },
-          {
-            "context": "CLI on windows-latest (Node 24)",
-            "integration_id": 15368
-          },
-          {
             "context": "DCO sign-off",
             "integration_id": 15368
           },

@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The weekly run and manual runs also cover macOS and Windows, which pull requests skip.
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -57,8 +61,11 @@ jobs:
       - run: pnpm eval:router
       - run: pnpm check:package
 
+  # Not on pull requests: macOS runners are scarce, and a queued job would hold a pull request back. Pushes to main, the
+  # weekly run and manual runs (gh workflow run ci.yml --ref <branch>) cover both systems.
   os:
     name: CLI on ${{ matrix.os }} (Node 24)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:

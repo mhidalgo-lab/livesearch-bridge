@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The public contract (ADR-0027): this build against test/fixtures/contract.json, which is what the last change that
 // touched the contract recorded. `pnpm contract:update` records additions; it refuses a break unless `--breaking`.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   CORE_TOOLS,
@@ -21,9 +21,7 @@ let recorded: Contract;
 beforeAll(async () => {
   now = await currentContract();
   if (mode !== undefined) {
-    const breaks = existsSync(FILE)
-      ? contractBreaks(JSON.parse(readFileSync(FILE, 'utf8')) as Contract, now)
-      : [];
+    const breaks = contractBreaks(JSON.parse(readFileSync(FILE, 'utf8')) as Contract, now);
     if (breaks.length > 0 && mode !== 'breaking')
       throw new Error(
         `Not recorded, this breaks the public contract (docs/guide/versioning.md):\n${breaks.join('\n')}\nIf it is meant (from 1.0: only in a major version): pnpm contract:update --breaking`,

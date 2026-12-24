@@ -67,6 +67,7 @@ that names the next step (often another tool). Upstream text goes into `details`
 - [ ] definition, registered in `tools/index.ts`
 - [ ] behaviour tests against `FakeLiveSearch` (extend the synthetic catalog if needed)
 - [ ] a case in `hostile.test.ts`
+- [ ] a sample call in `apps/cli/test/contract/surface.ts`, then `pnpm contract:update` (ADR-0027)
 - [ ] for a write tool: the exact mutation variables, other items untouched, refusals, and undo
 - [ ] router eval cases in `scripts/evals/dataset.json`, baseline updated if it improves
 - [ ] `pnpm docs:tools`

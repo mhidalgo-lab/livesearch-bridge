@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createLogger, outboundFetch, VERSION } from '@livesearch-bridge/core';
+import {
+  createLogger,
+  DEPRECATED_CONFIG,
+  type DeprecatedConfig,
+  deprecationWarnings,
+  outboundFetch,
+  VERSION,
+} from '@livesearch-bridge/core';
 import { ConfigError, loadConfig, verifyAdminKeys } from './config.ts';
 import { doctor } from './doctor.ts';
 import { checkLocal, nodeEnv, nodeFs } from './doctor-clients.ts';
@@ -14,6 +21,25 @@ export interface Io {
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
 }
+
+/** Every first argument the program takes; the switch below is checked against it. Public contract (ADR-0027). */
+export const COMMAND_NAMES = [
+  'stdio',
+  'serve',
+  'doctor',
+  'config',
+  'healthcheck',
+  'admin',
+  'rotate-keys',
+  'version',
+  '--version',
+  '-v',
+  'help',
+  '--help',
+  '-h',
+] as const;
+type CommandName = (typeof COMMAND_NAMES)[number];
+const isCommand = (name: string): name is CommandName => (COMMAND_NAMES as readonly string[]).includes(name);
 
 const USAGE = `livesearch-bridge ${VERSION} — unofficial MCP server for Adobe Live Search (not affiliated with Adobe)
 
@@ -36,8 +62,20 @@ Configuration comes from LB_* environment variables or an LB_CONFIG YAML file;
 see https://github.com/mhidalgo-lab/livesearch-bridge/blob/main/docs/guide/configuration.md`;
 
 /** Exit code, or 'serving' while the stdio server runs. */
-export async function main(argv: readonly string[], io: Io): Promise<number | 'serving'> {
+export async function main(
+  argv: readonly string[],
+  io: Io,
+  deprecated: readonly DeprecatedConfig[] = DEPRECATED_CONFIG,
+): Promise<number | 'serving'> {
   const [command = 'stdio', ...rest] = argv;
+  if (!isCommand(command)) {
+    io.err(`Unknown command "${command.slice(0, 40)}".\n\n${USAGE}`);
+    return 2;
+  }
+  // The management commands read their settings where they use them; the others report theirs with the configuration.
+  const managing = command === 'admin' || command === 'rotate-keys';
+  for (const line of deprecationWarnings({ argv, ...(managing ? { env: io.env } : {}) }, deprecated))
+    io.err(`Warning: ${line}`);
   try {
     switch (command) {
       case 'version':
@@ -65,7 +103,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
         const local = checkLocal(nodeFs, nodeEnv(io.env), VERSION);
         for (const line of local.lines) io.out(line);
         io.out('');
-        const config = loadConfig(io.env);
+        const config = loadConfig(io.env, undefined, { deprecated });
+        for (const line of config.deprecations ?? []) io.out(`Deprecated: ${line}`);
         if (config.kind === 'setup') {
           io.err(
             `Not configured: missing ${config.missing.join(', ')} (or use LB_CONFIG). See docs/guide/configuration.md.`,
@@ -80,7 +119,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
         );
       }
       case 'serve': {
-        const config = loadServeConfig(io.env);
+        const config = loadServeConfig(io.env, undefined, undefined, deprecated);
         // Imported when used, here and below: stdio must not load the database driver (ADR-0021).
         const { startServe } = await import('./serve.ts');
         await startServe(config);
@@ -93,14 +132,11 @@ export async function main(argv: readonly string[], io: Io): Promise<number | 's
       case 'rotate-keys':
         return await (await import('./admin/index.ts')).rotateKeysCommand(rest, io);
       case 'stdio': {
-        const config = loadConfig(io.env);
+        const config = loadConfig(io.env, undefined, { deprecated });
         await verifyAdminKeys(config);
         startStdio(config);
         return 'serving';
       }
-      default:
-        io.err(`Unknown command "${command.slice(0, 40)}".\n\n${USAGE}`);
-        return 2;
     }
   } catch (error) {
     if (error instanceof ConfigError) {

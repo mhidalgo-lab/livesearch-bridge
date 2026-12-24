@@ -4,6 +4,8 @@
 |---|---|---|
 | Unit: documents, scope, client, output, paging | `packages/core/test/*.test.ts` | `pnpm test` |
 | Tools over in-memory MCP | `packages/core/test/tools.test.ts`, `catalogue.test.ts`, `hostile.test.ts` | `pnpm test` |
+| Public contract (ADR-0027): this build against `apps/cli/test/fixtures/contract.json`; `pnpm contract:update` records additions | `apps/cli/test/contract` | `pnpm test` |
+| Released migrations: checksums, and a released database ends with today's schema | `packages/storage-sqlite/test/released-migrations.test.ts` | `pnpm test` |
 | CLI: config, snippets, stdio e2e (child process) | `apps/cli/test` | `pnpm test` |
 | Team server: storage contract (SQLite), auth (sealing, tokens, access resolver) | `packages/storage*/test`, `packages/auth/test` | `pnpm test` |
 | Team server over the real app: SQLite `:memory:`, the fake behind a loopback fetch, the SDK client, a controllable clock | `packages/http-app/test/{basics,mcp,passthrough,ratelimit}.test.ts` (harness in `harness.ts`) | `pnpm test` |

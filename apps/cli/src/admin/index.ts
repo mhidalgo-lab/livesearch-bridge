@@ -41,6 +41,10 @@ export interface AdminOptions {
   readonly platform?: string;
 }
 
+/** Flags of the commands that are not in the table of commands.ts (the global flags always apply). */
+export const INIT_FLAGS = ['name', 'email', 'workspace'] as const;
+export const ROTATE_KEYS_FLAGS = ['batch-size'] as const;
+
 const USAGE = `livesearch-bridge ${VERSION} admin: manage the team server
 
 Usage:
@@ -82,7 +86,7 @@ export async function adminCommand(
 
     // init
     if (parsed.positionals[0] === 'init' && parsed.positionals.length === 1) {
-      checkFlags(parsed, ['name', 'email', 'workspace']);
+      checkFlags(parsed, INIT_FLAGS);
       if (str(parsed, 'server') !== undefined)
         throw new UsageError('admin init works on the local database only.');
       return await init(parsed, io, out, warn);
@@ -258,7 +262,7 @@ export async function rotateKeysCommand(argv: readonly string[], io: Io): Promis
     }
     const parsed = parseAll(argv);
     if (parsed.positionals.length > 0) throw new UsageError('rotate-keys takes no arguments.');
-    checkFlags(parsed, ['batch-size']);
+    checkFlags(parsed, ROTATE_KEYS_FLAGS);
     if (str(parsed, 'server') !== undefined || str(parsed, 'as') !== undefined) {
       throw new UsageError('rotate-keys works on the local database only.');
     }

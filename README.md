@@ -50,7 +50,8 @@ stores, views and customer groups, group names, storefront links), [admin tools]
 merchandising rules, synonyms, facets, search analytics; read the risk first), [writes](docs/guide/writes.md) (opt-in:
 approved changes to synonyms and rules), [search quality monitors](docs/guide/monitors.md), [telemetry](docs/guide/telemetry.md) (opt-in OpenTelemetry),
 [tasks](docs/guide/tasks.md) and [the result view](docs/guide/apps.md) (for clients that support them),
-[troubleshooting](docs/guide/troubleshooting.md).
+[troubleshooting](docs/guide/troubleshooting.md), [upgrading](docs/guide/upgrading.md) and the
+[versioning and support policy](docs/guide/versioning.md).
 For a team: [self-hosting the server](docs/guide/self-hosting.md) (Docker, systemd, TLS proxy, backups, key rotation) and
 [managing it](docs/guide/admin.md).
 

@@ -22,6 +22,7 @@
 | CPU per tool call and cold start against a baseline | `scripts/bench-cpu.ts`, rule in `scripts/bench/compare.ts` (unit tests in `scripts/test/bench.test.ts`) | `pnpm build && pnpm bench:cpu` (CI `check` job, Node 24) |
 | Repository scripts | `scripts/test` | `pnpm test` |
 | Commands of the self-hosting guide, run against the built CLI | `scripts/check-self-hosting.ts` | `pnpm build && pnpm check:self-hosting` (CI `check` job) |
+| Documentation site: broken links and anchors, nothing loaded from another origin | `scripts/docs-site`, rules in `scripts/test/docs-site.test.ts` | `pnpm docs:check` (*Docs site* workflow) |
 | Built CLI against the fake on loopback | `scripts/smoke-stdio.ts` | `pnpm build && pnpm smoke:stdio` |
 | Packed tarball installs and runs | `scripts/check-package.ts` | `pnpm check:package` |
 | Live sandbox, read-only | `live/*.live.test.ts` | `pnpm test:live` (manual) |

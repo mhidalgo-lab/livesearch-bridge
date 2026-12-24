@@ -39,8 +39,10 @@ stage's image and transitive-only updates do not count: write a changeset by han
 - `docker/Dockerfile`: the build stage runs on the builder's platform and the last stage only copies files, so arm64
   needs no emulation.
 
-Pull requests build the package and the image with the same shared build (`docker.yml`) and report the vulnerability
-scan. The weekly run, and a release, fail on a fixable HIGH or CRITICAL one: update the base image digest first.
+Pull requests build the package and the image with the same shared build (`docker.yml`). They, the weekly run and a
+release fail on a fixable HIGH or CRITICAL vulnerability in the image; a push to `main` only reports it. The cause is
+often a new advisory for the base image and not the change itself: update the base image in its own pull request first,
+to a new digest or, when the newest digest still has the finding, to a newer distroless release.
 
 ## Settings
 

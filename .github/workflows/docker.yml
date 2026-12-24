@@ -25,6 +25,6 @@ jobs:
       package: livesearch-bridge
       # ci.yml runs these checks.
       release-check: false
-      # A finding in the base image is not the change's fault, and only a new digest (Renovate) fixes it: pull requests
-      # and pushes report it, the weekly run fails so that it is seen, and a release refuses it.
-      fail-on-vulnerabilities: ${{ github.event_name == 'schedule' }}
+      # Pull requests fail too, so that a base image a release would refuse is seen before the release. The finding may not
+      # be the change's fault: update the base image in its own pull request. Pushes to main only report it.
+      fail-on-vulnerabilities: ${{ github.event_name != 'push' }}

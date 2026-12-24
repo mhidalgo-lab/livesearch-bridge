@@ -10,8 +10,8 @@ and Catalog Service take to answer, which is normally most of the wait.
 <!-- BEGIN GENERATED: pnpm bench:hosts -->
 
 Measured on 2026-12-24 with version 0.9.0, Node 24.16.0, linux x64 (WSL2), Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz, 3 cores and
-12 GiB of memory available to the system. One-minute load average: 2.17 before the run,
-6.79 after it (the run itself adds load). 100 samples per figure after a warm-up.
+12 GiB of memory available to the system. One-minute load average: 3.22 before the run,
+3.57 after it (the run itself adds load). 100 samples per figure after a warm-up.
 
 **The machine was not idle when the run started, so read these figures as upper bounds.**
 
@@ -21,30 +21,30 @@ Milliseconds, p50 / p95, one call at a time, response cache off unless the colum
 
 | Call | stdio | stdio, cached | `serve` | Worker, local workerd | Result size |
 |---|---|---|---|---|---|
-| `tools/list` | 0.8 / 5.4 | 0.6 / 1.5 | 3.3 / 4.9 | 18 / 32 | 23.5 KiB |
-| `whoami` | 6.7 / 17 | 2.7 / 4.5 | 4.5 / 6.2 | 21 / 34 | 2.3 KiB |
-| `search_products` | 3.4 / 9.5 | 0.6 / 0.9 | 4.4 / 8.8 | 19 / 28 | 1.4 KiB |
-| `get_search_suggestions` | 3.4 / 7.7 | 2.0 / 3.2 | 4.7 / 9.8 | 20 / 29 | 4.3 KiB |
-| `get_facets` | 2.9 / 8.4 | 0.5 / 0.8 | 5.4 / 14 | 18 / 27 | 1.3 KiB |
-| `list_search_attributes` | 2.2 / 5.6 | 0.4 / 0.7 | 7.7 / 19 | 15 / 20 | 1.7 KiB |
-| `list_categories` | 2.2 / 5.8 | 0.6 / 1.1 | 6.9 / 23 | 16 / 25 | 2.7 KiB |
-| `get_product` | 1.8 / 3.5 | 0.5 / 0.8 | 6.4 / 16 | 16 / 23 | 2.6 KiB |
-| `get_product_variants` | 1.9 / 4.4 | 0.4 / 0.8 | 9.1 / 71 | 17 / 25 | 1.1 KiB |
-| `compare_search_scopes` | 3.5 / 7.1 | 0.6 / 1.0 | 8.9 / 26 | 21 / 32 | 1.1 KiB |
-| `check_search_queries` (8 phrases) | 7.8 / 18 | 0.6 / 1.0 | 18 / 42 | 32 / 48 | 2.8 KiB |
-| `check_search_queries` (20 phrases) | 13 / 23 | 0.8 / 1.0 | 29 / 91 | 74 / 109 | 5.3 KiB |
-| `scan_listing_quality` | 1.7 / 3.4 | 0.5 / 0.9 | 11 / 29 | 19 / 29 | 2.2 KiB |
-| `diagnose_facet` | 3.0 / 5.5 | 0.5 / 0.7 | 13 / 47 | 39 / 86 | 3.2 KiB |
-| `diagnose_product_visibility` | 5.3 / 9.8 | 0.9 / 1.2 | 35 / 70 | 111 / 195 | 2.4 KiB |
+| `tools/list` | 0.6 / 3.9 | 0.5 / 1.1 | 3.3 / 5.2 | 9.1 / 12 | 23.5 KiB |
+| `whoami` | 2.8 / 4.6 | 2.6 / 4.3 | 4.8 / 7.0 | 18 / 26 | 2.3 KiB |
+| `search_products` | 1.9 / 3.0 | 0.6 / 1.0 | 5.1 / 9.2 | 17 / 26 | 1.4 KiB |
+| `get_search_suggestions` | 2.3 / 3.4 | 2.6 / 6.3 | 4.8 / 6.5 | 19 / 29 | 4.3 KiB |
+| `get_facets` | 1.9 / 3.0 | 0.7 / 2.0 | 4.6 / 8.5 | 19 / 33 | 1.3 KiB |
+| `list_search_attributes` | 1.9 / 2.8 | 0.5 / 1.7 | 4.1 / 6.2 | 14 / 22 | 1.7 KiB |
+| `list_categories` | 1.6 / 3.0 | 0.7 / 3.1 | 4.1 / 5.6 | 15 / 22 | 2.7 KiB |
+| `get_product` | 1.4 / 2.2 | 0.4 / 0.6 | 3.8 / 5.4 | 15 / 24 | 2.6 KiB |
+| `get_product_variants` | 1.3 / 2.3 | 0.5 / 1.6 | 3.5 / 5.7 | 15 / 21 | 1.1 KiB |
+| `compare_search_scopes` | 2.5 / 5.4 | 0.9 / 3.3 | 4.2 / 6.5 | 16 / 24 | 1.1 KiB |
+| `check_search_queries` (8 phrases) | 4.9 / 7.4 | 1.1 / 2.3 | 6.8 / 14 | 37 / 118 | 2.8 KiB |
+| `check_search_queries` (20 phrases) | 10 / 15 | 1.3 / 2.2 | 13 / 24 | 57 / 81 | 5.3 KiB |
+| `scan_listing_quality` | 1.5 / 2.5 | 0.5 / 0.8 | 4.3 / 8.5 | 18 / 46 | 2.2 KiB |
+| `diagnose_facet` | 2.4 / 3.2 | 0.6 / 0.8 | 5.3 / 8.6 | 18 / 29 | 3.2 KiB |
+| `diagnose_product_visibility` | 5.5 / 7.5 | 1.0 / 1.6 | 8.2 / 11 | 35 / 65 | 2.4 KiB |
 
 ### Startup, memory and size
 
 | | stdio | `serve` | Worker, local workerd |
 |---|---|---|---|
-| Start to first answer | 320 ms (p95 717), process start to `initialize` | 333 ms, process start to `/healthz` | 346 ms, first request of an instance; 414 ms when it also creates the database |
-| Memory after start (RSS) | 94 MiB | 115 MiB | not measured |
-| Peak memory of the run (RSS) | 316 MiB | 357 MiB | not measured |
-| Script size | | | 2830 KiB (579 KiB gzip) |
+| Start to first answer | 297 ms (p95 345), process start to `initialize` | 334 ms, process start to `/healthz` | 104 ms, first request of an instance; 99 ms when it also creates the database |
+| Memory after start (RSS) | 93 MiB | 115 MiB | not measured |
+| Peak memory of the run (RSS) | 299 MiB | 358 MiB | not measured |
+| Script size | | | 2834 KiB (581 KiB gzip) |
 
 ### `serve` under load
 
@@ -52,9 +52,9 @@ Milliseconds, p50 / p95, one call at a time, response cache off unless the colum
 
 | Concurrent clients | Calls per second | Latency p50 / p95, ms |
 |---|---|---|
-| 1 | 167 | 4.7 / 12 |
-| 4 | 296 | 12 / 24 |
-| 16 | 197 | 66 / 154 |
+| 1 | 248 | 3.6 / 5.6 |
+| 4 | 355 | 10 / 19 |
+| 16 | 371 | 40 / 71 |
 
 ### Upstream requests per call
 

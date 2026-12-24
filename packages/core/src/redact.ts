@@ -7,18 +7,28 @@ export const REDACTED = '[REDACTED]';
 const VALUE_PATTERNS: ReadonlyArray<[RegExp, (match: string, ...groups: string[]) => string]> = [
   // Bearer credentials in headers or messages.
   [/\b(Bearer)\s+[A-Za-z0-9._~+/=:-]{8,}/gi, (_m, scheme) => `${scheme} ${REDACTED}`],
-  // Other `Authorization` headers: after a known scheme anything, without one only what is long enough to be a credential.
+  // Other `Authorization` headers. After a well-known scheme anything goes; after another word only what looks like a
+  // credential (long, or with a digit or `=`), so that prose stays; without a scheme only something long.
   [
     /(authorization\\?"?\s{0,4}[:=]\s{0,4}\\?"?(?:basic|digest|token|api-?key))\s{1,4}[^\s",;}]+/gi,
     (_m, head) => `${head} ${REDACTED}`,
   ],
   [
-    /(authorization\\?"?\s{0,4}[:=]\s{0,4}\\?"?)[A-Za-z0-9._~+/=:-]{16,}/gi,
+    /(authorization\\?"?\s{0,4}[:=]\s{0,4}\\?"?[A-Za-z][A-Za-z0-9-]{0,30})\s{1,4}(?=[^\s",;}]{12}|[^\s",;}]{0,11}[0-9=])[^\s",;}]+/gi,
+    (_m, head) => `${head} ${REDACTED}`,
+  ],
+  [
+    /(authorization\\?"?\s{0,4}[:=]\s{0,4}\\?"?)[A-Za-z0-9._~+/=:-]{16,}(?!\s{1,4}\[REDACTED\])/gi,
+    (_m, head) => `${head}${REDACTED}`,
+  ],
+  // Master keys, also the comma-separated list of a rotation. Shorter words are a message about the setting.
+  [
+    /(master[_-]?keys?\\?"?\s{0,4}[:=]\s{0,4}\\?"?)[A-Za-z0-9+/=_,-]{16,}/gi,
     (_m, head) => `${head}${REDACTED}`,
   ],
   // key/value assignments: x-api-key: v, apiKey=v, LB_API_KEY=v, private_key=v, x-gw-signature: v.
   [
-    /([A-Za-z0-9_.-]{0,40}?(?:api[_-]?key|private[_-]?key|master[_-]?keys?|passw(?:or)?d|secret|token|credentials?|signature|cookie))(\\?"?\s*[:=]\s*\\?"?)([^\s",;}&]+)/gi,
+    /([A-Za-z0-9_.-]{0,40}?(?:api[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|credentials?|signature|cookie))(\\?"?\s*[:=]\s*\\?"?)([^\s",;}&]+)/gi,
     (_m, name, sep) => `${name}${sep}${REDACTED}`,
   ],
 ];

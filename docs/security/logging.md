@@ -14,7 +14,7 @@ throws into a request:
 - field names that look like secrets (`apiKey`, `token`, `authorization`, `password`, `secret`, `signature`,
   `cookie`, `private key`) lose their value;
 - text is scrubbed of `Bearer ...` credentials, `name=value` and `name: value` pairs for those same names, JWTs, PEM
-  private keys, credentials in URLs, the credentials of an `Authorization` header of any scheme, bare tokens (`lbt_`,
+  private keys, credentials in URLs, the credentials of an `Authorization` header (after an unknown scheme, what looks like a credential), master keys, bare tokens (`lbt_`,
   `lba_`, `lbr_`), setup codes (`lbs_`), webhook secrets (`whsec_`) and sealed values (`v1.{kid}.{nonce}.{ciphertext}`);
 - an `Error` is reduced to its name and a redacted message; depth and array length are bounded;
 - the reserved names `ts`, `level` and `msg` cannot be overwritten by a field.

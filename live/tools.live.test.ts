@@ -80,7 +80,7 @@ describe.skipIf(settings === undefined)('live: every read tool', () => {
     expect((await call('get_product_variants', { sku })).code).toMatch(/^(ok|LB_)/);
     expect([...covered].sort()).toEqual(
       tools
-        .filter((x) => x.group !== 'admin')
+        .filter((x) => x.group !== 'admin' && !x.name.includes('monitor')) // monitors are read from the team server
         .map((x) => x.name)
         .sort(),
     );

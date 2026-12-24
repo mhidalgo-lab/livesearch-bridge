@@ -25,10 +25,14 @@ export function wellFormed(text: string): string {
 
 /** Strips control, bidi, zero-width and every other invisible character that text does not need, and normalises line breaks to `\n`. */
 export function cleanText(text: string): string {
-  return wellFormed(text)
-    .replace(LINE_SEPARATOR_RE, '\n')
-    .replace(CONTROL_RE, '')
-    .replace(INVISIBLE_RE, '$1');
+  return (
+    wellFormed(text)
+      .replace(LINE_SEPARATOR_RE, '\n')
+      .replace(CONTROL_RE, '')
+      .replace(INVISIBLE_RE, '$1')
+      // The blank braille cell looks like a space.
+      .replaceAll('\u2800', ' ')
+  );
 }
 
 /** The first `max` UTF-16 units of a text, without leaving half a surrogate pair at the end. */

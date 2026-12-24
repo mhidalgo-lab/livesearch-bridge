@@ -98,6 +98,7 @@ describe('text', () => {
     expect(cleanText(flag('hello'))).toBe('\u{1F3F4}');
     expect(cleanText('葛\u{E0100}\u{E0101}葛\u{E0104}')).toBe('葛\u{E0100}葛');
     expect(cleanText('a\ufe0f1\ufe0f❤\ufe0f\ufe0e❤\ufe01')).toBe('a1❤\ufe0f❤');
+    expect(cleanText('a\u2800b')).toBe('a b');
     const left: string[] = [];
     for (let cp = 0; cp <= 0x10ffff; cp++) {
       const c = String.fromCodePoint(cp);
@@ -123,6 +124,16 @@ describe('text', () => {
   it('keeps both values when two keys differ only by hidden characters', () => {
     const { text } = formatRows([{ a: { 'x\u200c': 1, x: 2 } }], ['a'], 'json');
     expect(JSON.parse(text)).toEqual([{ a: { x: 1, 'x (2)': 2 } }]);
+    // Many such keys take linear time.
+    const many = Object.fromEntries(
+      Array.from({ length: 6000 }, (_, i) => [
+        `a${i.toString(2).replaceAll('0', '\u200b').replaceAll('1', '\u200c')}`,
+        i,
+      ]),
+    );
+    const started = Date.now();
+    formatRows([{ a: many }], ['a'], 'json');
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it('converts HTML linearly, dropping scripts', () => {
@@ -172,11 +183,17 @@ describe('redact', () => {
       `redis://:${value}@cache.example.com`,
       `Authorization: ${value}`,
       `Authorization: Digest ${value}`,
+      `Proxy-Authorization: Negotiate ${value}`,
+      `{"authorization":"Splunk ${value}"}`,
+      `Authorization: SharedAccessSignature sr=x&sig=${value}`,
+      `LB_MASTER_KEY=${value.slice(1)},${value}`,
     ])
       expect(redact(line)).not.toContain(value);
-    expect(redact('authorization: required for this request')).toBe(
+    for (const prose of [
       'authorization: required for this request',
-    );
+      'LB_MASTER_KEY: Master key 1 must be 32 bytes',
+    ])
+      expect(redact(prose)).toBe(prose);
   });
 
   it('masks OAuth tokens, setup codes, webhook secrets and Basic credentials', () => {

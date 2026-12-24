@@ -69,11 +69,17 @@ export function cleanDeep(value: unknown, clean: (text: string) => string = clea
   if (depth > 16) return null;
   if (Array.isArray(value)) return value.map((v) => cleanDeep(v, clean, depth + 1));
   const out = new Map<string, unknown>();
+  const next = new Map<string, number>();
   for (const [k, v] of Object.entries(value)) {
     // Two keys that differ only by what was removed: both values stay, and the second says so.
     const key = clean(k);
     let name = key;
-    for (let n = 2; out.has(name); n++) name = `${key} (${n})`;
+    if (out.has(name)) {
+      let n = next.get(key) ?? 2;
+      while (out.has(`${key} (${n})`)) n++;
+      name = `${key} (${n})`;
+      next.set(key, n + 1);
+    }
     out.set(name, cleanDeep(v, clean, depth + 1));
   }
   return Object.fromEntries(out);

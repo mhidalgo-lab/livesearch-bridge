@@ -1,6 +1,6 @@
 # ADR-0027: The public contract from 1.0
 
-- Status: Proposed (the owner decides the periods)
+- Status: Accepted (2026-12-24)
 - Date: 2026-12-24
 
 ## Context
@@ -12,13 +12,16 @@ stops the start (ADR-0011), so removing a name without notice takes a working se
 
 ## Decision
 
-- **Semantic Versioning from 1.0.** The contract breaks only in a major version, except where closing a vulnerability needs
-  it.
+- **Semantic Versioning from 1.0.** The contract then breaks only in a major version, except where closing a
+  vulnerability needs it. Until 1.0.0 a minor version may break it, marked in the release notes, and only the latest
+  version gets fixes. 1.0.0 waits for the outside security review (P10-02) and the checks with real clients (P6-08).
+- **The owner's periods, from 1.0** (2026-12-24): a deprecated name works until the next major and for at least 6 months;
+  security fixes go to the latest minor, and to the previous minor for 3 months.
 - **What it covers** is the table in `docs/guide/versioning.md`: tools, arguments, structured results, error codes, prompts,
   resources, settings, commands, the admin API, addresses and headers, database upgrades and exported files. Text for
   people and models, declared costs and Live Search's own behaviour are not part of it.
-- **Deprecate, then remove in a major.** The periods (how long a deprecated name lives, how long the previous minor gets
-  security fixes) are written only in the policy table and in SECURITY.md, so changing them does not change this ADR.
+- **Deprecate, then remove**: from 1.0 in a major, before it in a later minor. Users read the periods in the policy and in
+  SECURITY.md.
 - **One registry of deprecated configuration names** in core. stdio, `serve`, the Worker and `doctor` report the names in
   use, never a value. A test fails when an entry's removal release arrives, and when a listed name is no longer accepted.
 - **The contract is recorded in the repository** (`apps/cli/test/fixtures/contract.json`), read from the code that serves

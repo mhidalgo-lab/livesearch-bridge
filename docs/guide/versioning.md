@@ -1,22 +1,30 @@
 # Versioning, support and deprecation policy
 
+> **livesearch-bridge is below 1.0.** The promises on this page start with version 1.0.0, which is not released yet. What
+> applies until then is in [Before 1.0](#before-10).
+
 What a version number promises, how long a deprecated name keeps working, and which versions get security fixes. To
 move from one version to another, see [upgrading](upgrading.md). The reasons are in
 [ADR-0027](../adr/0027-public-contract.md).
 
 ## The policy in short
 
-| | From 1.0 |
-|---|---|
-| Breaking changes | Only in a major version (2.0.0, 3.0.0) |
-| Something deprecated keeps working | Until the next major version, and for at least **6 months** |
-| Bug fixes | The latest minor version |
-| Security fixes | The latest minor version, and the previous one for **3 months** after a new minor is released |
+| | Before 1.0 (today) | From 1.0 |
+|---|---|---|
+| Breaking changes | In a minor version (0.10, 0.11), marked **Breaking** in the release notes | Only in a major version (2.0.0, 3.0.0) |
+| Something deprecated keeps working | Until the release its notice names | Until the next major version, and for at least **6 months** |
+| Bug fixes | The latest version | The latest minor version |
+| Security fixes | The latest version | The latest minor version, and the previous one for **3 months** after a new minor is released |
 
-Before 1.0, a minor version could change anything (the release notes say what), and only the latest version is
-supported.
+### Before 1.0
 
-## Version numbers
+- A minor version can break any part of the contract below. The release notes mark it **Breaking** and say what to do, and
+  so do the [upgrade notes](upgrading.md).
+- A patch version breaks nothing, except for security.
+- Where keeping the old name is easy, it is deprecated first. There is no minimum period.
+- Fixes, including security fixes, are released for the latest version only. Upgrade to get them.
+
+## Version numbers from 1.0
 
 livesearch-bridge follows [Semantic Versioning](https://semver.org/). One number covers everything released together:
 the npm package (stdio, `serve`, the commands), the Docker image and the Worker built from the matching `vX.Y.Z` tag.
@@ -29,6 +37,8 @@ the npm package (stdio, `serve`, the commands), the Docker image and the Worker 
 a patch, without a deprecation period. The release notes and the advisory say so.
 
 ## What the contract covers
+
+These are the rules from 1.0. The parts are the same before it.
 
 | Part | May happen in a minor version | Only in a major version |
 |---|---|---|
@@ -86,8 +96,8 @@ a setting that was removed is never ignored silently.
 
 ## Security fixes
 
-A fix is released as a patch of the latest minor version. While the previous minor is supported, it gets the same fix
-as a patch of its own. How to report a vulnerability: [SECURITY.md](../../SECURITY.md).
+Before 1.0, a fix is released for the latest version only. From 1.0 it will be a patch of the latest minor version and,
+while the previous minor is supported, a patch of that one too. How to report a vulnerability: [SECURITY.md](../../SECURITY.md).
 
 ## For contributors
 
@@ -95,11 +105,13 @@ as a patch of its own. How to report a vulnerability: [SECURITY.md](../../SECURI
 
 - **You added something.** The test asks you to record it: run `pnpm contract:update` and commit the file.
 - **You removed or narrowed something.** The test names it, and `pnpm contract:update` refuses. Keep the old form working
-  and deprecate it. Only a major version runs `pnpm contract:update --breaking`.
+  and deprecate it. `pnpm contract:update --breaking` records a break that is
+  meant: before 1.0 in a minor version, from 1.0 only in a major one.
 - **Deprecate a setting, key or option.** Add an entry to `DEPRECATED_CONFIG` (`packages/core/src/deprecations.ts`) and
   keep the name in the list of accepted settings. Once the version reaches `removedIn`, a test fails until the name and
   the entry are both gone.
-- **Changesets.** A deprecation is a `minor` changeset starting with `Deprecated:`. From 1.0 a break is a `major` one.
+- **Changesets.** A deprecation is a `minor` changeset starting with `Deprecated:`. A break is a `minor` one starting with
+  `**Breaking**:` before 1.0, and a `major` one from 1.0.
 - **A migration that was released never changes.** `released-migrations.test.ts` holds a checksum of each; add those of a
   new release there.
 

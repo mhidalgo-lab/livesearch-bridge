@@ -36,6 +36,14 @@ describe('the registry', () => {
     const problem = (over: Partial<DeprecatedConfig>) => deprecationProblems([entry(over)], '1.2.0').join();
     expect(problem({ removedIn: '1.3.0' })).toContain('must be a major');
     expect(problem({ removedIn: '2.1.0' })).toContain('must be a major');
+    // Before 1.0 a later minor may remove it, a patch may not.
+    expect(problem({ deprecatedIn: '0.10.0', removedIn: '0.10.1' })).toContain('minor or major');
+    expect(deprecationProblems([entry({ deprecatedIn: '0.10.0', removedIn: '0.11.0' })], '0.10.0')).toEqual(
+      [],
+    );
+    expect(deprecationProblems([entry({ deprecatedIn: '0.10.0', removedIn: '1.0.0' })], '0.10.0')).toEqual(
+      [],
+    );
     expect(problem({ removedIn: 'soon' })).toContain('x.y.z');
     expect(problem({ replacement: ' ' })).toContain('no replacement');
     expect(problem({ docs: 'see the wiki' })).toContain('docs must be');

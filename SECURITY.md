@@ -12,8 +12,8 @@ Include what you found, how to reproduce it and what an attacker could do with i
 
 | Version | Security fixes |
 |---|---|
-| Below 1.0 | The latest released version only |
-| From 1.0 | The latest minor version, and the previous one for 3 months after a new minor is released |
+| Below 1.0 (today) | The latest released version only |
+| From 1.0 (not released yet) | The latest minor version, and the previous one for 3 months after a new minor is released |
 
 The [versioning policy](docs/guide/versioning.md) says what else a version promises.
 

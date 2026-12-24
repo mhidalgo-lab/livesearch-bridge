@@ -17,7 +17,7 @@ export interface DeprecatedConfig {
   readonly replacement: string;
   /** The release that deprecates it, `x.y.z`. May be the next one, not released yet. */
   readonly deprecatedIn: string;
-  /** The release that removes it, `x.y.z`: a major (docs/guide/versioning.md). */
+  /** The release that removes it, `x.y.z`: from 1.0 a major, before it a later minor (docs/guide/versioning.md). */
   readonly removedIn: string;
   /** Where the change is explained: a `docs/` path or an https URL. */
   readonly docs: string;
@@ -58,8 +58,12 @@ export function deprecationProblems(registry: readonly DeprecatedConfig[], versi
       problems.push(`${id}: deprecatedIn and removedIn must be x.y.z`);
       continue;
     }
-    if (until[0] <= from[0] || until[1] !== 0 || until[2] !== 0)
-      problems.push(`${id}: removedIn must be a major after ${entry.deprecatedIn}`);
+    const laterMajor = until[0] > from[0] && until[1] === 0 && until[2] === 0;
+    const laterMinor = until[0] === from[0] && until[1] > from[1] && until[2] === 0;
+    if (!laterMajor && !(from[0] === 0 && laterMinor))
+      problems.push(
+        `${id}: removedIn must be a ${from[0] === 0 ? 'minor or major' : 'major'} after ${entry.deprecatedIn}`,
+      );
     if (compare(until, current) <= 0)
       problems.push(`${id}: removedIn ${entry.removedIn} is here; remove the name and this entry`);
   }

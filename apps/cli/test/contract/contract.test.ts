@@ -26,7 +26,7 @@ beforeAll(async () => {
       : [];
     if (breaks.length > 0 && mode !== 'breaking')
       throw new Error(
-        `Not recorded, this breaks the public contract (docs/guide/versioning.md):\n${breaks.join('\n')}\nIn a major release: pnpm contract:update --breaking`,
+        `Not recorded, this breaks the public contract (docs/guide/versioning.md):\n${breaks.join('\n')}\nIf it is meant (from 1.0: only in a major version): pnpm contract:update --breaking`,
       );
     writeFileSync(FILE, `${JSON.stringify(now, null, 1)}\n`);
   }

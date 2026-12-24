@@ -17,7 +17,7 @@ How to move to a newer version, and what to look at for each one. What may chang
 Then:
 
 1. Run `livesearch-bridge doctor` (stdio) or `livesearch-bridge doctor --remote <workspace URL>` (a team server). For
-   stdio, a `Deprecated:` line names a setting to replace before the next major version.
+   stdio, a `Deprecated:` line names a setting to replace, and the release that removes it.
 2. Reconnect your MCP clients, so they read the new tool list.
 
 **Databases** migrate by themselves on the first start, from any version since 0.3.0, also when you skip versions.

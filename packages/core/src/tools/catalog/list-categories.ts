@@ -115,7 +115,7 @@ export const listCategories: ToolDefinition = defineTool({
     const start = (page - 1) * size;
     const items = rows.slice(start, start + size);
     const nextCursor = start + size < rows.length ? encodeCursor(page + 1, size, binding) : undefined;
-    const resolution = categoryResolutionOutput(args.parent_path ?? '', resolved);
+    const resolution = categoryResolutionOutput(args.parent_path ?? '', resolved, 'parent_path');
     notes.push(...resolution.notes);
     if (resolved !== undefined && parent === undefined) {
       notes.push('parent_path is not in the category tree this scope and customer group can see.');

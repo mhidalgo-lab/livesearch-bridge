@@ -24,7 +24,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | [`list_synonyms`](#list_synonyms) | admin | 1 |
 | [`get_search_performance`](#get_search_performance) | admin | 1 |
 | [`list_merchandising_rules`](#list_merchandising_rules) | admin | 10 |
-| [`get_merchandising_rule`](#get_merchandising_rule) | admin | 1 |
+| [`get_merchandising_rule`](#get_merchandising_rule) | admin | 2 |
 | [`explain_query_rules`](#explain_query_rules) | admin | 3 |
 | [`get_facet_config`](#get_facet_config) | admin | 4 |
 | [`create_synonym_group`](#create_synonym_group) | writes | 4 |
@@ -275,7 +275,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string |  | Search rule id, as list_merchandising_rules shows it (e.g. "rule-1"). |
-| `category_path` | string |  | Category path of a category rule, as list_merchandising_rules shows it (e.g. "camping/tents"). |
+| `category_path` | string |  | Category URL path of a category rule (e.g. "camping/tents"), or its path as list_merchandising_rules shows it. |
 | `scope` | string |  | Configured scope name (store, view, customer group). Default: the default scope; whoami lists them. |
 | `format` | `auto` \| `table` \| `csv` \| `json` |  | Data block format. |
 

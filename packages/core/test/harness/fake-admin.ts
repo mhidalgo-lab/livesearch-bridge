@@ -204,7 +204,7 @@ function defaultAnswers(): Record<string, AdminAnswer> {
           parentId: 2,
           children: ['camping/lighting'],
           urlPath: 'camping',
-          path: 'camping',
+          path: '1/2/10',
           rankingBoost: null,
         },
       ],
@@ -330,7 +330,7 @@ export class FakeAdmin {
         parentId: 10,
         children: [],
         urlPath: 'camping/lighting',
-        path: 'camping/lighting',
+        path: '1/2/10/11',
         rankingBoost: null,
       });
       this.answers['categoryRuleDetail'] ??= (c: AdminCall) => {

@@ -25,7 +25,7 @@ async function setup(approve = true) {
   const rules = () => (fake.admin.answers['queryRules'] as { queryRules: Item[] }).queryRules;
   const rule = (id: string) => rules().find((r) => r['id'] === id) as Item;
   const categories = () => (fake.admin.answers['categoryRules'] as { categoryRules: Item[] }).categoryRules;
-  const category = (path: string) => categories().find((c) => c['path'] === path) as Item;
+  const category = (path: string) => categories().find((c) => c['urlPath'] === path) as Item;
   const sent = () => fake.admin.mutations.map((m) => m.variables);
   /** Upstream requests one call made: admin and storefront. */
   const call = async (name: string, args: Item) => {
@@ -341,8 +341,16 @@ describe('category rules', () => {
     });
     expect(made.text).toContain('camping/lighting');
     expect(s.changeRows()[0]?.preview?.rows).toContainEqual(
-      expect.objectContaining({ search: 'camping/lighting', sku: 'GLOW-OK', effect: 'pin at position 1' }),
+      expect.objectContaining({
+        search: 'camping/lighting',
+        position: expect.any(Number),
+        sku: 'GLOW-OK',
+        effect: 'pin at position 1',
+      }),
     );
+    // A person sees the storefront path, not the service's own one.
+    expect(s.seen[0]).toContain('camping/lighting');
+    expect(s.seen[0]).not.toContain('1/2/10');
     const ruleId = s.category('camping/lighting')['ruleId'];
     const camping = structuredClone(s.category('camping'));
     await s.call('set_category_rule', {
@@ -400,7 +408,7 @@ describe('category rules', () => {
     expect(unknown.text).not.toContain('nope');
     const none = await s.call('delete_category_rule', { category_path: 'camping/lighting' });
     expect(none.text).toContain(ErrorCode.NotFound);
-    Object.assign(s.category('camping/lighting'), { path: 'camping', urlPath: 'camping' });
+    Object.assign(s.category('camping/lighting'), { urlPath: 'camping' });
     const two = await s.call('delete_category_rule', { category_path: 'camping' });
     expect(two.text).toContain(ErrorCode.WriteRefused);
     expect(s.sent()).toHaveLength(0);

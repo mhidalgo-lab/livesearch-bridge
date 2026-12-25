@@ -107,13 +107,17 @@ function discard(res: Response): void {
 }
 
 /** Read at most `max` bytes. Throws LB_LIMIT_RESPONSE_TOO_LARGE as soon as the body goes over (before parsing). */
-export async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+export async function readCapped(
+  res: Response,
+  max: number,
+  hint = 'Ask for fewer rows (limit) or leave out facets.',
+): Promise<Uint8Array> {
   const tooLarge = () =>
     new LbError(
       ErrorCode.LimitResponseTooLarge,
       'The Live Search response is larger than this server allows.',
       {
-        hint: 'Ask for fewer rows (limit) or leave out facets.',
+        hint,
         details: { maxBytes: max },
         localDetails: true,
       },
@@ -254,7 +258,13 @@ export interface Transport {
   readonly scopeName: string;
   /** The key of the credential's limiter. */
   readonly limiterId: string;
-  readonly hints: { readonly timeout: string; readonly redirect: string; readonly status: string };
+  readonly hints: {
+    readonly timeout: string;
+    readonly redirect: string;
+    readonly status: string;
+    /** For a response over the size limit, when asking for fewer rows does not help. */
+    readonly tooLarge?: string;
+  };
   cacheKey(
     ctx: ToolContext,
     document: GraphQLDocument<unknown, Record<string, unknown>, DocumentApi>,
@@ -536,7 +546,7 @@ async function attemptOnce(
         HARD_LIMITS.maxResponseBytes,
         Math.max(ctx.limits.maxResponseBytes, document.maxResponseBytes ?? 0),
       );
-      const bytes = await readCapped(res, cap);
+      const bytes = await readCapped(res, cap, transport.hints.tooLarge);
       try {
         return {
           kind: 'ok',

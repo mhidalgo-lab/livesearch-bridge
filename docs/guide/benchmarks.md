@@ -81,7 +81,7 @@ the benchmark covers the default tools, not the opt-in groups or the monitors.
 | `list_synonyms` | admin | 1 | not measured |
 | `get_search_performance` | admin | 1 | not measured |
 | `list_merchandising_rules` | admin | 10 | not measured |
-| `get_merchandising_rule` | admin | 1 | not measured |
+| `get_merchandising_rule` | admin | 2 | not measured |
 | `explain_query_rules` | admin | 3 | not measured |
 | `get_facet_config` | admin | 4 | not measured |
 | `create_synonym_group` | writes | 4 | not measured |

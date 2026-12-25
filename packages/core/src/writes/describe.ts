@@ -56,7 +56,7 @@ function fields(target: ChangeTarget, item: WriteItem | null): Map<string, strin
         .join(` ${String(group?.['joinOperator'] ?? '?')} `),
     );
     if (conditions.length > 0) set('conditions needed', group?.['joinOperator'] === 'OR' ? 'any' : 'all');
-  } else set('category', q(target.path));
+  } else set('category', q(target.urlPath ?? target.path));
   set(
     'actions',
     ((item['events'] as Raw[] | undefined) ?? [])
@@ -112,7 +112,7 @@ export function changeTitle(change: Pick<ChangeRecord, 'target' | 'before' | 'af
 /** What identifies an item that is changed or deleted, for a person: its name, or its words. */
 export function itemLabel(change: Pick<ChangeRecord, 'target' | 'before' | 'after'>): string {
   const item = change.before ?? change.after ?? {};
-  if (change.target.kind === 'category-rule') return q(change.target.path);
+  if (change.target.kind === 'category-rule') return q(change.target.urlPath ?? change.target.path);
   // Two items can share a name, so an existing one is shown with its id.
   const id = change.before === null ? '' : ` (id ${q(item['id'])})`;
   if (change.target.kind === 'search-rules') return `${q(item['name'])}${id}`;

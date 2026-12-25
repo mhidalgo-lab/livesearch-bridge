@@ -242,3 +242,8 @@ fake as poor as the service, and read tool results from a real data space, not o
 **L-107 A path does not name one category.** Two categories can share a URL path. Show the id beside the path, and
 compare a path filter with all buckets of that path together. *Applied:* `facetRows`, `diagnose_facet`,
 `resolveInTree`.
+
+**L-108 The same field name can hold two kinds of path.** In the admin API `path` is an id path (`1/2/10`) and `urlPath`
+is the storefront one. The fake used one value for both, so reading a rule by URL path and browsing by id path both
+passed the tests and both failed on a real store. Give two fields different values in a fake whenever they can differ.
+*Applied:* `findRulePath`, the `category-rule` target, `FakeAdmin`.

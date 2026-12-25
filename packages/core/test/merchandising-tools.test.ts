@@ -156,7 +156,7 @@ describe('list_merchandising_rules', () => {
   it('declares group admin, kind read and the worst-case cost', () => {
     expect([listMerchandisingRules.group, listMerchandisingRules.kind]).toEqual(['admin', 'read']);
     expect(listMerchandisingRules.cost).toBe(2 + MAX_CATEGORY_DETAILS);
-    expect(getMerchandisingRule.cost).toBe(1);
+    expect(getMerchandisingRule.cost).toBe(2);
   });
 
   it('lists search rules with conditions, actions, schedule and status inside the envelope', async () => {
@@ -309,15 +309,51 @@ describe('get_merchandising_rule', () => {
   });
 
   it('returns one category rule by path with its events', async () => {
-    const { fake, ctx } = await setup([]);
-    fake.admin.setAnswer('categoryRuleDetail', { ...catRule('camping'), events: [ev('HIDE', 'TENT-2P')] });
-    const r = await run(getMerchandisingRule, ctx, { category_path: 'camping' });
-    expect(items(r)[0]).toMatchObject({
-      kind: 'category',
-      path: 'camping',
-      actions: [{ type: 'HIDE', sku: 'TENT-2P' }],
-    });
-    expect(fake.admin.requests[0]?.variables).toEqual({ path: 'camping' });
+    const camping = catRule('camping', { path: '1/2/10' });
+    const { fake, ctx } = await setup([], [catRule('camping', { path: '1/2/9', ruleId: null }), camping]);
+    fake.admin.setAnswer('categoryRuleDetail', { ...camping, events: [ev('HIDE', 'TENT-2P')] });
+    for (const category_path of ['camping', '/camping/', '1/2/10']) {
+      fake.admin.requests.length = 0;
+      const r = await run(getMerchandisingRule, ctx, { category_path });
+      expect(items(r)[0]).toMatchObject({
+        kind: 'category',
+        path: '1/2/10',
+        actions: [{ type: 'HIDE', sku: 'TENT-2P' }],
+      });
+      expect(fake.admin.requests).toHaveLength(getMerchandisingRule.cost);
+      expect(fake.admin.requests[1]?.variables).toEqual({ path: '1/2/10' });
+    }
+  });
+
+  it('says when several rules share a URL path, and when a category has none', async () => {
+    const { fake, ctx } = await setup(
+      [],
+      [
+        catRule('camping', { path: '1/2/9' }),
+        catRule('camping', { path: '1/2/10' }),
+        catRule('tents', { path: '1/2/11', ruleId: null }),
+      ],
+    );
+    fake.admin.setAnswer('categoryRuleDetail', null);
+    expect((await failure(run(getMerchandisingRule, ctx, { category_path: 'camping' }))).code).toBe(
+      ErrorCode.Ambiguous,
+    );
+    expect((await failure(run(getMerchandisingRule, ctx, { category_path: 'tents' }))).code).toBe(
+      ErrorCode.NotFound,
+    );
+  });
+
+  it('reads a category list over the default size limit', async () => {
+    const big = Array.from({ length: 5 }, (_, i) =>
+      catRule(`big-${i}`, { ruleId: null, categoryName: 'x'.repeat(1024 * 1024) }),
+    );
+    const { fake, ctx } = await setup([], [...big, catRule('camping')]);
+    const r = await run(listMerchandisingRules, ctx, { kind: 'category' });
+    expect(items(r)).toHaveLength(1);
+    fake.admin.setAnswer('categoryRules', { categoryRules: [...big, ...big, ...big] });
+    const e = await failure(run(listMerchandisingRules, ctx, { kind: 'category' }));
+    expect(e.code).toBe(ErrorCode.LimitResponseTooLarge);
+    expect(e.hint).toContain('kind search');
   });
 
   it('fails clearly: not found, both or neither argument', async () => {

@@ -141,6 +141,16 @@ describe('get_product and variants', () => {
     expect(mug.text).toMatch(/view data may not be exported/);
   });
 
+  it('get_product_variants says why the list can be empty, without guessing', async () => {
+    const t = await connect(new FakeLiveSearch());
+    const none = await t.call('get_product_variants', { sku: 'TENT-2P' });
+    expect(none.structured?.['items']).toEqual([]);
+    expect(none.text).toContain('it has options but no variant published here');
+    const selected = await t.call('get_product_variants', { sku: 'JKT-RAIN', option_ids: ['opt-none'] });
+    expect(selected.structured?.['items']).toEqual([]);
+    expect(selected.text).toContain('without option_ids');
+  });
+
   it('lists variants with upstream cursor paging, and refines a selection', async () => {
     const t = await connect();
     const p1 = await t.call('get_product_variants', { sku: 'JKT-RAIN', limit: 1 });

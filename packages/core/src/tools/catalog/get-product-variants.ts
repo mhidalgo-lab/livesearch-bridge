@@ -183,7 +183,9 @@ export const getProductVariants: ToolDefinition = defineTool({
     const notes: string[] = [];
     if (rows.length === 0)
       notes.push(
-        'No variants: the SKU is not a configurable product in this scope, or no variant matches the selection.',
+        args.option_ids.length > 0
+          ? 'No variant matches the selection, or the service lists none for this SKU. Call again without option_ids to tell which.'
+          : 'The service lists no variants for this SKU in this scope: it is unknown, it is not configurable (a simple product or a bundle), or it has options but no variant published here. get_product shows which.',
       );
     return shapeResult(ctx, {
       summary: `${rows.length} variant(s) in scope "${scope.name}"${nextCursor ? '; more available' : ''}.`,

@@ -182,8 +182,11 @@ export async function withCategoryFilter(
   path: string | undefined;
   notes: string[];
   blocks: Array<{ source: string; rows: Record<string, unknown>[]; columns: string[] }>;
+  /** Goes into the tool's `structured`. */
+  structured: ReturnType<typeof categoryResolutionOutput>['structured'];
 }> {
-  if (categoryPath === undefined) return { filters: [...filters], path: undefined, notes: [], blocks: [] };
+  if (categoryPath === undefined)
+    return { filters: [...filters], path: undefined, notes: [], blocks: [], structured: {} };
   const resolved = await resolveCategoryPath(ctx, scope, categoryPath);
   const out = categoryResolutionOutput(categoryPath, resolved);
   return {

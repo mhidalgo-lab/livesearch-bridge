@@ -20,7 +20,16 @@ export interface RowsBlock {
   readonly columns: readonly string[];
   /** Overrides the call's format for this block (facets read better as a table). */
   readonly format?: OutputFormat;
+  /** How to get the rows that were cut, in our words, for a tool without paging. Default: page with limit and nextCursor. */
+  readonly cutHint?: string;
 }
+
+/** `cutHint` of a tool that is not paged and puts every row of the block in `structured`. */
+export const ALL_ROWS_STRUCTURED =
+  'This tool is not paged: every row is in the structured result (structuredContent).';
+
+const PAGE_HINT =
+  'To see the rest, ask for fewer rows per page (limit) and follow nextCursor, or narrow the search.';
 
 export interface TextBlock {
   readonly source: string;
@@ -65,7 +74,7 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
       if (f.rowsCut > 0) {
         truncated = true;
         notes.push(
-          `Truncated: ${f.rowsShown} of ${block.rows.length} ${block.source} rows shown. To see the rest, ask for fewer rows per page (limit) and follow nextCursor, or narrow the search.`,
+          `Truncated: ${f.rowsShown} of ${block.rows.length} ${block.source} rows shown. ${block.cutHint ?? PAGE_HINT}`,
         );
       }
       if (f.valuesCut > 0) notes.push(`${f.valuesCut} long value(s) in ${block.source} were shortened (…).`);

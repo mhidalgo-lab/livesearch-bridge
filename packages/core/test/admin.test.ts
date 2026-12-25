@@ -570,8 +570,12 @@ describe('whoami', () => {
       { name: 'ops', credentialId: 'scope:ops' },
       { gateway: 'sandbox' },
     );
+    const withWrites = await testAdminScope(
+      { name: 'edit', credentialId: 'scope:edit' },
+      { gateway: 'sandbox', writes: true },
+    );
     const ctx = {
-      ...testContext({ fetch: fake.fetch, scopes: [testScope(), withAdmin] }),
+      ...testContext({ fetch: fake.fetch, scopes: [testScope(), withAdmin, withWrites] }),
       hiddenWithoutAdmin: ['list_synonyms'],
     };
     const r = await whoami.handler({ scope: 'ops', probe: false } as never, ctx);
@@ -583,6 +587,7 @@ describe('whoami', () => {
     expect(structured.scopes.map((s) => [s.name, s.admin])).toEqual([
       ['default', 'not set'],
       ['ops', 'set (sandbox gateway)'],
+      ['edit', 'set (sandbox gateway, writes allowed)'],
     ]);
     expect(structured.scope['admin']).toBe('set (sandbox gateway)');
     expect(structured.scope['admin']).not.toContain(new Secret(FAKE_ADMIN_API_KEY).hint());

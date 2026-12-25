@@ -39,8 +39,22 @@ const EXPLAIN_SYNONYMS_DOCUMENT = defineDocument<SynonymsData, Record<string, ne
 const NOTES = [
   "Rule matching is our approximation, not the service's own: conditions (equals, contains, starts with, ends with) are compared with the phrase ignoring case, after Unicode (NFKC) normalising, trimming and collapsing spaces; AND needs every condition, OR any. The service's exact normalisation (stemming, synonyms, accents) is to-verify.",
   "Only active rules whose timeframe covers now (this server's clock) are treated as applying. Default rules, preview rules, rules with an unrecognised status, timeframe, condition or join, rules without conditions and conditions with an empty value are reported as unknown, never as applying. A timeframe without a zone is read as UTC, and a date-only end covers that whole day.",
+  'Synonym groups are matched on whole words, anywhere in the phrase: the service was seen to expand a synonym inside a longer phrase. Plurals and other word forms are not matched here.',
   'Synonym groups are context only: they show what else the phrase is treated as; the matching of rule conditions above does not expand them.',
 ];
+
+type WordMatch = 'equals' | 'contains' | undefined;
+
+/** Whether the phrase (normalised) is the word or words, or has them as whole words. */
+function wordMatch(phrase: string, words: string): WordMatch {
+  const w = normalisePhrase(words);
+  if (w === '') return undefined;
+  if (w === phrase) return 'equals';
+  return ` ${phrase} `.includes(` ${w} `) ? 'contains' : undefined;
+}
+
+const bestMatch = (found: readonly WordMatch[]): WordMatch =>
+  found.includes('equals') ? 'equals' : found.includes('contains') ? 'contains' : undefined;
 
 const input = z.object({
   phrase: z.string().min(1).max(256).describe('The shopper phrase to explain (e.g. "lamp").'),
@@ -167,15 +181,19 @@ export const explainQueryRules: ToolDefinition = defineTool({
       const terms = (g.terms ?? []).filter((term): term is string => typeof term === 'string');
       const kind = synonymKind(g.type, g.anchor);
       const anchor = g.anchor ?? '';
-      const atAnchor = anchor !== '' && normalisePhrase(anchor) === phrase;
-      const atTerm = kind === 'equivalent' && terms.some((t) => normalisePhrase(t) === phrase);
-      if (!atAnchor && !atTerm) continue;
+      const atAnchor = wordMatch(phrase, anchor);
+      // Only an equivalent group works from its terms; the closest match says why.
+      const atTerm = kind === 'equivalent' ? bestMatch(terms.map((t) => wordMatch(phrase, t))) : undefined;
+      if (atAnchor === undefined && atTerm === undefined) continue;
       synonymRows.push({
         id: g.id ?? '',
         kind,
         anchor,
         terms: terms.join(', '),
-        why: atAnchor ? 'phrase equals the anchor' : 'phrase equals a term',
+        why:
+          atAnchor === undefined || (atAnchor === 'contains' && atTerm === 'equals')
+            ? `phrase ${atTerm} a term`
+            : `phrase ${atAnchor} the anchor`,
       });
     }
 

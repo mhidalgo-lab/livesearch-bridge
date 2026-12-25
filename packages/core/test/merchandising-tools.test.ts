@@ -487,6 +487,28 @@ describe('explain_query_rules', () => {
     ]);
   });
 
+  it('finds a synonym inside a longer phrase, on whole words only', async () => {
+    const { fake, ctx } = await setup([]);
+    fake.admin.setAnswer('synonyms', {
+      synonymsGroups: [
+        { id: 'inside', type: 'EQUIVALENT', anchor: 'torch', terms: ['Lamp'] },
+        { id: 'words', type: 'ONE_WAY', anchor: 'camping lamp', terms: ['lantern'] },
+        { id: 'one-way-term', type: 'ONE_WAY', anchor: 'beam', terms: ['lamp'] },
+        { id: 'part-of-word', type: 'EQUIVALENT', anchor: 'camp', terms: ['site'] },
+        { id: 'whole', type: 'EQUIVALENT', anchor: 'lamp', terms: ['camping lamp red'] },
+        { id: 'empty', type: 'EQUIVALENT', anchor: '', terms: [' '] },
+      ],
+    });
+    const r = await run(explainQueryRules as never, ctx, { phrase: 'Camping  lamp red' });
+    expect(
+      (r.structured['synonyms'] as Array<{ id: string; why: string }>).map((g) => [g.id, g.why]),
+    ).toEqual([
+      ['inside', 'phrase contains a term'],
+      ['words', 'phrase contains the anchor'],
+      ['whole', 'phrase equals a term'],
+    ]);
+  });
+
   it('reads only as many live results as asked and says a later SKU is not in them', async () => {
     const { ctx } = await setup([rule('pin', { events: [ev('PIN', 'GLOW-NOVIEW', 1)] })]);
     const r = await run(explainQueryRules as never, ctx, { phrase: 'lamp', limit: 2 });

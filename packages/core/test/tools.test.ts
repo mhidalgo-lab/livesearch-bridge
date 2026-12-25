@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
+import { LISTING_SCAN_CATALOG, PRODUCT_SEARCH_CATALOG } from '../src/livesearch/documents.ts';
 import { FakeLiveSearch, testScope } from './harness/index.ts';
 import { connect } from './helpers.ts';
 
@@ -431,6 +432,107 @@ describe('diagnose_facet', () => {
   });
 });
 
+describe('get_product with more attributes than the text shows', () => {
+  it('cuts the empty ones first and points to the structured result, not to paging', async () => {
+    const attributes = Object.fromEntries(
+      Array.from({ length: 110 }, (_, i) => [`attr_${i}`, i < 60 ? '' : `value-${i}`]),
+    );
+    const wide = {
+      sku: 'WIDE',
+      name: 'Wide',
+      type: 'simple' as const,
+      description: 'x',
+      visibility: 'Catalog, Search' as const,
+      inStock: true,
+      categories: ['camping'],
+      prices: { '0': 10 },
+      attributes,
+    };
+    const t = await connect(new FakeLiveSearch({ catalog: [wide] }));
+    const r = await t.call('get_product', { sku: 'WIDE' });
+    expect(r.text).toMatch(/Truncated: 100 of 110 attributes rows shown\. This tool is not paged/);
+    expect(r.text).not.toMatch(/nextCursor/);
+    expect(r.text).toContain('value-109');
+    expect(r.structured?.['attributes']).toHaveLength(110);
+  });
+});
+
+describe('category facet buckets', () => {
+  type Row = { check: string; status: string; detail: string };
+  const bucket = (
+    id: string,
+    title: string,
+    count: number | undefined,
+    name: string | null = 'Lighting',
+  ) => ({
+    __typename: 'CategoryView',
+    title,
+    id,
+    name,
+    count,
+  });
+  const withBuckets = (...buckets: unknown[]) =>
+    new FakeLiveSearch({ extraFacets: [{ title: 'Categories', attribute: 'categories', buckets }] });
+  const check = async (fake: FakeLiveSearch) => {
+    const t = await connect(fake);
+    const r = await t.call('diagnose_facet', { attribute: 'categories', value: 'camping/lighting' });
+    const items = (r.structured?.['items'] ?? []) as Row[];
+    return items.find((c) => c.check === 'count when filtering');
+  };
+
+  it('asks for the count and shows it with the id and name, and explains a shared path', async () => {
+    expect(PRODUCT_SEARCH_CATALOG.query).toMatch(/on CategoryView \{ id name count \}/);
+    const t = await connect(
+      withBuckets(bucket('7', 'camping/lighting', 4, null), bucket('9', 'camping/lighting', 3)),
+    );
+    for (const [tool, field] of [
+      ['get_facets', 'items'],
+      ['search_products', 'facets'],
+    ] as const) {
+      const r = await t.call(tool, tool === 'search_products' ? { include_facets: true } : {});
+      const rows = ((r.structured?.[field] ?? []) as Array<Record<string, unknown>>).filter(
+        (x) => x['attribute'] === 'categories',
+      );
+      expect(rows).toEqual([
+        { facet: 'Categories', attribute: 'categories', value: 'camping/lighting', count: 4, id: '7' },
+        {
+          facet: 'Categories',
+          attribute: 'categories',
+          value: 'camping/lighting',
+          count: 3,
+          name: 'Lighting',
+          id: '9',
+        },
+      ]);
+      expect(r.text).toMatch(/they are different categories/);
+    }
+  });
+
+  it('does not mention shared paths when there are none', async () => {
+    const t = await connect(withBuckets(bucket('7', 'camping/lighting', 7), bucket('8', 'camping/tents', 2)));
+    expect((await t.call('get_facets')).text).not.toMatch(/different categories/);
+  });
+
+  it('diagnose_facet compares the filter with the buckets of a path together', async () => {
+    // Seven products are in the lighting category of the synthetic store.
+    expect(await check(withBuckets(bucket('7', 'camping/lighting', 7)))).toMatchObject({ status: 'pass' });
+    expect(
+      await check(withBuckets(bucket('7', 'camping/lighting', 4), bucket('9', 'camping/lighting', 3))),
+    ).toMatchObject({ status: 'pass' });
+    const overlap = await check(
+      withBuckets(bucket('7', 'camping/lighting', 6), bucket('9', 'camping/lighting', 3)),
+    );
+    expect(overlap).toMatchObject({ status: 'pass', detail: expect.stringMatching(/fewer than the 9/) });
+    expect(await check(withBuckets(bucket('7', 'camping/lighting', 5)))).toMatchObject({ status: 'fail' });
+  });
+
+  it('diagnose_facet reports a bucket without a count as unknown, never as missing', async () => {
+    const r = await check(withBuckets(bucket('7', 'camping/lighting', undefined)));
+    expect(r?.status).toBe('unknown');
+    expect(r?.detail).not.toMatch(/no bucket/);
+  });
+});
+
 describe('scan_listing_quality', () => {
   type F = { kind: string; status: string; count: number; unchecked: number; examples: string[] };
   const findings = (r: { structured: Record<string, unknown> | undefined }) =>
@@ -449,13 +551,17 @@ describe('scan_listing_quality', () => {
     expect(f['no_image']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-NOIMG'] });
     expect(f['no_url']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-NOURL'] });
     expect(f['wrong_context']).toMatchObject({ status: 'found', count: 1, examples: ['GLOW-SEARCHONLY'] });
-    // The product without view data could not be checked for stock or visibility: it is not counted as fine.
-    expect(f['wrong_context']?.unchecked).toBe(1);
+    // Visibility comes from a filter, so it covers the product without view data; its stock could not be checked.
+    expect(f['wrong_context']?.unchecked).toBe(0);
     expect(f['out_of_stock_top']?.unchecked).toBe(1);
     expect(r.text).toMatch(/^Scanned 7 product\(s\) over 1 page\(s\)/);
     expect(r.text).toMatch(/diagnose_product_visibility/);
     expect(r.text).toContain('<untrusted-data');
-    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbCategories', 'LbListingScan']);
+    expect(fake.requests.map((q) => q.operationName)).toEqual([
+      'LbCategories',
+      'LbListingScan',
+      'LbProductProbe',
+    ]);
   });
 
   it('keeps SKUs out of the summary and notes', async () => {
@@ -487,7 +593,7 @@ describe('scan_listing_quality', () => {
     const ops = fake.requests.map((q) => q.operationName);
     expect(ops.filter((o) => o === 'LbListingScan')).toHaveLength(5);
     expect(ops).toContain('LbCategories');
-    expect(ops.length).toBeLessThanOrEqual(6);
+    expect(ops).toHaveLength(7);
   });
 
   it('stops at the last page', async () => {
@@ -495,7 +601,7 @@ describe('scan_listing_quality', () => {
     const t = await connect(fake);
     const r = await t.call('scan_listing_quality', { category_path: 'camping/lighting', pages: 5, limit: 4 });
     expect(r.structured?.['pagesRead']).toBe(2);
-    expect(fake.requests).toHaveLength(3);
+    expect(fake.requests).toHaveLength(4);
   });
 
   it('reports what the storefront endpoint does not return as unknown, not fine', async () => {
@@ -505,12 +611,27 @@ describe('scan_listing_quality', () => {
     const f = findings(r);
     expect(f['no_view_data']?.status).toBe('unknown');
     expect(f['out_of_stock_top']?.status).toBe('unknown');
-    expect(f['wrong_context']?.status).toBe('unknown');
+    expect(f['wrong_context']).toMatchObject({ status: 'found', examples: ['GLOW-SEARCHONLY'] });
     expect(f['no_price']).toMatchObject({ status: 'found', examples: ['GLOW-NOPRICE'] });
     expect(f['no_image']).toMatchObject({ status: 'found', examples: ['GLOW-NOIMG'] });
     expect(f['no_url']).toMatchObject({ status: 'found', examples: ['GLOW-NOURL'] });
     expect(r.text).toMatch(/reported as unknown/);
-    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbListingScanStorefront']);
+    expect(fake.requests.map((q) => q.operationName)).toEqual(['LbListingScanStorefront', 'LbProductProbe']);
+  });
+
+  it('never selects visibility, which the service cannot return, and says unknown when the filter fails', async () => {
+    expect(LISTING_SCAN_CATALOG.query).not.toMatch(/visibility/);
+    const fake = new FakeLiveSearch();
+    const answer = fake.fetch;
+    const failing = async (url: string, init: RequestInit) =>
+      String(init.body).includes('LbProductProbe')
+        ? new Response(JSON.stringify({ errors: [{ message: 'no' }] }), { status: 400 })
+        : answer(url, init);
+    const t = await connect(Object.assign(fake, { fetch: failing }));
+    const r = await t.call('scan_listing_quality', { category_path: 'camping/lighting' });
+    expect(r.isError).toBe(false);
+    expect(findings(r)['wrong_context']).toMatchObject({ status: 'unknown', count: 0, unchecked: 7 });
+    expect(findings(r)['no_price']?.status).toBe('found');
   });
 
   it('says so when nothing comes back', async () => {

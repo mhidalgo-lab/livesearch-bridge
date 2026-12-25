@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
 import { checkAttributes, toClauses } from '../../livesearch/filters.ts';
-import { facetRows } from '../../livesearch/normalize.ts';
+import { facetColumns, facetRows, sharedPathNotes } from '../../livesearch/normalize.ts';
 import { describeScope } from '../../livesearch/scope.ts';
-import { shapeResult } from '../../output/result.ts';
+import { ALL_ROWS_STRUCTURED, shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
   categoryPathArg,
@@ -52,6 +52,7 @@ export const getFacets: ToolDefinition = defineTool({
     const { rows, bucketsCut } = facetRows(data.productSearch?.facets);
     const facetCount = new Set(rows.map((r) => r.attribute)).size;
     if (bucketsCut > 0) notes.push(`${bucketsCut} bucket(s) beyond 50 per facet were left out.`);
+    notes.push(...sharedPathNotes(rows));
     if (facetCount === 0) {
       notes.push(
         'No facets came back. Facets appear only for attributes configured as facets in the Live Search admin, and only when the matching products have values for them.',
@@ -63,7 +64,7 @@ export const getFacets: ToolDefinition = defineTool({
       format: args.format,
       blocks: [
         ...category.blocks,
-        { source: 'facets', rows, columns: ['facet', 'attribute', 'value', 'count'] },
+        { source: 'facets', rows, columns: facetColumns(rows), cutHint: ALL_ROWS_STRUCTURED },
         ...(warnings.length > 0
           ? [{ source: 'upstream warnings', text: JSON.stringify(warnings, null, 1) }]
           : []),
@@ -71,6 +72,7 @@ export const getFacets: ToolDefinition = defineTool({
       structured: {
         scope: describeScope(scope),
         ...(typeof total === 'number' ? { totalCount: total } : {}),
+        ...category.structured,
         items: rows,
         ...(warnings.length > 0 ? { warnings } : {}),
       },

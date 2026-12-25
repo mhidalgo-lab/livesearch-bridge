@@ -163,6 +163,7 @@ export const compareSearchScopes: ToolDefinition = defineTool({
       blocks: [...category.blocks, { source: 'comparison', rows, columns: ['sku', ...labels] }],
       structured: {
         ...(byGroup ? { scope: (scopes[0] as (typeof scopes)[number]).name } : {}),
+        ...category.structured,
         targets: labels,
         totals: onlyIn,
         items: rows,

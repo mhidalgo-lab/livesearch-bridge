@@ -2,9 +2,12 @@
 // "What is wrong with this listing?" Reads a few pages of a phrase or category listing as a shopper in a scope and
 // customer group would get it, and counts what is broken. A fact the response does not carry is "unknown", never "fine".
 import { z } from 'zod';
+import type { ToolContext } from '../../context.ts';
+import { ErrorCode, isLbError } from '../../errors.ts';
+import type { SearchClauseInput } from '../../livesearch/documents.ts';
 import { toClauses } from '../../livesearch/filters.ts';
 import { productRow } from '../../livesearch/normalize.ts';
-import { describeScope } from '../../livesearch/scope.ts';
+import { type CommerceScope, describeScope } from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
@@ -18,6 +21,7 @@ import {
   scopeArg,
   withCategoryFilter,
 } from '../common.ts';
+import { probe } from '../probe.ts';
 import { runListingScan } from '../search/run.ts';
 
 /** "Near the top" for stock: the first this many positions of the listing. */
@@ -58,15 +62,33 @@ const input = z.object({
   format: formatArg,
 });
 
+/** The products of a listing whose visibility leaves `context` out (one request), or undefined when it cannot be asked. */
+async function wrongVisibility(
+  ctx: ToolContext,
+  scope: CommerceScope,
+  phrase: string,
+  filter: readonly SearchClauseInput[],
+  context: 'search' | 'catalog',
+): Promise<{ skus: ReadonlySet<string>; complete: boolean } | undefined> {
+  const values = [context === 'search' ? 'Catalog' : 'Search', 'Not Visible Individually'];
+  try {
+    const r = await probe(ctx, scope, phrase, [...filter, { attribute: 'visibility', in: values }], 100);
+    return { skus: new Set(r.skus), complete: r.total !== undefined && r.total <= r.skus.length };
+  } catch (error) {
+    if (!isLbError(error) || error.code === ErrorCode.BudgetExhausted) throw error;
+    return undefined;
+  }
+}
+
 export const scanListingQuality: ToolDefinition = defineTool({
   name: 'scan_listing_quality',
   title: 'Scan listing quality',
   description:
-    'Scan a search or category listing for quality problems: products without catalog view data, without a price for the customer group, out of stock near the top, without an image or URL, or visible in the wrong context. Returns findings with counts and example SKUs; facts the API does not return are reported as unknown. Use diagnose_product_visibility for one SKU and search_products to read the products themselves. Reads up to 5 pages in one call. Not paged. Cold call: up to 6 Live Search requests.',
+    'Scan a search or category listing for quality problems: products without catalog view data, without a price for the customer group, out of stock near the top, without an image or URL, or visible in the wrong context. Returns findings with counts and example SKUs; facts the API does not return are reported as unknown. Use diagnose_product_visibility for one SKU and search_products to read the products themselves. Reads up to 5 pages in one call. Not paged. Cold call: up to 7 Live Search requests.',
   kind: 'read',
   group: 'diagnostics',
-  // Up to 5 pages, plus the category tree when cold and category_path is a name.
-  cost: 6,
+  // Up to 5 pages and one visibility probe, plus the category tree when cold.
+  cost: 7,
   task: true,
   inputSchema: input,
   async handler(args, ctx) {
@@ -75,6 +97,8 @@ export const scanListingQuality: ToolDefinition = defineTool({
     const size = Math.min(args.limit, ctx.limits.maxRows);
     const withView = scope.api === 'catalog-service';
     const context: 'search' | 'catalog' = args.phrase.trim() === '' ? 'catalog' : 'search';
+    const filter = toClauses(category.filters);
+    const scannedSkus: Array<string | undefined> = [];
 
     const findings = new Map<Kind, Finding>(
       KINDS.map(({ kind }) => [kind, { kind, status: 'none', count: 0, unchecked: 0, examples: [] }]),
@@ -95,7 +119,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
     for (let page = 1; page <= args.pages; page++) {
       const { data, warnings: w } = await runListingScan(ctx, scope, {
         phrase: args.phrase,
-        filter: toClauses(category.filters),
+        filter,
         current_page: page,
         page_size: size,
       });
@@ -111,6 +135,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
         const row = productRow(item, position, withView);
         const view = item.productView ?? undefined;
         const sku = row.sku;
+        scannedSkus.push(sku);
 
         if (!withView) skipped('no_view_data');
         else if (row.viewMissing === true) hit('no_view_data', sku);
@@ -124,18 +149,19 @@ export const scanListingQuality: ToolDefinition = defineTool({
         if (!hasImage) hit('no_image', sku);
 
         if (!usable(view?.url ?? item.product?.canonical_url)) hit('no_url', sku);
-
-        const visibility = view?.visibility?.toLowerCase();
-        if (visibility === undefined || visibility === '') skipped('wrong_context');
-        else if (
-          /not visible/.test(visibility) ||
-          (/search|catalog/.test(visibility) && !visibility.includes(context))
-        )
-          hit('wrong_context', sku);
-        else if (!/search|catalog/.test(visibility)) skipped('wrong_context');
       }
       const totalPages = result?.page_info?.total_pages;
       if (items.length === 0 || (typeof totalPages === 'number' && page >= totalPages)) break;
+    }
+
+    // The service does not return a product's visibility, but it filters on it: ask for the listing's products whose
+    // visibility leaves this context out, and look for the scanned ones among them.
+    if (scanned > 0) {
+      const wrong = await wrongVisibility(ctx, scope, args.phrase, filter, context);
+      for (const sku of scannedSkus) {
+        if (sku !== undefined && wrong?.skus.has(sku)) hit('wrong_context', sku);
+        else if (wrong === undefined || sku === undefined || !wrong.complete) skipped('wrong_context');
+      }
     }
 
     for (const f of findings.values()) {
@@ -159,13 +185,13 @@ export const scanListingQuality: ToolDefinition = defineTool({
     }
     if (!withView) {
       notes.push(
-        'This scope uses the Live Search storefront endpoint, which returns no productView: catalog view data, stock and visibility are reported as unknown. Price, image and URL come from the product record.',
+        'This scope uses the Live Search storefront endpoint, which returns no productView: catalog view data and stock are reported as unknown. Price, image and URL come from the product record.',
       );
     }
     for (const f of all) {
       if (f.status === 'none' && f.unchecked > 0) {
         notes.push(
-          `${f.kind}: ${f.unchecked} of ${scanned} product(s) could not be checked for this (no view data), so "none" covers only the rest.`,
+          `${f.kind}: ${f.unchecked} of ${scanned} product(s) could not be checked for this, so "none" covers only the rest.`,
         );
       }
     }
@@ -203,6 +229,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
         scanned,
         pagesRead,
         ...(total === undefined ? {} : { totalCount: total }),
+        ...category.structured,
         topPositions: TOP_POSITIONS,
         findings: all,
         ...(warnings.length > 0 ? { warnings } : {}),

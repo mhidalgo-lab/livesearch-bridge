@@ -17,7 +17,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 | [`compare_search_scopes`](#compare_search_scopes) | diagnostics | 4 |
 | [`get_search_suggestions`](#get_search_suggestions) | search | 1 |
 | [`diagnose_facet`](#diagnose_facet) | diagnostics | 8 |
-| [`scan_listing_quality`](#scan_listing_quality) | diagnostics | 6 |
+| [`scan_listing_quality`](#scan_listing_quality) | diagnostics | 7 |
 | [`check_search_queries`](#check_search_queries) | search | 20 |
 | [`list_monitors`](#list_monitors) | search | 0 |
 | [`get_monitor_history`](#get_monitor_history) | search | 0 |
@@ -186,7 +186,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## scan_listing_quality
 
-**Scan listing quality.** Scan a search or category listing for quality problems: products without catalog view data, without a price for the customer group, out of stock near the top, without an image or URL, or visible in the wrong context. Returns findings with counts and example SKUs; facts the API does not return are reported as unknown. Use diagnose_product_visibility for one SKU and search_products to read the products themselves. Reads up to 5 pages in one call. Not paged. Cold call: up to 6 Live Search requests.
+**Scan listing quality.** Scan a search or category listing for quality problems: products without catalog view data, without a price for the customer group, out of stock near the top, without an image or URL, or visible in the wrong context. Returns findings with counts and example SKUs; facts the API does not return are reported as unknown. Use diagnose_product_visibility for one SKU and search_products to read the products themselves. Reads up to 5 pages in one call. Not paged. Cold call: up to 7 Live Search requests.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

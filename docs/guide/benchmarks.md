@@ -74,7 +74,7 @@ the benchmark covers the default tools, not the opt-in groups or the monitors.
 | `compare_search_scopes` | diagnostics | 4 | 2 |
 | `get_search_suggestions` | search | 1 | 1 |
 | `diagnose_facet` | diagnostics | 8 | 2 |
-| `scan_listing_quality` | diagnostics | 6 | 1 |
+| `scan_listing_quality` | diagnostics | 7 | 1 |
 | `check_search_queries` | search | 20 | 20 |
 | `list_monitors` | search | 0 | not measured |
 | `get_monitor_history` | search | 0 | not measured |

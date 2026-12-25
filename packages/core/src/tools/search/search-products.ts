@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
 import { checkAttributes, toClauses, toSort } from '../../livesearch/filters.ts';
-import { facetRows, productRow } from '../../livesearch/normalize.ts';
+import { facetColumns, facetRows, productRow, sharedPathNotes } from '../../livesearch/normalize.ts';
 import { describeScope, scopeFingerprint } from '../../livesearch/scope.ts';
 import { itemLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
@@ -105,6 +105,7 @@ export const searchProducts: ToolDefinition = defineTool({
         `${missingViews} item(s) came back without productView: the catalog view data for this scope is not indexed, or the scope (website, store, store view, customer group) does not match what was exported. Prices fall back to product.price_range.`,
       );
     }
+    if (facets) notes.push(...sharedPathNotes(facets.rows));
     if (facets && facets.bucketsCut > 0)
       notes.push(`${facets.bucketsCut} facet bucket(s) beyond 50 per facet were left out.`);
     if (warnings.length > 0)
@@ -129,7 +130,7 @@ export const searchProducts: ToolDefinition = defineTool({
               {
                 source: 'facets',
                 rows: facets.rows,
-                columns: ['facet', 'attribute', 'value', 'count'],
+                columns: facetColumns(facets.rows),
                 format: 'auto' as const,
               },
             ]
@@ -141,6 +142,7 @@ export const searchProducts: ToolDefinition = defineTool({
       structured: {
         scope: describeScope(scope),
         ...(total === undefined ? {} : { totalCount: total }),
+        ...category.structured,
         page,
         items: scope.storefront === undefined ? items : items.map((r, i) => withLink(r, rowLinks[i])),
         ...(Object.keys(links.structured).length === 0 ? {} : { links: links.structured }),

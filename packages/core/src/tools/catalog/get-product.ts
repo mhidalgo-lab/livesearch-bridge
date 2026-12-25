@@ -10,7 +10,7 @@ import {
 import { attributeRows, productRow } from '../../livesearch/normalize.ts';
 import { customerGroupHash, describeScope, groupLabel, type StoreScope } from '../../livesearch/scope.ts';
 import { itemLink } from '../../livesearch/storefront.ts';
-import { shapeResult } from '../../output/result.ts';
+import { ALL_ROWS_STRUCTURED, shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
   customerGroupArg,
@@ -114,9 +114,23 @@ export const getProduct: ToolDefinition = defineTool({
       format: args.format,
       blocks: [
         { source: 'product', rows: [row], columns: ['sku', 'name', 'type', 'price', 'regularPrice', 'url'] },
-        { source: 'attributes', rows: attributes, columns: ['name', 'label', 'value'] },
-        { source: 'options', rows: options, columns: ['option', 'optionId', 'value', 'valueId'] },
-        { source: 'images', rows: images, columns: ['url', 'label', 'roles'] },
+        {
+          source: 'attributes',
+          // Attributes with a value first, so that a long list loses its empty ones.
+          rows: [
+            ...attributes.filter((a) => a['value'] !== ''),
+            ...attributes.filter((a) => a['value'] === ''),
+          ],
+          columns: ['name', 'label', 'value'],
+          cutHint: ALL_ROWS_STRUCTURED,
+        },
+        {
+          source: 'options',
+          rows: options,
+          columns: ['option', 'optionId', 'value', 'valueId'],
+          cutHint: ALL_ROWS_STRUCTURED,
+        },
+        { source: 'images', rows: images, columns: ['url', 'label', 'roles'], cutHint: ALL_ROWS_STRUCTURED },
         ...(typeof description === 'string' ? [{ source: 'short description', text: description }] : []),
         ...(warnings.length > 0
           ? [{ source: 'upstream warnings', text: JSON.stringify(warnings, null, 1) }]

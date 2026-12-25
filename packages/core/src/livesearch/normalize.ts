@@ -82,6 +82,9 @@ export interface FacetRow {
   readonly attribute: string;
   readonly value: string;
   readonly count?: number;
+  /** Category buckets only: `value` is the URL path, which several categories can share. */
+  readonly name?: string;
+  readonly id?: string;
 }
 
 const MAX_BUCKETS_PER_FACET = 50;
@@ -107,11 +110,31 @@ export function facetRows(facets: readonly (Aggregation | null)[] | null | undef
           attribute: f.attribute ?? '',
           value,
           count: typeof b.count === 'number' ? b.count : undefined,
+          ...(b.__typename === 'CategoryView' ? { name: b.name ?? undefined, id: b.id ?? undefined } : {}),
         }) as FacetRow,
       );
     }
   }
   return { rows, bucketsCut };
+}
+
+/** Columns of a facet table: the category name and id only when a category bucket is there. */
+export const facetColumns = (rows: readonly FacetRow[]): string[] => [
+  'facet',
+  'attribute',
+  'value',
+  'count',
+  ...(rows.some((r) => r.id !== undefined) ? ['name', 'id'] : []),
+];
+
+/** Says that rows with the same path are different categories, when there are any. */
+export function sharedPathNotes(rows: readonly FacetRow[]): string[] {
+  const paths = rows.filter((r) => r.id !== undefined).map((r) => `${r.attribute}\n${r.value}`);
+  return new Set(paths).size === paths.length
+    ? []
+    : [
+        'Some category buckets have the same path: they are different categories (see id). A filter on the path matches the products of all of them; filter on categoryIds for one.',
+      ];
 }
 
 /** Attributes of a product view as `name`, `label`, `value` rows (values flattened to text). */

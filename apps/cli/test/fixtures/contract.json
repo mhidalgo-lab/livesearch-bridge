@@ -2049,6 +2049,19 @@
    "attribute": [
     "string"
    ],
+   "category": [
+    "absent",
+    "object"
+   ],
+   "category.input": [
+    "string"
+   ],
+   "category.name": [
+    "string"
+   ],
+   "category.path": [
+    "string"
+   ],
    "items": [
     "array"
    ],

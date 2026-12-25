@@ -88,7 +88,7 @@ export const whoami: ToolDefinition = defineTool({
               ? 'n/a (catalog view)'
               : s.admin === undefined
                 ? 'not set'
-                : `set (${s.admin.gateway} gateway)`,
+                : `set (${s.admin.gateway} gateway${s.admin.writes === true ? ', writes allowed' : ''})`,
           ...(s.storefront === undefined ? {} : { storefront: s.storefront.url }),
           default: name === ctx.scopes.defaultName,
         };

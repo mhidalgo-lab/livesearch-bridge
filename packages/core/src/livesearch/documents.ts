@@ -84,8 +84,6 @@ export interface ProductViewData {
   readonly inStock?: boolean | null;
   readonly addToCartAllowed?: boolean | null;
   readonly lowStock?: boolean | null;
-  /** Free text such as "Catalog, Search"; the listing scan reads it. */
-  readonly visibility?: string | null;
   readonly id?: string | null;
   readonly sku?: string | null;
   readonly name?: string | null;
@@ -204,7 +202,7 @@ query LbProductSearch($phrase: String!, $filter: [SearchClauseInput!], $sort: [P
         ... on ScalarBucket { id count }
         ... on RangeBucket { from to count }
         ... on StatsBucket { min max }
-        ... on CategoryView { name }
+        ... on CategoryView { id name count }
       }
     }
   }
@@ -308,7 +306,10 @@ const LISTING_PRICE_RANGE = `
           maximum_price { regular_price { value currency } final_price { value currency } }
         }`;
 
-/** The fields a quality scan reads per listed product: price, image, URL, stock and visibility. */
+/**
+ * The fields a quality scan reads per listed product: price, image, URL and stock. Not `visibility`: the service answers
+ * null and one error per product when it is selected (docs/RESEARCH.md §3), so the scan filters on it instead.
+ */
 export const LISTING_SCAN_CATALOG: GraphQLDocument<ProductSearchData, ProductSearchVariables> =
   defineDocument<ProductSearchData, ProductSearchVariables>(
     `
@@ -321,7 +322,7 @@ query LbListingScan($phrase: String!, $filter: [SearchClauseInput!], $sort: [Pro
         __typename sku name canonical_url image { url }${LISTING_PRICE_RANGE}
       }
       productView {
-        __typename id sku name url urlKey inStock visibility
+        __typename id sku name url urlKey inStock
         images { url }
         ... on SimpleProductView { price { final { amount { value currency } } regular { amount { value currency } } } }
         ... on ComplexProductView {

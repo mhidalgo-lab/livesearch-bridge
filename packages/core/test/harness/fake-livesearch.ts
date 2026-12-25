@@ -47,6 +47,8 @@ export interface FakeOptions {
   readonly categories?: readonly FakeCategory[];
   /** Attributes the search returns a facet for, in order; default: color and material (price is always there). */
   readonly facetAttributes?: readonly string[];
+  /** Facets added as they are after the others, e.g. category buckets. */
+  readonly extraFacets?: readonly unknown[];
   /** Options of the admin side (`/search-admin/graphql`, ADR-0020). */
   readonly admin?: FakeAdminOptions;
 }
@@ -251,6 +253,7 @@ export class FakeLiveSearch {
           return p.visibility;
         case 'inStock':
           return String(p.inStock);
+        case 'categories':
         case 'categoryPath':
           return [...p.categories];
         case 'price':
@@ -284,8 +287,9 @@ export class FakeLiveSearch {
     const filters = (vars['filter'] ?? []) as Clause[];
     const unknownAttr = filters.find(
       (f) =>
-        !['sku', 'visibility', 'inStock', 'categoryPath', 'categoryIds', 'price'].includes(f.attribute) &&
-        !FILTERABLE.some((a) => a.attribute === f.attribute),
+        !['sku', 'visibility', 'inStock', 'categories', 'categoryPath', 'categoryIds', 'price'].includes(
+          f.attribute,
+        ) && !FILTERABLE.some((a) => a.attribute === f.attribute),
     );
     if (unknownAttr) {
       return {
@@ -394,6 +398,7 @@ export class FakeLiveSearch {
                 },
               ],
             },
+            ...(this.#opts.extraFacets ?? []),
           ]
         : undefined;
     return {
@@ -457,7 +462,6 @@ export class FakeLiveSearch {
     };
     if (listing) {
       base['inStock'] = p.inStock;
-      base['visibility'] = p.visibility;
       base['images'] = p.noImage ? [] : [{ url: `https://media.example.test/${p.sku}.jpg` }];
     }
     if (p.type === 'simple') base['price'] = { final: amount, regular: amount };

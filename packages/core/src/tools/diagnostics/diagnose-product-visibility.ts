@@ -81,7 +81,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     const exists = await ask(() => probe(ctx, scope, '', [sku]));
     if ('error' in exists) {
       unknown('indexed in this scope', exists);
-      return finish(ctx, scope, args.sku, checks, category.notes, category.blocks);
+      return finish(ctx, scope, args.sku, checks, category.notes, category);
     }
     const found = (exists.total ?? exists.skus.length) > 0;
     checks.push({
@@ -116,7 +116,7 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
           ...category.notes,
           'Likely causes when a SKU is not indexed: the SKU is misspelled (matching is exact); the product is disabled, or not assigned to this website; catalog data has not been synced yet (check the commerce data export and its cron jobs); the store or store view code of this scope is wrong; or the product is hidden for this customer group.',
         ],
-        category.blocks,
+        category,
       );
     }
 
@@ -287,18 +287,10 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     const page = pageLinks(scope, args.phrase ?? '', args.category_path, category.path);
     // The product link may carry upstream text (the URL): structured content only.
     const product = productLink(scope.storefront, { url: exists.firstUrl, sku: args.sku });
-    return finish(
-      ctx,
-      scope,
-      args.sku,
-      checks,
-      [...category.notes, ...page.notes, ...adminNotes],
-      category.blocks,
-      {
-        ...page.structured,
-        ...(product === undefined ? {} : { product }),
-      },
-    );
+    return finish(ctx, scope, args.sku, checks, [...category.notes, ...page.notes, ...adminNotes], category, {
+      ...page.structured,
+      ...(product === undefined ? {} : { product }),
+    });
   },
 });
 
@@ -307,8 +299,8 @@ async function finish(
   scope: CommerceScope,
   sku: string,
   checks: Check[],
-  extra: string[] = [],
-  extraBlocks: ReadonlyArray<{ source: string; rows: Record<string, unknown>[]; columns: string[] }> = [],
+  extra: string[],
+  category: Pick<Awaited<ReturnType<typeof withCategoryFilter>>, 'blocks' | 'structured'>,
   links: Record<string, string> = {},
 ) {
   const failed = checks.filter((c) => c.status === 'fail');
@@ -328,12 +320,13 @@ async function finish(
     notes,
     // The SKU is caller input echoed back: it goes in the data block, not the summary.
     blocks: [
-      ...extraBlocks,
+      ...category.blocks,
       { source: 'checks', rows: checks.map((c) => ({ ...c, sku })), columns: ['check', 'status', 'detail'] },
     ],
     structured: {
       scope: describeScope(scope),
       sku,
+      ...category.structured,
       verdict,
       items: checks,
       ...(Object.keys(links).length === 0 ? {} : { links }),

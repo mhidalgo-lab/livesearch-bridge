@@ -120,6 +120,31 @@ describe('category names wherever a category path is taken', () => {
     expect(resolveInTree(nodes, 'hiking/boots')).toMatchObject({ path: 'hiking/boots', how: 'as-given' });
   });
 
+  it('takes a name several categories share when they have the same path', () => {
+    const twin = { ...(nodes.find((n) => n.path === 'camping/tents') as (typeof nodes)[number]), id: 'twin' };
+    expect(resolveInTree([...nodes, twin], 'tents')).toMatchObject({ path: 'camping/tents', how: 'name' });
+  });
+
+  it('puts the resolved category in the structured result too', async () => {
+    const t = await connect();
+    const category = { input: 'Camp Kitchen', path: 'camping/cooking', name: 'Camp Kitchen' };
+    for (const [tool, args] of [
+      ['search_products', {}],
+      ['get_facets', {}],
+      ['scan_listing_quality', {}],
+      ['diagnose_facet', { attribute: 'material' }],
+      ['diagnose_product_visibility', { sku: 'MUG-STEEL' }],
+      ['compare_search_scopes', { customer_groups: ['0', '2'] }],
+    ] as const) {
+      const r = await t.call(tool, { ...args, category_path: 'Camp Kitchen' });
+      expect(r.structured?.['category'], tool).toEqual(category);
+    }
+    const listed = await t.call('list_categories', { parent_path: 'Camp Kitchen' });
+    expect(listed.structured?.['category']).toEqual(category);
+    const exact = await t.call('search_products', { category_path: 'camping/cooking' });
+    expect(exact.structured).not.toHaveProperty('category');
+  });
+
   it('search_products takes a category name and shows the path it used', async () => {
     const t = await connect();
     const r = await t.call('search_products', { category_path: 'Camp Kitchen' });

@@ -161,7 +161,7 @@ export function trimSlashes(value: string): string {
 /**
  * Pure resolution over a tree: exact path, then case-insensitive path, then exact name, then a unique partial match
  * (a path ending in the value; for a value without a slash, also a name or path containing it).
- * Several candidates at the first step that has any give LB_AMBIGUOUS; none give LB_NOT_FOUND unless the value is
+ * Several candidate paths at the first step that has any give LB_AMBIGUOUS; none give LB_NOT_FOUND unless the value is
  * path-shaped, in which case it is used as given.
  */
 export function resolveInTree(nodes: readonly CategoryNode[], value: string): ResolvedCategory {
@@ -183,7 +183,8 @@ export function resolveInTree(nodes: readonly CategoryNode[], value: string): Re
   }
   for (const [how, test] of steps) {
     const matches = nodes.filter((n, i) => n.path !== '' && test(n, i));
-    if (matches.length === 1) {
+    // Categories can share a path (docs/RESEARCH.md §3), and a path is all a search takes: one path is one answer.
+    if (matches.length > 0 && matches.every((m) => m.path === matches[0]?.path)) {
       const m = matches[0] as CategoryNode;
       return { path: m.path, how, match: { path: m.path, name: m.name } };
     }
@@ -250,10 +251,13 @@ export function categoryResolutionOutput(
 ): {
   notes: string[];
   blocks: Array<{ source: string; rows: Record<string, unknown>[]; columns: string[] }>;
+  /** The same fact for `structuredContent`: `category`, or nothing when the input was used as it is. */
+  structured: { category?: { input: string; path: string; name: string } };
 } {
-  if (resolved === undefined) return { notes: [], blocks: [] };
+  if (resolved === undefined) return { notes: [], blocks: [], structured: {} };
   const notes = resolved.note === undefined ? [] : [resolved.note];
-  if (resolved.how === 'as-given' || resolved.path === input) return { notes, blocks: [] };
+  if (resolved.how === 'as-given' || resolved.path === input) return { notes, blocks: [], structured: {} };
+  const category = { input, path: resolved.path, name: resolved.match?.name ?? '' };
   notes.push(
     resolved.how === 'path'
       ? 'category_path matched a category path in another letter case; the category block shows the path used.'
@@ -264,9 +268,10 @@ export function categoryResolutionOutput(
     blocks: [
       {
         source: 'category',
-        rows: [{ input, path: resolved.path, name: resolved.match?.name ?? '' }],
+        rows: [category],
         columns: ['input', 'path', 'name'],
       },
     ],
+    structured: { category },
   };
 }

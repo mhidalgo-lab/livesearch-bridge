@@ -17,7 +17,7 @@ import {
   SYSTEM_SORT_ATTRIBUTES,
   toClauses,
 } from '../../livesearch/filters.ts';
-import { attributeRows, facetRows } from '../../livesearch/normalize.ts';
+import { attributeRows, facetColumns, facetRows } from '../../livesearch/normalize.ts';
 import { type CommerceScope, describeScope } from '../../livesearch/scope.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
@@ -116,7 +116,7 @@ export const diagnoseFacet: ToolDefinition = defineTool({
 
     // 2. Facets returned for the phrase or category.
     let bucketCount: number | undefined;
-    let valueBucket: { value: string; count: number | undefined } | undefined;
+    let valueBucket: { value: string; count: number | undefined; buckets: number } | undefined;
     const search = await ask(() =>
       runProductSearch(ctx, scope, { phrase: args.phrase, filter: base, page_size: 1 }),
     );
@@ -147,19 +147,26 @@ export const diagnoseFacet: ToolDefinition = defineTool({
         });
         blocks.push({
           source: 'facet buckets',
-          rows: own.map((r) => ({ facet: r.facet, value: r.value, count: r.count ?? '' })),
-          columns: ['facet', 'value', 'count'],
+          rows: own.map((r) => ({ ...r, count: r.count ?? '' })),
+          columns: facetColumns(own).filter((c) => c !== 'attribute'),
         });
         if (args.value !== undefined) {
           const wanted = args.value;
           const exact = own.find((r) => r.value === wanted);
           const loose = exact ?? own.find((r) => r.value.toLowerCase() === wanted.toLowerCase());
           if (loose !== undefined) {
-            valueBucket = { value: loose.value, count: loose.count };
+            // Categories can share a path: a filter on the path matches the products of all of them (docs/RESEARCH.md §3).
+            const same = own.filter((r) => r.value === loose.value);
+            const counts = same.map((r) => r.count).filter((c) => c !== undefined);
+            valueBucket = {
+              value: loose.value,
+              count: counts.length === same.length ? counts.reduce((a, b) => a + b, 0) : undefined,
+              buckets: same.length,
+            };
             checks.push({
               check: 'value among the buckets',
               status: 'pass',
-              detail: `bucket "${loose.value}" with count ${loose.count ?? 'unknown'}${exact === undefined ? ' (matched ignoring case: the filter value must be written exactly as the bucket)' : ''}`,
+              detail: `bucket "${loose.value}" with count ${valueBucket.count ?? 'unknown'}${same.length > 1 ? ` (${same.length} categories share this path; their counts are added)` : ''}${exact === undefined ? ' (matched ignoring case: the filter value must be written exactly as the bucket)' : ''}`,
             });
           } else if (capped) {
             checks.push({
@@ -201,14 +208,25 @@ export const diagnoseFacet: ToolDefinition = defineTool({
       if ('error' in filtered) unknown('count when filtering', filtered);
       else {
         const n = filtered.total ?? filtered.skus.length;
-        if (valueBucket?.count !== undefined) {
+        if (valueBucket !== undefined && valueBucket.count === undefined) {
           checks.push({
             check: 'count when filtering',
-            status: n === valueBucket.count ? 'pass' : 'fail',
+            status: 'unknown',
+            detail: `${n} product(s) with the value; its bucket came back without a count, so there is nothing to compare`,
+          });
+        } else if (valueBucket?.count !== undefined) {
+          // A product in two categories with the same path is in both buckets, but the filter finds it once.
+          const agrees =
+            n === valueBucket.count || (valueBucket.buckets > 1 && n > 0 && n < valueBucket.count);
+          checks.push({
+            check: 'count when filtering',
+            status: agrees ? 'pass' : 'fail',
             detail:
               n === valueBucket.count
                 ? `${n} product(s) with the value, the same as the bucket count`
-                : `${n} product(s) with the value, but the bucket says ${valueBucket.count}: counts can differ when the facet is computed over a different set, or the index changed between the two requests`,
+                : agrees
+                  ? `${n} product(s) with the value, fewer than the ${valueBucket.count} of its buckets together: a product can be in several categories that share the path`
+                  : `${n} product(s) with the value, but the bucket says ${valueBucket.count}: counts can differ when the facet is computed over a different set, or the index changed between the two requests`,
           });
         } else {
           checks.push({
@@ -241,7 +259,7 @@ export const diagnoseFacet: ToolDefinition = defineTool({
     if (resultTotal === undefined && !('error' in search)) {
       notes.push('The search did not report a total count, so counts were not compared with it.');
     }
-    return finish(ctx, scope, attribute, checks, notes, blocks);
+    return finish(ctx, scope, attribute, checks, notes, blocks, category.structured);
   },
 });
 
@@ -425,6 +443,7 @@ function finish(
   blocks: Array<
     { source: string; rows: Record<string, unknown>[]; columns: string[] } | { source: string; text: string }
   >,
+  extra: Readonly<Record<string, unknown>>,
 ) {
   const failed = checks.filter((c) => c.status === 'fail');
   const unknown = checks.filter((c) => c.status === 'unknown');
@@ -449,6 +468,6 @@ function finish(
       },
       ...blocks,
     ],
-    structured: { scope: describeScope(scope), attribute, verdict, items: checks },
+    structured: { scope: describeScope(scope), attribute, ...extra, verdict, items: checks },
   });
 }

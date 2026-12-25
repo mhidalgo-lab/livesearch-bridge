@@ -6,7 +6,7 @@ import {
   SYSTEM_SORT_ATTRIBUTES,
 } from '../../livesearch/filters.ts';
 import { describeScope } from '../../livesearch/scope.ts';
-import { shapeResult } from '../../output/result.ts';
+import { ALL_ROWS_STRUCTURED, shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { formatArg, resolveScope, scopeArg } from '../common.ts';
 
@@ -53,7 +53,14 @@ export const listSearchAttributes: ToolDefinition = defineTool({
       summary: `${metadata.filterable.length} filterable and ${metadata.sortable.length} sortable attribute(s) in scope "${scope.name}"; ${rows.length} shown.`,
       notes,
       format: args.format,
-      blocks: [{ source: 'attribute metadata', rows, columns: ['use', 'attribute', 'label', 'numeric'] }],
+      blocks: [
+        {
+          source: 'attribute metadata',
+          rows,
+          columns: ['use', 'attribute', 'label', 'numeric'],
+          cutHint: ALL_ROWS_STRUCTURED,
+        },
+      ],
       structured: { scope: describeScope(scope), items: rows },
     });
   },

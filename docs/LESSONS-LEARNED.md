@@ -233,3 +233,12 @@ warns.
 overlap but differ in fields, headers and what they can answer at all. Make the kind part of each document's
 contract (the schema test), refuse unsupported tools before any request, and say why. *Applied:*
 `schema-contract.test.ts`, `requireCategoryApi`, the optimizer refusals.
+
+**L-106 A field in the schema is not a field that answers.** `visibility` passes validation, then fails for every
+product at run time, and a check built on it was always "unknown". The fake returned it, so no test noticed. Make the
+fake as poor as the service, and read tool results from a real data space, not only their shape. *Applied:*
+`scan_listing_quality` filters on visibility; the fake listing leaves it out.
+
+**L-107 A path does not name one category.** Two categories can share a URL path. Show the id beside the path, and
+compare a path filter with all buckets of that path together. *Applied:* `facetRows`, `diagnose_facet`,
+`resolveInTree`.

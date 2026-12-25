@@ -107,7 +107,8 @@ describe('tasks on the team server', () => {
 
   it('is counted against the quota of the grant, and stops when it is used up', async () => {
     await start();
-    await h.storage.updateGrant('gr_ws_u1', { dailyQuota: 1 }, noAudit());
+    // One scan is two requests: the page and the visibility filter.
+    await h.storage.updateGrant('gr_ws_u1', { dailyQuota: 2 }, noAudit());
     const scan = { ...SCAN, arguments: { phrase: 'tent', pages: 1 } };
     expect((await settled(await createTask(scan))).result.isError).not.toBe(true);
     const refused = await settled(await createTask({ ...scan, arguments: { phrase: 'lamp', pages: 1 } }));
@@ -115,7 +116,7 @@ describe('tasks on the team server', () => {
     expect(refused.result.isError).toBe(true);
     expect(refused.result.content[0].text).toContain('LB_BUDGET_EXHAUSTED');
     const day = new Date(h.clock.now()).toISOString().slice(0, 10);
-    expect(await h.storage.getUsageToday('ws_ws', 'u1', day)).toMatchObject({ grant: 1 });
+    expect(await h.storage.getUsageToday('ws_ws', 'u1', day)).toMatchObject({ grant: 2 });
   });
 
   it('is found by its creator only: same answer for another user, token, workspace or unknown id', async () => {

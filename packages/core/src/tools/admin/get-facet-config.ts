@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ErrorCode, isLbError } from '../../errors.ts';
 import { ATTRIBUTE_RE } from '../../livesearch/filters.ts';
 import { describeScope, requireAdminScope } from '../../livesearch/scope.ts';
-import { shapeResult } from '../../output/result.ts';
+import { ALL_ROWS_STRUCTURED, shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { formatArg, resolveScope, scopeArg } from '../common.ts';
 import {
@@ -150,11 +150,13 @@ export const getFacetConfig: ToolDefinition = defineTool({
             'match',
             'finding',
           ],
+          cutHint: ALL_ROWS_STRUCTURED,
         },
         {
           source: 'filterable attributes without a facet',
           rows: unfaceted,
           columns: ['attribute', 'label', 'dataType'],
+          cutHint: ALL_ROWS_STRUCTURED,
         },
       ],
       structured: {

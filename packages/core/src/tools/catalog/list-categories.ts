@@ -138,6 +138,7 @@ export const listCategories: ToolDefinition = defineTool({
         scope: describeScope(scope),
         totalCount: rows.length,
         treeSize: tree.nodes.length,
+        ...resolution.structured,
         partial: tree.rowsCut > 0,
         page,
         items,

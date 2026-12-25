@@ -110,6 +110,8 @@ export function adminTransport(ctx: ToolContext, scope: AdminScope): Transport {
     limiterId: adminCredentialId(scope),
     hints: {
       timeout: 'Try again, or ask for a shorter time window.',
+      tooLarge:
+        'The admin API returns whole lists, so a lower limit does not help. For merchandising rules, use kind search.',
       redirect: 'Check LB_ADMIN_GATEWAY: the endpoint is chosen from it.',
       status: 'Run whoami to check the scope (environment id, store codes, admin gateway) this server uses.',
     },

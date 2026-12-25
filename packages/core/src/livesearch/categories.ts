@@ -248,6 +248,7 @@ export async function resolveCategoryPath(
 export function categoryResolutionOutput(
   input: string,
   resolved: ResolvedCategory | undefined,
+  argument = 'category_path',
 ): {
   notes: string[];
   blocks: Array<{ source: string; rows: Record<string, unknown>[]; columns: string[] }>;
@@ -260,8 +261,8 @@ export function categoryResolutionOutput(
   const category = { input, path: resolved.path, name: resolved.match?.name ?? '' };
   notes.push(
     resolved.how === 'path'
-      ? 'category_path matched a category path in another letter case; the category block shows the path used.'
-      : 'category_path was resolved from a category name or partial path; the category block shows the path used.',
+      ? `${argument} matched a category path in another letter case; the category block shows the path used.`
+      : `${argument} was resolved from a category name or partial path; the category block shows the path used.`,
   );
   return {
     notes,

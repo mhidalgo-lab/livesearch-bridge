@@ -6,7 +6,14 @@
 export type ChangeTarget =
   | { readonly kind: 'synonyms' }
   | { readonly kind: 'search-rules' }
-  | { readonly kind: 'category-rule'; readonly categoryId: string; readonly path: string };
+  | {
+      readonly kind: 'category-rule';
+      readonly categoryId: string;
+      /** The service's own path (1/2/10), which `categoryRuleDetail` takes. */
+      readonly path: string;
+      /** The storefront path (camping/tents), for people and for browsing. Absent in changes stored before it. */
+      readonly urlPath?: string;
+    };
 
 /** One synonym group or rule in the service's input shape (what a mutation sends), without null fields. */
 export type WriteItem = Readonly<Record<string, unknown>>;

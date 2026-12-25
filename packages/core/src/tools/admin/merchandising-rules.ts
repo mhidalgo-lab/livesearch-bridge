@@ -7,6 +7,7 @@ import type { ToolContext } from '../../context.ts';
 import { ErrorCode, LbError } from '../../errors.ts';
 import { queryAdmin } from '../../graphql/admin-client.ts';
 import { defineDocument } from '../../graphql/document.ts';
+import { trimSlashes } from '../../livesearch/categories.ts';
 import {
   type AdminScope,
   describeScope,
@@ -97,9 +98,15 @@ const QUERY_RULES_DOCUMENT = defineDocument<QueryRulesData, Record<string, never
 const CATEGORY_RULE_FIELDS =
   'ruleId rankingType trendingWindow applyToSubcategories parentRuleId ruleUpdated categoryId categoryName level urlPath path rankingBoost';
 
+/**
+ * The service always returns every category of the store view, with or without a rule: 6.4 MB was seen for 22,000
+ * categories, so these lists get the same cap as the storefront category tree.
+ */
+export const CATEGORY_LIST_MAX_BYTES: number = 12 * 1024 * 1024;
+
 const CATEGORY_RULES_DOCUMENT = defineDocument<CategoryRulesData, Record<string, never>>(
   `query LbAdminCategoryRules { categoryRules { categoryRules { ${CATEGORY_RULE_FIELDS} } } }`,
-  { api: 'admin' },
+  { api: 'admin', maxResponseBytes: CATEGORY_LIST_MAX_BYTES },
 );
 
 const CATEGORY_RULE_DETAIL_DOCUMENT = defineDocument<CategoryRuleDetailData, { path: string }>(
@@ -448,11 +455,34 @@ const getInput = z.object({
     .regex(/^[^\u0000-\u001f\u007f]+$/, 'a category path such as camping/tents')
     .optional()
     .describe(
-      'Category path of a category rule, as list_merchandising_rules shows it (e.g. "camping/tents").',
+      'Category URL path of a category rule (e.g. "camping/tents"), or its path as list_merchandising_rules shows it.',
     ),
   scope: scopeArg,
   format: formatArg,
 });
+
+/**
+ * The service's own path (such as 1/2/10) for a category URL path: `categoryRuleDetail` answers null for anything
+ * else. Categories can share a URL path; the one with a rule is meant.
+ */
+async function findRulePath(ctx: ToolContext, admin: AdminScope, input: string): Promise<string> {
+  const wanted = trimSlashes(input);
+  const { data } = await queryAdmin(ctx, admin, CATEGORY_RULES_DOCUMENT, {}, { cache: false });
+  const hits = (data.categoryRules?.categoryRules ?? []).filter(
+    (c): c is RawCategoryRule => c !== null && (c.path === wanted || c.urlPath === wanted),
+  );
+  if (hits.length === 0)
+    throw new LbError(ErrorCode.NotFound, `No category has that path in scope "${admin.name}".`, {
+      hint: 'list_categories shows the URL paths, list_merchandising_rules with kind category the rules.',
+    });
+  const withRule = hits.filter((c) => c.ruleId !== null && c.ruleId !== '');
+  if (withRule.length > 1)
+    throw new LbError(ErrorCode.Ambiguous, 'Several categories with a rule share that URL path.', {
+      hint: 'Pass the path that list_merchandising_rules with kind category shows for the rule you want.',
+    });
+  const hit = withRule[0] ?? hits[0];
+  return hit?.path || wanted;
+}
 
 export const getMerchandisingRule: ToolDefinition = defineTool({
   name: 'get_merchandising_rule',
@@ -461,8 +491,8 @@ export const getMerchandisingRule: ToolDefinition = defineTool({
     'Get one merchandising rule in full, by search rule id or category path: conditions, SKU actions with slots, timeframe, status and ranking boost. Use list_merchandising_rules to find ids and paths. Not paged.',
   kind: 'read',
   group: 'admin',
-  // queryRules (the service has no single-rule query) or one categoryRuleDetail.
-  cost: 1,
+  // queryRules (the service has no single-rule query), or categoryRules to find the path and one categoryRuleDetail.
+  cost: 2,
   inputSchema: getInput,
   async handler(args, ctx) {
     const scope = resolveScope(ctx, args);
@@ -484,7 +514,7 @@ export const getMerchandisingRule: ToolDefinition = defineTool({
         ctx,
         admin,
         CATEGORY_RULE_DETAIL_DOCUMENT,
-        { path: args.category_path as string },
+        { path: await findRulePath(ctx, admin, args.category_path as string) },
         { cache: false },
       );
       if (data.categoryRuleDetail === null)

@@ -140,6 +140,8 @@ describe('category names wherever a category path is taken', () => {
       expect(r.structured?.['category'], tool).toEqual(category);
     }
     const listed = await t.call('list_categories', { parent_path: 'Camp Kitchen' });
+    expect(listed.text).toContain('parent_path was resolved');
+    expect(listed.text).not.toContain('category_path');
     expect(listed.structured?.['category']).toEqual(category);
     const exact = await t.call('search_products', { category_path: 'camping/cooking' });
     expect(exact.structured).not.toHaveProperty('category');

@@ -12,6 +12,7 @@ import type { ToolDefinition } from '../../tool.ts';
 import { defineWriteTool } from '../../writes/define.ts';
 import { readTarget } from '../../writes/state.ts';
 import type { ChangePlan, ChangeTarget, WriteItem } from '../../writes/types.ts';
+import { CATEGORY_LIST_MAX_BYTES } from '../admin/merchandising-rules.ts';
 import { sameSku } from '../admin/rule-judge.ts';
 import { actionsArg, checkActions, eventsOf, type Lookup, livePreview, toEvent } from './rule-parts.ts';
 
@@ -27,6 +28,7 @@ const FIND_CATEGORY = defineDocument<
   Record<string, never>
 >('query LbWriteFindCategory { categoryRules { categoryRules { categoryId path urlPath parentRuleId } } }', {
   api: 'admin',
+  maxResponseBytes: CATEGORY_LIST_MAX_BYTES,
 });
 
 const categoryArg = z
@@ -43,12 +45,12 @@ type CategoryTarget = Extract<ChangeTarget, { kind: 'category-rule' }>;
 async function findCategory(ctx: ToolContext, scope: AdminScope, input: string): Promise<CategoryTarget> {
   const wanted = trimSlashes(input);
   const { data, warnings } = await queryAdmin(ctx, scope, FIND_CATEGORY, {}, { cache: false });
-  const hits = new Map<string, string>();
+  const hits = new Map<string, Pick<CategoryTarget, 'path' | 'urlPath'>>();
   let inherited = false;
   for (const c of data.categoryRules?.categoryRules ?? []) {
     const path = c?.path || c?.urlPath;
     if (c?.categoryId && path && (c.path === wanted || c.urlPath === wanted)) {
-      hits.set(c.categoryId, path);
+      hits.set(c.categoryId, { path, ...(c.urlPath ? { urlPath: c.urlPath } : {}) });
       // The rule detail is empty for a category without a rule of its own, so only this list shows inheritance.
       if (c.parentRuleId) inherited = true;
     }
@@ -66,7 +68,7 @@ async function findCategory(ctx: ToolContext, scope: AdminScope, input: string):
     throw new LbError(ErrorCode.WriteRefused, 'This category takes its rule from a parent category.', {
       hint: 'What a rule of its own does to that is not known, so it is read-only here. Change it in the Commerce admin.',
     });
-  return { kind: 'category-rule', categoryId: hit[0], path: hit[1] };
+  return { kind: 'category-rule', categoryId: hit[0], ...hit[1] };
 }
 
 /** One browse of the category, in its own order. */
@@ -86,7 +88,7 @@ async function preview(
   before: WriteItem | null,
   after: WriteItem | null,
 ): Promise<Pick<ChangePlan, 'preview' | 'notes'>> {
-  return livePreview(ctx, scope, browse(target.path), eventsOf(before), eventsOf(after));
+  return livePreview(ctx, scope, browse(target.urlPath ?? target.path), eventsOf(before), eventsOf(after));
 }
 
 export const setCategoryRule: ToolDefinition = defineWriteTool({

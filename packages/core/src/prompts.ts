@@ -177,7 +177,7 @@ export const PROMPT_MANIFEST: readonly PromptDefinition[] = Object.freeze([
         a['sku'] ? `SKU that should carry the value: ${q(a['sku'])}.` : '',
         scopeSentence(a),
         'Call diagnose_facet with these values. If the attribute is not found, call list_search_attributes and look for a close match before concluding anything.',
-        'Explain what each check found in plain words: is the attribute filterable and in the metadata, does the facet come back for this phrase or category, and does the SKU carry the value. Facet configuration cannot be read with the storefront key: say so and point to the commerce admin instead of guessing.',
+        'Explain what each check found in plain words: is the attribute filterable and in the metadata, does the facet come back for this phrase or category, and does the SKU carry the value. Report the facet configuration when the result has a check for it. When its notes say that it was not read, say so and point to the commerce admin instead of guessing.',
         DATA_RULE,
       ]
         .filter(Boolean)
@@ -228,7 +228,7 @@ export const PROMPT_MANIFEST: readonly PromptDefinition[] = Object.freeze([
         a['phrase'] ? `Search phrase: ${q(a['phrase'])}.` : '',
         a['category_path'] ? `Category path: ${q(a['category_path'])}.` : '',
         `Target A: ${JSON.stringify(first)}. Target B: ${JSON.stringify(second)}. A missing field means the default.`,
-        'Call compare_search_scopes with compare set to [A, B] (and phrase and category_path as above).',
+        'Call compare_search_scopes with compare set to [A, B] (and phrase and category_path as above). A cell such as ">20" means that the list was cut there and the SKU may rank lower: call it again with limit 50 before you say that a SKU is missing, and call what is still cut unconfirmed.',
         'Explain the differences: SKUs that appear on one side only, position changes, and the likely cause for each (customer group visibility or price rules, store view assignment, catalog sync, category permissions). Say what to check next when the cause cannot be told from the result.',
         DATA_RULE,
       ]

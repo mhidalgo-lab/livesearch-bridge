@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "fast-check": "4.11.1",
-    "tsdown": "0.23.10"
+    "tsdown": "0.23.12"
   },
   "dependencies": {
     "@livesearch-bridge/core": "workspace:*",

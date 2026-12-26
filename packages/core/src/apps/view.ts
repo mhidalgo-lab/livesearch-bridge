@@ -84,17 +84,18 @@ export const VIEW_SCRIPT: string = `
     var targets = list(data.targets).slice(0, 3).map(text);
     var totals = list(data.totals).filter(isObject);
     var max = highest(totals, 'total');
-    table('Results per target', ['Target', 'Total', 'Only here', 'Total, compared'], totals.map(function (t) {
-      return [el('td', t.target), el('td', t.total, 'n'), el('td', t.onlyHere, 'n'), bar(number(t.total), max)];
+    table('Results per target', ['Target', 'Total', 'Only here', 'Unconfirmed', 'Total, compared'], totals.map(function (t) {
+      return [el('td', t.target), el('td', t.total, 'n'), el('td', t.onlyHere, 'n'), el('td', t.unconfirmed, 'n'), bar(number(t.total), max)];
     }));
     var rows = list(data.items).filter(isObject).map(function (r) {
       var first = r[targets[0]];
       var cells = [el('td', r.sku)];
       targets.forEach(function (name, i) {
         var rank = Object.prototype.hasOwnProperty.call(r, name) ? r[name] : '-';
-        var shown = typeof rank === 'number' ? String(rank) : 'not shown';
+        var shown = typeof rank === 'number' ? String(rank) : rank === '-' ? 'not shown' : text(rank);
         if (i > 0 && typeof rank === 'number') {
-          if (typeof first !== 'number') shown += ' (not in the first target)';
+          if (first === '-') shown += ' (not in the first target)';
+          else if (typeof first !== 'number') shown += ' (first target: ' + text(first) + ')';
           else if (first !== rank) shown += first > rank ? ' (' + (first - rank) + ' higher)' : ' (' + (rank - first) + ' lower)';
           else shown += ' (same)';
         }
@@ -170,7 +171,7 @@ export const VIEW_SCRIPT: string = `
 })();
 `;
 
-export const VIEW_SCRIPT_HASH: string = 'sha256-RXp+XIZUE7+8JxZ1+pVAWPyUA2bTsnAhpWfKY9a3AYw=';
+export const VIEW_SCRIPT_HASH: string = 'sha256-sVZRps30hyQoh1cmv47cm0+pbNsd1IjZeZsZj/k5mAI=';
 export const VIEW_STYLE_HASH: string = 'sha256-0e3ZgTKVqQMO598+Y3HUOBUrFcje8dWDAZJMogjxi2k=';
 
 export const VIEW_CSP: string = `default-src 'none'; script-src '${VIEW_SCRIPT_HASH}'; style-src '${VIEW_STYLE_HASH}'; base-uri 'none'; form-action 'none'`;

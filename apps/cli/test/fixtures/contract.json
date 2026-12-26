@@ -1790,6 +1790,9 @@
    ],
    "totals[].total": [
     "number"
+   ],
+   "totals[].unconfirmed": [
+    "number"
    ]
   },
   "create_search_rule": {

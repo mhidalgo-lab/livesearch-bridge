@@ -253,7 +253,7 @@ export const diagnoseFacet: ToolDefinition = defineTool({
       await adminFacetCheck(ctx, scope, attribute, filterable, checks, notes, ask, unknown);
     } else {
       notes.push(
-        'Facet configuration (which attributes are facets, their order and bucket limits) cannot be read with the storefront key, so it is not checked here. It lives in the Live Search admin; the admin tool group planned for a later release will read it.',
+        'Facet configuration (which attributes are facets, their order and bucket limits) cannot be read with the storefront key, so it is not checked here. It lives in the Live Search admin; with an admin credential on the scope and the admin tool group, this tool reads it.',
       );
     }
     if (resultTotal === undefined && !('error' in search)) {

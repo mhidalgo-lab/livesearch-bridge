@@ -268,6 +268,39 @@ describe('compare_search_scopes', () => {
     expect(r.isError).toBe(false);
     expect(r.text).toContain('STOVE-PRO');
     expect(r.text).toMatch(/wholesale\/g2 has 2 total, 1 only there/);
+    expect(r.text).not.toContain('Raise limit');
+  });
+
+  it('does not call a SKU missing from a list that was cut', async () => {
+    const t = await connect();
+    const call = async (limit: number) => {
+      const r = await t.call('compare_search_scopes', {
+        category_path: 'camping/cooking',
+        compare: [{ scope: 'wholesale' }, {}],
+        sort: [{ attribute: 'price', direction: 'ASC' }],
+        limit,
+      });
+      const s = r.structured as {
+        totals: Array<{ total: number; onlyHere: number; unconfirmed: number }>;
+        items: Array<Record<string, unknown>>;
+        targets: string[];
+      };
+      return { r, s };
+    };
+    const whole = await call(50);
+    expect(whole.s.totals.map((x) => [x.onlyHere, x.unconfirmed])).toEqual([
+      [1, 0],
+      [0, 0],
+    ]);
+    // The first result of each differs, but the guest list is whole after one row and the wholesale one is cut.
+    const cut = await call(1);
+    expect(cut.s.totals.map((x) => [x.total, x.onlyHere, x.unconfirmed])).toEqual([
+      [2, 1, 0],
+      [1, 0, 1],
+    ]);
+    expect(cut.s.items[1]?.[cut.s.targets[0] as string]).toBe('>1');
+    expect(cut.r.text).toContain('1 not seen elsewhere so far');
+    expect(cut.r.text).toContain('Raise limit (up to 50)');
   });
 
   it('refuses comparing a scope with itself', async () => {

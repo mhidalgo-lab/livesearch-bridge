@@ -39,6 +39,9 @@ const target = z.object({
     .optional(),
 });
 
+/** Results read per target at most. */
+const MAX_COMPARED = 50;
+
 const input = z.object({
   phrase: phraseArg,
   category_path: categoryPathArg,
@@ -54,7 +57,7 @@ const input = z.object({
     ),
   customer_groups: customerGroupsArg,
   scope: scopeArg,
-  limit: limitArg(50, 20),
+  limit: limitArg(MAX_COMPARED, 20),
   format: formatArg,
 });
 
@@ -131,8 +134,12 @@ export const compareSearchScopes: ToolDefinition = defineTool({
           context: { customerGroup: await customerGroupHash(scope.customerGroup) },
         });
         const items = data.productSearch?.items ?? [];
+        const total = data.productSearch?.total_count ?? undefined;
         return {
-          total: data.productSearch?.total_count ?? undefined,
+          total,
+          read: items.length,
+          // Only a list read to its end can say that a SKU is not in it.
+          complete: total !== undefined && items.length >= total,
           skus: items.map((i) => i?.product?.sku).filter((s): s is string => typeof s === 'string'),
         };
       }),
@@ -142,22 +149,38 @@ export const compareSearchScopes: ToolDefinition = defineTool({
       const row: Record<string, unknown> = { sku };
       results.forEach((r, i) => {
         const at = r.skus.indexOf(sku);
-        row[labels[i] as string] = at >= 0 ? at + 1 : '-';
+        row[labels[i] as string] = at >= 0 ? at + 1 : r.complete ? '-' : `>${r.read}`;
       });
       return row;
     });
-    const onlyIn = results.map((r, i) => ({
-      target: labels[i],
-      total: r.total,
-      onlyHere: r.skus.filter((s) => results.every((o, j) => j === i || !o.skus.includes(s))).length,
-    }));
+    const onlyIn = results.map((r, i) => {
+      const others = results.filter((_, j) => j !== i);
+      const unseen = r.skus.filter((s) => others.every((o) => !o.skus.includes(s))).length;
+      const certain = others.every((o) => o.complete);
+      return {
+        target: labels[i],
+        total: r.total,
+        onlyHere: certain ? unseen : 0,
+        /** SKUs no other target shows, while a list that was cut may still have them further down. */
+        unconfirmed: certain ? 0 : unseen,
+      };
+    });
+    const cut = results.some((r) => !r.complete);
     return shapeResult(ctx, {
       summary: `Compared ${scopes.length} ${byGroup ? `customer groups in scope "${(scopes[0] as (typeof scopes)[number]).name}"` : 'targets'} over the first ${args.limit} results: ${onlyIn
-        .map((o) => `${o.target} has ${o.total ?? '?'} total, ${o.onlyHere} only there`)
+        .map(
+          (o) =>
+            `${o.target} has ${o.total ?? '?'} total, ${o.onlyHere} only there${o.unconfirmed > 0 ? `, ${o.unconfirmed} not seen elsewhere so far` : ''}`,
+        )
         .join('; ')}.`,
       notes: [
         ...category.notes,
-        'Cells show the position of each SKU in each target; "-" means not in its first results.',
+        'Cells show the position of each SKU in each target; "-" means it is not in that target\'s results.',
+        ...(cut
+          ? [
+              `A cell such as ">20" means the SKU is not in the first 20 results that were read there: it may rank lower. Such SKUs count as unconfirmed, not as only there. ${args.limit < MAX_COMPARED ? `Raise limit (up to ${MAX_COMPARED}) to read further.` : 'Narrow the search to compare whole lists.'}`,
+            ]
+          : []),
       ],
       format: args.format,
       blocks: [...category.blocks, { source: 'comparison', rows, columns: ['sku', ...labels] }],

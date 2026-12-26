@@ -1,5 +1,37 @@
 # livesearch-bridge
 
+## 0.10.1
+
+### Patch Changes
+
+- bfc1422: Category merchandising rules, from testing real writes:
+  
+  - `get_merchandising_rule` finds a category rule by its URL path. It takes one more request (at most 2).
+  - The approval preview of `set_category_rule` and `delete_category_rule` shows the products of the category page; it was
+    empty on real stores. The approval names the category by its URL path.
+  - `list_merchandising_rules` with category rules works on stores with many thousands of categories.
+  - `list_categories` names its own argument, `parent_path`, when it resolved a category name.
+- 7100dd7: - `compare_search_scopes` no longer reports a product as "only there" when the other list was cut before its end. Such a
+    product has a cell like `>20` and is counted in the new `totals[].unconfirmed`; `onlyHere` holds what is certain.
+  - The `compare-search-scopes` prompt asks for more results before it calls a product missing.
+  - The `investigate-facet` prompt and `diagnose_facet` no longer say that the facet configuration cannot be read when an
+    admin credential allows it.
+- a42e0d5: Fixes from testing against a real data space:
+  
+  - Category facet buckets now have their count, name and id (`get_facets`, `search_products`), and `diagnose_facet` no
+    longer says that a category "has no bucket" when it has one. Categories that share a URL path are explained.
+  - `scan_listing_quality` can report products with the wrong visibility on Catalog Service. It takes one more
+    request (at most 7).
+  - `explain_query_rules` finds synonym groups for a word inside a longer phrase.
+  - A category name that several categories with the same path share is accepted instead of refused as ambiguous.
+  - `structuredContent` has the resolved `category` when `category_path` was a name.
+  - `whoami` shows for every scope whether writes are allowed.
+  - `get_product` shows attributes with a value first, and tools without paging no longer suggest `nextCursor`.
+- 5f2df37: Security: an RSA admin private key of fewer than 2048 bits is refused, with a message that says so, at start on stdio and
+  when it is stored, imported or used on a team server. Create a new Services Connector key pair if yours is smaller.
+- 2cd33bc: `get_product_variants` no longer says that a product is not configurable when it has options but no variants in the
+  scope. The note names the possible reasons and how to tell them apart.
+
 ## 0.10.0
 
 ### Minor Changes

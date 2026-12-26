@@ -28,7 +28,7 @@
     "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "24.19.5",
     "fast-check": "4.11.1",
-    "tsdown": "0.23.10"
+    "tsdown": "0.23.12"
   },
   "dependencies": {
     "@livesearch-bridge/admin-ui": "workspace:*",

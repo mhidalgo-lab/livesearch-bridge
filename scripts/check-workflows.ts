@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // GitHub Actions hygiene: every `uses:` is pinned by a full commit SHA, every workflow declares `permissions:`, and
-// none uses `pull_request_target`. Every check that .github/rulesets/main.json requires belongs to a job that runs on
+// none uses `pull_request_target`. Every check that .github/rulesets/*.json requires belongs to a job that runs on
 // every pull request: one that never reports would block all of them.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,7 +67,10 @@ interface Ruleset {
     readonly parameters?: { readonly required_status_checks?: readonly { readonly context: string }[] };
   }[];
 }
-const ruleset = JSON.parse(readFileSync(join(ROOT, '.github', 'rulesets', 'main.json'), 'utf8')) as Ruleset;
-for (const { context } of ruleset.rules.flatMap((r) => r.parameters?.required_status_checks ?? []))
-  if (!always.has(context)) fail(`rulesets/main.json: no job reports "${context}" on every pull request`);
+const rulesets = join(ROOT, '.github', 'rulesets');
+for (const file of readdirSync(rulesets)) {
+  const ruleset = JSON.parse(readFileSync(join(rulesets, file), 'utf8')) as Ruleset;
+  for (const { context } of ruleset.rules.flatMap((r) => r.parameters?.required_status_checks ?? []))
+    if (!always.has(context)) fail(`rulesets/${file}: no job reports "${context}" on every pull request`);
+}
 process.exitCode = failures === 0 ? 0 : 1;

@@ -104,6 +104,7 @@ is linked in its job log.
 | Job | Policy | Runs seen | Notes |
 |---|---|---|---|
 | CI: check, DCO | block | 77, 25 | |
+| CI: workflow lint, pull request title | block | 0 | New: the hosts come from what the steps download |
 | Security: CodeQL, gitleaks, audit, dependency review | block | 44, 44, 44, 27 | CodeQL also gets `release-assets.githubusercontent.com`, not seen yet: a new CodeQL bundle that the runner does not carry comes from there |
 | E2E: ZAP | block | 36 | |
 | E2E: browser | audit | 35 | The Ubuntu mirror differs between runners |
@@ -121,11 +122,12 @@ Renovate proposes every update, and nothing is repeated by hand: actions and the
 base images by digest, and through `customManagers` in `renovate.json` the gitleaks archive (version and checksum in one pull
 request) and the ZAP image. The Docker build takes pnpm's version from `packageManager`.
 
-## Branch rules for main
+## Branch rules
 
-`.github/rulesets/main.json` is the ruleset for `main`: a pull request is required (with no approval, since there is one
-maintainer), the checks below must pass, and nobody can force-push or delete the branch. The file is the source; GitHub does
-not read it, so an owner applies it:
+`.github/rulesets/main.json` is the ruleset for `main`, and `release.json` the same one for `release/*`. A pull request is
+required (with no approval, since there is one maintainer) and can only be squashed, its conversations must be resolved, the
+checks below must pass, and nobody can force-push or delete the branch. The files are the source; GitHub does not read them,
+so an owner applies them:
 
 ```sh
 gh api --method POST repos/mhidalgo-lab/livesearch-bridge/rulesets --input .github/rulesets/main.json
@@ -144,7 +146,7 @@ A required check that never reports blocks every pull request, so:
   **Approve workflows to run** on the pull request; the same runs then start and report to its head commit, as they did for
   0.9.0. A new push by the bot needs the approval again. If the button is missing, close and reopen the pull request: runs
   started by a person need no approval.
-- **Branches need not be up to date** with `main` before merging, so pull requests do not queue behind each other.
+- **Branches must be up to date** with `main` before merging, as in the other bridges.
 
 There is no bypass list. In an emergency an owner sets the ruleset to *Disabled* and back; both are in the audit log. The
 release itself needs no exception: it pushes a tag and its own branch, never `main`.

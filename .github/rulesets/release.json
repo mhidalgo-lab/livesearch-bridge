@@ -1,0 +1,94 @@
+{
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["refs/heads/release/*"]
+    }
+  },
+  "enforcement": "active",
+  "name": "Protect release/*",
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "parameters": {
+        "allowed_merge_methods": ["squash"],
+        "dismiss_stale_reviews_on_push": true,
+        "dismissal_restriction": {
+          "allowed_actors": [],
+          "enabled": false
+        },
+        "require_code_owner_review": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "require_last_push_approval": false,
+        "required_approving_review_count": 0,
+        "required_review_thread_resolution": true,
+        "required_reviewers": []
+      },
+      "type": "pull_request"
+    },
+    {
+      "parameters": {
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "Lint, typecheck, test, build (Node 24)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Lint, typecheck, test, build (Node 26)",
+            "integration_id": 15368
+          },
+          {
+            "context": "DCO sign-off",
+            "integration_id": 15368
+          },
+          {
+            "context": "CodeQL",
+            "integration_id": 15368
+          },
+          {
+            "context": "Secret scan (gitleaks)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Dependency audit",
+            "integration_id": 15368
+          },
+          {
+            "context": "Dependency review",
+            "integration_id": 15368
+          },
+          {
+            "context": "Build and check links",
+            "integration_id": 15368
+          },
+          {
+            "context": "Release build / Package",
+            "integration_id": 15368
+          },
+          {
+            "context": "Release build / Image (amd64 + arm64)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Workflow lint",
+            "integration_id": 15368
+          },
+          {
+            "context": "Conventional PR title",
+            "integration_id": 15368
+          }
+        ],
+        "strict_required_status_checks_policy": false
+      },
+      "type": "required_status_checks"
+    }
+  ],
+  "target": "branch"
+}

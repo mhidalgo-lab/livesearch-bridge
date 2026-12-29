@@ -27,6 +27,6 @@
     "tsdown": "0.23.10"
   },
   "dependencies": {
-    "hono": "5.0.1"
+    "hono": "5.0.6"
   }
 }

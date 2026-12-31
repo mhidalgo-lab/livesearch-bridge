@@ -31,7 +31,7 @@
     "@livesearch-bridge/http-app": "workspace:*",
     "@livesearch-bridge/storage": "workspace:*",
     "@livesearch-bridge/storage-d1": "workspace:*",
-    "hono": "5.0.1"
+    "hono": "5.0.6"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261217.1",

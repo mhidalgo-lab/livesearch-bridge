@@ -36,7 +36,7 @@
     "@livesearch-bridge/core": "workspace:*",
     "@livesearch-bridge/storage": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
-    "hono": "5.0.1",
+    "hono": "5.0.6",
     "zod": "4.6.7"
   }
 }

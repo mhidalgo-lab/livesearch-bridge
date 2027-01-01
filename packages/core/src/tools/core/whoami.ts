@@ -10,6 +10,7 @@ import {
   groupName,
   type StoreScope,
 } from '../../livesearch/scope.ts';
+import { matched } from '../../livesearch/search-read.ts';
 import {
   DEFAULT_CATEGORY_PATH,
   DEFAULT_PRODUCT_PATH,
@@ -58,7 +59,14 @@ export const whoami: ToolDefinition = defineTool({
       try {
         // Never from the cache: the point is to reach Live Search now.
         const p = await probe(ctx, scope, '', [], 1, { cache: false });
-        check = { status: 'ok', ...(p.total === undefined ? {} : { productsVisible: p.total }) };
+        check =
+          matched(p) === undefined
+            ? { status: 'incomplete' }
+            : { status: 'ok', ...(p.total === undefined ? {} : { productsVisible: p.total }) };
+        if (check['status'] === 'incomplete')
+          notes.push(
+            'Live Search answered without a usable result, so this does not show whether the scope sees products. Try again shortly.',
+          );
         if (p.total === 0) {
           notes.push(
             'The connection works but this scope sees no products. Check the store and store view codes (the store code is the store group code, not the view code), and that catalog data has been synced to this data space.',

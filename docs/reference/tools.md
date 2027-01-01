@@ -200,7 +200,7 @@ Tools are read-only, except those of the opt-in `writes` group, which propose a 
 
 ## check_search_queries
 
-**Check search queries.** Audit up to 20 phrases against expectations: hit count, zero-hit phrases, rank of expected products (max_rank), min_results, suggestions for empty phrases; pass or fail per phrase, for one store view and customer group. Use search_products to browse one list and diagnose_product_visibility to explain a missing SKU. Not paged. Cold call: up to 20 Live Search requests; phrases beyond the budget are reported as not run.
+**Check search queries.** Audit up to 20 phrases against expectations: hit count, zero-hit phrases, rank of expected products (max_rank), min_results, suggestions for empty phrases; pass, fail or unknown per phrase, for one store view and customer group. Use search_products to browse one list and diagnose_product_visibility to explain a missing SKU. Not paged. Cold call: up to 20 Live Search requests; phrases beyond the budget are reported as not run.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

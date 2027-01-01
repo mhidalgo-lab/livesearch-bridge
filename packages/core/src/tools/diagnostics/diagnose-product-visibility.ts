@@ -13,6 +13,7 @@ import {
   NOT_LOGGED_IN_GROUP,
   withCustomerGroup,
 } from '../../livesearch/scope.ts';
+import { INCOMPLETE_ANSWER, matched, rankIn } from '../../livesearch/search-read.ts';
 import { productLink } from '../../livesearch/storefront.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
@@ -27,7 +28,7 @@ import {
   skuArg,
   withCategoryFilter,
 } from '../common.ts';
-import { probe } from '../probe.ts';
+import { type ProbeResult, probe } from '../probe.ts';
 
 type Status = 'pass' | 'fail' | 'unknown' | 'skipped';
 
@@ -74,16 +75,25 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
         return { error: isLbError(error) ? error.code : ErrorCode.Internal };
       }
     };
+    /** A search for presence: an answer that proves neither is an unknown check, like a failed request. */
+    const present = (
+      ...call: Parameters<typeof probe>
+    ): Promise<{ error: string } | (ProbeResult & { ok: boolean })> =>
+      ask(async () => {
+        const read = await probe(...call);
+        const ok = matched(read);
+        return ok === undefined ? { error: INCOMPLETE_ANSWER } : { ...read, ok };
+      });
     const unknown = (check: string, r: { error: string }) =>
       checks.push({ check, status: 'unknown', detail: `could not be checked (${r.error})` });
 
     // 1. Indexed for this scope and group?
-    const exists = await ask(() => probe(ctx, scope, '', [sku]));
+    const exists = await present(ctx, scope, '', [sku]);
     if ('error' in exists) {
       unknown('indexed in this scope', exists);
       return finish(ctx, scope, args.sku, checks, category.notes, category);
     }
-    const found = (exists.total ?? exists.skus.length) > 0;
+    const found = exists.ok;
     checks.push({
       check: 'indexed in this scope',
       status: found ? 'pass' : 'fail',
@@ -94,10 +104,10 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     if (!found) {
       if (scope.customerGroup !== NOT_LOGGED_IN_GROUP) {
         const guest = withCustomerGroup(scope, NOT_LOGGED_IN_GROUP);
-        const asGuest = await ask(() => probe(ctx, guest, '', [sku]));
+        const asGuest = await present(ctx, guest, '', [sku]);
         if ('error' in asGuest) unknown('indexed for guests (group 0)', asGuest);
         else {
-          const guestFound = (asGuest.total ?? asGuest.skus.length) > 0;
+          const guestFound = asGuest.ok;
           checks.push({
             check: 'indexed for guests (group 0)',
             status: guestFound ? 'pass' : 'fail',
@@ -129,12 +139,13 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     });
 
     // 3. Visibility.
-    const searchVis = await ask(() =>
-      probe(ctx, scope, '', [sku, { attribute: 'visibility', in: VISIBILITY.search }]),
-    );
+    const searchVis = await present(ctx, scope, '', [
+      sku,
+      { attribute: 'visibility', in: VISIBILITY.search },
+    ]);
     if ('error' in searchVis) unknown('visible in search', searchVis);
     else {
-      const ok = (searchVis.total ?? searchVis.skus.length) > 0;
+      const ok = searchVis.ok;
       checks.push({
         check: 'visible in search',
         status: ok ? 'pass' : 'fail',
@@ -143,12 +154,13 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
           : 'visibility does not include Search: the product cannot appear for a phrase',
       });
     }
-    const catalogVis = await ask(() =>
-      probe(ctx, scope, '', [sku, { attribute: 'visibility', in: VISIBILITY.catalog }]),
-    );
+    const catalogVis = await present(ctx, scope, '', [
+      sku,
+      { attribute: 'visibility', in: VISIBILITY.catalog },
+    ]);
     if ('error' in catalogVis) unknown('visible in catalog', catalogVis);
     else {
-      const ok = (catalogVis.total ?? catalogVis.skus.length) > 0;
+      const ok = catalogVis.ok;
       checks.push({
         check: 'visible in catalog',
         status: ok ? 'pass' : 'fail',
@@ -159,10 +171,10 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
     }
 
     // 4. Stock.
-    const stock = await ask(() => probe(ctx, scope, '', [sku, { attribute: 'inStock', eq: 'true' }]));
+    const stock = await present(ctx, scope, '', [sku, { attribute: 'inStock', eq: 'true' }]);
     if ('error' in stock) unknown('in stock', stock);
     else {
-      const ok = (stock.total ?? stock.skus.length) > 0;
+      const ok = stock.ok;
       checks.push({
         check: 'in stock',
         status: ok ? 'pass' : 'fail',
@@ -177,10 +189,10 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
       checks.push({ check: 'in category', status: 'skipped', detail: 'no category_path given' });
     } else {
       const path = category.path ?? args.category_path;
-      const inCat = await ask(() => probe(ctx, scope, '', [sku, { attribute: 'categoryPath', eq: path }]));
+      const inCat = await present(ctx, scope, '', [sku, { attribute: 'categoryPath', eq: path }]);
       if ('error' in inCat) unknown('in category', inCat);
       else {
-        const ok = (inCat.total ?? inCat.skus.length) > 0;
+        const ok = inCat.ok;
         checks.push({
           check: 'in category',
           status: ok ? 'pass' : 'fail',
@@ -196,10 +208,10 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
       checks.push({ check: 'matches phrase', status: 'skipped', detail: 'no phrase given' });
     } else {
       const phrase = args.phrase;
-      const match = await ask(() => probe(ctx, scope, phrase, [sku]));
+      const match = await present(ctx, scope, phrase, [sku]);
       if ('error' in match) unknown('matches phrase', match);
       else {
-        const ok = (match.total ?? match.skus.length) > 0;
+        const ok = match.ok;
         checks.push({
           check: 'matches phrase',
           status: ok ? 'pass' : 'fail',
@@ -209,15 +221,16 @@ export const diagnoseProductVisibility: ToolDefinition = defineTool({
         });
         if (ok) {
           const ranked = await ask(() => probe(ctx, scope, phrase, [], RANK_WINDOW));
+          const at = 'error' in ranked ? undefined : rankIn(ranked, args.sku);
           if ('error' in ranked) unknown('rank for phrase', ranked);
+          else if (at === undefined) unknown('rank for phrase', { error: INCOMPLETE_ANSWER });
           else {
-            const at = ranked.skus.indexOf(args.sku);
             checks.push({
               check: 'rank for phrase',
-              status: at >= 0 ? 'pass' : 'fail',
+              status: at !== null ? 'pass' : 'fail',
               detail:
-                at >= 0
-                  ? `position ${at + 1} of ${ranked.total ?? '?'}`
+                at !== null
+                  ? `position ${at} of ${ranked.total ?? '?'}`
                   : `matches but is not in the first ${RANK_WINDOW} of ${ranked.total ?? '?'} results: relevance or a merchandising rule pushes it down`,
             });
           }

@@ -11,6 +11,7 @@ import {
   isCustomerGroup,
   scopeFingerprint,
 } from '../../livesearch/scope.ts';
+import { readSearch } from '../../livesearch/search-read.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
@@ -126,36 +127,35 @@ export const compareSearchScopes: ToolDefinition = defineTool({
     );
     const results = await Promise.all(
       scopes.map(async (scope) => {
-        const { data } = await queryLiveSearch(ctx, scope, PRODUCT_PROBE, {
+        const { data, warnings } = await queryLiveSearch(ctx, scope, PRODUCT_PROBE, {
           phrase: args.phrase,
           filter: toClauses(filters),
           sort: toSort(args.sort),
           page_size: args.limit,
           context: { customerGroup: await customerGroupHash(scope.customerGroup) },
         });
-        const items = data.productSearch?.items ?? [];
-        const total = data.productSearch?.total_count ?? undefined;
+        const read = readSearch(data.productSearch, warnings, args.limit, (i) => i.product?.sku);
         return {
-          total,
-          read: items.length,
-          // Only a list read to its end can say that a SKU is not in it.
-          complete: total !== undefined && items.length >= total,
-          skus: items.map((i) => i?.product?.sku).filter((s): s is string => typeof s === 'string'),
+          ...read,
+          read: read.skus.length,
+          // Only a list read to its end, without a gap, can say that a SKU is not in it.
+          complete: read.complete && read.total !== undefined && read.skus.length >= read.total,
+          gaps: !read.complete,
         };
       }),
     );
-    const all = [...new Set(results.flatMap((r) => r.skus))];
+    const all = [...new Set(results.flatMap((r) => r.skus.filter((s) => s !== undefined)))];
     const rows = all.map((sku) => {
       const row: Record<string, unknown> = { sku };
       results.forEach((r, i) => {
         const at = r.skus.indexOf(sku);
-        row[labels[i] as string] = at >= 0 ? at + 1 : r.complete ? '-' : `>${r.read}`;
+        row[labels[i] as string] = at >= 0 ? at + 1 : r.complete ? '-' : r.gaps ? '?' : `>${r.read}`;
       });
       return row;
     });
     const onlyIn = results.map((r, i) => {
       const others = results.filter((_, j) => j !== i);
-      const unseen = r.skus.filter((s) => others.every((o) => !o.skus.includes(s))).length;
+      const unseen = r.skus.filter((s) => s !== undefined && others.every((o) => !o.skus.includes(s))).length;
       const certain = others.every((o) => o.complete);
       return {
         target: labels[i],
@@ -165,7 +165,8 @@ export const compareSearchScopes: ToolDefinition = defineTool({
         unconfirmed: certain ? 0 : unseen,
       };
     });
-    const cut = results.some((r) => !r.complete);
+    const cut = results.some((r) => !r.complete && !r.gaps);
+    const gaps = results.some((r) => r.gaps);
     return shapeResult(ctx, {
       summary: `Compared ${scopes.length} ${byGroup ? `customer groups in scope "${(scopes[0] as (typeof scopes)[number]).name}"` : 'targets'} over the first ${args.limit} results: ${onlyIn
         .map(
@@ -179,6 +180,11 @@ export const compareSearchScopes: ToolDefinition = defineTool({
         ...(cut
           ? [
               `A cell such as ">20" means the SKU is not in the first 20 results that were read there: it may rank lower. Such SKUs count as unconfirmed, not as only there. ${args.limit < MAX_COMPARED ? `Raise limit (up to ${MAX_COMPARED}) to read further.` : 'Narrow the search to compare whole lists.'}`,
+            ]
+          : []),
+        ...(gaps
+          ? [
+              'A cell with "?" means that target\'s answer was incomplete: the SKU may be there. Such SKUs count as unconfirmed. Run the comparison again.',
             ]
           : []),
       ],

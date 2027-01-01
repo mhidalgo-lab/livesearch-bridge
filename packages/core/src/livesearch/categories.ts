@@ -87,6 +87,10 @@ function buildTree(data: CategoriesData, cachedAgeMs: number | undefined): Categ
 export async function loadCategoryTree(ctx: ToolContext, scope: StoreScope): Promise<CategoryTree> {
   requireCategoryApi(scope);
   const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, CATEGORIES_TREE, {});
+  if (data.categories == null)
+    throw new LbError(ErrorCode.UpstreamError, 'The catalog service returned no category tree.', {
+      hint: 'Try again shortly.',
+    });
   return buildTree(data, cachedAgeMs);
 }
 

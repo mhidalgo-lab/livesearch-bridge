@@ -19,6 +19,7 @@ import {
 } from '../../livesearch/filters.ts';
 import { attributeRows, facetColumns, facetRows } from '../../livesearch/normalize.ts';
 import { type CommerceScope, describeScope } from '../../livesearch/scope.ts';
+import { INCOMPLETE_ANSWER, matched } from '../../livesearch/search-read.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import { readFacetConfig } from '../admin/facet-config.ts';
@@ -131,7 +132,10 @@ export const diagnoseFacet: ToolDefinition = defineTool({
       const raw = (productSearch?.facets ?? []).find((f) => f?.attribute === attribute);
       const rawBuckets = (raw?.buckets ?? []).filter((b) => b !== null).length;
       const total = resultTotal === undefined ? 'unknown number of' : String(resultTotal);
-      if (raw === undefined || rawBuckets === 0) {
+      const noFacet = raw === undefined || rawBuckets === 0;
+      if (noFacet && (!Array.isArray(productSearch?.facets) || search.warnings.length > 0)) {
+        unknown('facet in the results', { error: INCOMPLETE_ANSWER });
+      } else if (noFacet) {
         checks.push({
           check: 'facet in the results',
           status: 'fail',
@@ -206,8 +210,9 @@ export const diagnoseFacet: ToolDefinition = defineTool({
       const clause: SearchClauseInput = { attribute, eq: valueBucket?.value ?? args.value };
       const filtered = await ask(() => probe(ctx, scope, args.phrase, [...base, clause]));
       if ('error' in filtered) unknown('count when filtering', filtered);
+      else if (filtered.total === undefined) unknown('count when filtering', { error: INCOMPLETE_ANSWER });
       else {
-        const n = filtered.total ?? filtered.skus.length;
+        const n = filtered.total;
         if (valueBucket !== undefined && valueBucket.count === undefined) {
           checks.push({
             check: 'count when filtering',
@@ -387,7 +392,9 @@ async function skuChecks(
     if ('error' in r) unknown('SKU value', r);
     else {
       const view = (r.data.products ?? []).find((p) => p?.sku === sku) ?? null;
-      if (view === null) {
+      if (view === null && (!Array.isArray(r.data.products) || r.warnings.length > 0)) {
+        unknown('SKU value', { error: INCOMPLETE_ANSWER });
+      } else if (view === null) {
         checks.push({
           check: 'SKU value',
           status: 'fail',
@@ -421,9 +428,10 @@ async function skuChecks(
   }
   // Is the SKU in the result set the facet was computed over?
   const inSet = await ask(() => probe(ctx, scope, phrase, [...base, { attribute: 'sku', eq: sku }]));
+  const ok = 'error' in inSet ? undefined : matched(inSet);
   if ('error' in inSet) unknown('SKU in the results', inSet);
+  else if (ok === undefined) unknown('SKU in the results', { error: INCOMPLETE_ANSWER });
   else {
-    const ok = (inSet.total ?? inSet.skus.length) > 0;
     checks.push({
       check: 'SKU in the results',
       status: ok ? 'pass' : 'fail',

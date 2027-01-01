@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { graphQLErrorToLbError, scopeHeaders } from '../src/graphql/client.ts';
-import { documents, ErrorCode, LbError, queryLiveSearch } from '../src/index.ts';
+import { createBudget, documents, ErrorCode, LbError, queryLiveSearch } from '../src/index.ts';
 import { FakeLiveSearch, testContext, testScope } from './harness/index.ts';
 
 const noSleep = { sleep: async () => undefined, jitter: () => 0 };
@@ -123,5 +123,30 @@ describe('queryLiveSearch', () => {
   it('sends exactly one Content-Type header', async () => {
     const h = new Headers(await scopeHeaders(testScope(), 'r'));
     expect(h.get('content-type')).toBe('application/json');
+  });
+});
+
+describe('cost and retries (ADR-0028)', () => {
+  it('lets a tool retry beyond its declared cost, never beyond the call budget', async () => {
+    const run = async (limit: number) => {
+      const fake = new FakeLiveSearch({ failFirst: 2 });
+      const ctx = testContext({ fetch: fake.fetch });
+      const call = { ...ctx, budget: createBudget(limit) };
+      const error = await queryLiveSearch(
+        call,
+        call.scopes.get(),
+        documents.ATTRIBUTE_METADATA,
+        {},
+        noSleep,
+      ).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      return { requests: fake.requests.length, error };
+    };
+    expect(await run(20)).toEqual({ requests: 3, error: undefined });
+    const capped = await run(2);
+    expect(capped.requests).toBe(2);
+    expect(capped.error).toMatchObject({ code: 'LB_UPSTREAM_UNAVAILABLE' });
   });
 });

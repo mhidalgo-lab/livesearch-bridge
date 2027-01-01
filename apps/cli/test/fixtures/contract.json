@@ -1732,6 +1732,9 @@
    ],
    "scope.websiteCode": [
     "string"
+   ],
+   "unknown": [
+    "number"
    ]
   },
   "compare_search_scopes": {

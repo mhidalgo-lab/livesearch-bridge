@@ -138,6 +138,11 @@ export async function loadAttributeMetadata(
   scope: StoreScope,
 ): Promise<{ metadata: AttributeMetadata; cached: boolean }> {
   const { data, cachedAgeMs } = await queryLiveSearch(ctx, scope, ATTRIBUTE_METADATA, {});
+  // A null beside field errors is not an empty list: it would make every attribute look unknown.
+  if (data.attributeMetadata == null)
+    throw new LbError(ErrorCode.UpstreamError, 'Live Search returned no attribute metadata.', {
+      hint: 'Try again shortly.',
+    });
   return { metadata: toMetadata(data), cached: cachedAgeMs !== undefined };
 }
 

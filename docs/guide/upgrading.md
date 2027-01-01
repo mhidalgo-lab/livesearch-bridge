@@ -27,10 +27,11 @@ There is no way back: an older version refuses a newer database, so your backup 
 
 Only what can need your attention. Versions that are not listed have none.
 
-### To 0.10.1
+### To 0.11.0
 
 - **An RSA admin key of fewer than 2048 bits is refused.** stdio does not start with one, and on a team server admin
   tools fail. Create a new Services Connector key pair.
+- **`check_search_queries` can answer `unknown`** for a query, next to `pass` and `fail`.
 
 ### To 0.10.0
 

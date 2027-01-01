@@ -23,8 +23,7 @@ Docs only: no code, so no tests or changeset. THREAT_MODEL.md is not changed: no
 (a host pattern for hard rule 7, header injection through policy names, JWT signing keys for private views).
 
 - Facts: `docs/RESEARCH.md`, section "Commerce Optimizer (catalog views)". All `to-verify`: no sandbox access.
-- Comparison and recommendation: [ADR-0013](../../adr/0013-commerce-optimizer-api-kind.md), status Proposed.
+- Comparison and recommendation: [ADR-0013](../../adr/0013-commerce-optimizer-api-kind.md), accepted 2026-12-14.
   Recommendation: a third API kind, public views first, after a sandbox check.
 
-Status stays `doing`: the owner has not accepted or rejected ADR-0013. P2-11 is not decided here. Set `done` when
-the ADR is accepted, rejected or superseded.
+The owner accepted ADR-0013 on 2026-12-14; P2-11 built it.

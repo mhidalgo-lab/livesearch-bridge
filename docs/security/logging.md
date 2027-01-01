@@ -44,7 +44,8 @@ Any of these appearing in a log line is a bug.
 | `request` | info | `method`, `path` (without query, cut at 200 characters), `status`, `ms`, `requestId` | `http-app/src/app.ts`, one per request, after the answer. This is the only trace of a failed login (`401`, `429`) |
 | `unhandled error` | error | `requestId`, `error` (error class name) | `app.ts` |
 | `mcp handler error` | warn | `error` (class name) | `mcp.ts` |
-| `audit write failed` | error | `requestId`, `error` (class name). The tool call still succeeds | `mcp.ts` |
+| `audit write failed` | error | `requestId`, `error` (class name). The tool call or resource read still succeeds | `mcp.ts` |
+| `resource read` | info | `resource` (our own name), `scope` (a configured name), `status`, `errorCode`, `durationMs`, `upstreamRequests`. stdio only; the team server writes an audit row `resource.<name>` instead. Never the URI | `apps/cli/src/stdio.ts` |
 | `workspace cannot be served` | error | `requestId`, `workspace`, `error`, `scope` (our scope name): a stored scope is invalid or a key cannot be opened | `mcp.ts` |
 | `admin request failed` | error | `requestId`, `error` (class name); only for 5xx answers | `http-app/src/admin/routes.ts` |
 | `credential check failed` | error | `error` (class name): the probe code threw, not a refused key | `http-app/src/admin/validate.ts` |

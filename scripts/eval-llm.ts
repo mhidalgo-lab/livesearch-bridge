@@ -103,8 +103,10 @@ function anthropicConversation(tools: McpTool[], question: string): Conversation
           raw: JSON.stringify(u.input),
           input: u.input as Record<string, unknown>,
         }));
-      if (m.stop_reason === 'refusal')
-        return { calls, stop: 'refusal', refusal: m.stop_details?.category ?? 'no category' };
+      if (m.stop_reason === 'refusal') {
+        const category = m.stop_details?.type === 'refusal' ? m.stop_details.category : null;
+        return { calls, stop: 'refusal', refusal: category ?? 'no category' };
+      }
       return { calls, stop: m.stop_reason === 'tool_use' ? 'tool_use' : 'other' };
     },
     answer(results) {

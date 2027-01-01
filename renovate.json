@@ -33,6 +33,12 @@
     {
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Held back on purpose until Starlight takes @astrojs/markdown-satteri 0.5: see overrides in pnpm-workspace.yaml.",
+      "matchFileNames": ["pnpm-workspace.yaml"],
+      "matchDepNames": ["@astrojs/starlight>@astrojs/mdx"],
+      "enabled": false
     }
   ],
   "customManagers": [

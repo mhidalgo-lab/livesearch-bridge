@@ -72,7 +72,8 @@ export interface WebhookSender {
 }
 
 export interface Delivery {
-  readonly status: 'delivered' | 'failed' | 'refused';
+  /** `pending`: tried without success, and tried again later. `dropped`: no longer wanted when its turn came. */
+  readonly status: 'delivered' | 'failed' | 'refused' | 'pending' | 'dropped';
   /** Our own code: never a text from the receiver. */
   readonly code: string;
   readonly attempts: number;

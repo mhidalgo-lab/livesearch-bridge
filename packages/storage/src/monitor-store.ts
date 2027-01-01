@@ -52,6 +52,21 @@ export interface MonitorRunRow {
   readonly delivery: string | null;
 }
 
+/** A notification that is not delivered yet (ADR-0029). `id` is the id of the run that made it, if one did. */
+export interface MonitorNotice {
+  readonly id: string;
+  readonly monitorId: string;
+  /** The queries the body speaks about: after a change of them it is not sent. */
+  readonly inputRevision: number;
+  /** The webhook body. No catalog text. */
+  readonly body: string;
+  readonly createdAt: number;
+  /** When to try (again); whoever tries moves it first. */
+  readonly nextAt: number;
+  /** Requests made so far. */
+  readonly attempts: number;
+}
+
 /** The fields a change of the definition writes; the others stay. */
 export type MonitorPatch = Partial<
   Pick<
@@ -95,6 +110,8 @@ export interface MonitorFinish {
   readonly pausedReason?: string;
   /** Runs of this monitor kept, this one included. */
   readonly keepRuns: number;
+  /** Stored together with the run or the pause, so that a crash cannot lose it. */
+  readonly notice?: MonitorNotice | undefined;
 }
 
 export interface MonitorStore {
@@ -127,7 +144,14 @@ export interface MonitorStore {
    * definition changed, nothing is stored and the monitor is due again.
    */
   finish(input: MonitorFinish): Promise<boolean>;
-  setDelivery(runId: string, delivery: string): Promise<void>;
+  /** Notifications whose time has come, the longest waiting first. */
+  dueNotices(now: number, limit: number): Promise<MonitorNotice[]>;
+  /** True for exactly one of the callers that saw the same `nextAt`; the others leave it alone. */
+  claimNotice(id: string, seenNextAt: number, nextAt: number): Promise<boolean>;
+  /** Tried without success: when to try again. `delivery` goes on the run that made it. */
+  retryNotice(id: string, nextAt: number, attempts: number, delivery: string): Promise<void>;
+  /** Delivered or given up: the notification goes, `delivery` stays on its run. */
+  endNotice(id: string, delivery: string): Promise<void>;
   /** Newest first. */
   runs(monitorId: string, limit: number): Promise<MonitorRunRow[]>;
   /** Deletes at most `limit` runs older than `before`; returns how many. */
@@ -168,6 +192,8 @@ const RUN = [
   'result',
   'delivery',
 ] as const;
+
+const NOTICE = ['id', 'monitor_id', 'input_revision', 'body', 'created_at', 'next_at', 'attempts'] as const;
 
 const PATCH_COLUMNS: Record<keyof MonitorPatch, string> = {
   scopeId: 'scope_id',
@@ -227,6 +253,16 @@ const runFrom = (r: Row): MonitorRunRow => ({
   requests: Number(r['requests']),
   result: text(r['result']),
   delivery: textOrNull(r['delivery']),
+});
+
+const noticeFrom = (r: Row): MonitorNotice => ({
+  id: text(r['id']),
+  monitorId: text(r['monitor_id']),
+  inputRevision: Number(r['input_revision']),
+  body: text(r['body']),
+  createdAt: Number(r['created_at']),
+  nextAt: Number(r['next_at']),
+  attempts: Number(r['attempts']),
 });
 
 export interface MonitorSql {
@@ -296,12 +332,10 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
         // The history of another scope goes with it: who may read the new scope may not have had the old one.
         ...(patch.scopeId === undefined
           ? []
-          : [
-              {
-                sql: 'DELETE FROM monitor_runs WHERE monitor_id = ? AND EXISTS (SELECT 1 FROM monitors WHERE id = ? AND revision = ? AND scope_id <> ?)',
-                params: [id, id, revision, patch.scopeId] as SqlValue[],
-              },
-            ]),
+          : ['monitor_runs', 'monitor_outbox'].map((table) => ({
+              sql: `DELETE FROM ${table} WHERE monitor_id = ? AND EXISTS (SELECT 1 FROM monitors WHERE id = ? AND revision = ? AND scope_id <> ?)`,
+              params: [id, id, revision, patch.scopeId] as SqlValue[],
+            }))),
         {
           sql: `UPDATE monitors SET ${[...sets, 'revision = revision + 1', 'updated_at = ?'].join(', ')} WHERE id = ? AND revision = ?`,
           params: [...params, now, id, revision],
@@ -313,9 +347,10 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
       const results = await db.batch([
         db.auditWhere(audit, { sql: 'EXISTS (SELECT 1 FROM monitors WHERE id = ?)', params: [id] }),
         { sql: 'DELETE FROM monitor_runs WHERE monitor_id = ?', params: [id] },
+        { sql: 'DELETE FROM monitor_outbox WHERE monitor_id = ?', params: [id] },
         { sql: 'DELETE FROM monitors WHERE id = ?', params: [id] },
       ]);
-      return (results[2]?.changes ?? 0) > 0;
+      return (results[3]?.changes ?? 0) > 0;
     },
     async get(id) {
       const [row] = await db.all({ sql: `${select} WHERE id = ?`, params: [id] });
@@ -346,7 +381,7 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
       });
       return result.changes > 0;
     },
-    async finish({ token, revision, run, state, pausedReason, keepRuns }) {
+    async finish({ token, revision, run, state, pausedReason, keepRuns, notice }) {
       const held = 'id = ? AND lease_token = ? AND revision = ?';
       const holds: SqlValue[] = [run.monitorId, token, revision];
       const release: SqlStatement = {
@@ -355,12 +390,32 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
               next_run_at = CASE WHEN revision = ? THEN next_run_at ELSE ? END WHERE id = ? AND lease_token = ?`,
         params: [revision, run.at, run.monitorId, token],
       };
+      const announce: SqlStatement[] =
+        notice === undefined
+          ? []
+          : [
+              {
+                sql: `INSERT INTO monitor_outbox (${NOTICE.join(', ')}) SELECT ${marks(NOTICE.length)}
+                      WHERE EXISTS (SELECT 1 FROM monitors WHERE ${held})`,
+                params: [
+                  notice.id,
+                  notice.monitorId,
+                  notice.inputRevision,
+                  notice.body,
+                  notice.createdAt,
+                  notice.nextAt,
+                  notice.attempts,
+                  ...holds,
+                ],
+              },
+            ];
       if (pausedReason !== undefined) {
         const results = await db.batch([
           {
-            sql: `UPDATE monitors SET paused_reason = ? WHERE ${held}`,
-            params: [pausedReason, ...holds],
+            sql: `UPDATE monitors SET paused_reason = ?, state = ? WHERE ${held}`,
+            params: [pausedReason, state, ...holds],
           },
+          ...announce,
           release,
         ]);
         return (results[0]?.changes ?? 0) > 0;
@@ -386,6 +441,7 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
           sql: `UPDATE monitors SET state = ?, last_status = ?, last_run_at = ? WHERE ${held}`,
           params: [state, run.status, run.at, ...holds],
         },
+        ...announce,
         release,
         {
           sql: `DELETE FROM monitor_runs WHERE monitor_id = ? AND id NOT IN
@@ -401,8 +457,34 @@ export function createMonitorStore(db: MonitorSql): MonitorStore {
         params: [dueAt, id, token],
       });
     },
-    async setDelivery(runId, delivery) {
-      await db.run({ sql: 'UPDATE monitor_runs SET delivery = ? WHERE id = ?', params: [delivery, runId] });
+    async dueNotices(now, limit) {
+      const rows = await db.all({
+        sql: `SELECT ${NOTICE.join(', ')} FROM monitor_outbox WHERE next_at <= ? ORDER BY next_at, id LIMIT ?`,
+        params: [now, limit],
+      });
+      return rows.map(noticeFrom);
+    },
+    async claimNotice(id, seenNextAt, nextAt) {
+      const result = await db.run({
+        sql: 'UPDATE monitor_outbox SET next_at = ? WHERE id = ? AND next_at = ?',
+        params: [nextAt, id, seenNextAt],
+      });
+      return result.changes > 0;
+    },
+    async retryNotice(id, nextAt, attempts, delivery) {
+      await db.batch([
+        {
+          sql: 'UPDATE monitor_outbox SET next_at = ?, attempts = ? WHERE id = ?',
+          params: [nextAt, attempts, id],
+        },
+        { sql: 'UPDATE monitor_runs SET delivery = ? WHERE id = ?', params: [delivery, id] },
+      ]);
+    },
+    async endNotice(id, delivery) {
+      await db.batch([
+        { sql: 'DELETE FROM monitor_outbox WHERE id = ?', params: [id] },
+        { sql: 'UPDATE monitor_runs SET delivery = ? WHERE id = ?', params: [delivery, id] },
+      ]);
     },
     async runs(monitorId, limit) {
       const rows = await db.all({

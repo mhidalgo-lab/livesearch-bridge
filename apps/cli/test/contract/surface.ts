@@ -137,6 +137,7 @@ const MONITOR: MonitorInfo = {
   lastStatus: 'regressed',
   lastRunAt: 1,
   nextRunAt: 2,
+  missedRuns: 0,
   queries: [{ phrase: 'tent', categoryPath: 'camping', expectSkus: ['TENT-2P'], maxRank: 3 }],
   regressions: [{ query: 0, rule: 'expected_sku', sku: 'TENT-2P' }],
 };

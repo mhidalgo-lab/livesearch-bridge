@@ -51,8 +51,34 @@ export interface QueryState {
   readonly broken: ReadonlyArray<Omit<MonitorFinding, 'query'>>;
 }
 
+/** Whether the monitor still checks what it should (ADR-0029), apart from what it finds. */
+export interface Coverage {
+  /** Runs in a row that could not check every query. */
+  readonly missed: number;
+  /** Reported as lost, and not fully checked since. */
+  readonly lost: boolean;
+}
+
 export interface MonitorState {
   readonly queries: readonly QueryState[];
+  /** Missing in a state stored before ADR-0029: nothing missed. */
+  readonly coverage?: Coverage;
+}
+
+export const FULL_COVERAGE: Coverage = Object.freeze({ missed: 0, lost: false });
+
+/** Runs in a row that may miss something before it is reported: three, or two when they are a day or more apart. */
+export const missesAllowed = (intervalMinutes: number): number => (intervalMinutes >= 1440 ? 2 : 3);
+
+export function nextCoverage(
+  before: Coverage,
+  checkedAll: boolean,
+  intervalMinutes: number,
+): { readonly coverage: Coverage; readonly change?: 'lost' | 'restored' } {
+  if (checkedAll) return { coverage: FULL_COVERAGE, ...(before.lost ? { change: 'restored' as const } : {}) };
+  const missed = before.missed + 1;
+  const lost = before.lost || missed >= missesAllowed(intervalMinutes);
+  return { coverage: { missed, lost }, ...(lost && !before.lost ? { change: 'lost' as const } : {}) };
 }
 
 export const EMPTY_STATE: MonitorState = Object.freeze({ queries: [] });

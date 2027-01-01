@@ -493,6 +493,172 @@ describe('monitor webhook', () => {
   });
 });
 
+describe('monitor notifications that could not be sent at once', () => {
+  const MINUTE = 60_000;
+  const down = (w: Awaited<ReturnType<typeof world>>) => ({
+    webhook: { ...w.deps().webhook, fetch: async () => new Response('', { status: 503 }) },
+  });
+  const broken = async () => {
+    const w = await world();
+    const { monitor } = await w.create({ webhookUrl: HOOK_URL, interval: '24h' });
+    w.fake.hidden.add('TENT-2P');
+    return { w, id: monitor.id, delivery: async () => (await w.runs(monitor.id))[0].delivery };
+  };
+
+  it('are sent again until the receiver is back, under the same id', async () => {
+    const { w, id, delivery } = await broken();
+    await w.tick(down(w));
+    expect(await delivery()).toEqual({ status: 'pending', code: 'http-503', attempts: 3 });
+    await w.tick();
+    expect(w.hook.received).toHaveLength(0);
+    w.h.clock.advance(5 * MINUTE);
+    await w.tick(down(w));
+    expect(await delivery()).toMatchObject({ status: 'pending', attempts: 6 });
+    w.h.clock.advance(5 * MINUTE);
+    await Promise.all([w.tick(), w.tick()]);
+    expect(await delivery()).toEqual({ status: 'delivered', code: 'ok', attempts: 7 });
+    expect(w.hook.received).toHaveLength(1);
+    const run = (await w.runs(id))[0];
+    expect(w.hook.received[0]?.headers['lb-webhook-id']).toBe(run.id);
+    expect(JSON.parse(w.hook.received[0]?.body as string)).toMatchObject({
+      type: 'monitor.transitions',
+      runId: run.id,
+    });
+    w.h.clock.advance(HOUR);
+    await w.tick();
+    expect(w.hook.received).toHaveLength(1);
+  });
+
+  it('survive a process that dies between the run and the send', async () => {
+    const { w, delivery } = await broken();
+    const deps = w.deps();
+    const dying = Object.create(deps.storage.monitors, {
+      finish: {
+        value: async (input: Parameters<typeof deps.storage.monitors.finish>[0]) => {
+          await deps.storage.monitors.finish(input);
+          throw new Error('killed');
+        },
+      },
+    });
+    const storage = Object.create(deps.storage, { monitors: { value: dying } });
+    expect(await w.tick({ storage })).toMatchObject({ ran: 0, failed: 1 });
+    expect(await delivery()).toBeNull();
+    w.h.clock.advance(5 * MINUTE);
+    await w.tick();
+    expect(w.hook.received).toHaveLength(1);
+    expect(await delivery()).toMatchObject({ status: 'delivered' });
+  });
+
+  it('are given up after a day', async () => {
+    const { w, delivery } = await broken();
+    await w.tick(down(w));
+    let ticks = 0;
+    while ((await delivery()).status === 'pending' && ticks++ < 30) {
+      w.h.clock.advance(3 * HOUR - MINUTE);
+      await runDueMonitors(w.deps(down(w)), { maxRuns: 0 });
+    }
+    expect(await delivery()).toMatchObject({ status: 'failed', code: 'http-503' });
+    expect(ticks).toBeLessThanOrEqual(9);
+    expect(await w.h.storage.monitors.dueNotices(w.h.clock.now() + 48 * HOUR, 10)).toEqual([]);
+  });
+
+  it.each([
+    ['superseded', { queries: [{ phrase: 'stove' }] }],
+    ['no-webhook', { webhookUrl: null }],
+    ['disabled', { enabled: false }],
+  ])('are dropped as %s when the monitor no longer wants them', async (code, patch) => {
+    const { w, id, delivery } = await broken();
+    await w.tick(down(w));
+    expect((await w.api('PATCH', `/monitors/${id}`, patch)).status).toBe(200);
+    w.h.clock.advance(5 * MINUTE);
+    await runDueMonitors(w.deps(), { maxRuns: 0 });
+    expect(await delivery()).toMatchObject({ status: 'dropped', code });
+    expect(w.hook.received).toHaveLength(0);
+  });
+});
+
+describe('monitor coverage', () => {
+  const failing: FetchLike = async () => new Response('', { status: 400 });
+  const bodies = (w: Awaited<ReturnType<typeof world>>) => w.hook.received.map((r) => JSON.parse(r.body));
+
+  it('is reported once when runs in a row check nothing, and when it is back', async () => {
+    const w = await world();
+    const { monitor } = await w.create({ webhookUrl: HOOK_URL });
+    await w.tick();
+    for (let i = 0; i < 2; i++) {
+      w.next();
+      await w.tick({ fetch: failing });
+    }
+    expect(w.hook.received).toHaveLength(0);
+    expect((await w.api('GET', `/monitors/${monitor.id}`)).body.missedRuns).toBe(2);
+    for (let i = 0; i < 2; i++) {
+      w.next();
+      await w.tick({ fetch: failing });
+    }
+    expect(bodies(w)).toMatchObject([
+      {
+        type: 'monitor.health',
+        status: 'error',
+        transitions: [],
+        health: { state: 'lost', reason: 'unchecked', code: 'LB_UPSTREAM_ERROR', missedRuns: 3 },
+      },
+    ]);
+    // New rules forget the results, not that the loss was reported.
+    w.h.clock.advance(60_000);
+    await w.api('PATCH', `/monitors/${monitor.id}`, { rules: { countChangePercent: 50 } });
+    await w.tick();
+    expect(bodies(w)[1]).toMatchObject({
+      type: 'monitor.health',
+      status: 'ok',
+      health: { state: 'restored', reason: null, missedRuns: 0 },
+    });
+    expect((await w.runs(monitor.id))[0].coverage).toBe('restored');
+    w.next();
+    await w.tick();
+    expect(w.hook.received).toHaveLength(2);
+  });
+
+  it('is lost at once by a pause, but a disabled workspace sends nothing', async () => {
+    const w = await world();
+    const { monitor } = await w.create({ webhookUrl: HOOK_URL });
+    await w.h.storage.updateWorkspace('ws_shop', { groups: ['core'] }, 1, noAudit());
+    await w.tick();
+    expect(bodies(w)).toMatchObject([
+      {
+        type: 'monitor.health',
+        monitorId: monitor.id,
+        runId: null,
+        status: 'paused',
+        health: { state: 'lost', reason: 'paused', code: 'tool-not-allowed' },
+      },
+    ]);
+    const off = await world();
+    await off.create({ webhookUrl: HOOK_URL });
+    await off.h.storage.updateWorkspace('ws_shop', { disabledAt: 1 }, 1, noAudit());
+    expect(await off.tick()).toMatchObject({ paused: 1 });
+    expect(off.hook.received).toHaveLength(0);
+  });
+
+  it('treats an answer with gaps as unchecked, never as a regression', async () => {
+    const w = await world();
+    const { monitor } = await w.create({ webhookUrl: HOOK_URL });
+    await w.tick();
+    w.next();
+    // The expected SKU is not among the items that came back, but one item is null.
+    await w.tick({
+      fetch: async () =>
+        Response.json({
+          data: { productSearch: { total_count: 2, items: [null, { product: { sku: 'X' } }] } },
+        }),
+    });
+    expect((await w.runs(monitor.id))[0]).toMatchObject({
+      status: 'partial',
+      transitions: [],
+      queries: [{ status: 'unknown' }, { status: 'pass' }],
+    });
+  });
+});
+
 describe('monitor tools', () => {
   it('show only the monitors of this workspace whose scope the caller can use', async () => {
     const w = await world();

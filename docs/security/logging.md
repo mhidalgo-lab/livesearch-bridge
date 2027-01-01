@@ -64,8 +64,8 @@ Any of these appearing in a log line is a bug.
 | `LB_TEST_ENDPOINT is set ...` | warn | none | `serve.ts` |
 | `stored secrets in an unknown format` | warn | `count` | `serve.ts` |
 | `audit rows purged` / `audit purge failed` | info / error | `rows`, `retentionDays` / `error` | `serve.ts` |
-| `monitor run failed` / `monitor tick failed` | error | `monitor` (id), `error` (class name) | `http-app/src/monitors/runner.ts`, the hosts |
-| `monitor webhook not delivered` / `monitor webhook failed` | warn | `monitor` (id), `code` (our own) or `error` (class name), `workspace`. Never the URL | `monitors/runner.ts` |
+| `monitor run failed` / `monitor tick failed` / `monitor notifications failed` | error | `monitor` (id), `error` (class name) | `http-app/src/monitors/runner.ts`, the hosts |
+| `monitor webhook not delivered` / `monitor webhook failed` | warn | `monitor` (id), `code` (our own) or `error` (class name). Never the URL | `monitors/runner.ts` |
 | `monitor tick` | info | `ran`, `paused`, `failed` (counts) | `apps/worker/src/index.ts` |
 | `monitor history purge failed` | error | `error` (class name) | `serve.ts` |
 | `stale rows purged` / `stale purge failed` | info / error | counts / `error` (class name) | `serve.ts` |

@@ -23,6 +23,7 @@ export const monitorRow = (m: MonitorInfo): Record<string, unknown> => ({
   state: monitorState(m),
   lastStatus: m.lastStatus ?? 'never run',
   lastRun: isoTime(m.lastRunAt),
+  missedRuns: m.missedRuns,
   queries: m.queries.length,
   regressions: m.regressions.length,
 });
@@ -35,6 +36,7 @@ export const MONITOR_COLUMNS: string[] = [
   'state',
   'lastStatus',
   'lastRun',
+  'missedRuns',
   'queries',
   'regressions',
 ];

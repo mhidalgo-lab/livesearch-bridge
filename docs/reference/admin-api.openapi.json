@@ -10083,6 +10083,10 @@
                               "null"
                             ]
                           },
+                          "missedRuns": {
+                            "type": "number",
+                            "description": "Runs in a row that could not check every query; a pause counts as one."
+                          },
                           "regressions": {
                             "type": "array",
                             "items": {
@@ -10129,6 +10133,7 @@
                           "lastStatus",
                           "lastRunAt",
                           "nextRunAt",
+                          "missedRuns",
                           "regressions",
                           "createdAt",
                           "updatedAt"
@@ -10411,6 +10416,10 @@
                             "null"
                           ]
                         },
+                        "missedRuns": {
+                          "type": "number",
+                          "description": "Runs in a row that could not check every query; a pause counts as one."
+                        },
                         "regressions": {
                           "type": "array",
                           "items": {
@@ -10457,6 +10466,7 @@
                         "lastStatus",
                         "lastRunAt",
                         "nextRunAt",
+                        "missedRuns",
                         "regressions",
                         "createdAt",
                         "updatedAt"
@@ -10655,6 +10665,10 @@
                         "null"
                       ]
                     },
+                    "missedRuns": {
+                      "type": "number",
+                      "description": "Runs in a row that could not check every query; a pause counts as one."
+                    },
                     "regressions": {
                       "type": "array",
                       "items": {
@@ -10701,6 +10715,7 @@
                     "lastStatus",
                     "lastRunAt",
                     "nextRunAt",
+                    "missedRuns",
                     "regressions",
                     "createdAt",
                     "updatedAt"
@@ -10983,6 +10998,10 @@
                             "null"
                           ]
                         },
+                        "missedRuns": {
+                          "type": "number",
+                          "description": "Runs in a row that could not check every query; a pause counts as one."
+                        },
                         "regressions": {
                           "type": "array",
                           "items": {
@@ -11029,6 +11048,7 @@
                         "lastStatus",
                         "lastRunAt",
                         "nextRunAt",
+                        "missedRuns",
                         "regressions",
                         "createdAt",
                         "updatedAt"
@@ -11297,6 +11317,13 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "coverage": {
+                            "type": "string",
+                            "enum": [
+                              "lost",
+                              "restored"
+                            ]
                           },
                           "delivery": {
                             "anyOf": [

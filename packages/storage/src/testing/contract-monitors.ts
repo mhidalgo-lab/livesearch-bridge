@@ -202,6 +202,87 @@ export function monitorsContract(withStorage: (fn: (s: Storage) => Promise<void>
       expect(await s.monitors.due(T0 + 2 * HOUR, 10)).toEqual([]);
     });
 
+    const notice = (id: string, nextAt = T0 + 300) => ({
+      id,
+      monitorId: 'm1',
+      inputRevision: 1,
+      body: '{}',
+      createdAt: T0,
+      nextAt,
+      attempts: 0,
+    });
+    const finishWith = (s: Storage, token: string, id: string, pausedReason?: string) =>
+      s.monitors.finish({
+        token,
+        revision: 1,
+        run: run(id, 'm1', T0),
+        state: '{"p":1}',
+        keepRuns: 3,
+        notice: notice(id),
+        ...(pausedReason === undefined ? {} : { pausedReason }),
+      });
+
+    test('stores a notification with its run or pause, and only then', async (s) => {
+      await add(s, monitor('m1'));
+      await claim(s, 'a');
+      expect(await finishWith(s, 'b', 'r0')).toBe(false);
+      expect(await s.monitors.dueNotices(T0 + HOUR, 10)).toEqual([]);
+      expect(await finishWith(s, 'a', 'r1')).toBe(true);
+      expect(await s.monitors.dueNotices(T0, 10)).toEqual([]);
+      expect(await s.monitors.dueNotices(T0 + 300, 10)).toEqual([notice('r1')]);
+      await claim(s, 'c', T0 + HOUR, T0 + HOUR);
+      expect(await finishWith(s, 'c', 'p1', 'scope-removed')).toBe(true);
+      expect((await s.monitors.get('m1'))?.state).toBe('{"p":1}');
+      expect((await s.monitors.dueNotices(T0 + 300, 10)).map((n) => n.id)).toEqual(['p1', 'r1']);
+      expect((await s.monitors.dueNotices(T0 + 300, 1)).map((n) => n.id)).toEqual(['p1']);
+    });
+
+    test('gives a notification to one sender, and keeps it until it ends', async (s) => {
+      await add(s, monitor('m1'));
+      await claim(s, 'a');
+      await finishWith(s, 'a', 'r1');
+      const won = await Promise.all(
+        Array.from({ length: 10 }, () => s.monitors.claimNotice('r1', T0 + 300, T0 + 900)),
+      );
+      expect(won.filter(Boolean)).toHaveLength(1);
+      await s.monitors.retryNotice('r1', T0 + 1000, 3, '{"status":"pending"}');
+      expect(await s.monitors.dueNotices(T0 + 999, 10)).toEqual([]);
+      expect(await s.monitors.dueNotices(T0 + 1000, 10)).toMatchObject([{ id: 'r1', attempts: 3 }]);
+      expect((await s.monitors.runs('m1', 1))[0]?.delivery).toBe('{"status":"pending"}');
+      await s.monitors.endNotice('r1', '{"status":"delivered"}');
+      expect(await s.monitors.dueNotices(T0 + HOUR, 10)).toEqual([]);
+      expect((await s.monitors.runs('m1', 1))[0]?.delivery).toBe('{"status":"delivered"}');
+    });
+
+    test('drops the notifications of a monitor that is deleted or moved', async (s) => {
+      await add(s, monitor('m1'));
+      await claim(s, 'a');
+      await finishWith(s, 'a', 'r1');
+      await s.monitors.update('m1', 1, { scopeId: 'elsewhere' }, T0 + 1, audit('monitor.update'));
+      expect(await s.monitors.dueNotices(T0 + HOUR, 10)).toEqual([]);
+      await add(s, monitor('m2'));
+      await s.monitors.claim({
+        id: 'm2',
+        revision: 1,
+        seenNextRunAt: T0,
+        nextRunAt: T0 + HOUR,
+        token: 'x',
+        leaseUntil: T0 + 1000,
+        now: T0,
+      });
+      await s.monitors.finish({
+        token: 'x',
+        revision: 1,
+        run: run('r2', 'm2', T0),
+        state: '{}',
+        keepRuns: 3,
+        notice: { ...notice('r2'), monitorId: 'm2' },
+      });
+      expect(await s.monitors.dueNotices(T0 + HOUR, 10)).toHaveLength(1);
+      expect(await s.monitors.delete('m2', audit('monitor.delete'))).toBe(true);
+      expect(await s.monitors.dueNotices(T0 + HOUR, 10)).toEqual([]);
+    });
+
     test('forgets the history when the monitor moves to another scope, and only then', async (s) => {
       await add(s, monitor('m1'));
       await claim(s, 'a');
@@ -225,8 +306,6 @@ export function monitorsContract(withStorage: (fn: (s: Storage) => Promise<void>
         await finish(s, `t${i}`, `r${i}`, at);
       }
       expect((await s.monitors.runs('m1', 10)).map((r) => r.id)).toEqual(['r4', 'r3', 'r2']);
-      await s.monitors.setDelivery('r4', '{"status":"delivered"}');
-      expect((await s.monitors.runs('m1', 1))[0]?.delivery).toBe('{"status":"delivered"}');
       expect(await s.monitors.purgeRuns(T0 + 4 * HOUR, 1)).toBe(1);
       expect(await s.monitors.purgeRuns(T0 + 4 * HOUR, 10)).toBe(1);
       await s.deleteWorkspace('w1', { audit: audit('workspace.delete') });

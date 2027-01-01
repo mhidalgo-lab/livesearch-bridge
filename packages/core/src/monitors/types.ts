@@ -43,6 +43,8 @@ export interface MonitorInfo {
     readonly expectSkus: readonly string[];
     readonly maxRank?: number | undefined;
   }>;
+  /** Runs in a row that could not check every query (a pause counts as one); 0: the last run checked all. */
+  readonly missedRuns: number;
   /** Rules broken as of the last run that could check them. */
   readonly regressions: readonly MonitorFinding[];
 }
@@ -62,6 +64,8 @@ export interface MonitorRunInfo {
     readonly ranks: ReadonlyArray<number | null>;
   }>;
   readonly transitions: readonly MonitorTransition[];
+  /** Set on the run that reported the monitor as no longer checking everything, or as checking it again. */
+  readonly coverage?: 'lost' | 'restored';
 }
 
 export interface MonitorHost {

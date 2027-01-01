@@ -31,7 +31,11 @@ Only what can need your attention. Versions that are not listed have none.
 
 - **An RSA admin key of fewer than 2048 bits is refused.** stdio does not start with one, and on a team server admin
   tools fail. Create a new Services Connector key pair.
+- **Monitor webhooks have a new type, `monitor.health`**, and a new field, `health`. A receiver that reads
+  `monitor.transitions` only should ignore other types. A notification can now arrive twice or late: see
+  [monitors](monitors.md#webhook).
 - **`check_search_queries` can answer `unknown`** for a query, next to `pass` and `fail`.
+- The database migrates to schema version 14.
 
 ### To 0.10.0
 

@@ -66,10 +66,19 @@ and reports nothing. Its result is `partial`, or `error` when no query could be 
 | `partial` | some queries could not be checked; nothing is known to be broken |
 | `error` | nothing could be checked |
 
+## When a monitor stops checking
+
+Silence should not look like health. When three runs in a row could not check every query (two with `24h` and `7d`), the
+webhook says once that coverage is **lost**, and again when a run checks everything: **restored**. A pause is reported at
+once, unless the workspace was disabled. This is separate from regressions: no rule changed. `missedRuns` in
+`list_monitors` and the admin API counts such runs.
+
+A server that is down reports nothing. Watch `/healthz` from outside as well.
+
 ## Paused monitors
 
 Before each run the server checks that the workspace is enabled and stored, still offers `check_search_queries`, still
-holds the scope, and that the scope's key opens. Otherwise the monitor is **paused**, shows why, and sends nothing. Fix
+holds the scope, and that the scope's key opens. Otherwise the monitor is **paused**, shows why, and sends no query. Fix
 the cause and enable it again (`admin monitors update <id> --enable`); it does not resume by itself.
 
 ## Webhook
@@ -93,7 +102,7 @@ printf '%s' "$WEBHOOK_URL" | livesearch-bridge admin monitors update <id> --webh
 The answer shows the signing secret **once**. `admin monitors rotate-secret <id>` makes a new one. Afterwards only the
 host of the URL is shown.
 
-A request is sent when a run has at least one change:
+A request is sent when a run has at least one change, or when coverage is lost or restored:
 
 ```json
 {
@@ -105,6 +114,7 @@ A request is sent when a run has at least one change:
   "status": "regressed",
   "counts": { "queries": 2, "checked": 2, "failing": 1, "regressed": 1, "recovered": 0 },
   "transitions": [{ "query": 0, "rule": "expected_sku", "state": "regressed" }],
+  "health": null,
   "link": "https://bridge.example.com/admin/monitors/…"
 }
 ```
@@ -112,9 +122,20 @@ A request is sent when a run has at least one change:
 It holds no names, phrases or SKUs; `query` is the position in the monitor's list, from 0. `link` is null without
 `LB_PUBLIC_URL`.
 
-Delivery is tried up to three times (on a network error, a timeout of 10 seconds, 408, 429 or 5xx) and then dropped; the
-history records the outcome. A notification can therefore be lost, so treat the history as the record. `LB-Webhook-Id`
-is the run id and is the same on every retry.
+`type` is `monitor.health` when no rule changed. Ignore types you do not know. `health` is null, or:
+
+```json
+{ "state": "lost", "reason": "unchecked", "code": "LB_UPSTREAM_TIMEOUT", "missedRuns": 3 }
+```
+
+`state` is `lost` or `restored`, `reason` is `unchecked`, `paused` or null, and `code` is the error code of the run or the
+reason of the pause. For a pause `status` is `paused` and `runId` is null.
+
+Delivery is tried up to three times at once (on a network error, a timeout of 10 seconds, 408, 429 or 5xx). A
+notification that did not get through is kept, also over a restart, and tried again after 5 minutes and then less and less
+often for a day. The history shows it as `pending`, then `delivered`, `failed`, or `dropped` when the monitor was disabled
+or changed meanwhile. A receiver may get one twice, and not always in order: `LB-Webhook-Id` is the same every time, and
+`at` is the time of the run.
 
 ### Check the signature
 

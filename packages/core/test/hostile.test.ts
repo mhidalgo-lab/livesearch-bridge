@@ -319,6 +319,7 @@ function hostileMonitors(): MonitorHost {
     lastStatus: 'regressed',
     lastRunAt: 1,
     nextRunAt: 2,
+    missedRuns: 0,
     queries: [{ phrase: POISON, categoryPath: POISON, expectSkus: [POISON], maxRank: 3 }],
     regressions: [{ query: 0, rule: 'expected_sku', sku: POISON }],
   };

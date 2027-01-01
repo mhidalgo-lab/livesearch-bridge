@@ -4,7 +4,7 @@ name: Docker
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
   schedule:
     - cron: '17 5 * * 1' # new advisories for the base image: scan weekly even without changes

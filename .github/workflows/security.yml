@@ -2,7 +2,7 @@ name: Security
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
   schedule:
     - cron: '17 5 * * 1'

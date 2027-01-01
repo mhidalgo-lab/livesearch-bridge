@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
   # The weekly run and manual runs also cover macOS and Windows, which pull requests skip.
   schedule:

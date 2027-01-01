@@ -3,13 +3,14 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*'] # release/x.y: patches of an older minor
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: release
+  # One per branch: a run can wait an hour for the npm approval, and must not hold up or replace a patch of another minor.
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

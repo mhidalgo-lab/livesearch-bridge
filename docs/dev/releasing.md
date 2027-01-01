@@ -29,6 +29,32 @@ of the workspace packages bundled into it, and the Docker runtime image (the las
 difference it opens the version PR with a patch that lists the changes. Dev tooling, `apps/worker`, `e2e/`, the build
 stage's image and transitive-only updates do not count: write a changeset by hand for one that matters.
 
+## A patch of an older minor
+
+From 1.0 the previous minor gets security fixes for 3 months ([versioning](../guide/versioning.md#security-fixes)). They
+are released from a branch `release/X.Y`, with the same three actions. For the newest minor, release from `main`.
+
+1. Create the branch from the newest tag of that minor. Its checks must have passed, or the branch rules refuse it.
+
+   ```sh
+   git fetch --tags && git push origin 'refs/tags/v1.2.3^{commit}:refs/heads/release/1.2'
+   ```
+
+2. When `main` has changed the release since then, open a pull request **to `release/1.2`** that brings over `release.yml`
+   and what it needs (`scripts/release.ts`, `docker/Dockerfile`).
+3. Fix the problem on `main` first. Then `git cherry-pick -x` the fix on a branch from `release/1.2`, with a **patch**
+   changeset, and open a pull request to `release/1.2`. Resolve what does not apply by hand, and never bring over a
+   database migration: its number is already taken in the next minor, so a later upgrade would skip one of the two.
+4. Merge the version PR that opens against `release/1.2`, then approve the environment and the staged version as above.
+5. Add the release's section of `apps/cli/CHANGELOG.md` to `main` by hand.
+
+The branch releases `1.2.*` only. Such a patch never becomes the default: npm gets the tag `release-1.2` and not `latest`,
+the image gets `1.2.4` and `1.2` and not `latest`, the GitHub Release is not marked latest, and the MCP Registry does not
+list it. Users install it by version.
+
+The browser tests run on pull requests to the branch, not after the merge. Renovate does not update these branches, so a
+new advisory can fail the dependency audit there: update that dependency by hand in a pull request.
+
 ## What this repository provides
 
 - `pnpm version-packages`: `changeset version`, then `node scripts/release.ts sync-version`, which writes the version into
@@ -50,7 +76,7 @@ to a new digest or, when the newest digest still has the finding, to a newer dis
    - **Trusted publisher**, GitHub Actions: `mhidalgo-lab`, `livesearch-bridge`, workflow filename `release.yml` (the calling
      workflow, not the shared one), environment `release`; staged publishing only.
    - **Publishing access**: require two-factor authentication and disallow tokens.
-2. GitHub: environment `release` with a required reviewer, limited to `main`; the variable `LB_RELEASE_ENABLED=true`.
+2. GitHub: environment `release` with a required reviewer, limited to `main` and `release/*`; the variable `LB_RELEASE_ENABLED=true`.
 3. The GHCR package is public, linked to this repository, with Actions write access from it.
 4. The MCP Registry needs no setup: GitHub OIDC grants the `io.github.mhidalgo-lab/*` namespace.
 

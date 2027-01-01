@@ -19,5 +19,4 @@ What 1.0 promises: tool names, arguments, output shape, env names.
 - [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
 
 Notes: the registry is empty. No new risk: the warnings show names only, and tests check that no value is printed.
-Backporting a security fix to the previous minor needs a release branch, which the release workflow does not support
-yet.
+Backporting a security fix to the previous minor needs a release branch: see P10-08.

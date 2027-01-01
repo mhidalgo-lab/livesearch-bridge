@@ -2572,6 +2572,9 @@
    "monitor.lastStatus": [
     "string"
    ],
+   "monitor.missedRuns": [
+    "number"
+   ],
    "monitor.name": [
     "string"
    ],
@@ -3417,6 +3420,9 @@
    ],
    "monitors[].lastStatus": [
     "string"
+   ],
+   "monitors[].missedRuns": [
+    "number"
    ],
    "monitors[].name": [
     "string"
@@ -11771,6 +11777,9 @@
            "null"
           ]
          },
+         "missedRuns": {
+          "type": "number"
+         },
          "regressions": {
           "type": "array",
           "items": {
@@ -11817,6 +11826,7 @@
          "lastStatus",
          "lastRunAt",
          "nextRunAt",
+         "missedRuns",
          "regressions",
          "createdAt",
          "updatedAt"
@@ -12029,6 +12039,9 @@
           "null"
          ]
         },
+        "missedRuns": {
+         "type": "number"
+        },
         "regressions": {
          "type": "array",
          "items": {
@@ -12075,6 +12088,7 @@
         "lastStatus",
         "lastRunAt",
         "nextRunAt",
+        "missedRuns",
         "regressions",
         "createdAt",
         "updatedAt"
@@ -12210,6 +12224,9 @@
         "null"
        ]
       },
+      "missedRuns": {
+       "type": "number"
+      },
       "regressions": {
        "type": "array",
        "items": {
@@ -12256,6 +12273,7 @@
       "lastStatus",
       "lastRunAt",
       "nextRunAt",
+      "missedRuns",
       "regressions",
       "createdAt",
       "updatedAt"
@@ -12465,6 +12483,9 @@
           "null"
          ]
         },
+        "missedRuns": {
+         "type": "number"
+        },
         "regressions": {
          "type": "array",
          "items": {
@@ -12511,6 +12532,7 @@
         "lastStatus",
         "lastRunAt",
         "nextRunAt",
+        "missedRuns",
         "regressions",
         "createdAt",
         "updatedAt"
@@ -12662,6 +12684,13 @@
            ],
            "additionalProperties": false
           }
+         },
+         "coverage": {
+          "type": "string",
+          "enum": [
+           "lost",
+           "restored"
+          ]
          },
          "delivery": {
           "anyOf": [

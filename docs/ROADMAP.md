@@ -57,12 +57,6 @@ Tasks for every phase are in [tasks/README.md](tasks/README.md); owner decisions
 Non-goals: feed ingestion or catalog export (ADR-0012), storefront rendering, analytics beyond what the services
 expose, and any tool that runs arbitrary GraphQL (ADR-0007).
 
-## Packages to come
-
-Named here so the core is designed for them; not created until their phase: `packages/admin-ui`, `apps/worker`,
-`site/`, `e2e/`. Built in phase 3: `packages/auth`, `packages/storage`, `packages/storage-sqlite`, `packages/http-app`
-(Hono) and `docker/`.
-
 ## Decision log
 
 | Date | Decision | Where |
@@ -91,3 +85,4 @@ Named here so the core is designed for them; not created until their phase: `pac
 | 2026-12-23 | Phase 9 built: search quality monitors with a signed webhook to hosts the operator lists (ADR-0022); telemetry to one OTLP endpoint, off by default (ADR-0023); the tool list without credentials and keys from the OS keychain (ADR-0024); long read tools as MCP tasks and a result view for MCP Apps (ADR-0025); per-grant quotas, usage per person, and scopes moved in an encrypted bundle (ADR-0026); `doctor --remote` and a weekly schema drift check. No new runtime dependency | tasks/phase-9, ADR-0022 to ADR-0026 |
 | 2026-12-24 | Phase 10 built: property-based tests of every parser and a final threat-model pass, published benchmarks, the documentation site, the versioning, support and deprecation policy with a contract test, supply-chain hardening, a generated MCP Registry entry. Owner decisions: ship it as 0.10.0; 1.0.0 waits for a security review by an outside person (P10-02) and the real-client checks (P6-08); support periods of 6 and 3 months; the site on GitHub Pages; Scorecard results public; a ruleset for `main` (pull request and CI required, no reviewer) | ADR-0027, tasks/phase-10 |
 | 2026-12-24 | 0.10.0 released (phase 10): npm, GitHub Release, MCP Registry and the GHCR image. The documentation site is live and the ruleset for `main` is applied. macOS and Windows run in CI on `main`, weekly and by hand, not on pull requests | P10-06, apps/cli/CHANGELOG.md |
+| 2027-01-01 | After a source review: incomplete answers are reported as unknown, declared cost does not count retries, monitor notifications are stored until delivered and lost coverage is reported, resource reads are audited. Real clients and the outside review stay open | P10-10, P10-11, ADR-0028, ADR-0029 |

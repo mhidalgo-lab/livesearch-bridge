@@ -59,6 +59,7 @@ export interface ApiMonitor {
   readonly pausedText: string | null;
   readonly webhookHost: string | null;
   readonly lastStatus: string | null;
+  readonly missedRuns: number;
   readonly lastRunAt: number | null;
   readonly nextRunAt: number | null;
   readonly regressions: readonly ApiFinding[];
@@ -252,6 +253,7 @@ export function registerMonitors(ui: Hono, kit: UiKit): void {
               ['Every', m.interval],
               ['State', <State monitor={m} />],
               ['Last result', <Result status={m.lastStatus} />],
+              ['Runs in a row that missed something', String(m.missedRuns)],
               ['Last run', m.lastRunAt === null ? 'never' : <Time at={m.lastRunAt} />],
               ['Next run', m.nextRunAt === null ? 'none' : <Time at={m.nextRunAt} />],
               ['Webhook host', m.webhookHost ?? 'none'],

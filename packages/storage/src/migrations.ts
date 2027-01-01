@@ -534,6 +534,23 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
       `CREATE INDEX monitor_runs_at ON monitor_runs (at)`,
     ],
   },
+  {
+    version: 14,
+    name: 'monitor-outbox',
+    statements: [
+      // ADR-0029. Notifications not delivered yet; `id` is the id of the run that made one, or its own for a pause.
+      `CREATE TABLE monitor_outbox (
+        id TEXT PRIMARY KEY,
+        monitor_id TEXT NOT NULL REFERENCES monitors (id) ON DELETE CASCADE,
+        input_revision INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        next_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL
+      )`,
+      `CREATE INDEX monitor_outbox_due ON monitor_outbox (next_at)`,
+    ],
+  },
 ]);
 
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

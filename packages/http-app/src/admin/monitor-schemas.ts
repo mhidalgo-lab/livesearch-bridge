@@ -81,6 +81,7 @@ export const monitorView = z.object({
   lastStatus: z.string().nullable(),
   lastRunAt: z.number().nullable(),
   nextRunAt: z.number().nullable(),
+  missedRuns: z.number().describe('Runs in a row that could not check every query; a pause counts as one.'),
   regressions: z.array(finding),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -111,6 +112,7 @@ export const monitorRunView = z.object({
     }),
   ),
   transitions: z.array(finding.extend({ state: z.string() })),
+  coverage: z.enum(['lost', 'restored']).optional(),
   delivery: z.object({ status: z.string(), code: z.string(), attempts: z.number() }).nullable(),
 });
 export const monitorRunList = z.object({ items: z.array(monitorRunView) });

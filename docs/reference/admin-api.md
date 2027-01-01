@@ -498,7 +498,7 @@ Access: owner or admin.
 |---|---|---|---|---|
 | `workspaceId` | query | string |  |  |
 
-Answers `200` with `items` (a list of `id`, `workspaceId`, `workspaceName`, `scope`, `name`, `interval`, `queries`, `customerGroup`, `rules`, `enabled`, `pausedReason`, `pausedText`, `webhookHost`, `lastStatus`, `lastRunAt`, `nextRunAt`, `regressions`, `createdAt`, `updatedAt`), `webhookHosts`.
+Answers `200` with `items` (a list of `id`, `workspaceId`, `workspaceName`, `scope`, `name`, `interval`, `queries`, `customerGroup`, `rules`, `enabled`, `pausedReason`, `pausedText`, `webhookHost`, `lastStatus`, `lastRunAt`, `nextRunAt`, `missedRuns`, `regressions`, `createdAt`, `updatedAt`), `webhookHosts`.
 
 ### POST /monitors
 
@@ -533,7 +533,7 @@ Read a monitor.
 
 Access: owner or admin.
 
-Answers `200` with `id`, `workspaceId`, `workspaceName`, `scope`, `name`, `interval`, `queries`, `customerGroup`, `rules`, `enabled`, `pausedReason`, `pausedText`, `webhookHost`, `lastStatus`, `lastRunAt`, `nextRunAt`, `regressions` (a list of `query`, `rule`, `sku`), `createdAt`, `updatedAt`.
+Answers `200` with `id`, `workspaceId`, `workspaceName`, `scope`, `name`, `interval`, `queries`, `customerGroup`, `rules`, `enabled`, `pausedReason`, `pausedText`, `webhookHost`, `lastStatus`, `lastRunAt`, `nextRunAt`, `missedRuns`, `regressions` (a list of `query`, `rule`, `sku`), `createdAt`, `updatedAt`.
 
 ### PATCH /monitors/{id}
 
@@ -580,7 +580,7 @@ Access: owner or admin.
 |---|---|---|---|---|
 | `limit` | query | integer 1 to 200 |  |  |
 
-Answers `200` with `items` (a list of `id`, `at`, `status`, `errorCode`, `requests`, `currentQueries`, `queries`, `transitions`, `delivery`).
+Answers `200` with `items` (a list of `id`, `at`, `status`, `errorCode`, `requests`, `currentQueries`, `queries`, `transitions`, `coverage`, `delivery`).
 
 ### POST /monitors/{id}/webhook-secret
 

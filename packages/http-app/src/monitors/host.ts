@@ -24,6 +24,7 @@ export function monitorInfo(row: MonitorRow): MonitorInfo {
       expectSkus: q.expect_skus,
       ...(q.max_rank === undefined ? {} : { maxRank: q.max_rank }),
     })),
+    missedRuns: stateOf(row).coverage?.missed ?? 0,
     // Only rules that are still on can be broken.
     regressions: findings(stateOf(row)).filter((f) => {
       const rules = rulesOf(row);
@@ -35,7 +36,11 @@ export function monitorInfo(row: MonitorRow): MonitorInfo {
 }
 
 export function monitorRunInfo(run: MonitorRunRow, monitor: MonitorRow): MonitorRunInfo {
-  let result: { queries?: StoredQuery[]; transitions?: MonitorRunInfo['transitions'] } = {};
+  let result: {
+    queries?: StoredQuery[];
+    transitions?: MonitorRunInfo['transitions'];
+    coverage?: 'lost' | 'restored';
+  } = {};
   try {
     result = JSON.parse(run.result) as typeof result;
   } catch {
@@ -49,6 +54,7 @@ export function monitorRunInfo(run: MonitorRunRow, monitor: MonitorRow): Monitor
     currentQueries: run.inputRevision === monitor.inputRevision,
     queries: (result.queries ?? []).map((q, query) => ({ query, ...q })),
     transitions: result.transitions ?? [],
+    ...(result.coverage === undefined ? {} : { coverage: result.coverage }),
   };
 }
 

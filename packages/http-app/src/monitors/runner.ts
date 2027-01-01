@@ -24,7 +24,13 @@ import {
   uuidV4,
   withCustomerGroup,
 } from '@livesearch-bridge/core';
-import type { MonitorRow, MonitorRunRow, Storage, WorkspaceRow } from '@livesearch-bridge/storage';
+import type {
+  MonitorNotice,
+  MonitorRow,
+  MonitorRunRow,
+  Storage,
+  WorkspaceRow,
+} from '@livesearch-bridge/storage';
 import { utcDay } from '../audit.ts';
 import type { RateLimiter } from '../ratelimit.ts';
 import { createRequestBudget, tenantLimiters } from '../tenant.ts';
@@ -39,11 +45,17 @@ import {
   savedCheckOf,
   stateOf,
 } from './definition.ts';
-import { type Evaluation, evaluate } from './rules.ts';
+import { type Evaluation, evaluate, FULL_COVERAGE, nextCoverage } from './rules.ts';
 import { type Delivery, deliverWebhook, type WebhookSender } from './webhook.ts';
 
 /** How long a claimed run may take before another process may consider it dead. */
 export const LEASE_MS: number = 10 * MINUTE_MS;
+/** How long a claimed notification is left alone: more than one round of attempts can take. */
+const SEND_LEASE_MS: number = 5 * MINUTE_MS;
+/** A notification is tried for a day. */
+const GIVE_UP_MS: number = 1440 * MINUTE_MS;
+/** Earlier notifications one tick sends: each is up to four database queries, and Workers Free allows 50 (ADR-0016). */
+const NOTICES_PER_TICK = 3;
 
 export interface MonitorRunnerDeps {
   readonly storage: Storage;
@@ -97,6 +109,13 @@ export async function runDueMonitors(
       });
     }
   }
+  try {
+    await sendDue(deps, () => options.shouldStop?.() === true || deps.stop?.aborted === true);
+  } catch (error) {
+    deps.logger.error('monitor notifications failed', {
+      error: error instanceof Error ? error.name : typeof error,
+    });
+  }
   return { ran, paused, failed };
 }
 
@@ -138,6 +157,21 @@ export async function runMonitor(
   });
   const workspace = await deps.storage.getWorkspace(monitor.workspaceId);
   if (workspace === undefined) return 'skipped';
+  const state = stateOf(monitor);
+  const coverage = state.coverage ?? FULL_COVERAGE;
+  const noticeOf = (id: string, body: string): MonitorNotice => {
+    const now = deps.clock.now();
+    return {
+      id,
+      monitorId: monitor.id,
+      inputRevision: monitor.inputRevision,
+      body,
+      createdAt: now,
+      // This run sends it at once; another process takes over only when this one died.
+      nextAt: now + SEND_LEASE_MS,
+      attempts: 0,
+    };
+  };
   const check = savedCheckOf(monitor);
   const target =
     check === undefined
@@ -145,15 +179,32 @@ export async function runMonitor(
       : await monitorTarget(deps.storage, deps.ring, workspace, monitor.scopeId);
   if (!target.ok || check === undefined) {
     const reason = target.ok ? 'definition-invalid' : target.reason;
+    const missedRuns = coverage.missed + 1;
+    // A disabled workspace sends nothing: somebody switched it off.
+    const notice =
+      monitor.sealed === null || reason === 'workspace-disabled'
+        ? undefined
+        : noticeOf(
+            uuidV4(deps.random),
+            webhookBody(
+              monitor,
+              { id: null, at: startedAt, status: 'paused' },
+              { queries: [], transitions: [] },
+              deps.publicUrl,
+              { state: 'lost', reason: 'paused', code: reason, missedRuns },
+            ),
+          );
     const done = await deps.storage.monitors.finish({
       token,
       revision: monitor.revision,
       run: run({}),
-      state: monitor.state,
+      state: JSON.stringify({ ...state, coverage: { missed: missedRuns, lost: true } }),
       pausedReason: reason,
       keepRuns: KEEP_RUNS,
+      notice,
     });
     if (done) await audit(deps, workspace, monitor, 'monitor.pause', reason);
+    if (done && notice !== undefined) await send(deps, monitor, notice);
     return done ? 'paused' : 'discarded';
   }
 
@@ -206,7 +257,7 @@ export async function runMonitor(
     failure = isLbError(error) ? error.code : 'LB_INTERNAL';
   }
   const stopped = deps.stop?.aborted === true;
-  const evaluation = evaluate(stateOf(monitor), rulesOf(monitor), check.queries, outcomes, failure);
+  const evaluation = evaluate(state, rulesOf(monitor), check.queries, outcomes, failure);
   telemetry?.end({
     endMs: deps.clock.now(),
     errorCode: stopped ? ErrorCode.Cancelled : evaluation.status === 'error' ? evaluation.errorCode : null,
@@ -221,38 +272,64 @@ export async function runMonitor(
     await deps.storage.monitors.release(monitor.id, token, startedAt);
     return 'discarded';
   }
+  const checkedAll = evaluation.queries.every((q) => q.status !== 'unknown');
+  const next = nextCoverage(coverage, checkedAll, monitor.intervalMinutes);
+  const health: HealthChange | null =
+    next.change === undefined
+      ? null
+      : {
+          state: next.change,
+          reason: next.change === 'lost' ? 'unchecked' : null,
+          code: next.change === 'lost' ? evaluation.errorCode : null,
+          missedRuns: next.coverage.missed,
+        };
   const stored = run({
     status: evaluation.status,
     errorCode: evaluation.errorCode,
     requests: admitted,
-    result: JSON.stringify({ queries: evaluation.queries, transitions: evaluation.transitions }),
+    result: JSON.stringify({
+      queries: evaluation.queries,
+      transitions: evaluation.transitions,
+      ...(next.change === undefined ? {} : { coverage: next.change }),
+    }),
   });
+  const notice =
+    monitor.sealed === null || (evaluation.transitions.length === 0 && health === null)
+      ? undefined
+      : noticeOf(stored.id, webhookBody(monitor, stored, evaluation, deps.publicUrl, health));
   const done = await deps.storage.monitors.finish({
     token,
     revision: monitor.revision,
     run: stored,
-    state: JSON.stringify(evaluation.state),
+    state: JSON.stringify({ ...evaluation.state, coverage: next.coverage }),
     keepRuns: KEEP_RUNS,
+    notice,
   });
   await record(deps, workspace, monitor, stored);
   // Changed or deleted while it ran: nothing is stored, so nothing is announced.
   if (!done) return 'discarded';
-  if (evaluation.transitions.length > 0 && monitor.sealed !== null) {
-    const delivery = await notify(deps, workspace, monitor, stored, evaluation);
-    if (delivery.status !== 'delivered') {
-      deps.logger.warn('monitor webhook not delivered', { monitor: monitor.id, code: delivery.code });
-    }
-    await deps.storage.monitors.setDelivery(stored.id, JSON.stringify(delivery));
-  }
+  if (notice !== undefined) await send(deps, monitor, notice);
   return 'ran';
+}
+
+/** What a body says about coverage (ADR-0029): our own codes only. */
+export interface HealthChange {
+  readonly state: 'lost' | 'restored';
+  /** Why it was lost: runs that could not check everything, or a pause. Null when restored. */
+  readonly reason: 'unchecked' | 'paused' | null;
+  /** The pause reason, or the error code of the run. */
+  readonly code: string | null;
+  readonly missedRuns: number;
 }
 
 /** The webhook body: identifiers, counts, statuses and a link. No name, phrase, SKU or other catalog text. */
 export function webhookBody(
   monitor: Pick<MonitorRow, 'id' | 'workspaceId'>,
-  run: Pick<MonitorRunRow, 'id' | 'at' | 'status'>,
+  /** `id` null: a pause, which stores no run. */
+  run: { readonly id: string | null; readonly at: number; readonly status: string },
   evaluation: Pick<Evaluation, 'queries' | 'transitions'>,
   publicUrl: string | undefined,
+  health: HealthChange | null = null,
 ): string {
   const { queries, transitions } = evaluation;
   const link =
@@ -260,7 +337,7 @@ export function webhookBody(
       ? null
       : `${publicUrl.endsWith('/') ? publicUrl : `${publicUrl}/`}admin/monitors/${monitor.id}`;
   return JSON.stringify({
-    type: 'monitor.transitions',
+    type: transitions.length > 0 ? 'monitor.transitions' : 'monitor.health',
     monitorId: monitor.id,
     workspaceId: monitor.workspaceId,
     runId: run.id,
@@ -275,34 +352,90 @@ export function webhookBody(
     },
     // `query` is the position of the query in the monitor, from 0.
     transitions: transitions.map((t) => ({ query: t.query, rule: t.rule, state: t.state })),
+    health,
     link,
   });
 }
 
-async function notify(
-  deps: MonitorRunnerDeps,
-  workspace: WorkspaceRow,
-  monitor: MonitorRow,
-  run: MonitorRunRow,
-  evaluation: Evaluation,
-): Promise<Delivery> {
+/** When to try an undelivered notification again: 5 minutes, then as long as it has waited, at most 3 hours. */
+export function nextDelivery(createdAt: number, now: number): number | undefined {
+  const wait = Math.min(180 * MINUTE_MS, Math.max(5 * MINUTE_MS, now - createdAt));
+  return now + wait > createdAt + GIVE_UP_MS ? undefined : now + wait;
+}
+
+/** Sends one claimed notification and stores what became of it. Never throws for a receiver or a webhook problem. */
+async function send(deps: MonitorRunnerDeps, monitor: MonitorRow, notice: MonitorNotice): Promise<void> {
+  let sent: Delivery;
   try {
     const hook = await openWebhook(deps.ring, monitor.id, monitor.sealed as string);
-    return await deliverWebhook(deps.webhook, deps.clock, {
+    sent = await deliverWebhook(deps.webhook, deps.clock, {
       url: hook.url,
       secret: hook.secret,
-      body: webhookBody(monitor, run, evaluation, deps.publicUrl),
-      deliveryId: run.id,
+      body: notice.body,
+      deliveryId: notice.id,
       stop: deps.stop,
     });
   } catch (error) {
-    // Delivery never fails the run. The error's text could hold the URL, so only its name is logged.
+    // The error's text could hold the URL, so only its name is logged.
     deps.logger.warn('monitor webhook failed', {
       monitor: monitor.id,
-      workspace: workspace.name,
       error: error instanceof Error ? error.name : typeof error,
     });
-    return { status: 'failed', code: 'internal', attempts: 0 };
+    sent = { status: 'failed', code: 'internal', attempts: 0 };
+  }
+  const delivery: Delivery = { ...sent, attempts: notice.attempts + sent.attempts };
+  if (delivery.status !== 'delivered')
+    deps.logger.warn('monitor webhook not delivered', { monitor: monitor.id, code: delivery.code });
+  const now = deps.clock.now();
+  // Stopped because the server closes: whoever starts next sends it.
+  const again =
+    delivery.status !== 'failed'
+      ? undefined
+      : delivery.code === 'stopped'
+        ? now
+        : nextDelivery(notice.createdAt, now);
+  if (again === undefined) await deps.storage.monitors.endNotice(notice.id, JSON.stringify(delivery));
+  else
+    await deps.storage.monitors.retryNotice(
+      notice.id,
+      again,
+      delivery.attempts,
+      JSON.stringify({ ...delivery, status: 'pending' } satisfies Delivery),
+    );
+}
+
+/** Notifications of earlier runs that are still to be delivered (ADR-0029). */
+async function sendDue(deps: MonitorRunnerDeps, shouldStop: () => boolean): Promise<void> {
+  const { monitors } = deps.storage;
+  for (const notice of await monitors.dueNotices(deps.clock.now(), NOTICES_PER_TICK)) {
+    if (shouldStop()) return;
+    const now = deps.clock.now();
+    if (!(await monitors.claimNotice(notice.id, notice.nextAt, now + SEND_LEASE_MS))) continue;
+    const monitor = await monitors.get(notice.monitorId);
+    if (monitor === undefined) continue;
+    const workspace = await deps.storage.getWorkspace(monitor.workspaceId);
+    const unwanted =
+      workspace === undefined || workspace.disabledAt !== null
+        ? 'workspace-disabled'
+        : monitor.sealed === null
+          ? 'no-webhook'
+          : !monitor.enabled
+            ? 'disabled'
+            : monitor.inputRevision !== notice.inputRevision
+              ? 'superseded'
+              : now > notice.createdAt + GIVE_UP_MS
+                ? 'expired'
+                : undefined;
+    if (unwanted === undefined) await send(deps, monitor, notice);
+    else
+      await monitors.endNotice(
+        notice.id,
+        JSON.stringify({
+          status: 'dropped',
+          code: unwanted,
+          attempts: notice.attempts,
+        } satisfies Delivery),
+      );
   }
 }
 

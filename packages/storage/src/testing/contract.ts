@@ -329,6 +329,7 @@ export function storageContract(name: string, make: () => Promise<ContractTarget
                   'login_transactions',
                   'mcp_tasks',
                   'member_scopes',
+                  'monitor_outbox',
                   'monitor_runs',
                   'monitors',
                   'oauth_clients',

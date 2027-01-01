@@ -21,6 +21,7 @@ import {
   type SavedCheck,
   savedCheckOf,
   sealWebhook,
+  stateOf,
 } from '../monitors/definition.ts';
 import { monitorInfo, monitorRunInfo } from '../monitors/host.ts';
 import { DEFAULT_RULES, EMPTY_STATE } from '../monitors/rules.ts';
@@ -54,6 +55,7 @@ function view(row: MonitorRow, workspaceName: string): View {
     lastStatus: row.lastStatus,
     lastRunAt: row.lastRunAt,
     nextRunAt: info.nextRunAt,
+    missedRuns: info.missedRuns,
     regressions: info.regressions.map((f) => ({ ...f })),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -282,7 +284,10 @@ export function monitorRoutes<R>(
           ...(body.interval === undefined ? {} : { intervalMinutes: INTERVALS[body.interval] }),
           ...(newCheck ? { input: JSON.stringify(check), inputRevision: row.inputRevision + 1 } : {}),
           ...(body.rules === undefined ? {} : { rules: JSON.stringify({ ...rulesOf(row), ...body.rules }) }),
-          ...(restart ? { state: EMPTY_STATE_JSON, lastStatus: null } : {}),
+          // What was reported as lost stays so until a run checks everything again.
+          ...(restart
+            ? { state: JSON.stringify({ ...EMPTY_STATE, coverage: stateOf(row).coverage }), lastStatus: null }
+            : {}),
           // A pause is lifted only by enabling, which checked the access again just now.
           ...(body.enabled === true ? { pausedReason: null } : {}),
           ...(rescheduled ? { nextRunAt: now } : {}),

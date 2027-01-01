@@ -36,7 +36,9 @@ when two descriptions share too many words. Run `pnpm eval:router` after changin
 
 - Resolve the scope with `ctx.scopes` and `customer_group`; name the scope in the summary.
 - Every upstream request goes through `queryLiveSearch` with a document from `livesearch/documents.ts`.
-- Declare `cost` as the worst case; the tools test measures it.
+- Declare `cost` as the worst case without retries (ADR-0028); the tools test measures it.
+- Read search results with `readSearch` (`livesearch/search-read.ts`). Say "no" or "not found" only when the answer proves
+  it; otherwise report unknown.
 - Validate filter and sort attributes against attribute metadata before searching, with a "did you mean" hint.
 
 ## Write tools (ADR-0021)

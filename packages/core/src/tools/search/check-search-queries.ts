@@ -16,6 +16,7 @@ import {
   describeScope,
   type StoreScope,
 } from '../../livesearch/scope.ts';
+import { matched, rankIn, readSearch } from '../../livesearch/search-read.ts';
 import { shapeResult } from '../../output/result.ts';
 import { defineTool, type ToolDefinition } from '../../tool.ts';
 import {
@@ -75,11 +76,13 @@ const input = z.object({
 /** What one query of a check came to. Holds catalog text (`topSkus`, `suggestions`, `categoryPath`). */
 export interface QueryOutcome {
   index: number;
-  status: 'pass' | 'fail' | 'error' | 'not_run';
+  /** `unknown`: an answer came back, but with gaps that leave an expectation open. */
+  status: 'pass' | 'fail' | 'unknown' | 'error' | 'not_run';
   total?: number;
   window?: number;
   topSkus: string[];
-  expected: Array<{ sku: string; rank: number | null; ok: boolean }>;
+  /** `unknown`: the SKU was not read and the answer has gaps, so a null `rank` does not mean absent. */
+  expected: Array<{ sku: string; rank: number | null; ok: boolean; unknown?: true }>;
   suggestions: string[];
   failed: string[];
   error?: string;
@@ -87,8 +90,6 @@ export interface QueryOutcome {
   categoryPath?: string;
   /** The code that stopped a query before it ran: the call budget, or the workspace's daily quota. */
   refused?: string;
-  /** The answer may lack products (no result, or field errors beside it): a missing SKU proves nothing. */
-  incomplete?: boolean;
 }
 
 /** One query of a check, as the input schema accepts it (defaults filled in). */
@@ -214,34 +215,31 @@ export async function runQueryChecks(
         context: { customerGroup },
       });
       const result = data.productSearch;
-      const skus = (result?.items ?? [])
-        .map((i) => i?.product?.sku)
-        .filter((s): s is string => typeof s === 'string');
-      const total = typeof result?.total_count === 'number' ? result.total_count : skus.length;
-      // Field errors can null an item or the whole result: then an absent SKU or a zero proves nothing.
-      if (
-        !result ||
-        typeof result.total_count !== 'number' ||
-        (warnings.length > 0 && (total === 0 || skus.length < (result.items?.length ?? 0)))
-      )
-        out.incomplete = true;
-      out.total = total;
+      const read = readSearch(result, warnings, window, (i) => i.product?.sku);
+      const { total } = read;
+      if (total !== undefined) out.total = total;
       out.window = window;
-      out.topSkus = skus.slice(0, TOP_N);
+      out.topSkus = read.skus.slice(0, TOP_N).filter((s) => s !== undefined);
       const limit = Math.min(q.max_rank ?? DEFAULT_WINDOW, window);
       out.expected = q.expect_skus.map((sku) => {
-        const at = skus.indexOf(sku);
-        const rank = at === -1 ? null : at + 1;
+        const rank = rankIn(read, sku);
+        // Not read, in an answer with gaps: neither there nor missing.
+        if (rank === undefined) return { sku, rank: null, ok: false, unknown: true };
         return { sku, rank, ok: rank !== null && rank <= limit };
       });
-      if (out.expected.some((e) => !e.ok)) out.failed.push('expect_skus');
-      if (total < (q.min_results ?? 1)) out.failed.push('min_results');
+      if (out.expected.some((e) => !e.ok && e.unknown !== true)) out.failed.push('expect_skus');
+      if (total !== undefined && total < (q.min_results ?? 1)) out.failed.push('min_results');
+      const unproven =
+        out.expected.some((e) => e.unknown) ||
+        (total === undefined &&
+          (matched(read) === undefined || read.skus.filter(Boolean).length < (q.min_results ?? 1)));
       if (total === 0) {
         out.suggestions = (result?.suggestions ?? [])
           .filter((s): s is string => typeof s === 'string' && s !== '')
           .slice(0, MAX_SUGGESTIONS);
       }
-      out.status = out.failed.length === 0 ? 'pass' : 'fail';
+      // One proven failure is a failure; a pass needs everything that was asked to be proven.
+      out.status = out.failed.length > 0 ? 'fail' : unproven ? 'unknown' : 'pass';
     } catch (e) {
       if (isLbError(e) && e.code === ErrorCode.BudgetExhausted) {
         out.status = 'not_run';
@@ -285,7 +283,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
   name: 'check_search_queries',
   title: 'Check search queries',
   description:
-    'Audit up to 20 phrases against expectations: hit count, zero-hit phrases, rank of expected products (max_rank), min_results, suggestions for empty phrases; pass or fail per phrase, for one store view and customer group. Use search_products to browse one list and diagnose_product_visibility to explain a missing SKU. Not paged. Cold call: up to 20 Live Search requests; phrases beyond the budget are reported as not run.',
+    'Audit up to 20 phrases against expectations: hit count, zero-hit phrases, rank of expected products (max_rank), min_results, suggestions for empty phrases; pass, fail or unknown per phrase, for one store view and customer group. Use search_products to browse one list and diagnose_product_visibility to explain a missing SKU. Not paged. Cold call: up to 20 Live Search requests; phrases beyond the budget are reported as not run.',
   kind: 'read',
   group: 'search',
   // One request per query; a category name read from the tree (once for the whole call) takes one of the same 20.
@@ -317,6 +315,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
     }
     const pass = outcomes.filter((o) => o.status === 'pass').length;
     const fail = outcomes.filter((o) => o.status === 'fail').length;
+    const unknown = outcomes.filter((o) => o.status === 'unknown').length;
     const errored = failedOutcomes.length;
 
     const notes: string[] = [];
@@ -328,6 +327,10 @@ export const checkSearchQueries: ToolDefinition = defineTool({
       notes.push(
         `${errored} query(ies) failed with an error code (see the queries block); they count as neither pass nor fail.`,
       );
+    if (outcomes.some((o) => o.status === 'unknown' || o.expected.some((e) => e.unknown)))
+      notes.push(
+        'Live Search sent an incomplete answer for some queries: what it leaves open is reported as unknown, neither pass nor fail. Run them again.',
+      );
     if (windowCut)
       notes.push(
         `max_rank was cut to ${maxWindow}, the largest window this server reads; ranks beyond it show as absent.`,
@@ -336,7 +339,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
       notes.push(
         'Queries with zero results list suggestions when Live Search returns any. diagnose_product_visibility explains a missing SKU.',
       );
-    if (outcomes.some((o) => o.expected.some((e) => e.rank === null)))
+    if (outcomes.some((o) => o.expected.some((e) => e.rank === null && e.unknown !== true)))
       notes.push(
         'A SKU shown without a rank is absent from the window read (the first max_rank results, default 20).',
       );
@@ -352,14 +355,19 @@ export const checkSearchQueries: ToolDefinition = defineTool({
       ...(o.error === undefined ? {} : { error: o.error }),
     }));
     const expectedRows = outcomes.flatMap((o) =>
-      o.expected.map((e) => ({ query: o.index, sku: e.sku, rank: e.rank ?? 'absent', ok: e.ok })),
+      o.expected.map((e) => ({
+        query: o.index,
+        sku: e.sku,
+        rank: e.rank ?? (e.unknown ? 'unknown' : 'absent'),
+        ok: e.unknown ? '' : e.ok,
+      })),
     );
     const suggestionRows = outcomes.flatMap((o) =>
       o.suggestions.map((suggestion) => ({ query: o.index, suggestion })),
     );
 
     return shapeResult(ctx, {
-      summary: `${pass} of ${queries.length} queries pass, ${fail} fail${errored ? `, ${errored} errored` : ''}${notRun.length ? `, ${notRun.length} not run` : ''} in scope "${scope.name}" (${requests} upstream request(s)).`,
+      summary: `${pass} of ${queries.length} queries pass, ${fail} fail${unknown ? `, ${unknown} unknown` : ''}${errored ? `, ${errored} errored` : ''}${notRun.length ? `, ${notRun.length} not run` : ''} in scope "${scope.name}" (${requests} upstream request(s)).`,
       notes,
       format: args.format,
       blocks: [
@@ -394,6 +402,7 @@ export const checkSearchQueries: ToolDefinition = defineTool({
         scope: describeScope(scope),
         passed: pass,
         failed: fail,
+        unknown,
         errored,
         notRun: notRun.map((o) => o.index),
         items: outcomes.map((o) => ({

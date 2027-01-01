@@ -99,7 +99,7 @@ export {
   type SelectOptions,
   ToolRegistry,
 } from './registry.ts';
-export { RESOURCE_MAX_ROWS, RESOURCES } from './resources.ts';
+export { RESOURCE_MAX_ROWS, RESOURCES, type ResourceReadEvent } from './resources.ts';
 export { Secret } from './secret.ts';
 export {
   buildMcpServer,

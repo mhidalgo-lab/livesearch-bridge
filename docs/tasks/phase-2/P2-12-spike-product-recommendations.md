@@ -26,5 +26,5 @@ Docs only: no code, so no tests or changeset. THREAT_MODEL.md is not changed: no
   `currentSku`/`cartSkus` only; leave out the shopper history inputs; check once on a sandbox that the storefront
   key can read a unit.
 
-Status stays `doing`: the second item asks for a recorded decision, and the Decision column of row 8 is `pending`
-until the owner answers.
+The owner chose (a) on 2026-12-14: build the tool as recommended, after one sandbox call shows that the storefront key
+can read a unit. That call has not been made, so there is no tool yet.

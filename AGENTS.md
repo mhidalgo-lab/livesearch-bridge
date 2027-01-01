@@ -45,8 +45,8 @@ pnpm docs:admin-api && pnpm docs:reference   # the other generated pages: admin 
    summary, note or error message outside an `<untrusted-data>` block. The hostile tests check every tool.
 7. **Outbound requests only through `outbound.ts`** and only to the fixed hosts in `livesearch/endpoints.ts` (plus the one ADR-0013 pattern for
    Commerce Optimizer: closed region list, validated tenant id), to the identity hosts of ADR-0017 (Google and GitHub's fixed hosts, the host of the configured OIDC issuer, `{team}.cloudflareaccess.com`; fixed when the configuration loads), to the client metadata hosts the operator lists for OAuth (ADR-0019, `LB_OAUTH_CLIENT_METADATA_HOSTS`), to the one OTLP endpoint of ADR-0023 (`LB_OTLP_ENDPOINT`, fixed when the configuration loads), to the monitor webhook hosts of ADR-0022 (`LB_WEBHOOK_HOSTS`, exact names fixed when the configuration loads), to the workspace URL a person gives to `doctor --remote` (ADR-0024), or a loopback test endpoint. No redirects followed; responses capped before parsing.
-8. **Declared cost is a ceiling** (ADR-0009). A tool's `cost` is the most upstream requests one call can make;
-   tests assert it. Descriptions of tools costing 5 or more say so. A write tool's cost counts the plan and the apply.
+8. **Declared cost is a ceiling before retries** (ADR-0009, ADR-0028). A tool's `cost` is the most upstream requests one
+   call makes when none is retried; tests assert it. The call budget is the hard limit, retries included. Descriptions of tools costing 5 or more say so. A write tool's cost counts the plan and the apply.
 9. **Writes only through the pipeline** (ADR-0010, ADR-0020, ADR-0021). Every tool outside the opt-in `writes` group is
    read-only. A write tool is made with `defineWriteTool`: it proposes a change, a person approves the exact diff, and
    the pipeline applies it once. No tool argument, tool or command line approves a change. A mutation is never retried.

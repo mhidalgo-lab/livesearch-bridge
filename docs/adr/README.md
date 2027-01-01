@@ -31,3 +31,4 @@ See ADR-0001 for when an ADR is needed.
 | [0025](0025-mcp-tasks-and-apps.md) | MCP Tasks and MCP Apps |
 | [0026](0026-grant-quotas-and-config-bundle.md) | Per-grant quotas and the encrypted config bundle |
 | [0027](0027-public-contract.md) | The public contract from 1.0 |
+| [0028](0028-declared-cost-and-retries.md) | Declared cost does not count retries |

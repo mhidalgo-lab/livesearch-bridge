@@ -5,7 +5,7 @@
 import { type McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import type { Completer } from './completion.ts';
 import { freezeContext, type ToolContext } from './context.ts';
-import { ErrorCode, LbError, toProtocolError } from './errors.ts';
+import { ErrorCode, isLbError, LbError, toProtocolError } from './errors.ts';
 import {
   type CategoryNode,
   loadCategoryTree,
@@ -140,6 +140,17 @@ const SCOPES_TOOL = 'whoami';
 const ATTRIBUTES_TOOL = 'list_search_attributes';
 const CATEGORIES_TOOL = 'list_categories';
 
+/** What one finished read of a live resource looks like to an observer. Holds no content and no caller text. */
+export interface ResourceReadEvent {
+  readonly resource: 'scopes' | 'scope-attributes' | 'scope-categories';
+  /** The configured scope that was read; undefined for the scope list and for a name that is not one. */
+  readonly scope: string | undefined;
+  readonly status: 'ok' | 'error';
+  readonly errorCode: string | null;
+  readonly durationMs: number;
+  readonly upstreamRequests: number;
+}
+
 export interface LiveResourceOptions {
   /** A fresh context per read, like a tool call gets: its own call budget and request id. */
   readonly contextFor: () => ToolContext;
@@ -147,6 +158,7 @@ export interface LiveResourceOptions {
   readonly completers: { readonly scope: Completer };
   /** Set while the host has no configuration: nothing is listed per scope and every read fails with it. */
   readonly notConfigured?: LbError;
+  readonly onRead?: ((event: ResourceReadEvent) => void) | undefined;
 }
 
 /** `livesearch://scopes` as JSON: our own configuration, never a key (not even its hint) and not the environment id. */
@@ -218,10 +230,48 @@ function categoryRows(nodes: readonly CategoryNode[]): object[] {
  * resource exists only when the caller holds the tool that reads the same data.
  */
 export function registerLiveResources(server: McpServer, options: LiveResourceOptions): void {
-  const { contextFor, granted, completers, notConfigured } = options;
+  const { contextFor, granted, completers, notConfigured, onRead } = options;
   const newContext = (): ToolContext => {
     if (notConfigured !== undefined) throw notConfigured;
     return freezeContext({ ...contextFor(), grantedTools: granted });
+  };
+  /** One read with a context of its own, reported to the observer however it ends. */
+  const read = async (
+    resource: ResourceReadEvent['resource'],
+    variables: Record<string, string | string[]> | undefined,
+    run: (ctx: ToolContext) => Promise<string> | string,
+  ): Promise<string> => {
+    let ctx: ToolContext;
+    try {
+      ctx = newContext();
+    } catch (error) {
+      throw toProtocolError(error);
+    }
+    const started = ctx.clock.now();
+    const asked = variables?.['scope'];
+    const scope = typeof asked === 'string' && ctx.scopes.names().includes(asked) ? asked : undefined;
+    const report = (errorCode: string | null) => {
+      try {
+        onRead?.({
+          resource,
+          scope,
+          status: errorCode === null ? 'ok' : 'error',
+          errorCode,
+          durationMs: Math.max(0, ctx.clock.now() - started),
+          upstreamRequests: ctx.admittedRequests?.() ?? ctx.budget.used,
+        });
+      } catch {
+        // An observer never changes a result.
+      }
+    };
+    try {
+      const text = await run(ctx);
+      report(null);
+      return text;
+    } catch (error) {
+      report(isLbError(error) ? error.code : ErrorCode.Internal);
+      throw toProtocolError(error);
+    }
   };
   const scopeFrom = (ctx: ToolContext, variables: Record<string, string | string[]>) => {
     const raw = variables['scope'];
@@ -260,13 +310,8 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
         mimeType: 'application/json',
       },
       async (uri: URL) => {
-        try {
-          return {
-            contents: [{ uri: uri.href, mimeType: 'application/json', text: scopesDocument(newContext()) }],
-          };
-        } catch (error) {
-          throw toProtocolError(error);
-        }
+        const text = await read('scopes', undefined, scopesDocument);
+        return { contents: [{ uri: uri.href, mimeType: 'application/json', text }] };
       },
     );
   }
@@ -283,8 +328,7 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
         mimeType: 'text/plain',
       },
       async (uri: URL, variables) => {
-        try {
-          const ctx = newContext();
+        const text = await read('scope-attributes', variables, async (ctx) => {
           const scope = scopeFrom(ctx, variables);
           const { metadata, cached } = await loadAttributeMetadata(ctx, scope);
           const flags = new Map<
@@ -309,7 +353,7 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
             }
           }
           const rows = [...flags.values()].sort((a, b) => a.attribute.localeCompare(b.attribute));
-          const text = renderResource(ctx, {
+          return renderResource(ctx, {
             summary: `${rows.length} search attributes in scope "${scope.name}" (${metadata.filterable.length} filterable, ${metadata.sortable.length} sortable).`,
             notes: [
               'System attributes such as price, sku, visibility, inStock and categoryPath are always accepted and are not listed.',
@@ -319,10 +363,8 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
             rows,
             columns: ['attribute', 'label', 'filterable', 'sortable', 'numeric'],
           });
-          return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] };
-        } catch (error) {
-          throw toProtocolError(error);
-        }
+        });
+        return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] };
       },
     );
   }
@@ -339,8 +381,7 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
         mimeType: 'text/plain',
       },
       async (uri: URL, variables) => {
-        try {
-          const ctx = newContext();
+        const text = await read('scope-categories', variables, async (ctx) => {
           const scope = scopeFrom(ctx, variables);
           requireCategoryApi(scope);
           const tree = await loadCategoryTree(ctx, scope);
@@ -358,17 +399,15 @@ export function registerLiveResources(server: McpServer, options: LiveResourceOp
             );
           }
           if (tree.cached) notes.push('From the category cache (refreshed every 10 minutes).');
-          const text = renderResource(ctx, {
+          return renderResource(ctx, {
             summary: `${tree.nodes.length} categories in scope "${scope.name}" for customer group ${scope.api === 'optimizer' ? 'n/a' : scope.customerGroup}.`,
             notes,
             source: 'categories',
             rows: categoryRows(tree.nodes),
             columns: ['path', 'name', 'level', 'children', 'id'],
           });
-          return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] };
-        } catch (error) {
-          throw toProtocolError(error);
-        }
+        });
+        return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] };
       },
     );
   }

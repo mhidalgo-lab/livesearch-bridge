@@ -13,6 +13,7 @@ import {
   buildMcpServer,
   isScopeName,
   type MonitorHost,
+  type ResourceReadEvent,
   ScopeSet,
   type TaskBackend,
   type ToolCallEvent,
@@ -151,9 +152,17 @@ export function mcpRoutes(
   /** Tasks running in this process (ids and abort handles only). */
   const running = new Map<string, AbortController>();
 
-  /** One audit row and the daily call counter for a finished tool call. Failures are logged, never fatal. */
-  const observe = (state: RequestState, event: ToolCallEvent): void => {
-    const tool = state.tools.find((t) => t.name === event.tool);
+  /** One audit row and the daily call counter for a finished call or read. Failures are logged, never fatal. */
+  const record = (
+    state: RequestState,
+    event: Pick<ToolCallEvent, 'status' | 'errorCode' | 'durationMs' | 'upstreamRequests'>,
+    what: {
+      readonly name: string;
+      readonly scopes: readonly string[];
+      readonly target: string | null;
+      readonly argNames: readonly string[];
+    },
+  ): void => {
     const write = async (): Promise<void> => {
       try {
         const at = deps.clock.now();
@@ -167,11 +176,8 @@ export function mcpRoutes(
             tokenId: state.tokenId,
             connectionId: state.connectionId,
             workspaceId: state.access.workspace.id,
-            scopes: state.scopeNames,
             action: 'tool',
-            name: event.tool,
-            target: tool !== undefined && tool.kind !== 'read' ? state.proposed.changeId : null,
-            argNames: declaredNames(tool, state.argNames.get(event.tool) ?? []),
+            ...what,
             upstreamRequests: event.upstreamRequests,
             durationMs: event.durationMs,
             outcome: event.status === 'ok' ? 'ok' : (event.errorCode ?? 'LB_INTERNAL'),
@@ -194,6 +200,27 @@ export function mcpRoutes(
     state.pending.push(write());
   };
 
+  const observe = (state: RequestState, event: ToolCallEvent): void => {
+    const tool = state.tools.find((t) => t.name === event.tool);
+    record(state, event, {
+      name: event.tool,
+      scopes: state.scopeNames,
+      target: tool !== undefined && tool.kind !== 'read' ? state.proposed.changeId : null,
+      argNames: declaredNames(tool, state.argNames.get(event.tool) ?? []),
+    });
+  };
+
+  /** A resource read is recorded like a call, under our own name for the resource: never the URI the caller sent. */
+  const observeRead = (state: RequestState, event: ResourceReadEvent): void =>
+    record(state, event, {
+      name: `resource.${event.resource}`,
+      // A pass-through scope has no stored name: `scopeNames` says so.
+      scopes:
+        event.scope === undefined || state.access.mode === 'pass-through' ? state.scopeNames : [event.scope],
+      target: null,
+      argNames: [],
+    });
+
   const handler = createMcpHandler(
     (context) => {
       const state = context.authInfo?.extra?.[STATE_KEY] as RequestState | undefined;
@@ -202,6 +229,7 @@ export function mcpRoutes(
         tools: state.tools,
         contextFor: () => toolContext(deps, shared, state),
         onToolCall: (event) => observe(state, event),
+        onResourceRead: (event) => observeRead(state, event),
         ...(state.callOnly === undefined ? {} : { callOnly: state.callOnly }),
         completion: state.completion,
         tasks: state.tasks,

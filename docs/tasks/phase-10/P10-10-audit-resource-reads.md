@@ -1,7 +1,7 @@
 ---
 id: P10-10
 title: Resource reads in the audit log and usage
-status: todo
+status: done
 depends: [P3-08]
 adr: ADR-0015
 ---
@@ -14,5 +14,5 @@ row, and in a workspace without a daily quota its upstream requests are not in t
 
 ## Acceptance
 
-- [ ] A resource read writes one audit row (resource name and scope, never a caller-chosen string) and counts in usage
-- [ ] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk
+- [x] A resource read writes one audit row (resource name and scope, never a caller-chosen string) and counts in usage
+- [x] Tests, docs and changeset as `docs/dev/` requires; THREAT_MODEL.md updated if the change adds risk

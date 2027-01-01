@@ -232,6 +232,7 @@ export function startStdio(
       tasks,
       apps: config.apps !== false,
       onToolCall: (e) => logger.info('tool call', { ...e }),
+      onResourceRead: (e) => logger.info('resource read', { ...e }),
     }),
   );
   const stopFlushing = telemetry === undefined ? undefined : flushOnExit(telemetry);

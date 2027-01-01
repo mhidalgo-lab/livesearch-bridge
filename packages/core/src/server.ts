@@ -18,7 +18,7 @@ import { freezeContext, type Interaction, type ToolContext } from './context.ts'
 import { ERROR_META_KEY, ErrorCode, LbError, toProtocolError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
 import { availablePrompts, type CompletionKind, type PromptDefinition } from './prompts.ts';
-import { RESOURCES, registerLiveResources } from './resources.ts';
+import { RESOURCES, type ResourceReadEvent, registerLiveResources } from './resources.ts';
 import { startTask, type TaskBackend } from './tasks/tasks.ts';
 import { annotationsFor, type ToolDefinition, type ToolOutput } from './tool.ts';
 import { VERSION } from './version.ts';
@@ -48,6 +48,8 @@ export interface BuildServerOptions {
   readonly contextFor: () => ToolContext;
   readonly info?: ServerInfo;
   readonly onToolCall?: (event: ToolCallEvent) => void;
+  /** A finished read of the scope list, or of the attributes or categories of a scope. */
+  readonly onResourceRead?: (event: ResourceReadEvent) => void;
   /**
    * A request that only calls tools needs only those tools: when set, and at least one of the names is among `tools`, the
    * server registers just those (no other tool, no prompts, no resources), which is much less to build for a call. Every
@@ -254,6 +256,7 @@ export function buildMcpServer({
   contextFor,
   info = DEFAULT_SERVER_INFO,
   onToolCall,
+  onResourceRead,
   callOnly,
   completion = true,
   notConfigured,
@@ -408,6 +411,7 @@ export function buildMcpServer({
     contextFor,
     granted,
     completers,
+    onRead: onResourceRead,
     ...(notConfigured === undefined ? {} : { notConfigured }),
   });
   return server;

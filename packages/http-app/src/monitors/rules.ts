@@ -92,7 +92,7 @@ export function evaluate(
     const before = previous.queries[index] ?? { baseline: null, broken: [] };
     const out = outcomes[index];
     const total = out?.total;
-    if (out === undefined || total === undefined || out.incomplete === true || out.status === 'error') {
+    if (out === undefined || total === undefined || out.status === 'unknown' || out.status === 'error') {
       firstError ??= out?.error ?? out?.refused ?? null;
       states.push(before);
       stored.push({ status: 'unknown', total: null, ranks: q.expect_skus.map(() => null) });
@@ -103,11 +103,11 @@ export function evaluate(
     const broken: Array<Omit<MonitorFinding, 'query'>> = [];
     if (rules.minResults && total < (q.min_results ?? 1)) broken.push({ rule: 'min_results' });
     if (rules.expectedSkus) {
-      // A window cut below max_rank cannot show that a SKU is gone: what was known about it stays.
+      // A window cut below max_rank, or an answer with gaps, cannot show that a SKU is gone: what was known about it stays.
       const cut = (out.window ?? 0) < (q.max_rank ?? DEFAULT_MAX_RANK);
       for (const e of out.expected) {
         const finding = { rule: 'expected_sku' as const, sku: e.sku };
-        if (e.rank === null && cut) {
+        if (e.rank === null && (cut || e.unknown === true)) {
           const old = had.get(keyOf(finding));
           if (old !== undefined) broken.push(old);
         } else if (!e.ok) broken.push(finding);

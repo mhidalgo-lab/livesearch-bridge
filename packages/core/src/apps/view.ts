@@ -92,7 +92,7 @@ export const VIEW_SCRIPT: string = `
       var cells = [el('td', r.sku)];
       targets.forEach(function (name, i) {
         var rank = Object.prototype.hasOwnProperty.call(r, name) ? r[name] : '-';
-        var shown = typeof rank === 'number' ? String(rank) : rank === '-' ? 'not shown' : text(rank);
+        var shown = typeof rank === 'number' ? String(rank) : rank === '-' ? 'not shown' : rank === '?' ? 'unknown' : text(rank);
         if (i > 0 && typeof rank === 'number') {
           if (first === '-') shown += ' (not in the first target)';
           else if (typeof first !== 'number') shown += ' (first target: ' + text(first) + ')';
@@ -106,11 +106,11 @@ export const VIEW_SCRIPT: string = `
     table('Position of each SKU', ['SKU'].concat(targets), rows);
   }
 
-  var STATUS = { pass: '\\u2713 pass', fail: '\\u2717 fail', error: '! error', not_run: '\\u2013 not run' };
+  var STATUS = { pass: '\\u2713 pass', fail: '\\u2717 fail', unknown: '? unknown', error: '! error', not_run: '\\u2013 not run' };
 
   function checks(data) {
     var items = list(data.items).filter(isObject);
-    var counts = [['Pass', number(data.passed)], ['Fail', number(data.failed)], ['Error', number(data.errored)],
+    var counts = [['Pass', number(data.passed)], ['Fail', number(data.failed)], ['Unknown', number(data.unknown)], ['Error', number(data.errored)],
       ['Not run', list(data.notRun).length]];
     var max = counts.reduce(function (m, c) { return Math.max(m, c[1]); }, 0);
     table('Summary', ['Outcome', 'Queries', 'Share of the largest'], counts.map(function (c) {
@@ -118,7 +118,7 @@ export const VIEW_SCRIPT: string = `
     }));
     table('Queries', ['Phrase', 'Status', 'Results', 'Failed checks', 'Expected SKUs'], items.map(function (q) {
       var expected = list(q.expected).filter(isObject).map(function (e) {
-        return text(e.sku) + ': ' + (typeof e.rank === 'number' ? 'position ' + e.rank : 'absent') + (e.ok === true ? ' (ok)' : ' (not ok)');
+        return text(e.sku) + ': ' + (typeof e.rank === 'number' ? 'position ' + e.rank : e.unknown === true ? 'unknown' : 'absent') + (e.ok === true ? ' (ok)' : e.unknown === true ? '' : ' (not ok)');
       }).join('; ');
       return [el('td', q.phrase === '' ? '(empty phrase)' : q.phrase),
         el('td', Object.prototype.hasOwnProperty.call(STATUS, q.status) ? STATUS[q.status] : q.status),
@@ -171,7 +171,7 @@ export const VIEW_SCRIPT: string = `
 })();
 `;
 
-export const VIEW_SCRIPT_HASH: string = 'sha256-sVZRps30hyQoh1cmv47cm0+pbNsd1IjZeZsZj/k5mAI=';
+export const VIEW_SCRIPT_HASH: string = 'sha256-nRXGETzUz3Fd6lfu+ftjwhIptpT1T5aP87KxyoyUgMo=';
 export const VIEW_STYLE_HASH: string = 'sha256-0e3ZgTKVqQMO598+Y3HUOBUrFcje8dWDAZJMogjxi2k=';
 
 export const VIEW_CSP: string = `default-src 'none'; script-src '${VIEW_SCRIPT_HASH}'; style-src '${VIEW_STYLE_HASH}'; base-uri 'none'; form-action 'none'`;

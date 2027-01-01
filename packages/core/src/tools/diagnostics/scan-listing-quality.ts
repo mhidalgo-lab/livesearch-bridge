@@ -73,7 +73,10 @@ async function wrongVisibility(
   const values = [context === 'search' ? 'Catalog' : 'Search', 'Not Visible Individually'];
   try {
     const r = await probe(ctx, scope, phrase, [...filter, { attribute: 'visibility', in: values }], 100);
-    return { skus: new Set(r.skus), complete: r.total !== undefined && r.total <= r.skus.length };
+    return {
+      skus: new Set(r.skus.filter((s) => s !== undefined)),
+      complete: r.complete && r.total !== undefined && r.total <= r.skus.length,
+    };
   } catch (error) {
     if (!isLbError(error) || error.code === ErrorCode.BudgetExhausted) throw error;
     return undefined;
@@ -115,6 +118,7 @@ export const scanListingQuality: ToolDefinition = defineTool({
     let scanned = 0;
     let pagesRead = 0;
     let total: number | undefined;
+    let unread = 0;
     const warnings: unknown[] = [];
     for (let page = 1; page <= args.pages; page++) {
       const { data, warnings: w } = await runListingScan(ctx, scope, {
@@ -129,7 +133,10 @@ export const scanListingQuality: ToolDefinition = defineTool({
       if (typeof result?.total_count === 'number') total = result.total_count;
       const items = result?.items ?? [];
       for (const [i, item] of items.entries()) {
-        if (item === null) continue;
+        if (item === null) {
+          unread++;
+          continue;
+        }
         scanned++;
         const position = (page - 1) * size + i + 1;
         const row = productRow(item, position, withView);
@@ -173,6 +180,9 @@ export const scanListingQuality: ToolDefinition = defineTool({
     const unknown = all.filter((f) => f.status === 'unknown').length;
 
     const notes = [...category.notes];
+    if (unread > 0) {
+      notes.push(`${unread} product(s) came back empty, so they were not checked.`);
+    }
     if (scanned === 0) {
       notes.push(
         'No products came back, so nothing was checked. Use search_products to see the listing itself.',

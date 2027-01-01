@@ -18,7 +18,7 @@ import { startServer, type TestServer } from './server.ts';
 
 /** Pinned by digest (the `stable` tag moves); Renovate proposes new digests (customManagers in renovate.json). */
 export const ZAP_IMAGE =
-  'ghcr.io/zaproxy/zaproxy:stable@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef';
+  'ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'zap-reports');

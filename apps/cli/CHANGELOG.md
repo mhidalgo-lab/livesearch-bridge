@@ -1,5 +1,71 @@
 # livesearch-bridge
 
+## 0.11.0
+
+### Minor Changes
+
+- 7135eff: Incomplete answers from Live Search are reported as unknown instead of as a definite result:
+  
+  - `diagnose_product_visibility` and `diagnose_facet` no longer report "not indexed" or "no facet" when the result did not
+    come back.
+  - `check_search_queries` has a new query status `unknown`, a count `unknown`, and `expected[].unknown`.
+  - `compare_search_scopes` and `check_search_queries` count products that came back empty, so the ones after them keep their
+    real position. `compare_search_scopes` shows `?` where an incomplete answer cannot tell.
+  - `whoami` says `incomplete` when Live Search answers without a usable result.
+  - Missing attribute metadata or a missing category tree is an error, not an empty list.
+- a5dcc80: Security: an open project folder could run its own program with your keys. MCP clients start the server in that folder, and
+  `npx` runs what the folder brings along (`node_modules/.bin`, `.npmrc`). The Claude Code plugin and the Agent Plugins
+  `mcp.json` now start it from the plugin's folder, and `config snippet` prints entries that start the installed program (a team
+  server in Claude Desktop still uses `npx` for `mcp-remote`).
+  
+  **Change the entries you added by hand:** run `npm install -g livesearch-bridge`, then use `livesearch-bridge` as the command,
+  without `npx` and its arguments, or print the entry again with `livesearch-bridge config snippet <client>`.
+  `livesearch-bridge doctor` now warns about entries that need it. Plugin users update the plugin; if you set the admin private
+  key file as a relative path, make it absolute.
+- a9c220a: Search quality monitors:
+  
+  - A webhook notification that cannot be delivered is tried again for a day, also after a restart. It was dropped after
+    three attempts. A receiver may get one twice, with the same `LB-Webhook-Id`.
+  - A monitor that stops checking (runs that fail in a row, or a pause) is reported, and again when it is back: a new webhook
+    type `monitor.health` and a new field `health`. `list_monitors` and the admin API show `missedRuns`.
+  - The database moves to schema version 14. Back it up first: an older version does not open it afterwards.
+- 7135eff: On the team server, reading the scope list, or the attributes or categories of a scope, as an MCP resource writes an audit
+  row (`resource.scopes`, `resource.scope-attributes`, `resource.scope-categories`) and counts in the usage figures.
+
+### Patch Changes
+
+- bfc1422: Category merchandising rules, from testing real writes:
+  
+  - `get_merchandising_rule` finds a category rule by its URL path. It takes one more request (at most 2).
+  - The approval preview of `set_category_rule` and `delete_category_rule` shows the products of the category page; it was
+    empty on real stores. The approval names the category by its URL path.
+  - `list_merchandising_rules` with category rules works on stores with many thousands of categories.
+  - `list_categories` names its own argument, `parent_path`, when it resolved a category name.
+- 7100dd7: - `compare_search_scopes` no longer reports a product as "only there" when the other list was cut before its end. Such a
+    product has a cell like `>20` and is counted in the new `totals[].unconfirmed`; `onlyHere` holds what is certain.
+  - The `compare-search-scopes` prompt asks for more results before it calls a product missing.
+  - The `investigate-facet` prompt and `diagnose_facet` no longer say that the facet configuration cannot be read when an
+    admin credential allows it.
+- Dependency updates since 0.10.0:
+  
+  - `@hono/node-server` 2.1.13 → 2.2.0
+  - `hono` 5.0.1 → 5.0.6
+- a42e0d5: Fixes from testing against a real data space:
+  
+  - Category facet buckets now have their count, name and id (`get_facets`, `search_products`), and `diagnose_facet` no
+    longer says that a category "has no bucket" when it has one. Categories that share a URL path are explained.
+  - `scan_listing_quality` can report products with the wrong visibility on Catalog Service. It takes one more
+    request (at most 7).
+  - `explain_query_rules` finds synonym groups for a word inside a longer phrase.
+  - A category name that several categories with the same path share is accepted instead of refused as ambiguous.
+  - `structuredContent` has the resolved `category` when `category_path` was a name.
+  - `whoami` shows for every scope whether writes are allowed.
+  - `get_product` shows attributes with a value first, and tools without paging no longer suggest `nextCursor`.
+- 5f2df37: Security: an RSA admin private key of fewer than 2048 bits is refused, with a message that says so, at start on stdio and
+  when it is stored, imported or used on a team server. Create a new Services Connector key pair if yours is smaller.
+- 2cd33bc: `get_product_variants` no longer says that a product is not configurable when it has options but no variants in the
+  scope. The note names the possible reasons and how to tell them apart.
+
 ## 0.10.0
 
 ### Minor Changes

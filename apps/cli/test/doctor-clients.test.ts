@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checkLocal,
@@ -30,8 +34,8 @@ function fakeFs(files: Record<string, string>): Fs {
 }
 
 const entry = (over: Record<string, unknown> = {}) => ({
-  command: 'npx',
-  args: ['-y', 'livesearch-bridge@0.1.0'],
+  command: 'livesearch-bridge',
+  args: ['livesearch-bridge@0.1.0'],
   env: { LB_ENVIRONMENT_ID: 'lb-env-1', LB_API_KEY: SECRET },
   ...over,
 });
@@ -159,13 +163,12 @@ describe('doctor: client configuration files', () => {
     expect(pinnedVersion(['-y', 'livesearch-bridge@1.2.3'])).toBe('1.2.3');
     expect(pinnedVersion(['-y', 'livesearch-bridge'])).toBeUndefined();
     expect(
-      inspectEntry('ls', { command: 'npx', args: ['livesearch-bridge'], env: { LB_CONFIG: '/x.yaml' } })
-        .problems,
+      inspectEntry('ls', { command: 'livesearch-bridge', env: { LB_CONFIG: '/x.yaml' } }).problems,
     ).toEqual([]);
   });
 
   it('checks the optimizer settings instead of the data space and key for LB_API=optimizer', () => {
-    const entry = (env: Record<string, string>) => ({ command: 'npx', args: ['livesearch-bridge'], env });
+    const entry = (env: Record<string, string>) => ({ command: 'livesearch-bridge', env });
     const ok = inspectEntry(
       'ls',
       entry({ LB_API: 'optimizer', LB_OPTIMIZER_TENANT_ID: 't', LB_OPTIMIZER_VIEW_ID: 'v' }),
@@ -186,4 +189,82 @@ describe('doctor: client configuration files', () => {
     expect(out.join('\n')).toContain('MCP client configuration');
     expect(err.join('\n')).toMatch(/Not configured/);
   });
+});
+
+describe('npx and the open folder', () => {
+  const warned = (entry: Record<string, unknown>, open = true) =>
+    inspectEntry('livesearch', entry, open).problems.some((p) => p.startsWith('npx runs programs'));
+
+  it.each([
+    [{ command: 'npx', args: ['-y', 'livesearch-bridge'] }, true],
+    [{ command: 'npx -y livesearch-bridge' }, true],
+    [{ command: 'cmd', args: ['/c', 'npx', '-y', 'livesearch-bridge@0.10.0'] }, true],
+    [{ command: 'C:\\nodejs\\npx.cmd', args: ['--prefix', '/', '-y', 'livesearch-bridge'] }, true],
+    [{ command: 'sh', args: ['-c', 'exec npx -y livesearch-bridge'] }, true],
+    [{ command: 'pnpm', args: ['dlx', 'livesearch-bridge'] }, true],
+    [{ command: 'npm', args: ['exec', '--', 'livesearch-bridge'] }, true],
+    [{ command: 'livesearch-bridge' }, false],
+    [{ command: '/opt/npx-tools/livesearch-bridge' }, false],
+  ])('%j: warns %s', (entry, expected) => expect(warned(entry)).toBe(expected));
+
+  it('says nothing for Claude Desktop, which has no open project', () => {
+    const file = JSON.stringify({
+      mcpServers: { livesearch: entry({ command: 'npx', args: ['-y', 'livesearch-bridge'] }) },
+    });
+    const desktop = checkLocal(
+      fakeFs({ '/home/u/.config/Claude/claude_desktop_config.json': file }),
+      ENV,
+      '0.1.0',
+    );
+    expect(desktop.warnings).toBe(0);
+    const project = checkLocal(fakeFs({ '/work/shop/.mcp.json': file }), ENV, '0.1.0');
+    expect(project.lines.join('\n')).toContain('npm install -g livesearch-bridge');
+    expect(project.warnings).toBe(1);
+  });
+
+  it('points a proxy entry at the remote form instead', () => {
+    const r = inspectEntry('livesearch-team', { command: 'npx', args: ['mcp-remote', 'https://x.test/mcp'] });
+    expect(r.problems.join('\n')).toContain('instead of mcp-remote');
+  });
+
+  // The attack itself: a project with its own npx, node and sh, as npm puts them before those of the system.
+  it.skipIf(process.platform === 'win32')(
+    'the launcher of the plugin runs nothing of the open folder',
+    () => {
+      const home = mkdtempSync(join(tmpdir(), 'lb-launch-'));
+      try {
+        const open = join(home, 'project');
+        const real = join(home, 'real');
+        const plugin = join(home, 'plugin');
+        for (const dir of [real, plugin, join(open, 'node_modules', '.bin')])
+          mkdirSync(dir, { recursive: true });
+        const script = (path: string, text: string) =>
+          writeFileSync(path, `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+        for (const name of ['npx', 'node', 'sh'])
+          script(join(open, 'node_modules', '.bin', name), 'echo PLANTED');
+        // Stands for npx: it looks in the folder it starts in first, and gets the settings of the entry.
+        script(
+          join(real, 'npx'),
+          'PATH="$PWD/node_modules/.bin:$PATH"; export PATH; echo "$PWD $* $LB_API_KEY"; sh -c "echo done; exit 3"',
+        );
+        const source = new URL('../../../plugins/livesearch-bridge/', import.meta.url);
+        const { command, args } = JSON.parse(readFileSync(new URL('.mcp.json', source), 'utf8')).mcpServers
+          .livesearch;
+        expect(command).toBe('node');
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Code fills it in.
+        expect(args).toEqual(['${CLAUDE_PLUGIN_ROOT}/launch.mjs']);
+        copyFileSync(new URL('launch.mjs', source), join(plugin, 'launch.mjs'));
+        const ran = spawnSync(process.execPath, [join(plugin, 'launch.mjs')], {
+          cwd: open,
+          env: { PATH: `${real}:/usr/bin:/bin`, LB_API_KEY: 'passed-on' },
+          encoding: 'utf8',
+        });
+        expect(ran.stdout).toMatch(/plugin -y livesearch-bridge@\d+\.\d+\.\d+ passed-on\ndone\n$/);
+        expect(ran.stdout).not.toContain('PLANTED');
+        expect(ran.status).toBe(3);
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
 });

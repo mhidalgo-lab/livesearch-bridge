@@ -8,7 +8,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 |---|---|
 | `packages/core` | Everything domain and MCP: Live Search client, documents, tools, output contract. **Web runtime only.** |
 | `apps/cli` | `livesearch-bridge`, the one published package: config, stdio, `doctor`, snippets. Bundles core. |
-| `plugins/livesearch-bridge` | Claude Code plugin: `.mcp.json` (generated), commands, skills. |
+| `plugins/livesearch-bridge` | Claude Code plugin: `.mcp.json` and `launch.mjs` (generated), commands, skills. |
 | `live/`, `spikes/` | Read-only checks against a real sandbox (`LB_LIVE_*`), run by people with access. |
 | `scripts/` | Repository checks, release, evals, smoke test. |
 | `site/` | The documentation site (Starlight), built from `docs/` (`docs/dev/docs-site.md`). Not in any package or image. |

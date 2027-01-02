@@ -58,7 +58,7 @@ new advisory can fail the dependency audit there: update that dependency by hand
 ## What this repository provides
 
 - `pnpm version-packages`: `changeset version`, then `node scripts/release.ts sync-version`, which writes the version into
-  `packages/core/src/version.ts`, `server.json`, both `plugin.json` files, the plugin's `.mcp.json` and `mcp.json`.
+  `packages/core/src/version.ts`, `server.json`, both `plugin.json` files, the plugin's `.mcp.json` and `launch.mjs`, and `mcp.json`.
   `pnpm lint` checks them.
 - `pnpm release:check`: what must pass before the package is packed.
 - `pnpm smoke:docker --image <tag>`: the test of the built image.

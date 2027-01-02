@@ -4,7 +4,12 @@
 //                           server.json lists (server-environment.ts)
 // Everything else about a release is in the shared workflow, mhidalgo-lab/bridge-release.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { agentPluginMcpJson, PLUGIN_PATH, pluginMcpJson } from '../apps/cli/src/plugin-mcp.ts';
+import {
+  agentPluginMcpJson,
+  PLUGIN_PATH,
+  pluginLaunchScript,
+  pluginMcpJson,
+} from '../apps/cli/src/plugin-mcp.ts';
 import { SERVER_ENVIRONMENT } from './server-environment.ts';
 
 const root = new URL('../', import.meta.url);
@@ -41,7 +46,8 @@ function expectedFiles(): Map<string, string> {
   json(`${PLUGIN_PATH}/.claude-plugin/plugin.json`, (d) => {
     d['version'] = version;
   });
-  files.set(`${PLUGIN_PATH}/.mcp.json`, pluginMcpJson(version));
+  files.set(`${PLUGIN_PATH}/.mcp.json`, pluginMcpJson());
+  files.set(`${PLUGIN_PATH}/launch.mjs`, pluginLaunchScript(version));
   files.set('mcp.json', agentPluginMcpJson(version));
   return files;
 }

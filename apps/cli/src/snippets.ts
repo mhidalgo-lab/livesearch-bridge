@@ -5,6 +5,12 @@
 export const CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode'] as const;
 export type Client = (typeof CLIENTS)[number];
 
+/**
+ * The installed program, not npx: a client starts it in the open project, and npx runs what that folder brings along
+ * (`node_modules/.bin`, also for its own shell), with the keys of the entry.
+ */
+const PROGRAM = { command: 'livesearch-bridge', args: [] as string[] };
+
 const ENV = {
   LB_ENVIRONMENT_ID: '<your-environment-id>',
   LB_API_KEY: '<your-api-key>',
@@ -18,15 +24,11 @@ export function snippet(client: Client): string {
       return [
         'claude mcp add livesearch \\',
         ...Object.entries(ENV).map(([k, v]) => `  -e ${k}='${v}' \\`),
-        '  -- npx -y livesearch-bridge',
+        '  -- livesearch-bridge',
       ].join('\n');
     case 'claude-desktop':
     case 'cursor':
-      return JSON.stringify(
-        { mcpServers: { livesearch: { command: 'npx', args: ['-y', 'livesearch-bridge'], env: ENV } } },
-        null,
-        2,
-      );
+      return JSON.stringify({ mcpServers: { livesearch: { ...PROGRAM, env: ENV } } }, null, 2);
     case 'vscode':
       return JSON.stringify(
         {
@@ -36,8 +38,7 @@ export function snippet(client: Client): string {
           servers: {
             livesearch: {
               type: 'stdio',
-              command: 'npx',
-              args: ['-y', 'livesearch-bridge'],
+              ...PROGRAM,
               // biome-ignore lint/suspicious/noTemplateCurlyInString: VS Code input variable, not a template.
               env: { ...ENV, LB_API_KEY: '${input:lb-api-key}' },
             },

@@ -78,7 +78,7 @@
     "admin_private_key_file": {
       "type": "string",
       "title": "Admin private key file (optional)",
-      "description": "Path of the Services Connector private key, a PKCS#8 PEM file. The key itself is never entered here",
+      "description": "Absolute path of the Services Connector private key, a PKCS#8 PEM file. The key itself is never entered here",
       "required": false,
       "default": ""
     },

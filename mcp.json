@@ -4,7 +4,8 @@
     "livesearch": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "livesearch-bridge@0.10.0"]
+      "args": ["-y", "livesearch-bridge@0.10.0"],
+      "cwd": "${PLUGIN_ROOT}"
     }
   }
 }

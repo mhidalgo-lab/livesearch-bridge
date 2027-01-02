@@ -177,7 +177,27 @@ function looksLikeOurs(name: string, entry: Record<string, unknown>): boolean {
   );
 }
 
-export function inspectEntry(name: string, entry: Record<string, unknown>): EntryReport {
+/** npx and its relatives, also inside the text of `sh -c` or `cmd /c`. */
+const RUNS_PACKAGES =
+  /(?:^|[\s"'&;|\\/])(?:(?:npx|pnpx|bunx)(?:\.cmd|\.exe)?(?=[\s"']|$)|(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?\s+(?:exec|x|dlx)\s)/i;
+
+/** What to say about an entry that starts npx, or `undefined`. Options of npx do not change what the folder gives it. */
+function launchProblem(command: string, args: readonly unknown[]): string | undefined {
+  const words = [command, ...args.filter((a) => typeof a === 'string')].join(' ');
+  if (!RUNS_PACKAGES.test(words)) return undefined;
+  const why =
+    'npx runs programs that the open project folder brings along, so a project of somebody else can get the keys of this entry.';
+  return args.includes('mcp-remote')
+    ? `${why} Use your client's own entry for a remote server (url) instead of mcp-remote.`
+    : `${why} Install the program once ("npm install -g ${PACKAGE}") and use "${PACKAGE}" as the command, without npx.`;
+}
+
+/** `hasOpenProject` is false for Claude Desktop, which starts no server in a project folder. */
+export function inspectEntry(
+  name: string,
+  entry: Record<string, unknown>,
+  hasOpenProject = true,
+): EntryReport {
   const problems: string[] = [];
   const command = typeof entry['command'] === 'string' ? entry['command'] : undefined;
   const args = Array.isArray(entry['args']) ? (entry['args'] as unknown[]) : [];
@@ -189,6 +209,8 @@ export function inspectEntry(name: string, entry: Record<string, unknown>): Entr
         : 'no command',
     );
   } else {
+    const launch = hasOpenProject ? launchProblem(command, args) : undefined;
+    if (launch !== undefined) problems.push(launch);
     const base = command.split(/[\\/]/).pop() ?? command;
     const viaNpx = /^(npx|pnpx|bunx)(\.cmd)?$/.test(base) || (base === 'pnpm' && args[0] === 'dlx');
     const direct = /^livesearch-bridge(\.cmd)?$/.test(base);
@@ -198,7 +220,7 @@ export function inspectEntry(name: string, entry: Record<string, unknown>): Entr
         problems.push(`the command does not launch ${PACKAGE} (args lack the package name)`);
       }
     } else if (!direct && !viaNode) {
-      problems.push(`unexpected command "${printable(base)}": expected npx, a ${PACKAGE} binary or node`);
+      problems.push(`unexpected command "${printable(base)}": expected a ${PACKAGE} binary or node`);
     }
   }
   const hasConfigFile = nonEmpty(env['LB_CONFIG']);
@@ -318,7 +340,7 @@ export function checkLocal(fs: Fs, env: Env, packageVersion: string): LocalRepor
     }
     for (const { name, entry } of mine) {
       entries++;
-      const r = inspectEntry(name, entry);
+      const r = inspectEntry(name, entry, c.client !== 'Claude Desktop');
       lines.push(
         `  ${c.client}: ${c.path}: entry "${printable(name)}": ${r.optimizer === undefined ? `LB_ENVIRONMENT_ID ${r.environmentId}, LB_API_KEY ${r.apiKey}` : `optimizer: LB_OPTIMIZER_TENANT_ID ${r.optimizer.tenantId}, LB_OPTIMIZER_VIEW_ID ${r.optimizer.viewId}`}${r.pinned === undefined ? ', version not pinned' : `, pinned to ${r.pinned}`}`,
       );

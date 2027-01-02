@@ -8,7 +8,7 @@ How to move to a newer version, and what to look at for each one. What may chang
 
 | You run | Do this |
 |---|---|
-| **stdio with `npx`** | Restart the client. `npx` can reuse a cached version: name the one you want, `npx -y livesearch-bridge@X.Y.Z` |
+| **stdio with `npx`** | Change the entry: `npm install -g livesearch-bridge`, then use `livesearch-bridge` as the command, without `npx` ([why](clients.md#on-your-machine)) |
 | **stdio, installed** | `npm install -g livesearch-bridge@X.Y.Z`, then restart the client |
 | **Claude Code plugin** | Update it with `/plugin`, then restart. `livesearch-bridge doctor` compares its version with the package |
 | **`serve`** or **Docker** | Back up the database, stop the old process, start the new version: [self-hosting, upgrades](self-hosting.md#upgrades) |

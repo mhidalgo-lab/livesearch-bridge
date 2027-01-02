@@ -1,7 +1,7 @@
 # CLI reference
 
-`livesearch-bridge` is one program: the local stdio server, the team server and the commands that manage it. Run it with
-`npx -y livesearch-bridge ...`, or install it with `npm install -g livesearch-bridge`. It needs Node 24 or newer.
+`livesearch-bridge` is one program: the local stdio server, the team server and the commands that manage it. Install it with
+`npm install -g livesearch-bridge`. It needs Node 24 or newer.
 
 ## Commands
 

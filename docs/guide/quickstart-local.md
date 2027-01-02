@@ -16,8 +16,11 @@ For a sandbox data space, set `LB_ENVIRONMENT=sandbox`.
 
 ## 2. Check them
 
+Install the program (Node 24 or newer) and run its check:
+
 ```sh
-LB_ENVIRONMENT_ID=<id> LB_API_KEY=<key> npx -y livesearch-bridge doctor
+npm install -g livesearch-bridge
+LB_ENVIRONMENT_ID=<id> LB_API_KEY=<key> livesearch-bridge doctor
 ```
 
 `doctor` first lists the MCP client configuration files it knows (Claude Code `.mcp.json` and `~/.claude.json`,
@@ -30,7 +33,7 @@ connection check does.
 ## 3. Add it to your client
 
 ```sh
-npx -y livesearch-bridge config snippet claude-code      # claude-desktop | cursor | vscode
+livesearch-bridge config snippet claude-code      # claude-desktop | cursor | vscode
 ```
 
 prints a block with placeholders; put your values in. Claude Code users can install the plugin instead: it asks

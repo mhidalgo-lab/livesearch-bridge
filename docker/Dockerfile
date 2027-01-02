@@ -10,7 +10,7 @@
 # bundles the workspace packages, so /app holds its built dist/ and the third-party packages it imports at runtime.
 # The documentation site (site/) is not installed.
 # node:24-bookworm-slim
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 # corepack runs the pnpm version that "packageManager" in the root package.json names; nothing repeats it here.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
 RUN corepack enable

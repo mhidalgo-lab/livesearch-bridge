@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "livesearch": {
-      "command": "npx",
-      "args": ["-y", "livesearch-bridge@0.10.0"],
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/launch.mjs"],
       "env": {
         "LB_ENVIRONMENT_ID": "${user_config.environment_id}",
         "LB_API_KEY": "${user_config.api_key}",

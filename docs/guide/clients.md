@@ -5,9 +5,19 @@ Which clients have been checked, and how, is in [client compatibility](../refere
 
 ## On your machine
 
-The client starts the bridge with `npx` (Node 24 or newer). Replace the placeholders with your environment id and storefront
+Install the program once (Node 24 or newer):
+
+```sh
+npm install -g livesearch-bridge
+```
+
+The client starts that installed program. Do not use `npx` as the command: the client starts the server in the open project,
+and npx runs programs that the open project folder brings along, which could get your keys. `livesearch-bridge doctor` warns
+about such entries; change yours to the blocks below. Update with `npm install -g livesearch-bridge@X.Y.Z`.
+
+Replace the placeholders with your environment id and storefront
 key ([where to find them](quickstart-local.md#1-collect-two-values)). The same blocks come from
-`npx -y livesearch-bridge config snippet <client>`.
+`livesearch-bridge config snippet <client>`.
 
 Claude Code users can install the [plugin](claude-code-plugin.md) instead: it adds commands and keeps the key in the system
 keychain.
@@ -24,7 +34,7 @@ claude mcp add livesearch \
   -e LB_API_KEY='<your-api-key>' \
   -e LB_STORE_CODE='main_website_store' \
   -e LB_STORE_VIEW_CODE='default' \
-  -- npx -y livesearch-bridge
+  -- livesearch-bridge
 ```
 
 ### Claude Desktop
@@ -35,11 +45,8 @@ claude mcp add livesearch \
 {
   "mcpServers": {
     "livesearch": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "livesearch-bridge"
-      ],
+      "command": "livesearch-bridge",
+      "args": [],
       "env": {
         "LB_ENVIRONMENT_ID": "<your-environment-id>",
         "LB_API_KEY": "<your-api-key>",
@@ -59,11 +66,8 @@ claude mcp add livesearch \
 {
   "mcpServers": {
     "livesearch": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "livesearch-bridge"
-      ],
+      "command": "livesearch-bridge",
+      "args": [],
       "env": {
         "LB_ENVIRONMENT_ID": "<your-environment-id>",
         "LB_API_KEY": "<your-api-key>",
@@ -92,11 +96,8 @@ claude mcp add livesearch \
   "servers": {
     "livesearch": {
       "type": "stdio",
-      "command": "npx",
-      "args": [
-        "-y",
-        "livesearch-bridge"
-      ],
+      "command": "livesearch-bridge",
+      "args": [],
       "env": {
         "LB_ENVIRONMENT_ID": "<your-environment-id>",
         "LB_API_KEY": "${input:lb-api-key}",
@@ -260,7 +261,7 @@ headers; its *Connect* page adds them.
 Ask *"Which store am I connected to?"*. The assistant calls `whoami` and names the data space, store view and customer
 group. From a terminal:
 
-- Local: `npx -y livesearch-bridge doctor`, with the same variables.
+- Local: `livesearch-bridge doctor`, with the same variables.
 - Team server: [`doctor --remote`](admin.md#checking-a-workspace-with-an-mcp-token).
 
 A client reads the tool list when it connects. After you upgrade or change groups, restart the client or reconnect the

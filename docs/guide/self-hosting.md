@@ -6,8 +6,7 @@ each setting means see [configuration](configuration.md#team-server-livesearch-b
 workspaces see [admin](admin.md); for the reasoning behind the choices see [ADR-0015](../adr/0015-team-server.md) and
 the [security inventories](../security/README.md).
 
-Commands are written as `livesearch-bridge ...` (a global install, `npm install -g livesearch-bridge`). With `npx` write
-`npx -y livesearch-bridge ...`; with the container image see [Docker](#docker). Blocks marked `sh ci` below are run by
+Commands are written as `livesearch-bridge ...` (a global install, `npm install -g livesearch-bridge`). With the container image see [Docker](#docker). Blocks marked `sh ci` below are run by
 `pnpm check:self-hosting` in CI against the built CLI, in order, in a scratch directory, so the commands on this page
 are the commands that work. `STATE_DIR` is a variable of this guide (where state lives), not a setting of the server.
 

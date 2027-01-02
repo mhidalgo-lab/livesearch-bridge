@@ -4,7 +4,7 @@
 
 | Mode | Host | Credentials | Phase |
 |---|---|---|---|
-| A. stdio, environment | `npx livesearch-bridge` started by the MCP client | `LB_*` variables of the client config | 1 |
+| A. stdio, environment | `livesearch-bridge` (installed) started by the MCP client | `LB_*` variables of the client config | 1 |
 | B. stdio, YAML | same, with `LB_CONFIG=path.yaml` | YAML with named scopes; keys as `${ENV}` references | 1 |
 | C. serve | `livesearch-bridge serve` (Node, Docker) for a team | encrypted in SQLite; device tokens, OAuth 2.1 (`LB_OAUTH=on`, ADR-0019) | 3, 6 |
 | D. Worker | Cloudflare Worker | encrypted in D1; device tokens, OAuth 2.1 (`LB_OAUTH=on`, ADR-0019) | 4, 6 |

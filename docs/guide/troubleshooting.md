@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `whoami` (in the assistant) or `npx -y livesearch-bridge doctor` (in a terminal): both show the scope in
+Start with `whoami` (in the assistant) or `livesearch-bridge doctor` (in a terminal, after `npm install -g livesearch-bridge`): both show the scope in
 use and run one minimal search.
 
 | Symptom | Likely cause | What to do |

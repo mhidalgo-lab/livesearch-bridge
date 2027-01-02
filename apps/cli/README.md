@@ -8,14 +8,19 @@ not show up. Read-only.
 > Adobe Inc.
 
 ```sh
+npm install -g livesearch-bridge
+
 claude mcp add livesearch \
   -e LB_ENVIRONMENT_ID=<your-environment-id> \
   -e LB_API_KEY=<your-api-key> \
-  -- npx -y livesearch-bridge
+  -- livesearch-bridge
 ```
 
-`npx -y livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a configuration block;
-`npx -y livesearch-bridge doctor` checks the settings, the MCP client config files it knows (read-only; it reports
+Do not start the server with `npx`: a client starts it in the open project, and npx runs programs that folder brings
+along, which could get your keys.
+
+`livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a configuration block;
+`livesearch-bridge doctor` checks the settings, the MCP client config files it knows (read-only; it reports
 whether keys are set, never their values) and the plugin version against the package version.
 
 Documentation, tools and configuration: https://github.com/mhidalgo-lab/livesearch-bridge

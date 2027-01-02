@@ -10,7 +10,7 @@ variables are rejected, so a typo fails loudly instead of being ignored.
 | `LB_ENVIRONMENT_ID` | (required) | Data space id (`Magento-Environment-Id`). Without it the server starts [without credentials](#starting-without-credentials). |
 | `LB_API_KEY` | (required) | Storefront API key (`X-Api-Key`): 8 to 512 visible ASCII characters. Never logged or shown; `whoami` shows the last 4 characters. When it (or `LB_ENVIRONMENT_ID`) is unset or empty, the server starts [without credentials](#starting-without-credentials). |
 | `LB_API_KEY_KEYCHAIN` / `LB_ADMIN_API_KEY_KEYCHAIN` | | Name of a [keychain entry](#os-keychain) to read the storefront or admin API key from. |
-| `LB_ADMIN_API_KEY` / `LB_ADMIN_PRIVATE_KEY_FILE` / `LB_ADMIN_GATEWAY` | | The optional [admin credential](#admin-credential): the Services Connector API key, the path of its private key file, and `production` (default) or `sandbox`. Key and file go together; one without the other fails startup. |
+| `LB_ADMIN_API_KEY` / `LB_ADMIN_PRIVATE_KEY_FILE` / `LB_ADMIN_GATEWAY` | | The optional [admin credential](#admin-credential): the Services Connector API key, the path of its private key file, and `production` (default) or `sandbox`. Give the file as an absolute path: a relative one is read from the folder the server starts in, which in the plugin is the plugin's. Key and file go together; one without the other fails startup. |
 | `LB_ADMIN_URL` | | The Commerce admin base URL (https, no query or fragment). When set, admin tools add links to the Live Search admin pages (in structured content only); the links are built from this value only, never from upstream text. The path may use only letters, digits and `. _ ~ - /`: no spaces, percent-encoding or Markdown punctuation. The admin API key must differ from `LB_API_KEY`. The page paths are to-verify (`docs/RESEARCH.md`). |
 | `LB_WRITES` | `off` | `on` or `off`. One of the four switches of [writes](#writes). |
 | `LB_ADMIN_WRITES` | `off` | `on` allows writes on the environment-variable scope. With `LB_CONFIG` use `writes: true` in the scope's `admin` block instead. |
@@ -293,7 +293,7 @@ scopes:
 
 ## Client snippets
 
-`npx -y livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a ready block with
+`livesearch-bridge config snippet <claude-code|claude-desktop|cursor|vscode>` prints a ready block with
 placeholders. The blocks, and those for a team server, are in [client setup](clients.md).
 
 ## Team server (`livesearch-bridge serve`)

@@ -31,8 +31,12 @@ store view and customer group, and **why a product does not show up**.
 You need the store's **environment id** (the Live Search data space id) and its **storefront API key**: the same
 values the storefront sends as `Magento-Environment-Id` and `X-Api-Key`.
 
+Install the program once (Node 24 or newer). Do not start it with `npx`: a client starts the server in the open project, and
+npx runs programs that the open project folder brings along, which could get your keys.
+
 ```sh
-npx -y livesearch-bridge config snippet claude-code   # or: claude-desktop, cursor, vscode
+npm install -g livesearch-bridge
+livesearch-bridge config snippet claude-code   # or: claude-desktop, cursor, vscode
 ```
 
 prints a configuration block with placeholders. For Claude Code:
@@ -42,13 +46,13 @@ claude mcp add livesearch \
   -e LB_ENVIRONMENT_ID=<your-environment-id> \
   -e LB_API_KEY=<your-api-key> \
   -e LB_STORE_VIEW_CODE=default \
-  -- npx -y livesearch-bridge
+  -- livesearch-bridge
 ```
 
 Then ask: *"Which store am I connected to?"*, *"What does a guest see for 'rain jacket'?"*, *"Why doesn't SKU
 ABC-123 show up in the tents category?"*
 
-Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=… LB_API_KEY=… npx -y livesearch-bridge doctor`.
+Check a configuration without an MCP client: `LB_ENVIRONMENT_ID=… LB_API_KEY=… livesearch-bridge doctor`.
 
 The Claude Code plugin in [`plugins/livesearch-bridge`](plugins/livesearch-bridge) adds the server, commands
 (`/ls-search`, `/ls-diagnose`, `/ls-status`, `/ls-audit`, `/ls-facet`, `/ls-merch`) and skills; it asks for the settings once and keeps the key in the system keychain.

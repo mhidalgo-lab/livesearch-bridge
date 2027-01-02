@@ -74,4 +74,7 @@ claude plugin update livesearch-bridge@livesearch-bridge
 claude plugin uninstall livesearch-bridge@livesearch-bridge
 ```
 
-Each plugin version starts the npm package of the same version. `npx -y livesearch-bridge doctor` warns when they differ.
+Each plugin version starts the npm package of the same version, from the plugin's own folder, so that nothing of the open
+project runs in its place. Because of that the private key file needs an absolute path.
+
+`livesearch-bridge doctor` (after `npm install -g livesearch-bridge`) warns when the versions differ.

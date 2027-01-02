@@ -16,7 +16,7 @@ npm audit signatures
 ```
 
 npm reports how many packages have verified registry signatures and attestations, and fails if one does not match.
-`npx` does not run this check, so pin a version you have verified (`npx -y livesearch-bridge@0.9.0`).
+A global install does not run this check, so install the version you have verified (`npm install -g livesearch-bridge@0.9.0`).
 
 ## GitHub Release files
 

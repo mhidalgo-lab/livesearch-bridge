@@ -772,7 +772,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   say('');
   say('Add storefront credentials, scopes and users with the admin commands against this URL:');
   say(
-    `  LB_ADMIN_TOKEN=<admin token> npx livesearch-bridge admin credentials create --server ${base} --name <name> --key-stdin`,
+    `  LB_ADMIN_TOKEN=<admin token> livesearch-bridge admin credentials create --server ${base} --name <name> --key-stdin`,
   );
   return { code, url: base, bootstrapped };
 
